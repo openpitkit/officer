@@ -36,11 +36,11 @@ export const VIDEOS = {
   /** "What is Pit Officer". */
   intro: {
     cuts: {
-      en: { id: "v34IdYhH5so" },
-      ru: { id: "F1ymuREbu4o" },
-      "zh-CN": { id: "JxojlbYnGIE" },
-      es: { id: "Oq13uf44pEc" },
-      "pt-BR": { id: "xgUOyBwjsgg" },
+      en: { id: "AILRFZbGxJs" },
+      ru: { id: "JxCHImpsmc4" },
+      "zh-CN": { id: "zMAwfEEA2oA" },
+      es: { id: "-yPBdRiOjs0" },
+      "pt-BR": { id: "rQ2xRUP4mtQ" },
     },
     captions: [],
   },
@@ -59,18 +59,18 @@ export const VIDEOS = {
   },
   /** "Order size limit". */
   size: {
-    cuts: { en: { id: "7-SWHs4UcGw" }, ru: { id: "pVrBefiSrpI" } },
-    captions: [],
+    cuts: { en: { id: "aXXWLLw3Jm0" }, ru: { id: "HmK7fCvACjE" } },
+    captions: ["zh-CN", "es", "pt-BR"],
   },
   /** "Order rate limit". */
   rate: {
-    cuts: { en: { id: "zvvNHQ7HRYA" }, ru: { id: "ZewFwybR79E" } },
-    captions: [],
+    cuts: { en: { id: "BpQoS5UUEsU" }, ru: { id: "tILQ7UjSy7Q" } },
+    captions: ["zh-CN", "es", "pt-BR"],
   },
   /** "Stop on profit and loss". */
   pnl: {
-    cuts: { en: { id: "IGXd2cSLKwM" }, ru: { id: "LFlWncmjnaM" } },
-    captions: [],
+    cuts: { en: { id: "kkcir-NpZBA" }, ru: { id: "XVVI18V3dqk" } },
+    captions: ["zh-CN", "es", "pt-BR"],
   },
   /** "Stop new orders now". */
   stop: {
@@ -89,8 +89,8 @@ export const VIDEOS = {
   },
   /** "Account groups". */
   groups: {
-    cuts: { en: { id: "Tv9vqqmw2Kg" } },
-    captions: [],
+    cuts: { en: { id: "_zRQy5L4Luw" } },
+    captions: ["ru", "zh-CN", "es", "pt-BR"],
   },
 } as const satisfies Record<string, Video>;
 

@@ -477,7 +477,7 @@ describe("Setup", () => {
       ).toEqual([
         [
           "Video: what Pit Officer is",
-          "https://www.youtube.com/watch?v=v34IdYhH5so",
+          "https://www.youtube.com/watch?v=AILRFZbGxJs",
         ],
         ["Pit Officer website", "https://officer.openpit.dev?officer"],
         [
@@ -1390,7 +1390,7 @@ describe("Setup", () => {
     expect(await heading("Настройка Pit Officer")).toBeInTheDocument();
     expect(
       screen.getByRole("link", { name: "Видео: что такое Pit Officer" }),
-    ).toHaveAttribute("href", "https://www.youtube.com/watch?v=F1ymuREbu4o");
+    ).toHaveAttribute("href", "https://www.youtube.com/watch?v=JxCHImpsmc4");
   });
 });
 

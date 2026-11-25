@@ -34,9 +34,9 @@ describe("VideoGuideNotice", () => {
     ).toBeInTheDocument();
     expect(screen.getAllByRole("link")).toHaveLength(3);
     for (const [label, id] of [
-      ["Video: order size limit", "7-SWHs4UcGw"],
-      ["Video: order rate limit", "zvvNHQ7HRYA"],
-      ["Video: stopping on P&L", "IGXd2cSLKwM"],
+      ["Video: order size limit", "aXXWLLw3Jm0"],
+      ["Video: order rate limit", "BpQoS5UUEsU"],
+      ["Video: stopping on P&L", "kkcir-NpZBA"],
     ]) {
       expect(screen.getByRole("link", { name: label })).toHaveAttribute(
         "href",

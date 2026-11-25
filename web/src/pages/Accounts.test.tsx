@@ -607,7 +607,7 @@ describe("Accounts video guides", () => {
     });
     expect(
       screen.getByRole("link", { name: "Video: account groups" }),
-    ).toHaveAttribute("href", "https://www.youtube.com/watch?v=Tv9vqqmw2Kg");
+    ).toHaveAttribute("href", "https://www.youtube.com/watch?v=_zRQy5L4Luw");
     expect(screen.getByText("Default group")).toBeInTheDocument();
   });
 

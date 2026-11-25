@@ -25,13 +25,9 @@ const WATCH = "https://www.youtube.com/watch?v=";
 describe("videoUrl", () => {
   it.each<[VideoKey, string, string]>([
     ["prices", "7nM26GUgtes", "7nM26GUgtes"],
-    ["size", "7-SWHs4UcGw", "pVrBefiSrpI"],
-    ["rate", "zvvNHQ7HRYA", "ZewFwybR79E"],
-    ["pnl", "IGXd2cSLKwM", "LFlWncmjnaM"],
     ["stop", "ateQ-i5k-o0", "WcZLKGHFFGQ"],
     ["whyBalances", "na6qjWOZodc", "na6qjWOZodc"],
     ["balances", "6Dv9wQnFnRM", "BRz6M3O_3sU"],
-    ["groups", "Tv9vqqmw2Kg", "Tv9vqqmw2Kg"],
   ])("opens the whole %s guide without requesting captions", (key, en, ru) => {
     expect(LOCALE_CODES.map((code) => videoUrl(key, code))).toEqual([
       `${WATCH}${en}`,
@@ -42,13 +38,31 @@ describe("videoUrl", () => {
     ]);
   });
 
+  it.each<[VideoKey, string, string]>([
+    ["size", "aXXWLLw3Jm0", "HmK7fCvACjE"],
+    ["rate", "BpQoS5UUEsU", "tILQ7UjSy7Q"],
+    ["pnl", "kkcir-NpZBA", "XVVI18V3dqk"],
+    ["groups", "_zRQy5L4Luw", "_zRQy5L4Luw&cc_load_policy=1&cc_lang_pref=ru"],
+  ])(
+    "opens the whole %s guide: own cut, else English with captions",
+    (key, en, ru) => {
+      expect(LOCALE_CODES.map((code) => videoUrl(key, code))).toEqual([
+        `${WATCH}${en}`,
+        `${WATCH}${ru}`,
+        `${WATCH}${en}&cc_load_policy=1&cc_lang_pref=zh-CN`,
+        `${WATCH}${en}&cc_load_policy=1&cc_lang_pref=es`,
+        `${WATCH}${en}&cc_load_policy=1&cc_lang_pref=pt-BR`,
+      ]);
+    },
+  );
+
   it("opens the intro in every panel language's own cut", () => {
     expect(LOCALE_CODES.map((code) => videoUrl("intro", code))).toEqual([
-      `${WATCH}v34IdYhH5so`,
-      `${WATCH}F1ymuREbu4o`,
-      `${WATCH}JxojlbYnGIE`,
-      `${WATCH}Oq13uf44pEc`,
-      `${WATCH}xgUOyBwjsgg`,
+      `${WATCH}AILRFZbGxJs`,
+      `${WATCH}JxCHImpsmc4`,
+      `${WATCH}zMAwfEEA2oA`,
+      `${WATCH}-yPBdRiOjs0`,
+      `${WATCH}rQ2xRUP4mtQ`,
     ]);
   });
 
@@ -63,7 +77,7 @@ describe("videoUrl", () => {
   });
 
   it("opens the English cut as it is for a language with neither", () => {
-    expect(videoUrl("intro", "de")).toBe(`${WATCH}v34IdYhH5so`);
+    expect(videoUrl("intro", "de")).toBe(`${WATCH}AILRFZbGxJs`);
     expect(videoUrl("mcp", "de")).toBe(`${WATCH}zq7a9xc0GD0&t=121s`);
   });
 });
