@@ -36,6 +36,8 @@ node_version := env_var("CI_NODE")
 go_cache := env_var_or_default("GOCACHE", justfile_directory() / ".tmp" / "go-build-cache")
 golangci_lint_cache := env_var_or_default("GOLANGCI_LINT_CACHE", justfile_directory() / ".tmp" / "golangci-lint-cache")
 go_packages := ". ./web ./httpapi/... ./mcptools/... ./engine/... ./signing/... ./framework/... ./internal/... ./cmd/... ./examples/..."
+# SQLite integration tests need more than Go's default per-package timeout on Windows.
+go_test_timeout := if os_family() == "windows" { "30m" } else { "10m" }
 go_dirs := "register.go register_test.go initial_setup.go nonrelease.go nonrelease_test.go web/dist.go httpapi mcptools engine signing framework internal cmd examples checks/semgrep/testdata"
 export GOTOOLCHAIN := go_toolchain
 export GOCACHE := go_cache
@@ -55,6 +57,8 @@ venv_python := if os_family() == "windows" { venv_bin / "python.exe" } else { ve
 # The system interpreter: it runs the stdlib-only helpers and creates the venv.
 python := env_var_or_default("PYTHON", if os_family() == "windows" { "python" } else { "python3" })
 semgrep := if os_family() == "windows" { venv_bin / "semgrep.exe" } else { venv_bin / "semgrep" }
+# Semgrep's fixture workers share settings.yml. Concurrent access can fail on Windows.
+semgrep_test_env := if os_family() == "windows" { "set PYTHON_CPU_COUNT=1&& " } else { "" }
 # Every node, npm and npx a recipe runs is the runtime ensure-node installs here.
 node_dir := justfile_directory() / ".tmp" / "node"
 node_bin_dir := if os_family() == "windows" { node_dir } else { node_dir / "bin" }
@@ -204,7 +208,7 @@ install-python-tools:
 # Run the Semgrep invariant rule set over the whole tree.
 check-semgrep: install-python-tools
     "{{ python }}" {{ just_helper }} semgrep-scan "{{ semgrep }}" --config checks/semgrep/ --error --timeout 0 --metrics=off --disable-version-check .
-    "{{ semgrep }}" --test --config checks/semgrep/ --metrics=off --disable-version-check checks/semgrep/testdata/
+    {{ semgrep_test_env }}"{{ semgrep }}" --test --strict --config checks/semgrep/ --metrics=off --disable-version-check checks/semgrep/testdata/
 
 # Lint all.
 [parallel]
@@ -287,22 +291,22 @@ test-go: test-go-release
 
 # Run all Go tests with debug compiler flags.
 test-go-debug:
-    "{{ python }}" {{ just_helper }} go test "-gcflags=all=-N -l" -count=1 {{ go_packages }}
+    "{{ python }}" {{ just_helper }} go test "-gcflags=all=-N -l" -timeout={{ go_test_timeout }} -count=1 {{ go_packages }}
 
 # Run all optimized Go tests.
 test-go-release:
-    "{{ python }}" {{ just_helper }} go test -count=1 {{ go_packages }}
+    "{{ python }}" {{ just_helper }} go test -timeout={{ go_test_timeout }} -count=1 {{ go_packages }}
 
 # Run all Go tests against a local Pit checkout.
 test-go-dev pit_checkout="../pit": (test-go-release-dev pit_checkout)
 
 # Run all Go tests against a debug local Pit checkout.
 test-go-debug-dev pit_checkout="../pit": (dylib-debug-dev pit_checkout)
-    just _go-dev-mode debug {{ quote(pit_checkout) }} "test" "-gcflags=all=-N -l" "-count=1" {{ go_packages }}
+    just _go-dev-mode debug {{ quote(pit_checkout) }} "test" "-gcflags=all=-N -l" -timeout={{ go_test_timeout }} "-count=1" {{ go_packages }}
 
 # Run all Go tests against an optimized local Pit checkout.
 test-go-release-dev pit_checkout="../pit": (dylib-release-dev pit_checkout)
-    just _go-dev-mode release {{ quote(pit_checkout) }} "test" "-count=1" {{ go_packages }}
+    just _go-dev-mode release {{ quote(pit_checkout) }} "test" -timeout={{ go_test_timeout }} "-count=1" {{ go_packages }}
 
 # Run all Go tests with the race detector.
 [unix]
