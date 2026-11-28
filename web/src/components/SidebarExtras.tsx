@@ -297,9 +297,19 @@ export function AboutNavEntry() {
             <div className="text-[0.6875rem] font-bold uppercase tracking-[0.07em] text-muted">
               {t("about.copyrightLabel")}
             </div>
-            <div className="mt-1 text-text">{t("about.copyright")}</div>
+            <div className="mt-1 text-text">
+              {t("about.copyright")}{" "}
+              <a
+                href="https://github.com/openpitkit/officer/blob/main/OWNERS"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-block text-accent underline underline-offset-4"
+              >
+                {t("about.ownersLink")}
+              </a>
+            </div>
           </div>
-          <ProductLinks />
+          <ProductLinks variant="about" />
           <Button asChild variant="outline" className="w-full">
             <Link to="/setup">
               <Info />

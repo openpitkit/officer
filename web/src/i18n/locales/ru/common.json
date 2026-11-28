@@ -475,9 +475,11 @@
     "product": "Продукт",
     "copyrightLabel": "Копирайт",
     "copyright": "© The Pit Project Owners. Все права защищены.",
+    "ownersLink": "Список владельцев",
     "openWelcome": "Открыть стартовый гид",
     "links": {
       "website": "Сайт Pit Officer",
+      "blog": "Блог",
       "questions": "Вопросы перед тем, как доверить ИИ торговлю",
       "videoGuides": "Видеоруководства",
       "issues": "Трекер задач",

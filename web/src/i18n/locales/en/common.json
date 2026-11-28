@@ -474,10 +474,12 @@
     "description": "Pit Officer is a local-first control plane for pre-trade risk.",
     "product": "Product",
     "copyrightLabel": "Copyright",
-    "copyright": "Copyright The Pit Project Owners. All rights reserved.",
+    "copyright": "© The Pit Project Owners. All rights reserved.",
+    "ownersLink": "Copyright owner list",
     "openWelcome": "Open first-run guide",
     "links": {
       "website": "Pit Officer website",
+      "blog": "Blog",
       "questions": "Questions about letting AI trade",
       "videoGuides": "Video guides",
       "issues": "Issue tracker",

@@ -475,9 +475,11 @@
     "product": "产品",
     "copyrightLabel": "版权",
     "copyright": "© The Pit Project Owners。保留所有权利。",
+    "ownersLink": "版权所有者名单",
     "openWelcome": "打开首次运行指南",
     "links": {
       "website": "Pit Officer 网站",
+      "blog": "博客",
       "questions": "让 AI 交易前，您可能想问的问题",
       "videoGuides": "视频指南",
       "issues": "问题跟踪",

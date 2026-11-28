@@ -23,6 +23,7 @@ import { cn } from "@/lib/utils";
 
 const PRODUCT_LINKS = [
   { key: "website", href: siteLink("officer") },
+  { key: "blog", href: "https://pitofficer.com/blog/?officer" },
   { key: "questions", href: siteLink("officer", "/questions/") },
   { key: "videoGuides", href: siteLink("officer", "/video-guides/") },
   {
@@ -39,15 +40,26 @@ const PRODUCT_LINKS = [
 /**
  * Officer's sites, guides, community, and the OpenPit engine as link cards.
  */
-export function ProductLinks({ className }: { className?: string }) {
+export function ProductLinks({
+  className,
+  variant = "welcome",
+}: {
+  className?: string;
+  variant?: "about" | "welcome";
+}) {
   const { t } = useTranslation();
+  const isAbout = variant === "about";
+  const links = PRODUCT_LINKS.filter((link) => isAbout || link.key !== "blog");
   return (
     <div className={cn("grid gap-2 sm:grid-cols-2", className)}>
-      {PRODUCT_LINKS.map((link) => (
+      {links.map((link) => (
         <ExternalLinkCard
           key={link.href}
           href={link.href}
           label={t(`about.links.${link.key}`)}
+          className={
+            isAbout && link.key === "website" ? "col-span-full" : undefined
+          }
         />
       ))}
     </div>

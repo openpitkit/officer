@@ -478,9 +478,11 @@
     "product": "Producto",
     "copyrightLabel": "Derechos de autor",
     "copyright": "© The Pit Project Owners. Todos los derechos reservados.",
+    "ownersLink": "Lista de titulares de derechos de autor",
     "openWelcome": "Abrir la guía de inicio",
     "links": {
       "website": "Sitio web de Pit Officer",
+      "blog": "Blog",
       "questions": "Preguntas antes de dejar que una IA opere",
       "videoGuides": "Guías en vídeo",
       "issues": "Gestor de incidencias",

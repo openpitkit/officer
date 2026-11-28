@@ -258,6 +258,28 @@ describe("SensitiveDataNavEntry", () => {
 });
 
 describe("AboutNavEntry", () => {
+  it("links to the Pit Officer blog and copyright owner list", async () => {
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <AboutNavEntry />
+      </MemoryRouter>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "About" }));
+
+    expect(screen.getByRole("link", { name: "Blog" })).toHaveAttribute(
+      "href",
+      "https://pitofficer.com/blog/?officer",
+    );
+    expect(
+      screen.getByRole("link", { name: "Copyright owner list" }),
+    ).toHaveAttribute(
+      "href",
+      "https://github.com/openpitkit/officer/blob/main/OWNERS",
+    );
+  });
+
   it("leads to the first-run guide at /setup", async () => {
     const user = userEvent.setup();
     render(
