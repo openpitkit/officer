@@ -75,7 +75,7 @@ func buildCustomHostApp(t *testing.T, composition customHostComposition) (*app.A
 	ctx := context.Background()
 	var accessState access.Store
 	composition.Builder.SetNodeBuilder(func(
-		buildCtx context.Context, st store.Store, fatalHook app.FatalShutdownHook,
+		buildCtx context.Context, st store.Store, fatalHook app.FatalShutdownHook, options ...node.LocalOption,
 	) (node.Node, engine.Engine, error) {
 		state, ok := st.(access.Store)
 		if !ok {
@@ -89,7 +89,7 @@ func buildCustomHostApp(t *testing.T, composition customHostComposition) (*app.A
 			func(engine.Snapshot) (engine.Engine, error) {
 				return &fakeEngine{running: true, sink: &fakeSink{}}, nil
 			},
-			fatalHook,
+			fatalHook, options...,
 		)
 	})
 	built, err := composition.Builder.Build(ctx, slog.Default(), func(err error) {

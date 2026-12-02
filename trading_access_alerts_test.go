@@ -199,7 +199,7 @@ func mixedAlertApp(t *testing.T, channels []alerts.Channel, configure ...func(*f
 	}
 	var opened store.Store
 	var local node.Node
-	builder.SetNodeBuilder(func(ctx context.Context, st store.Store, fatal frameworkapp.FatalShutdownHook) (node.Node, engine.Engine, error) {
+	builder.SetNodeBuilder(func(ctx context.Context, st store.Store, fatal frameworkapp.FatalShutdownHook, options ...node.LocalOption) (node.Node, engine.Engine, error) {
 		opened = st
 		realm, err := st.ForRealm(ctx, domain.DefaultRealm)
 		if err != nil {
@@ -223,7 +223,7 @@ func mixedAlertApp(t *testing.T, channels []alerts.Channel, configure ...func(*f
 			return nil, nil, err
 		}
 		sink := &mixedAlertQuoteSink{changed: make(chan struct{})}
-		n, eng, err := node.NewLocalNode(ctx, domain.DefaultRealm, st, func(engine.Snapshot) (engine.Engine, error) { return &fakeEngine{running: true, sink: sink}, nil }, fatal)
+		n, eng, err := node.NewLocalNode(ctx, domain.DefaultRealm, st, func(engine.Snapshot) (engine.Engine, error) { return &fakeEngine{running: true, sink: sink}, nil }, fatal, options...)
 		local = n
 		return n, eng, err
 	})

@@ -34,6 +34,7 @@ type OrderOperation struct {
 	Order        domain.ExternalID
 	Reason       string
 	ReportStatus domain.OrderStatus
+	Force        bool
 	Recorded     *domain.OrderDetail
 }
 
@@ -137,6 +138,11 @@ func (n *localNode) recordedOperation(ctx context.Context, op OrderOperation, re
 	detail, err := n.realm.GetOrder(ctx, op.Order)
 	if err != nil {
 		return domain.Order{}, nil, err
+	}
+	if op.RequestType == domain.AttestationRequestExecutionReport {
+		if err := domain.RequireOrderModifiable(detail.Order.Status, op.Force); err != nil {
+			return domain.Order{}, nil, err
+		}
 	}
 	op.Recorded = &detail
 	factory, err := n.prepareAttestation(ctx, op)

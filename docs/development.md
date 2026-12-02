@@ -155,8 +155,9 @@ the composition error, or transfers them to the App for `Close`.
 
 Order commands return the signed journal event in their outcome. The local
 host may pass `node.WithOrderAttestor(backend.NewOrderAttestor(signer))` to
-`node.NewLocalNode`. The default composition binds its signer when building
-the backend. The node records the event and its signed envelope in one store
+`node.NewLocalNode`. A local `NodeBuilder` forwards its options to
+`node.NewLocalNode` before wrapping the node. These options bind the default
+composition's signer. The node records the event and its signed envelope in one store
 transaction. A remote host installs its own signer and sends the resulting
 event in the command response. A host with account-scoped permissions can
 install `node.WithOrderAuthorizer` to verify its request-scoped authority
