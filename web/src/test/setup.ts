@@ -48,4 +48,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  const accountFilterKey = "pit-officer-global-account-filter";
+  window.localStorage.removeItem(accountFilterKey);
+  document.cookie = `${accountFilterKey}=; Max-Age=0; Path=/`;
 });

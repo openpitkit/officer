@@ -17,39 +17,90 @@
 
 import { createContext, useContext } from "react";
 
-/** Reference catalogs, operations and destinations available to this host's caller. */
-export interface ReferencePageFeatures {
-  accounts: boolean;
-  groups: boolean;
-  assets: boolean;
-  classes: boolean;
-  manage: boolean;
-  forceDelete: boolean;
-  trading: boolean;
-  csv: boolean;
-  settings: boolean;
-  maintenanceNotices: boolean;
-  resetPnl: boolean;
-  audit: boolean;
-  hasPage: (id: string) => boolean;
-}
+import {
+  entryPermitted,
+  scopedEntryPermitted,
+  useAuth,
+  useHasPermission,
+  type EntryAccountScope,
+  type EntryPermissions,
+} from "@/framework/auth/auth-context";
+import { getRoutes } from "@/framework/registries/routes";
 
-export const ReferencePageContext = createContext<ReferencePageFeatures>({
-  accounts: true,
-  groups: true,
-  assets: true,
-  classes: true,
-  manage: true,
-  forceDelete: true,
-  trading: true,
-  csv: true,
-  settings: true,
-  maintenanceNotices: true,
-  resetPnl: true,
-  audit: true,
-  hasPage: () => true,
-});
+/** A catalog or control used by the built-in reference pages. */
+export type ReferencePageFeature =
+  | "accounts"
+  | "groups"
+  | "assets"
+  | "classes"
+  | "manage"
+  | "forceDelete"
+  | "trading"
+  | "csv"
+  | "settings"
+  | "maintenanceNotices"
+  | "resetPnl"
+  | "audit";
 
-export function useReferencePageFeatures(): ReferencePageFeatures {
-  return useContext(ReferencePageContext);
+/** Permissions and optional desk-wide visibility required by a control. */
+export type ReferencePageFeatureRule = EntryPermissions & {
+  accountScope?: EntryAccountScope;
+};
+
+/** Rules for every reference feature. Use `false` for controls the host omits. */
+export type ReferencePageFeatures = Readonly<
+  Record<ReferencePageFeature, ReferencePageFeatureRule | false>
+>;
+
+/** The standalone panel offers all reference features without extra rules. */
+export const openReferencePageFeatures: ReferencePageFeatures = {
+  accounts: {},
+  groups: {},
+  assets: {},
+  classes: {},
+  manage: {},
+  forceDelete: {},
+  trading: {},
+  csv: {},
+  settings: {},
+  maintenanceNotices: {},
+  resetPnl: {},
+  audit: {},
+};
+
+/** Host declarations for the built-in reference pages. */
+export const ReferencePageContext = createContext<ReferencePageFeatures | null>(
+  null,
+);
+
+/** Evaluate reference controls and linked routes for the current caller. */
+export function useReferencePageFeatures() {
+  const rules = useContext(ReferencePageContext);
+  const hasPermission = useHasPermission();
+  const { visibility } = useAuth();
+  if (rules === null) {
+    throw new Error(
+      "useReferencePageFeatures must be used within a ReferencePageContext.Provider",
+    );
+  }
+  const features = Object.fromEntries(
+    (Object.keys(openReferencePageFeatures) as ReferencePageFeature[]).map(
+      (feature) => {
+        const rule = rules[feature];
+        return [
+          feature,
+          rule !== false &&
+            scopedEntryPermitted(rule, hasPermission, visibility),
+        ];
+      },
+    ),
+  ) as Record<ReferencePageFeature, boolean>;
+
+  return {
+    ...features,
+    hasPage: (id: string) =>
+      getRoutes().some(
+        (route) => route.id === id && entryPermitted(route, hasPermission),
+      ),
+  };
 }

@@ -41,11 +41,30 @@ export function entryPermitted(
   );
 }
 
-/** Effective account and group selection supplied by the host. */
+/**
+ * Effective account visibility supplied by the host. The framework gates on
+ * `all` and forwards the lists unchanged to widgets. When `all` is false,
+ * account selectors accept only server-listed values for the global pin.
+ */
 export interface AccountVisibility {
   readonly all: boolean;
   readonly accounts: readonly string[];
   readonly accountGroups: readonly string[];
+}
+
+/** Account visibility required by an entry. */
+export type EntryAccountScope = "visible" | "all";
+
+/** Check an entry's permissions and its requirement for desk-wide data. */
+export function scopedEntryPermitted(
+  entry: EntryPermissions & { accountScope?: EntryAccountScope },
+  hasPermission: (right: Permission) => boolean,
+  visibility: AccountVisibility,
+): boolean {
+  return (
+    entryPermitted(entry, hasPermission) &&
+    (entry.accountScope !== "all" || visibility.all)
+  );
 }
 
 /**
@@ -57,9 +76,14 @@ export interface User {
   permissions?: readonly Permission[];
 }
 
+/**
+ * Keep `user` and `hasPermission` stable while the caller and rights stay
+ * the same. A new object or function identity starts a fresh account filter
+ * scope and remounts its children.
+ */
 export interface AuthContextValue {
-  /** Omit for a standalone session with unrestricted account visibility. */
-  visibility?: AccountVisibility;
+  /** Effective account visibility for the current session. */
+  visibility: AccountVisibility;
   /** The current user, or null when anonymous. */
   user: User | null;
   /** Whether the current user may perform the given permission. */

@@ -26,8 +26,10 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import {
   jsonResponse,
+  limitedAccountVisibility,
   makeApi,
   renderWithApi as render,
+  type RenderWithApiOptions,
 } from "@/test/apiClient";
 import { filterSetShare, shareLinkParams } from "@/test/pageHelpers";
 import { holdPolling } from "@/test/polling";
@@ -60,7 +62,6 @@ import { Detail as OrderReviewAlertDetail } from "@/alerts/OrderReviewAlert";
 import { DisplayPreferencesProvider } from "@/theme/DisplayPreferencesProvider";
 import { ThemeProvider } from "@/theme/ThemeProvider";
 import { setAccountScope } from "@/lib/accountScope";
-import { setGlobalAccountFilter } from "@/lib/globalAccountFilter";
 import { DEFAULT_SEARCH_DEBOUNCE_MS } from "@/lib/useDebounce";
 
 // Replace the polling hooks with ready-empty stubs and the one-shot account
@@ -358,6 +359,7 @@ function renderOrders(
   initialEntry: string,
   navigation?: ReactNode,
   apiOverrides?: Partial<OfficerApi>,
+  options: Pick<RenderWithApiOptions, "auth" | "persistGlobalAccount"> = {},
 ) {
   render(
     <I18nextProvider i18n={i18n}>
@@ -376,6 +378,7 @@ function renderOrders(
       </ThemeProvider>
     </I18nextProvider>,
     {
+      ...options,
       api: {
         checkOrder: checkOrderMock,
         createOrder: createOrderMock,
@@ -410,7 +413,6 @@ beforeEach(async () => {
   useOrdersMock.mockReturnValue(readyPage<Order>([]));
   useTradesMock.mockReturnValue(readyPage<Trade>([]));
   useBalancesMock.mockReturnValue(readyEmpty<Balance[]>([]));
-  setGlobalAccountFilter("");
   removeStoredPreference("pit-officer-orders-submit-tab");
   removeStoredPreference("pit-officer-orders-venue-mode");
   fetchAccountsMock.mockResolvedValue([]);
@@ -5628,13 +5630,31 @@ describe("Orders venue sending", () => {
   });
 });
 
+it.each(["orders", "trades"])(
+  "keeps an unlisted account local on %s",
+  async (tab) => {
+    renderOrders(`/orders?tab=${tab}`, undefined, undefined, {
+      auth: { visibility: limitedAccountVisibility },
+    });
+    const input = screen.getByPlaceholderText(/filter by account/i);
+    fireEvent.change(input, { target: { value: "unlisted-account" } });
+
+    await waitFor(() => expect(fetchAccountsMock).toHaveBeenCalled());
+    expect(input).toHaveValue("unlisted-account");
+    expect(
+      screen.getByRole("button", { name: /global account filter/i }),
+    ).toBeDisabled();
+  },
+);
+
 async function openSampleOrderDetail(
   user: ReturnType<typeof userEvent.setup>,
   detail: OrderDetail,
+  persistGlobalAccount = false,
 ) {
   useOrdersMock.mockReturnValue(readyPage<Order>([detail.order]));
   fetchOrderDetailMock.mockResolvedValue(detail);
-  renderOrders("/orders");
+  renderOrders("/orders", undefined, undefined, { persistGlobalAccount });
   await user.click(screen.getByText(detail.order.id));
   return screen.findByRole("dialog", {
     name: `Order ${detail.order.id}`,
@@ -7537,13 +7557,17 @@ describe("Order detail venue section", () => {
 
   it("omits the adjustments link for a different global account", async () => {
     const user = userEvent.setup();
-    setGlobalAccountFilter("desk-other");
-    const dialog = await openSampleOrderDetail(user, {
-      order: sampleOrder,
-      events: [],
-      trades: [],
-      venueOrder: linkedVenueOrder,
-    });
+    localStorage.setItem("pit-officer-global-account-filter", "desk-other");
+    const dialog = await openSampleOrderDetail(
+      user,
+      {
+        order: sampleOrder,
+        events: [],
+        trades: [],
+        venueOrder: linkedVenueOrder,
+      },
+      true,
+    );
 
     expect(
       within(dialog).getByText(
@@ -8172,8 +8196,15 @@ describe("Orders page with accounts hidden", () => {
     "keeps a stale account filter out of %s requests, export and share link",
     async (tab, exportButton) => {
       const user = userEvent.setup();
-      setGlobalAccountFilter("desk-alpha");
-      renderOrders(`/orders?tab=${tab}&account=desk-alpha`);
+      localStorage.setItem("pit-officer-global-account-filter", "desk-alpha");
+      renderOrders(
+        `/orders?tab=${tab}&account=desk-alpha`,
+        undefined,
+        undefined,
+        {
+          persistGlobalAccount: true,
+        },
+      );
 
       const requested = [
         ...useOrdersMock.mock.calls.map(([filters]) => filters?.account),

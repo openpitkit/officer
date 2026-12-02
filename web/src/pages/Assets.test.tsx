@@ -17,7 +17,13 @@
 
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { renderWithApi as render } from "@/test/apiClient";
+import {
+  limitedAccountVisibility,
+  renderWithApi as render,
+  type RenderWithApiOptions,
+} from "@/test/apiClient";
+import { openReferencePageFeatures } from "@/lib/referencePageFeatures";
+import { registerOfficerDefaults } from "@/register";
 import { I18nextProvider } from "react-i18next";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -162,7 +168,10 @@ function pageResult<T>(
   };
 }
 
-function renderAssets(initialPath = "/assets") {
+function renderAssets(
+  initialPath = "/assets",
+  options: RenderWithApiOptions = {},
+) {
   render(
     <I18nextProvider i18n={i18n}>
       <ThemeProvider storageKey="pit-test-theme" defaultMode="light">
@@ -179,6 +188,7 @@ function renderAssets(initialPath = "/assets") {
       </ThemeProvider>
     </I18nextProvider>,
     {
+      ...options,
       api: {
         createAsset: createAssetMock,
         updateAsset: updateAssetMock,
@@ -194,6 +204,7 @@ function renderAssets(initialPath = "/assets") {
           filterAssetClasses(
             filters instanceof AbortSignal ? undefined : filters,
           ),
+        ...options.api,
       },
     },
   );
@@ -201,6 +212,7 @@ function renderAssets(initialPath = "/assets") {
 
 beforeEach(async () => {
   vi.clearAllMocks();
+  registerOfficerDefaults(["orders", "positions", "audit"]);
   removeStoredPreference("pit-officer-assets-page-size");
   removeStoredPreference("pit-officer-asset-classes-page-size");
   await i18n.changeLanguage("en");
@@ -217,6 +229,35 @@ afterEach(() => {
 });
 
 describe("Assets", () => {
+  it("omits class and mutation controls under reduced reference rules", async () => {
+    const fetchAssetClasses = vi.fn().mockResolvedValue([]);
+    const fetchAssetClassesPage = vi
+      .fn()
+      .mockResolvedValue({ items: [], total: 0 });
+    const actual = await vi.importActual<
+      typeof import("@/api/useAssetClasses")
+    >("@/api/useAssetClasses");
+    useAssetClassesMock.mockImplementation(actual.useAssetClasses);
+    renderAssets("/assets?tab=classes&class=crypto", {
+      auth: {
+        visibility: limitedAccountVisibility,
+        hasPermission: () => false,
+      },
+      referencePageFeatures: {
+        ...openReferencePageFeatures,
+        classes: { permission: "classes.read" },
+        manage: { permission: "assets.write" },
+      },
+      api: { fetchAssetClasses, fetchAssetClassesPage },
+    });
+
+    expect(screen.queryByRole("button", { name: /^classes$/i })).toBeNull();
+    expect(fetchAssetClassesPage).not.toHaveBeenCalled();
+    expect(fetchAssetClasses).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "New asset" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^edit asset/i })).toBeNull();
+  });
+
   it("creates an asset and reloads on submit", async () => {
     const user = userEvent.setup();
     createAssetMock.mockResolvedValue({

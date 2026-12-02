@@ -17,7 +17,7 @@
 
 import type { ReactNode } from "react";
 
-import type { Permission } from "../auth/auth-context";
+import type { EntryPermissions } from "../auth/auth-context";
 import { createOrderedRegistry } from "./store";
 
 /**
@@ -25,11 +25,13 @@ import { createOrderedRegistry } from "./store";
  * existing id replaces, and unregistering removes the action structurally.
  * The optional when predicate is render-time visibility only.
  */
-export interface RowActionEntry<Row = unknown, Ctx = unknown> {
+export interface RowActionEntry<
+  Row = unknown,
+  Ctx = unknown,
+> extends EntryPermissions {
   id: string;
   kind: string;
   order: number;
-  permission?: Permission;
   when?: (row: Row, ctx: Ctx) => boolean;
   render: (row: Row, ctx: Ctx) => ReactNode;
 }

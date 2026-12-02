@@ -19,7 +19,8 @@ import { render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { AuthProvider } from "./AuthProvider";
-import { useHasPermission } from "./auth-context";
+import { useHasPermission, type AuthContextValue } from "./auth-context";
+import { allowAllAuth } from "./defaultAuth";
 import {
   DashboardWidgets,
   RegistryRowActions,
@@ -53,14 +54,45 @@ describe("AuthProvider", () => {
     );
   });
 
-  it("allows every permission under a provider without overrides", () => {
+  it("uses the supplied auth value", () => {
     render(
-      <AuthProvider>
+      <AuthProvider value={allowAllAuth}>
         <PermissionProbe />
       </AuthProvider>,
     );
 
     expect(screen.getByLabelText("permission").textContent).toBe("allowed");
+  });
+
+  it("rejects partial auth props", () => {
+    const deny = () => false;
+    const incomplete = (
+      // @ts-expect-error A predicate alone is an incomplete auth input.
+      <AuthProvider hasPermission={deny}>{null}</AuthProvider>
+    );
+    expect(() => render(incomplete)).toThrow(
+      "AuthProvider requires valid fields: user, visibility",
+    );
+  });
+
+  it.each([
+    [
+      "user",
+      {
+        hasPermission: allowAllAuth.hasPermission,
+        visibility: allowAllAuth.visibility,
+      },
+    ],
+    ["visibility", { user: null, hasPermission: allowAllAuth.hasPermission }],
+    ["hasPermission", { ...allowAllAuth, hasPermission: true }],
+  ])("rejects an untyped value with invalid %s", (field, value) => {
+    expect(() =>
+      render(
+        <AuthProvider value={value as unknown as AuthContextValue}>
+          {null}
+        </AuthProvider>,
+      ),
+    ).toThrow(`AuthProvider requires valid fields: ${field}`);
   });
 
   it("hides gated row actions with a restrictive predicate", () => {
@@ -79,7 +111,11 @@ describe("AuthProvider", () => {
     });
 
     render(
-      <AuthProvider hasPermission={() => false}>
+      <AuthProvider
+        user={null}
+        hasPermission={() => false}
+        visibility={allowAllAuth.visibility}
+      >
         <RegistryRowActions kind="auth-smoke" row={{}} ctx={{}} />
       </AuthProvider>,
     );

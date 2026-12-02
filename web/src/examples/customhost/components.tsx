@@ -18,16 +18,27 @@
 import { type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-import { AuthProvider } from "@openpit/officer-web";
+import {
+  AuthProvider,
+  openReferencePageFeatures,
+  ReferencePageContext,
+  type AuthContextValue,
+} from "@openpit/officer-web";
 
 import { hiddenPermission } from "./ids";
 
+const hostAuth: AuthContextValue = {
+  user: null,
+  hasPermission: (permission) => permission !== hiddenPermission,
+  visibility: { all: true, accounts: [], accountGroups: [] },
+};
+
 export function CustomHostAuthProvider({ children }: { children: ReactNode }) {
   return (
-    <AuthProvider
-      hasPermission={(permission) => permission !== hiddenPermission}
-    >
-      {children}
+    <AuthProvider value={hostAuth}>
+      <ReferencePageContext.Provider value={openReferencePageFeatures}>
+        {children}
+      </ReferencePageContext.Provider>
     </AuthProvider>
   );
 }

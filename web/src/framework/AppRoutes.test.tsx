@@ -21,6 +21,7 @@ import { describe, expect, it } from "vitest";
 
 import { AppRoutes } from "./AppRoutes";
 import { AuthProvider } from "./auth/AuthProvider";
+import { allowAllAuth } from "./auth/defaultAuth";
 import { registerRoute, unregisterRoute } from "./registries/routes";
 
 function LocationProbe() {
@@ -39,7 +40,11 @@ describe("AppRoutes", () => {
     });
     const view = (rights: string[]) => (
       <MemoryRouter initialEntries={["/desk-assets"]}>
-        <AuthProvider hasPermission={(right) => rights.includes(right)}>
+        <AuthProvider
+          user={null}
+          visibility={allowAllAuth.visibility}
+          hasPermission={(right) => rights.includes(right)}
+        >
           <AppRoutes />
           <LocationProbe />
         </AuthProvider>
@@ -62,7 +67,7 @@ describe("AppRoutes", () => {
   it("keeps an unknown URL and renders a not-found page", () => {
     render(
       <MemoryRouter initialEntries={["/does-not-exist"]}>
-        <AuthProvider>
+        <AuthProvider value={allowAllAuth}>
           <AppRoutes />
           <LocationProbe />
         </AuthProvider>
@@ -89,7 +94,7 @@ describe("AppRoutes", () => {
     });
     render(
       <MemoryRouter initialEntries={[source]}>
-        <AuthProvider>
+        <AuthProvider value={allowAllAuth}>
           <AppRoutes />
           <LocationProbe />
         </AuthProvider>

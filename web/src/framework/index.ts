@@ -36,6 +36,7 @@ export {
   useAuth,
   entryPermitted,
   type AccountVisibility,
+  type EntryAccountScope,
   type EntryPermissions,
   useHasPermission,
   useUser,
@@ -43,6 +44,13 @@ export {
   type Permission,
   type User,
 } from "./auth/auth-context";
+export {
+  openReferencePageFeatures,
+  ReferencePageContext,
+  type ReferencePageFeature,
+  type ReferencePageFeatureRule,
+  type ReferencePageFeatures,
+} from "../lib/referencePageFeatures";
 export {
   createOfficerApi,
   normalizeSigningKeysStatus,

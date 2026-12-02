@@ -120,19 +120,16 @@ const pageRegistrations: Record<OfficerDefaultPageId, () => void> = {
     });
     registerWidget({
       id: "mcp-access-card",
-      accountScope: "all",
       order: 20,
       Component: McpAccessCard,
     });
     registerWidget({
       id: "trading-connections-card",
-      accountScope: "all",
       order: 25,
       Component: TradingConnectionsCard,
     });
     registerWidget({
       id: "market-data-card",
-      accountScope: "all",
       order: 30,
       Component: MarketDataCard,
     });

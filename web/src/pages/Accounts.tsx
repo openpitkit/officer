@@ -162,7 +162,10 @@ import { codeLabel, sourceLabel } from "@/i18n/codeLabel";
 import { formatDateTime } from "@/i18n/format";
 import { accountScope } from "@/lib/accountScope";
 import { usePersistentPageSize } from "@/lib/tablePageSize";
-import { useGlobalAccountFilter } from "@/lib/globalAccountFilter";
+import {
+  useGlobalAccountFilter,
+  useGlobalAccountToggle,
+} from "@/lib/globalAccountFilter";
 import {
   DEFAULT_SEARCH_DEBOUNCE_MS,
   useDebouncedValue,
@@ -3701,7 +3704,7 @@ export function AccountsTable({
 
               <TableCell className="w-[10.75rem] text-right">
                 <RowActions>
-                  {features.hasPage("trading") && (
+                  {features.hasPage("orders") && (
                     <TradingButton
                       title={t("accounts.links.trading")}
                       href={absoluteAppUrl(
@@ -4034,38 +4037,15 @@ export function Accounts() {
   const [groupSize, setGroupSize] = usePersistentPageSize(
     "pit-officer-groups-page-size",
   );
-  const accountGlobalLocked =
-    globalAccountFilter.account !== "" &&
-    accountCode.trim() === globalAccountFilter.account;
-  const accountCodeValue = accountCode.trim();
-  const canPinAccount =
-    accountCodeValue !== "" &&
-    (!globalAccountFilter.requireListedAccount ||
-      accountGlobalLocked ||
-      (debouncedAccountCode.trim() === accountCodeValue &&
-        visibleAccountCodeSuggestions.includes(accountCodeValue)));
-  const accountGlobalToggle = {
-    active:
-      accountCode.trim() !== "" &&
-      accountCode.trim() === globalAccountFilter.account,
-    disabled: !canPinAccount,
-    activeLabel: t("common:filters.globalAccount.active"),
-    inactiveLabel: t("common:filters.globalAccount.inactive"),
-    disabledLabel: t("common:filters.globalAccount.disabled"),
-    onToggle: () => {
-      const nextAccount = accountCode.trim();
-      if (!canPinAccount) {
-        return;
-      }
-      if (globalAccountFilter.account === nextAccount) {
-        globalAccountFilter.clear();
-        return;
-      }
-      globalAccountFilter.setAccount(nextAccount);
-      setAccountCode(nextAccount);
+  const accountGlobalToggle = useGlobalAccountToggle(
+    accountCode,
+    visibleAccountCodeSuggestions,
+    (account) => {
+      setAccountCode(account);
       setAccountPage(0);
     },
-  };
+  );
+  const accountGlobalLocked = accountGlobalToggle.active;
 
   useEffect(() => {
     const nextAccount = globalAccountFilter.account;
