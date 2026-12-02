@@ -203,6 +203,9 @@ func (n *localNode) ConfirmOrderReview(
 	if err != nil {
 		return domain.Order{}, engine.OrderResult{}, fmt.Errorf("get order: %w", err)
 	}
+	if err := n.authorizeOrder(ctx, domain.AttestationRequestReviewConfirm, domain.SubmitModeHold, detail.Order, caller); err != nil {
+		return domain.Order{}, engine.OrderResult{}, err
+	}
 	eng, done, err := n.beginLane()
 	if err != nil {
 		return domain.Order{}, engine.OrderResult{}, err
@@ -301,6 +304,9 @@ func (n *localNode) ConfirmImmediateReview(
 	detail, err := n.realm.GetOrder(ctx, order)
 	if err != nil {
 		return domain.Order{}, engine.ImmediateResult{}, fmt.Errorf("get order: %w", err)
+	}
+	if err := n.authorizeOrder(ctx, domain.AttestationRequestReviewConfirm, domain.SubmitModeImmediate, detail.Order, caller); err != nil {
+		return domain.Order{}, engine.ImmediateResult{}, err
 	}
 	eng, done, err := n.beginLane()
 	if err != nil {
@@ -450,6 +456,9 @@ func (n *localNode) ForceOrderReview(
 	if err != nil {
 		return domain.Order{}, engine.OrderResult{}, fmt.Errorf("get order: %w", err)
 	}
+	if err := n.authorizeOrder(ctx, domain.AttestationRequestReviewForce, domain.SubmitModeHold, detail.Order, caller); err != nil {
+		return domain.Order{}, engine.OrderResult{}, err
+	}
 	eng, done, err := n.beginLane()
 	if err != nil {
 		return domain.Order{}, engine.OrderResult{}, err
@@ -514,6 +523,9 @@ func (n *localNode) ForceImmediateReview(
 	if err != nil {
 		return domain.Order{}, engine.ImmediateResult{}, fmt.Errorf("get order: %w", err)
 	}
+	if err := n.authorizeOrder(ctx, domain.AttestationRequestReviewForce, domain.SubmitModeImmediate, detail.Order, caller); err != nil {
+		return domain.Order{}, engine.ImmediateResult{}, err
+	}
 	eng, done, err := n.beginLane()
 	if err != nil {
 		return domain.Order{}, engine.ImmediateResult{}, err
@@ -553,6 +565,9 @@ func (n *localNode) CancelOrderReview(
 	detail, err := n.realm.GetOrder(ctx, order)
 	if err != nil {
 		return domain.Order{}, fmt.Errorf("get order: %w", err)
+	}
+	if err := n.authorizeOrder(ctx, domain.AttestationRequestReviewCancel, "", detail.Order, caller); err != nil {
+		return domain.Order{}, err
 	}
 	eng, done, err := n.beginLane()
 	if err != nil {

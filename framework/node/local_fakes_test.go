@@ -1459,7 +1459,7 @@ func (r *cancellationAwareOrderRealm) AppendAudit(ctx context.Context, entry sto
 // migrated, empty) store and writes one startup hydrate audit row, so a fresh
 // node already has exactly one audit row. It returns the node and the bound
 // realm handle for direct store assertions.
-func newTestNode(t *testing.T, eng *fakeEngine) (*localNode, store.RealmStore) {
+func newTestNode(t *testing.T, eng *fakeEngine, options ...LocalOption) (*localNode, store.RealmStore) {
 	t.Helper()
 	st := newMemoryStore("node.db")
 	ctx := context.Background()
@@ -1469,7 +1469,7 @@ func newTestNode(t *testing.T, eng *fakeEngine) (*localNode, store.RealmStore) {
 	t.Cleanup(func() { _ = st.Close() })
 
 	var seed engine.Snapshot
-	n, _, err := NewLocalNode(ctx, domain.DefaultRealm, st, fakeBuild(eng, &seed), failOnFatal(t))
+	n, _, err := NewLocalNode(ctx, domain.DefaultRealm, st, fakeBuild(eng, &seed), failOnFatal(t), options...)
 	if err != nil {
 		t.Fatalf("NewLocalNode: %v", err)
 	}

@@ -160,7 +160,13 @@ func (n *localNode) runExecutionReportChain(
 func (n *localNode) ApplyExecutionReport(
 	ctx context.Context, in domain.ExecutionReportInput, caller domain.Caller,
 ) (engine.ExecutionReportResult, error) {
-	return n.applyExecutionReport(ctx, in, caller, nil)
+	attest, err := n.storedAttestor(ctx, OrderOperation{
+		RequestType: domain.AttestationRequestExecutionReport, Caller: caller, Order: in.Order, ReportStatus: in.OrderStatus,
+	})
+	if err != nil {
+		return engine.ExecutionReportResult{}, err
+	}
+	return n.applyExecutionReport(ctx, in, caller, attest)
 }
 
 func (n *localNode) ApplyExecutionReportWithAttestation(
@@ -197,6 +203,10 @@ func (n *localNode) applyExecutionReport(
 	routeDetail, err := n.realm.GetOrder(ctx, in.Order)
 	if err != nil {
 		return engine.ExecutionReportResult{}, fmt.Errorf("get execution report order: %w", err)
+	}
+	attest, err = n.guardOrderEvent(ctx, domain.AttestationRequestExecutionReport, routeDetail, caller, attest)
+	if err != nil {
+		return engine.ExecutionReportResult{}, err
 	}
 	account := routeDetail.Order.Account
 
@@ -477,6 +487,10 @@ func (n *localNode) recordWorkflowExecutionReport(
 	routeDetail, err := n.realm.GetOrder(ctx, in.Order)
 	if err != nil {
 		return engine.ExecutionReportResult{}, fmt.Errorf("get execution report order: %w", err)
+	}
+	attest, err = n.guardOrderEvent(ctx, domain.AttestationRequestExecutionReport, routeDetail, caller, attest)
+	if err != nil {
+		return engine.ExecutionReportResult{}, err
 	}
 	account := routeDetail.Order.Account
 	if err := n.ensureAccountAndAssetsRegisteredExclusive(
