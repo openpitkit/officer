@@ -475,7 +475,7 @@ func preMigrationBackupSource(path string, n node.Node) httpapi.PreMigrationBack
 			if err != nil {
 				return err
 			}
-			return n.AppendAudit(ctx, store.AuditEntry{Action: action, Detail: detail}, caller)
+			return n.AppendAudit(ctx, node.NewMutationKey(), store.AuditEntry{Action: action, Detail: detail}, caller)
 		},
 	}
 }

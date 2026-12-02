@@ -132,7 +132,7 @@ func TestLocalNode_OperatorPrincipalSurvivesReset(t *testing.T) {
 	n, _ := newColdStartTestNode(t, newFakeEngine())
 	ctx := context.Background()
 
-	if _, err := n.ResetDatabase(ctx, testCaller); err != nil {
+	if _, err := n.ResetDatabase(ctx, NewMutationKey(), testCaller); err != nil {
 		t.Fatalf("ResetDatabase: %v", err)
 	}
 	if _, ok, err := n.realm.GetPrincipal(ctx, testCaller.Principal); err != nil || !ok {
@@ -146,13 +146,13 @@ func TestLocalNode_AdjustmentUnderOperatorCallerOnColdStore(t *testing.T) {
 	n, _ := newColdStartTestNode(t, newFakeEngine())
 	ctx := context.Background()
 
-	if _, err := n.CreateAccount(ctx, testAccount("cold"), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("cold"), testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
-	if _, err := n.CreateAsset(ctx, domain.Asset{Code: "USD"}, testCaller); err != nil {
+	if _, err := n.CreateAsset(ctx, NewMutationKey(), domain.Asset{Code: "USD"}, testCaller); err != nil {
 		t.Fatalf("CreateAsset(USD): %v", err)
 	}
-	rec, err := n.ApplyAdjustment(ctx, "cold", domain.ExternalID(""),
+	rec, err := n.ApplyAdjustment(ctx, NewMutationKey(), "cold", domain.ExternalID(""),
 		domain.AdjustmentRequest{
 			Type:  domain.AdjustmentTypeDeposit,
 			Asset: "USD",
@@ -182,7 +182,7 @@ func TestLocalNode_ReviewSurvivesRestart(t *testing.T) {
 				fakeEngine: base, verdict: domain.VerdictReview,
 				reviews: []domain.ReviewMark{{OrderReject: domain.OrderReject{Code: "order_size_limit"}, Mode: domain.RuleModeReviewWithoutHold}},
 			}
-			if _, err := n.CreateAccount(ctx, testAccount("cold-review"), testCaller); err != nil {
+			if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("cold-review"), testCaller); err != nil {
 				t.Fatal(err)
 			}
 			if err := realm.UpsertBalance(ctx, domain.Balance{Account: "cold-review", Asset: "USD", Available: "10000", Held: "0", Incoming: "0"}); err != nil {
@@ -197,9 +197,9 @@ func TestLocalNode_ReviewSurvivesRestart(t *testing.T) {
 				Side: domain.OrderSideBuy, AmountKind: domain.OrderAmountKindQuantity, AmountValue: "1", Price: "100",
 			}
 			if mode == domain.SubmitModeHold {
-				_, err = n.SubmitOrder(ctx, order, domain.MissingAccountReject, testCaller, nil)
+				_, err = n.SubmitOrder(ctx, NewMutationKey(), order, domain.MissingAccountReject, testCaller, nil)
 			} else {
-				_, _, err = n.SubmitImmediate(ctx, order, domain.MissingAccountReject, testCaller, nil)
+				_, _, err = n.SubmitImmediate(ctx, NewMutationKey(), order, domain.MissingAccountReject, testCaller, nil)
 			}
 			if err != nil {
 				t.Fatalf("submit review: %v", err)
@@ -258,15 +258,15 @@ func TestLocalNode_ColdStartCreateAccountThenTrade(t *testing.T) {
 	n, _ := newColdStartTestNode(t, eng)
 	ctx := context.Background()
 
-	if _, err := n.CreateAccount(ctx, testAccount("cold"), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("cold"), testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	for _, asset := range []string{"USD", "AAPL"} {
-		if _, err := n.CreateAsset(ctx, domain.Asset{Code: asset}, testCaller); err != nil {
+		if _, err := n.CreateAsset(ctx, NewMutationKey(), domain.Asset{Code: asset}, testCaller); err != nil {
 			t.Fatalf("CreateAsset(%s): %v", asset, err)
 		}
 	}
-	if _, err := n.ApplyAdjustment(ctx, "cold", domain.ExternalID(""),
+	if _, err := n.ApplyAdjustment(ctx, NewMutationKey(), "cold", domain.ExternalID(""),
 		domain.AdjustmentRequest{
 			Type:  domain.AdjustmentTypeDeposit,
 			Asset: "USD",
@@ -277,7 +277,7 @@ func TestLocalNode_ColdStartCreateAccountThenTrade(t *testing.T) {
 		}, domain.MissingAccountCreate, testCaller); err != nil {
 		t.Fatalf("ApplyAdjustment: %v", err)
 	}
-	if _, err := n.SubmitOrder(ctx, domain.Order{
+	if _, err := n.SubmitOrder(ctx, NewMutationKey(), domain.Order{
 		Account:     "cold",
 		BaseAsset:   "AAPL",
 		QuoteAsset:  "USD",
@@ -288,7 +288,7 @@ func TestLocalNode_ColdStartCreateAccountThenTrade(t *testing.T) {
 	}, domain.MissingAccountCreate, testCaller, nil); err != nil {
 		t.Fatalf("SubmitOrder: %v", err)
 	}
-	if order, err := n.SubmitOrder(ctx, domain.Order{
+	if order, err := n.SubmitOrder(ctx, NewMutationKey(), domain.Order{
 		Account:     "cold",
 		BaseAsset:   "AAPL",
 		QuoteAsset:  "USD",
@@ -310,13 +310,13 @@ func TestLocalNode_ColdStartCreateGroupThenAssign(t *testing.T) {
 	n, _ := newTestNode(t, eng)
 	ctx := context.Background()
 
-	if _, err := n.CreateGroup(ctx, domain.AccountGroup{Code: "vips"}, testCaller); err != nil {
+	if _, err := n.CreateGroup(ctx, NewMutationKey(), domain.AccountGroup{Code: "vips"}, testCaller); err != nil {
 		t.Fatalf("CreateGroup: %v", err)
 	}
-	if _, err := n.CreateAccount(ctx, testAccount("cold"), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("cold"), testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
-	if err := n.SetAccountGroup(ctx, "cold", "vips", domain.MissingAccountCreate, testCaller); err != nil {
+	if err := n.SetAccountGroup(ctx, NewMutationKey(), "cold", "vips", domain.MissingAccountCreate, testCaller); err != nil {
 		t.Fatalf("SetAccountGroup: %v", err)
 	}
 }

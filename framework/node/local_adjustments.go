@@ -123,7 +123,7 @@ func snapshotAdjustmentRequest(snapshot domain.Balance) domain.AdjustmentRequest
 // P&L (domain.AdjustmentRequest.NoLooserThan), and the registration of an
 // account or an asset that does not exist yet.
 func (n *localNode) ApplyAdjustment(
-	ctx context.Context, account domain.AccountID, externalID domain.ExternalID,
+	ctx context.Context, _ MutationKey, account domain.AccountID, externalID domain.ExternalID,
 	req domain.AdjustmentRequest, missing domain.MissingAccountPolicy,
 	caller domain.Caller,
 ) (domain.AccountAdjustmentRecord, error) {
@@ -427,11 +427,11 @@ func (n *localNode) guardTightenOnlyAdjustment(
 // one per-(account, asset) balance row through the adjustment history path.
 // missing is handled as in ApplyAdjustment, which this runs through.
 func (n *localNode) SetBalanceRealizedPnl(
-	ctx context.Context, account domain.AccountID, asset string, realizedPnl string,
+	ctx context.Context, _ MutationKey, account domain.AccountID, asset string, realizedPnl string,
 	missing domain.MissingAccountPolicy, caller domain.Caller,
 ) (domain.Balance, error) {
 	rec, err := n.ApplyAdjustment(
-		ctx,
+		ctx, NewMutationKey(),
 		account,
 		domain.ExternalID(""),
 		domain.AdjustmentRequest{

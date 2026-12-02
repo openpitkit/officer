@@ -25,6 +25,7 @@ import (
 	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/engine"
+	"go.openpit.dev/officer/framework/node"
 	"go.openpit.dev/officer/framework/store"
 )
 
@@ -135,7 +136,7 @@ func (s *Service) ApplyExecutionReport(
 			return engine.ExecutionReportResult{}, Attestation{}, err
 		}
 	}
-	outcome, err := n.ApplyExecutionReport(ctx, in, caller)
+	outcome, err := n.ApplyExecutionReport(ctx, node.NewMutationKey(), in, caller)
 	if err != nil {
 		return engine.ExecutionReportResult{}, Attestation{}, err
 	}

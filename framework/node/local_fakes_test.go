@@ -1521,7 +1521,7 @@ func seedTestPrincipal(t *testing.T, n *localNode) {
 	}
 	if eng, ok := n.currentEngine().(*fakeEngine); ok && eng.enforceResolver {
 		for _, code := range []string{"USD", "EUR", "AAPL"} {
-			if _, err := n.CreateAsset(ctx, domain.Asset{Code: code}, testCaller); err != nil &&
+			if _, err := n.CreateAsset(ctx, NewMutationKey(), domain.Asset{Code: code}, testCaller); err != nil &&
 				!errors.Is(err, domain.ErrAlreadyExists) {
 				t.Fatalf("CreateAsset(%s): %v", code, err)
 			}

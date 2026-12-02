@@ -44,7 +44,7 @@ func (s *Service) ExportBackup(
 	if err != nil {
 		return backup.Archive{}, "", err
 	}
-	archive, err := n.ExportBackup(ctx, scope, caller)
+	archive, err := n.ExportBackup(ctx, node.NewMutationKey(), scope, caller)
 	if err != nil {
 		return backup.Archive{}, "", fmt.Errorf("backend: export backup: %w", err)
 	}
@@ -157,7 +157,7 @@ func (s *Service) RestoreBackup(
 		return p.UnlinkedFees, nil
 	}
 	summary, sink, err := n.RestoreBackup(
-		ctx, archive, restoreOpts, caller,
+		ctx, node.NewMutationKey(), archive, restoreOpts, caller,
 	)
 	var tradingRestartErr error
 	if tradingStopped {
@@ -524,7 +524,7 @@ func (s *Service) ResetDatabase(ctx context.Context) error {
 		s.trading.Stop()
 		tradingStopped = true
 	}
-	sink, err := n.ResetDatabase(ctx, caller)
+	sink, err := n.ResetDatabase(ctx, node.NewMutationKey(), caller)
 	var tradingRestartErr error
 	if tradingStopped {
 		tradingRestartErr = s.restartTradingAfterBackup()

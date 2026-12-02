@@ -157,7 +157,7 @@ func seedLifecycleMarketDataInstance(
 ) domain.MarketDataInstance {
 	t.Helper()
 	instance, err := n.CreateMarketDataInstance(
-		context.Background(),
+		context.Background(), NewMutationKey(),
 		domain.MarketDataInstance{
 			Provider: domain.MarketDataProviderBYO,
 			Label:    "lifecycle quotes",
@@ -188,7 +188,7 @@ func seedLifecycleMarketDataInstrument(
 		ManualPrice:    manualPrice,
 		Enabled:        enabled,
 	}
-	if err := n.UpsertMarketDataInstrument(ctx, instrument, testCaller); err != nil {
+	if err := n.UpsertMarketDataInstrument(ctx, NewMutationKey(), instrument, testCaller); err != nil {
 		t.Fatalf("UpsertMarketDataInstrument(%s): %v", externalSymbol, err)
 	}
 	instruments, err := n.realm.ListMarketDataInstruments(ctx, instance)
@@ -273,7 +273,7 @@ func TestLocalNode_ResetDatabaseRotatesServiceBeforeAssetIDsRecycle(t *testing.T
 	publishLifecycleQuote(t, sink, instrument, "2")
 
 	buildsBeforeReset := builder.builds
-	replacementSink, err := n.ResetDatabase(ctx, testCaller)
+	replacementSink, err := n.ResetDatabase(ctx, NewMutationKey(), testCaller)
 	if err != nil {
 		t.Fatalf("ResetDatabase: %v", err)
 	}
@@ -299,11 +299,11 @@ func TestLocalNode_ResetDatabaseRotatesServiceBeforeAssetIDsRecycle(t *testing.T
 		t.Fatal("reset reused the previous market-data service")
 	}
 
-	recycledBase, err := n.CreateAsset(ctx, domain.Asset{Code: "BTC"}, testCaller)
+	recycledBase, err := n.CreateAsset(ctx, NewMutationKey(), domain.Asset{Code: "BTC"}, testCaller)
 	if err != nil {
 		t.Fatalf("CreateAsset(BTC): %v", err)
 	}
-	recycledQuote, err := n.CreateAsset(ctx, domain.Asset{Code: "USDT"}, testCaller)
+	recycledQuote, err := n.CreateAsset(ctx, NewMutationKey(), domain.Asset{Code: "USDT"}, testCaller)
 	if err != nil {
 		t.Fatalf("CreateAsset(USDT): %v", err)
 	}
@@ -354,7 +354,7 @@ func TestLocalNode_ResetDatabaseRotatesQuoteRemovedFromConfiguration(t *testing.
 	)
 	publishLifecycleQuote(t, sink, instrument, "2")
 
-	if err := n.DeleteAsset(ctx, instrument.BaseAsset, true, testCaller); err != nil {
+	if err := n.DeleteAsset(ctx, NewMutationKey(), instrument.BaseAsset, true, testCaller); err != nil {
 		t.Fatalf("DeleteAsset(%s): %v", instrument.BaseAsset, err)
 	}
 	if current := n.currentMarketDataSink(); current != sink {
@@ -370,7 +370,7 @@ func TestLocalNode_ResetDatabaseRotatesQuoteRemovedFromConfiguration(t *testing.
 	}
 
 	buildsBeforeReset := builder.builds
-	replacementSink, err := n.ResetDatabase(ctx, testCaller)
+	replacementSink, err := n.ResetDatabase(ctx, NewMutationKey(), testCaller)
 	if err != nil {
 		t.Fatalf("ResetDatabase: %v", err)
 	}
@@ -394,11 +394,11 @@ func TestLocalNode_ResetDatabaseRotatesQuoteRemovedFromConfiguration(t *testing.
 		)
 	}
 
-	recycledBase, err := n.CreateAsset(ctx, domain.Asset{Code: "BTC"}, testCaller)
+	recycledBase, err := n.CreateAsset(ctx, NewMutationKey(), domain.Asset{Code: "BTC"}, testCaller)
 	if err != nil {
 		t.Fatalf("CreateAsset(BTC): %v", err)
 	}
-	recycledQuote, err := n.CreateAsset(ctx, domain.Asset{Code: "USDT"}, testCaller)
+	recycledQuote, err := n.CreateAsset(ctx, NewMutationKey(), domain.Asset{Code: "USDT"}, testCaller)
 	if err != nil {
 		t.Fatalf("CreateAsset(USDT): %v", err)
 	}
@@ -458,7 +458,7 @@ func TestLocalNode_RestoreBackupClearsOnlyChangedManualInstrument(t *testing.T) 
 	builds := 0
 	n.build = sharedLifecycleQuoteBuild(sink, &builds)
 	summary, _, err := n.RestoreBackup(
-		ctx,
+		ctx, NewMutationKey(),
 		testArchive(backup.Scope{All: true}, archive.Data),
 		backup.RestoreOptions{
 			Scope: backup.Scope{All: true}, Mode: backup.RestoreModeOverwrite,
@@ -491,7 +491,7 @@ func TestLocalNode_RestoreBackupRebuildClearsRemovedInstrument(t *testing.T) {
 	)
 	publishLifecycleQuote(t, sink, removed, "2")
 	publishLifecycleQuote(t, sink, untouched, "200")
-	if _, err := n.CreateAccount(ctx, testAccount("delete-me"), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("delete-me"), testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 
@@ -517,7 +517,7 @@ func TestLocalNode_RestoreBackupRebuildClearsRemovedInstrument(t *testing.T) {
 	builds := 0
 	n.build = sharedLifecycleQuoteBuild(sink, &builds)
 	summary, _, err := n.RestoreBackup(
-		ctx,
+		ctx, NewMutationKey(),
 		testArchive(backup.Scope{All: true}, archive.Data),
 		backup.RestoreOptions{
 			Scope: backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
@@ -550,7 +550,7 @@ func TestLocalNode_PolicyLifecycleRebuildPreservesQuotes(t *testing.T) {
 	builds := 0
 	n.build = sharedLifecycleQuoteBuild(sink, &builds)
 	if _, err := n.PutRateLimit(
-		ctx,
+		ctx, NewMutationKey(),
 		rateLimit(domain.ScopeBroker, "", "", 100, time.Second),
 		domain.LimitWriteReplace,
 		domain.MissingAccountCreate,
@@ -600,7 +600,7 @@ func TestLocalNode_ResetDatabaseFailurePreservesQuotes(t *testing.T) {
 
 	resetErr := errors.New("reset failed before replacement")
 	st.resetErr = resetErr
-	if _, err := n.ResetDatabase(ctx, testCaller); !errors.Is(err, resetErr) {
+	if _, err := n.ResetDatabase(ctx, NewMutationKey(), testCaller); !errors.Is(err, resetErr) {
 		t.Fatalf("ResetDatabase error = %v, want %v", err, resetErr)
 	}
 	if sink.isClosed() || sink.closeCount() != 0 {
@@ -654,7 +654,7 @@ func TestLocalNode_RestoreBackupDisablingInstanceClearsQuotes(t *testing.T) {
 			publishLifecycleQuote(t, sink, instrument, "2")
 			if tc.rebuild {
 				if _, err := n.CreateAccount(
-					ctx, testAccount("delete-me"), testCaller,
+					ctx, NewMutationKey(), testAccount("delete-me"), testCaller,
 				); err != nil {
 					t.Fatalf("CreateAccount: %v", err)
 				}
@@ -690,7 +690,7 @@ func TestLocalNode_RestoreBackupDisablingInstanceClearsQuotes(t *testing.T) {
 			builds := 0
 			n.build = sharedLifecycleQuoteBuild(sink, &builds)
 			summary, _, err := n.RestoreBackup(
-				ctx,
+				ctx, NewMutationKey(),
 				testArchive(backup.Scope{All: true}, archive.Data),
 				backup.RestoreOptions{
 					Scope: backup.Scope{All: true}, Mode: mode,
@@ -728,7 +728,7 @@ func TestLocalNode_RestoreBackupPreservesNonBYOQuoteOnManualPriceChange(
 	initial.sink = sink
 	n, _ := newTestNode(t, initial)
 	instance, err := n.CreateMarketDataInstance(
-		ctx,
+		ctx, NewMutationKey(),
 		domain.MarketDataInstance{
 			Provider: domain.MarketDataProviderBinance,
 			Label:    "streaming lifecycle quotes",
@@ -757,7 +757,7 @@ func TestLocalNode_RestoreBackupPreservesNonBYOQuoteOnManualPriceChange(
 	builds := 0
 	n.build = sharedLifecycleQuoteBuild(sink, &builds)
 	summary, _, err := n.RestoreBackup(
-		ctx,
+		ctx, NewMutationKey(),
 		testArchive(backup.Scope{All: true}, archive.Data),
 		backup.RestoreOptions{
 			Scope: backup.Scope{All: true}, Mode: backup.RestoreModeOverwrite,

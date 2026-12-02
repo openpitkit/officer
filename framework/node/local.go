@@ -484,7 +484,7 @@ func (n *localNode) ListAccountRows(
 
 // ExportBackup returns a portable archive of this node's persisted state.
 func (n *localNode) ExportBackup(
-	ctx context.Context,
+	ctx context.Context, _ MutationKey,
 	scope backup.Scope,
 	caller domain.Caller,
 ) (backup.Archive, error) {
@@ -538,7 +538,7 @@ func effectiveRestoreScope(
 }
 
 func (n *localNode) RestoreBackup(
-	ctx context.Context,
+	ctx context.Context, _ MutationKey,
 	archive backup.Archive,
 	opts backup.RestoreOptions,
 	caller domain.Caller,
@@ -803,7 +803,7 @@ func (n *localNode) RestoreBackup(
 }
 
 func (n *localNode) ResetDatabase(
-	ctx context.Context,
+	ctx context.Context, _ MutationKey,
 	caller domain.Caller,
 ) (resetSink marketdata.Sink, resultErr error) {
 	if caller.TightenOnly() {

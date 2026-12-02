@@ -131,7 +131,7 @@ func policyControlPlaneAt(t *testing.T, path string) (*backend.Service, node.Nod
 	}
 	for _, provider := range []string{"test", "venue"} {
 		id := domain.ExternalID(provider + "-policy-connection")
-		_, err := target.CreateTradingConnection(systemCtx(), domain.TradingConnection{
+		_, err := target.CreateTradingConnection(systemCtx(), node.NewMutationKey(), domain.TradingConnection{
 			ExternalID: id, Provider: provider, Label: provider, Mode: domain.TradingModePaper,
 			VenueIdentity: provider + "-identity", Credentials: `{"apiKey":"stored-key","apiSecret":"stored-secret"}`,
 		}, auth.SystemCaller())

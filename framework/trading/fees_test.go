@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/framework/node"
 	"go.openpit.dev/officer/framework/trading"
 	httpx "go.openpit.dev/officer/framework/web/httpapi"
 )
@@ -236,7 +237,7 @@ func TestFeeProducerFailuresAreInternal(t *testing.T) {
 
 func TestFeeIntakeExactAssetsAndReplay(t *testing.T) {
 	f, v := newFeeFixture(t)
-	_, err := f.n.CreateAsset(testCtx, domain.Asset{Code: "ETHER"}, testCaller)
+	_, err := f.n.CreateAsset(testCtx, node.NewMutationKey(), domain.Asset{Code: "ETHER"}, testCaller)
 	must(t, err)
 	must(t, f.st.UpsertTradingInstrument(testCtx, domain.TradingInstrument{
 		Connection: f.connection.ExternalID, ExternalSymbol: "ETH/USD",
@@ -341,14 +342,14 @@ func TestFeeAccountTargets(t *testing.T) {
 			if scenario == "bound fee account" {
 				feeAccount = "desk"
 			}
-			must(t, f.n.SetTradingConnectionFeeAccount(testCtx, f.connection.ExternalID, feeAccount, testCaller))
+			must(t, f.n.SetTradingConnectionFeeAccount(testCtx, node.NewMutationKey(), f.connection.ExternalID, feeAccount, testCaller))
 			f.start()
 			f.send(f.submit("1"))
 			if scenario == "no bindings" {
-				must(t, f.n.RemoveTradingAccess(testCtx, f.connection.ExternalID, "desk", "", true, testCaller))
+				must(t, f.n.RemoveTradingAccess(testCtx, node.NewMutationKey(), f.connection.ExternalID, "desk", "", true, testCaller))
 			}
 			if scenario == "two bindings" || scenario == "bound fee account" {
-				must(t, f.n.PutTradingAccess(testCtx, domain.TradingAccess{Connection: f.connection.ExternalID, Account: "other"}, true, testCaller))
+				must(t, f.n.PutTradingAccess(testCtx, node.NewMutationKey(), domain.TradingAccess{Connection: f.connection.ExternalID, Account: "other"}, true, testCaller))
 			}
 			v.mu.Lock()
 			v.fees = []trading.Fee{postedFee("whole-fee", "USD", "-0.125")}
@@ -386,14 +387,14 @@ func TestFeeAccountThroughGroup(t *testing.T) {
 			f, v := newFeeFixture(t)
 			f.fund("fees", "1000")
 			f.fund("other", "1000")
-			_, err := f.n.CreateGroup(testCtx, domain.AccountGroup{Code: "team"}, testCaller)
+			_, err := f.n.CreateGroup(testCtx, node.NewMutationKey(), domain.AccountGroup{Code: "team"}, testCaller)
 			must(t, err)
 			for _, account := range members {
-				must(t, f.n.SetAccountGroup(testCtx, account, "team", domain.MissingAccountReject, testCaller))
+				must(t, f.n.SetAccountGroup(testCtx, node.NewMutationKey(), account, "team", domain.MissingAccountReject, testCaller))
 			}
-			must(t, f.n.SetTradingConnectionFeeAccount(testCtx, f.connection.ExternalID, "fees", testCaller))
-			must(t, f.n.PutTradingAccess(testCtx, domain.TradingAccess{AccountGroup: "team", Connection: f.connection.ExternalID}, true, testCaller))
-			must(t, f.n.RemoveTradingAccess(testCtx, f.connection.ExternalID, "desk", "", true, testCaller))
+			must(t, f.n.SetTradingConnectionFeeAccount(testCtx, node.NewMutationKey(), f.connection.ExternalID, "fees", testCaller))
+			must(t, f.n.PutTradingAccess(testCtx, node.NewMutationKey(), domain.TradingAccess{AccountGroup: "team", Connection: f.connection.ExternalID}, true, testCaller))
+			must(t, f.n.RemoveTradingAccess(testCtx, node.NewMutationKey(), f.connection.ExternalID, "desk", "", true, testCaller))
 			f.start()
 			f.send(f.submit("1"))
 			v.mu.Lock()
@@ -413,7 +414,7 @@ func TestFeeAccountChangeWithoutRestart(t *testing.T) {
 	f, v := newFeeFixture(t)
 	f.fund("fees", "1000")
 	f.fund("other", "1000")
-	must(t, f.n.SetTradingConnectionFeeAccount(testCtx, f.connection.ExternalID, "fees", testCaller))
+	must(t, f.n.SetTradingConnectionFeeAccount(testCtx, node.NewMutationKey(), f.connection.ExternalID, "fees", testCaller))
 	f.start()
 	f.send(f.submit("1"))
 	v.mu.Lock()
@@ -422,7 +423,7 @@ func TestFeeAccountChangeWithoutRestart(t *testing.T) {
 	var reads atomic.Int32
 	v.onFees = func(ctx context.Context) error {
 		if reads.Add(1) == 1 {
-			return f.n.SetTradingConnectionFeeAccount(ctx, f.connection.ExternalID, "other", testCaller)
+			return f.n.SetTradingConnectionFeeAccount(ctx, node.NewMutationKey(), f.connection.ExternalID, "other", testCaller)
 		}
 		return nil
 	}
@@ -475,9 +476,9 @@ func TestFeeAccountSnapshotPreventsMixedTarget(t *testing.T) {
 	f.fund("other", "1000")
 	st := &feeAccountChangeStore{Store: f.st}
 	st.change = func() {
-		must(t, f.n.SetTradingConnectionFeeAccount(testCtx, f.connection.ExternalID, "fees", testCaller))
-		must(t, f.n.RemoveTradingAccess(testCtx, f.connection.ExternalID, "desk", "", true, testCaller))
-		must(t, f.n.PutTradingAccess(testCtx, domain.TradingAccess{Account: "other", Connection: f.connection.ExternalID}, true, testCaller))
+		must(t, f.n.SetTradingConnectionFeeAccount(testCtx, node.NewMutationKey(), f.connection.ExternalID, "fees", testCaller))
+		must(t, f.n.RemoveTradingAccess(testCtx, node.NewMutationKey(), f.connection.ExternalID, "desk", "", true, testCaller))
+		must(t, f.n.PutTradingAccess(testCtx, node.NewMutationKey(), domain.TradingAccess{Account: "other", Connection: f.connection.ExternalID}, true, testCaller))
 	}
 	r, err := trading.NewRuntime(f.registry, st, nil, f.sink, f.adjustmentSink, f.feeSkipSink,
 		slog.New(slog.NewJSONHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
@@ -523,9 +524,9 @@ func TestAppliedFeeReplayAfterTargetOrMappingRemoval(t *testing.T) {
 			feeBalance(t, f, "USD", "997")
 			r.Stop()
 			if change == "revoke binding" {
-				must(t, f.n.RemoveTradingAccess(testCtx, f.connection.ExternalID, "desk", "", true, testCaller))
+				must(t, f.n.RemoveTradingAccess(testCtx, node.NewMutationKey(), f.connection.ExternalID, "desk", "", true, testCaller))
 			} else {
-				must(t, f.n.DeleteTradingInstrument(testCtx, f.connection.ExternalID, "AAPL", testCaller))
+				must(t, f.n.DeleteTradingInstrument(testCtx, node.NewMutationKey(), f.connection.ExternalID, "AAPL", testCaller))
 			}
 			must(t, r.Start(testCtx))
 			f.venue.push(trading.Event{Kind: trading.EventConnected})
@@ -673,7 +674,7 @@ func TestFeeIntakeRefusesAmbiguity(t *testing.T) {
 				fee.Asset, wantLog = "EUR", "maps to 0 Officer assets"
 			case "ambiguous asset", "malformed symbol":
 				for _, asset := range []string{"MSFT", "DOLLAR"} {
-					_, err := f.n.CreateAsset(testCtx, domain.Asset{Code: asset}, testCaller)
+					_, err := f.n.CreateAsset(testCtx, node.NewMutationKey(), domain.Asset{Code: asset}, testCaller)
 					must(t, err)
 				}
 				symbol := "MSFT"

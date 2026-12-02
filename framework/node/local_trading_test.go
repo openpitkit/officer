@@ -96,47 +96,56 @@ func TestTradingMutationsAuditAndGate(t *testing.T) {
 			var detail string
 			switch operation {
 			case "create":
-				mutate = func() error { _, err := n.CreateTradingConnection(ctx, connection, testCaller); return err }
+				mutate = func() error {
+					_, err := n.CreateTradingConnection(ctx, NewMutationKey(), connection, testCaller)
+					return err
+				}
 				detail = "Trading connection connection created (alpaca, paper)"
 			case "settings":
 				mutate = func() error {
-					return n.UpdateTradingConnectionSettings(ctx, connection.ExternalID, "renamed", credentials, testCaller)
+					return n.UpdateTradingConnectionSettings(ctx, NewMutationKey(), connection.ExternalID, "renamed", credentials, testCaller)
 				}
 				detail = "Trading connection connection settings updated"
 			case "enable":
-				mutate = func() error { return n.SetTradingConnectionEnabled(ctx, connection.ExternalID, true, testCaller) }
+				mutate = func() error {
+					return n.SetTradingConnectionEnabled(ctx, NewMutationKey(), connection.ExternalID, true, testCaller)
+				}
 				detail = "Trading connection connection enabled"
 			case "fee account":
 				mutate = func() error {
-					return n.SetTradingConnectionFeeAccount(ctx, connection.ExternalID, "account", testCaller)
+					return n.SetTradingConnectionFeeAccount(ctx, NewMutationKey(), connection.ExternalID, "account", testCaller)
 				}
 				detail = "Fee account set for trading connection connection"
 			case "clear fee account":
-				mutate = func() error { return n.SetTradingConnectionFeeAccount(ctx, connection.ExternalID, "", testCaller) }
+				mutate = func() error {
+					return n.SetTradingConnectionFeeAccount(ctx, NewMutationKey(), connection.ExternalID, "", testCaller)
+				}
 				detail = "Fee account cleared for trading connection connection"
 			case "upsert":
-				mutate = func() error { return n.UpsertTradingInstrument(ctx, instrument, testCaller) }
+				mutate = func() error { return n.UpsertTradingInstrument(ctx, NewMutationKey(), instrument, testCaller) }
 				detail = "Instrument connection/AAPL saved"
 			case "delete":
-				mutate = func() error { return n.DeleteTradingInstrument(ctx, connection.ExternalID, "AAPL", testCaller) }
+				mutate = func() error {
+					return n.DeleteTradingInstrument(ctx, NewMutationKey(), connection.ExternalID, "AAPL", testCaller)
+				}
 				detail = "Instrument connection/AAPL deleted"
 			case "grant":
-				mutate = func() error { return n.PutTradingAccess(ctx, access, true, testCaller) }
+				mutate = func() error { return n.PutTradingAccess(ctx, NewMutationKey(), access, true, testCaller) }
 				detail = "Trading access granted: connection/account/venue-subaccount"
 			case "grant without venue account":
-				mutate = func() error { return n.PutTradingAccess(ctx, access, true, testCaller) }
+				mutate = func() error { return n.PutTradingAccess(ctx, NewMutationKey(), access, true, testCaller) }
 				detail = "Trading access granted: connection/account"
 			case "remove":
 				mutate = func() error {
-					return n.RemoveTradingAccess(ctx, access.Connection, access.Account, "", true, testCaller)
+					return n.RemoveTradingAccess(ctx, NewMutationKey(), access.Connection, access.Account, "", true, testCaller)
 				}
 				detail = "Trading access revoked: connection/account"
 			case "grant group":
-				mutate = func() error { return n.PutTradingAccess(ctx, access, true, testCaller) }
+				mutate = func() error { return n.PutTradingAccess(ctx, NewMutationKey(), access, true, testCaller) }
 				detail = "Trading access granted: connection/group:desk/venue-subaccount"
 			case "remove group":
 				mutate = func() error {
-					return n.RemoveTradingAccess(ctx, access.Connection, "", access.AccountGroup, true, testCaller)
+					return n.RemoveTradingAccess(ctx, NewMutationKey(), access.Connection, "", access.AccountGroup, true, testCaller)
 				}
 				detail = "Trading access revoked: connection/group:desk"
 			}
@@ -289,7 +298,7 @@ func TestTradingFeeAccountBindingRules(t *testing.T) {
 				access.Account, access.AccountGroup = "", tc.group
 				wantDetail = "Trading access granted: connection/group:team/changed"
 			}
-			err := n.PutTradingAccess(ctx, access, tc.require, testCaller)
+			err := n.PutTradingAccess(ctx, NewMutationKey(), access, tc.require, testCaller)
 			if tc.wantRefusal {
 				if !errors.Is(err, domain.ErrFeeAccountRequired) {
 					t.Fatalf("binding error = %v, want ErrFeeAccountRequired", err)
@@ -336,10 +345,10 @@ func TestTradingAccessRejectsInvalidSubjectBeforeFeeRule(t *testing.T) {
 		{Connection: connection.ExternalID, Account: "first", AccountGroup: "team"},
 		{Connection: connection.ExternalID, AccountGroup: domain.ReservedGroupCode},
 	} {
-		if err := n.PutTradingAccess(ctx, access, true, testCaller); !errors.Is(err, domain.ErrInvalid) {
+		if err := n.PutTradingAccess(ctx, NewMutationKey(), access, true, testCaller); !errors.Is(err, domain.ErrInvalid) {
 			t.Fatalf("put %+v error = %v, want ErrInvalid", access, err)
 		}
-		if err := n.RemoveTradingAccess(ctx, access.Connection, access.Account, access.AccountGroup, true, testCaller); !errors.Is(err, domain.ErrInvalid) {
+		if err := n.RemoveTradingAccess(ctx, NewMutationKey(), access.Connection, access.Account, access.AccountGroup, true, testCaller); !errors.Is(err, domain.ErrInvalid) {
 			t.Fatalf("remove %+v error = %v, want ErrInvalid", access, err)
 		}
 	}
@@ -368,11 +377,11 @@ func TestTradingAccessGroupRefusalPrecedesGrantRead(t *testing.T) {
 	readFailure := errors.New("grant read failed")
 	n.realm = &failTradingAccessReadRealm{RealmStore: realm, err: readFailure}
 	group := domain.TradingAccess{Connection: connection.ExternalID, AccountGroup: "team"}
-	if err := n.PutTradingAccess(ctx, group, true, testCaller); err != domain.ErrFeeAccountRequired {
+	if err := n.PutTradingAccess(ctx, NewMutationKey(), group, true, testCaller); err != domain.ErrFeeAccountRequired {
 		t.Fatalf("group grant error = %v, want bare ErrFeeAccountRequired before the grant read", err)
 	}
 	account := domain.TradingAccess{Connection: connection.ExternalID, Account: "first"}
-	if err := n.PutTradingAccess(ctx, account, true, testCaller); !errors.Is(err, readFailure) || !strings.Contains(err.Error(), "read trading access") {
+	if err := n.PutTradingAccess(ctx, NewMutationKey(), account, true, testCaller); !errors.Is(err, readFailure) || !strings.Contains(err.Error(), "read trading access") {
 		t.Fatalf("account grant error = %v, want the wrapped grant read failure", err)
 	}
 	grants, err := realm.ListTradingAccessForConnection(ctx, connection.ExternalID)
@@ -417,14 +426,14 @@ func TestTradingFeeAccountClearingRules(t *testing.T) {
 			for _, group := range tc.groups {
 				realm.(*memoryRealm).tradingAccess = append(realm.(*memoryRealm).tradingAccess, domain.TradingAccess{Connection: connection.ExternalID, AccountGroup: group})
 			}
-			if err := n.SetTradingConnectionFeeAccount(ctx, connection.ExternalID, "fees", testCaller); err != nil {
+			if err := n.SetTradingConnectionFeeAccount(ctx, NewMutationKey(), connection.ExternalID, "fees", testCaller); err != nil {
 				t.Fatalf("set fee account with bindings: %v", err)
 			}
 			rows, err := realm.ListAuditFiltered(ctx, domain.AuditFilter{Actions: []domain.AuditAction{domain.AuditActionSetTrading}}, 10)
 			if err != nil || len(rows) != 1 || rows[0].Account != "fees" || rows[0].Detail.Text != "Fee account set for trading connection connection" || rows[0].Actor != testCaller.Principal || rows[0].Source != testCaller.Source {
 				t.Fatalf("set fee account audit = %+v, err=%v", rows, err)
 			}
-			err = n.SetTradingConnectionFeeAccount(ctx, connection.ExternalID, "", testCaller)
+			err = n.SetTradingConnectionFeeAccount(ctx, NewMutationKey(), connection.ExternalID, "", testCaller)
 			if tc.wantRefusal {
 				if !errors.Is(err, domain.ErrFeeAccountRequired) {
 					t.Fatalf("clear error = %v, want ErrFeeAccountRequired", err)
@@ -451,10 +460,10 @@ func TestTradingFeeAccountClearingRules(t *testing.T) {
 				t.Fatalf("clear audit = %+v, want previous account and clear detail", rows[0])
 			}
 			if tc.wantRefusal {
-				if err := n.RemoveTradingAccess(ctx, connection.ExternalID, tc.revoke.Account, tc.revoke.AccountGroup, true, testCaller); err != nil {
+				if err := n.RemoveTradingAccess(ctx, NewMutationKey(), connection.ExternalID, tc.revoke.Account, tc.revoke.AccountGroup, true, testCaller); err != nil {
 					t.Fatal(err)
 				}
-				if err := n.SetTradingConnectionFeeAccount(ctx, connection.ExternalID, "", testCaller); err != nil {
+				if err := n.SetTradingConnectionFeeAccount(ctx, NewMutationKey(), connection.ExternalID, "", testCaller); err != nil {
 					t.Fatalf("clear after revocation: %v", err)
 				}
 			}
@@ -476,7 +485,7 @@ func TestTradingFeeAccountUnknownReferences(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n, realm, _ := newTradingFeeAccountNode(t)
-			if err := n.SetTradingConnectionFeeAccount(context.Background(), tc.connection, tc.account, testCaller); !errors.Is(err, tc.want) {
+			if err := n.SetTradingConnectionFeeAccount(context.Background(), NewMutationKey(), tc.connection, tc.account, testCaller); !errors.Is(err, tc.want) {
 				t.Fatalf("set fee account error = %v, want %v", err, tc.want)
 			}
 			rows, err := realm.ListAuditFiltered(context.Background(), domain.AuditFilter{Actions: []domain.AuditAction{domain.AuditActionSetTrading}}, 10)
@@ -491,7 +500,7 @@ func TestRecordVenueFeeSkipped(t *testing.T) {
 	n, realm, connection := newTradingFeeAccountNode(t)
 	caller := domain.Caller{Source: domain.SourceSystem}
 	n.restarting.Store(true)
-	if err := n.RecordVenueFeeSkipped(context.Background(), connection.ExternalID, "fee-id", "unmapped fee asset EUR", caller); !errors.Is(err, domain.ErrEngineRestarting) {
+	if err := n.RecordVenueFeeSkipped(context.Background(), NewMutationKey(), connection.ExternalID, "fee-id", "unmapped fee asset EUR", caller); !errors.Is(err, domain.ErrEngineRestarting) {
 		t.Fatalf("restarting fee skip error = %v, want ErrEngineRestarting", err)
 	}
 	n.restarting.Store(false)
@@ -499,7 +508,7 @@ func TestRecordVenueFeeSkipped(t *testing.T) {
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("refused fee skip wrote audit = %+v, err=%v", rows, err)
 	}
-	if err := n.RecordVenueFeeSkipped(context.Background(), connection.ExternalID, "fee-id", "unmapped fee asset EUR", caller); err != nil {
+	if err := n.RecordVenueFeeSkipped(context.Background(), NewMutationKey(), connection.ExternalID, "fee-id", "unmapped fee asset EUR", caller); err != nil {
 		t.Fatal(err)
 	}
 	rows, err = realm.ListAuditFiltered(context.Background(), domain.AuditFilter{Actions: []domain.AuditAction{domain.AuditActionVenueFeeSkipped}}, 10)
@@ -700,7 +709,7 @@ func TestMemoryTradingGroupAccess(t *testing.T) {
 	if err := realm.SetTradingConnectionFeeAccount(ctx, first.ExternalID, "fees"); err != nil {
 		t.Fatal(err)
 	}
-	if err := n.SetTradingConnectionFeeAccount(ctx, first.ExternalID, "", testCaller); !errors.Is(err, domain.ErrFeeAccountRequired) {
+	if err := n.SetTradingConnectionFeeAccount(ctx, NewMutationKey(), first.ExternalID, "", testCaller); !errors.Is(err, domain.ErrFeeAccountRequired) {
 		t.Fatalf("clear beside a group grant error = %v, want ErrFeeAccountRequired", err)
 	}
 	if err := realm.DeleteGroup(ctx, "desk", false); err != nil {
@@ -715,7 +724,7 @@ func TestMemoryTradingGroupAccess(t *testing.T) {
 			t.Fatalf("%s rows after group delete = %+v, want only %+v; err=%v", connection, rows, want, err)
 		}
 	}
-	if err := n.SetTradingConnectionFeeAccount(ctx, first.ExternalID, "", testCaller); err != nil {
+	if err := n.SetTradingConnectionFeeAccount(ctx, NewMutationKey(), first.ExternalID, "", testCaller); err != nil {
 		t.Fatalf("clear after group delete: %v", err)
 	}
 
@@ -833,38 +842,38 @@ func TestLocalNode_AgentTradingWideningRefused(t *testing.T) {
 		write func(*localNode, domain.ExternalID, domain.Caller) error
 	}{
 		{"grant an account", func(n *localNode, connection domain.ExternalID, caller domain.Caller) error {
-			return n.PutTradingAccess(ctx, domain.TradingAccess{
+			return n.PutTradingAccess(ctx, NewMutationKey(), domain.TradingAccess{
 				Connection: connection, Account: "second",
 			}, true, caller)
 		}},
 		{"grant a group", func(n *localNode, connection domain.ExternalID, caller domain.Caller) error {
-			return n.PutTradingAccess(ctx, domain.TradingAccess{
+			return n.PutTradingAccess(ctx, NewMutationKey(), domain.TradingAccess{
 				Connection: connection, AccountGroup: "team",
 			}, true, caller)
 		}},
 		{"enable the connection", func(n *localNode, connection domain.ExternalID, caller domain.Caller) error {
-			return n.SetTradingConnectionEnabled(ctx, connection, true, caller)
+			return n.SetTradingConnectionEnabled(ctx, NewMutationKey(), connection, true, caller)
 		}},
 		{"add a mapping", func(n *localNode, connection domain.ExternalID, caller domain.Caller) error {
-			return n.UpsertTradingInstrument(ctx, domain.TradingInstrument{
+			return n.UpsertTradingInstrument(ctx, NewMutationKey(), domain.TradingInstrument{
 				Connection: connection, ExternalSymbol: "AAPL.EU",
 				BaseAsset: "AAPL", QuoteAsset: "EUR", Enabled: true,
 			}, caller)
 		}},
 		{"disable a mapping", func(n *localNode, connection domain.ExternalID, caller domain.Caller) error {
-			return n.UpsertTradingInstrument(ctx, domain.TradingInstrument{
+			return n.UpsertTradingInstrument(ctx, NewMutationKey(), domain.TradingInstrument{
 				Connection: connection, ExternalSymbol: "AAPL",
 				BaseAsset: "AAPL", QuoteAsset: "USD",
 			}, caller)
 		}},
 		{"delete a mapping", func(n *localNode, connection domain.ExternalID, caller domain.Caller) error {
-			return n.DeleteTradingInstrument(ctx, connection, "AAPL", caller)
+			return n.DeleteTradingInstrument(ctx, NewMutationKey(), connection, "AAPL", caller)
 		}},
 		{"set the fee account", func(n *localNode, connection domain.ExternalID, caller domain.Caller) error {
-			return n.SetTradingConnectionFeeAccount(ctx, connection, "second", caller)
+			return n.SetTradingConnectionFeeAccount(ctx, NewMutationKey(), connection, "second", caller)
 		}},
 		{"clear the fee account", func(n *localNode, connection domain.ExternalID, caller domain.Caller) error {
-			return n.SetTradingConnectionFeeAccount(ctx, connection, "", caller)
+			return n.SetTradingConnectionFeeAccount(ctx, NewMutationKey(), connection, "", caller)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -907,11 +916,11 @@ func TestLocalNodeDeleteTradingConnection(t *testing.T) {
 	ctx := context.Background()
 	n, connection := newAgentTradingNode(t)
 	before := readTradingAgentState(t, n, connection)
-	requireLoosening(t, "delete connection", n.DeleteTradingConnection(ctx, connection, agentCaller))
+	requireLoosening(t, "delete connection", n.DeleteTradingConnection(ctx, NewMutationKey(), connection, agentCaller))
 	if after := readTradingAgentState(t, n, connection); !reflect.DeepEqual(after, before) {
 		t.Fatalf("agent deletion changed state: before=%+v after=%+v", before, after)
 	}
-	if err := n.DeleteTradingConnection(ctx, connection, testCaller); err != nil {
+	if err := n.DeleteTradingConnection(ctx, NewMutationKey(), connection, testCaller); err != nil {
 		t.Fatal(err)
 	}
 	if _, found, err := n.GetTradingConnection(ctx, connection); err != nil || found {
@@ -938,7 +947,7 @@ func TestLocalNode_AgentTradingNarrowingPasses(t *testing.T) {
 
 	before := readTradingAgentState(t, n, connection)
 	requireLoosening(t, "enable an enabled connection",
-		n.SetTradingConnectionEnabled(ctx, connection, true, agentCaller))
+		n.SetTradingConnectionEnabled(ctx, NewMutationKey(), connection, true, agentCaller))
 	if after := readTradingAgentState(t, n, connection); !reflect.DeepEqual(after, before) {
 		t.Fatalf("refusal changed the trading state: before=%+v after=%+v", before, after)
 	}
@@ -948,13 +957,13 @@ func TestLocalNode_AgentTradingNarrowingPasses(t *testing.T) {
 		call func() error
 	}{
 		{"revoke an account grant", func() error {
-			return n.RemoveTradingAccess(ctx, connection, "first", "", true, agentCaller)
+			return n.RemoveTradingAccess(ctx, NewMutationKey(), connection, "first", "", true, agentCaller)
 		}},
 		{"revoke a group grant", func() error {
-			return n.RemoveTradingAccess(ctx, connection, "", "team", true, agentCaller)
+			return n.RemoveTradingAccess(ctx, NewMutationKey(), connection, "", "team", true, agentCaller)
 		}},
 		{"disable the connection", func() error {
-			return n.SetTradingConnectionEnabled(ctx, connection, false, agentCaller)
+			return n.SetTradingConnectionEnabled(ctx, NewMutationKey(), connection, false, agentCaller)
 		}},
 	} {
 		if err := write.call(); err != nil {
@@ -1047,7 +1056,7 @@ func TestLocalNode_AgentLastFeeSenderRevokeRefused(t *testing.T) {
 			n, connection := newLastSenderNode(t, tc.grants, tc.members, tc.feeAccount)
 			before := readTradingAgentState(t, n, connection)
 			err := n.RemoveTradingAccess(
-				ctx, connection, tc.revoke.Account, tc.revoke.AccountGroup, tc.require, agentCaller,
+				ctx, NewMutationKey(), connection, tc.revoke.Account, tc.revoke.AccountGroup, tc.require, agentCaller,
 			)
 			after := readTradingAgentState(t, n, connection)
 			if tc.refused {
@@ -1072,7 +1081,7 @@ func TestLocalNode_AgentLastFeeSenderRevokeRefused(t *testing.T) {
 		readFailure := errors.New("grant read failed")
 		realm := n.realm
 		n.realm = &failTradingAccessReadRealm{RealmStore: realm, err: readFailure}
-		err := n.RemoveTradingAccess(ctx, connection, "first", "", true, agentCaller)
+		err := n.RemoveTradingAccess(ctx, NewMutationKey(), connection, "first", "", true, agentCaller)
 		n.realm = realm
 		if !errors.Is(err, readFailure) {
 			t.Fatalf("revoke over a failed grant read = %v, want the read failure", err)
@@ -1086,7 +1095,7 @@ func TestLocalNode_AgentLastFeeSenderRevokeRefused(t *testing.T) {
 			t.Parallel()
 			n, connection := newLastSenderNode(t, []domain.TradingAccess{first}, nil, "")
 			before := readTradingAgentState(t, n, connection)
-			if err := n.RemoveTradingAccess(ctx, connection, "first", "", true, caller); err != nil {
+			if err := n.RemoveTradingAccess(ctx, NewMutationKey(), connection, "first", "", true, caller); err != nil {
 				t.Fatalf("%s revoke of the last sender: %v", name, err)
 			}
 			after := readTradingAgentState(t, n, connection)

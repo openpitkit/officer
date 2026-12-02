@@ -22,6 +22,7 @@ import (
 
 	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/framework/node"
 )
 
 func (s *Service) GetTestExecutionPolicy(ctx context.Context, id string) (domain.TestExecutionPolicyState, error) {
@@ -47,7 +48,7 @@ func (s *Service) ReplaceTestExecutionPolicy(ctx context.Context, id string, pol
 	if err := domain.ValidateTestExecutionPolicy(policy); err != nil {
 		return domain.TestExecutionPolicyState{}, err
 	}
-	return s.node.ReplaceTestExecutionPolicy(ctx, c.ExternalID, policy, caller)
+	return s.node.ReplaceTestExecutionPolicy(ctx, node.NewMutationKey(), c.ExternalID, policy, caller)
 }
 
 func (s *Service) testTradingConnection(ctx context.Context, id string) (domain.TradingConnection, error) {

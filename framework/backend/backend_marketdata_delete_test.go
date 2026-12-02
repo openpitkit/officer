@@ -48,42 +48,42 @@ func (n *marketDataDeleteTestNode) CurrentMarketDataSink() marketdata.Sink {
 }
 
 func (n *marketDataDeleteTestNode) DeleteAsset(
-	context.Context, string, bool, domain.Caller,
+	context.Context, node.MutationKey, string, bool, domain.Caller,
 ) error {
 	n.deleteAssetCalls++
 	return n.deleteAssetErr
 }
 
 func (n *marketDataDeleteTestNode) SetMarketDataInstanceEnabled(
-	context.Context, domain.ExternalID, bool, domain.Caller,
+	context.Context, node.MutationKey, domain.ExternalID, bool, domain.Caller,
 ) error {
 	n.setInstanceEnabledCalls++
 	return nil
 }
 
 func (n *marketDataDeleteTestNode) DeleteMarketDataInstance(
-	context.Context, domain.ExternalID, domain.Caller,
+	context.Context, node.MutationKey, domain.ExternalID, domain.Caller,
 ) error {
 	n.deleteInstanceCalls++
 	return nil
 }
 
 func (n *marketDataDeleteTestNode) SetMarketDataInstrumentEnabled(
-	context.Context, domain.ExternalID, string, bool, domain.Caller,
+	context.Context, node.MutationKey, domain.ExternalID, string, bool, domain.Caller,
 ) error {
 	n.setInstrumentEnabledCalls++
 	return nil
 }
 
 func (n *marketDataDeleteTestNode) DeleteMarketDataInstrument(
-	context.Context, domain.ExternalID, string, domain.Caller,
+	context.Context, node.MutationKey, domain.ExternalID, string, domain.Caller,
 ) error {
 	n.deleteInstrumentCalls++
 	return nil
 }
 
 func (n *marketDataDeleteTestNode) UpsertMarketDataInstrument(
-	_ context.Context, instrument domain.MarketDataInstrument, _ domain.Caller,
+	_ context.Context, _ node.MutationKey, instrument domain.MarketDataInstrument, _ domain.Caller,
 ) error {
 	n.upsertCalls++
 	instrument.BaseAssetID = 1

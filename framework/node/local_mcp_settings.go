@@ -41,7 +41,7 @@ func (n *localNode) ListMcpAccess(ctx context.Context) (map[string]bool, error) 
 // so the store is the sole authority and nothing is applied to or reverted
 // from the engine.
 func (n *localNode) SetMcpAccess(
-	ctx context.Context, command string, enabled bool, caller domain.Caller,
+	ctx context.Context, _ MutationKey, command string, enabled bool, caller domain.Caller,
 ) error {
 	if err := n.beginMutation(); err != nil {
 		return err
@@ -78,7 +78,7 @@ func (n *localNode) Setting(ctx context.Context, key string) (string, bool, erro
 // to or reverted from the engine. A key reserved for its owner's dedicated
 // write path is refused before anything is written or audited.
 func (n *localNode) SetSetting(
-	ctx context.Context, key, value string, caller domain.Caller,
+	ctx context.Context, _ MutationKey, key, value string, caller domain.Caller,
 ) error {
 	if err := domain.ValidateSettingWriteKey(key); err != nil {
 		return err

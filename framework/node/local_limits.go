@@ -121,7 +121,7 @@ func checkLimitWrite(write domain.LimitWrite, key domain.LimitKey, exists bool) 
 // It returns a replacement market-data sink only when the engine was rebuilt.
 // missing decides whether an unknown account is registered or refused.
 func (n *localNode) PutRateLimit(
-	ctx context.Context, limit domain.LimitRate, write domain.LimitWrite,
+	ctx context.Context, _ MutationKey, limit domain.LimitRate, write domain.LimitWrite,
 	missing domain.MissingAccountPolicy, caller domain.Caller,
 ) (marketdata.Sink, error) {
 	if err := n.beginLivePolicyConfiguration(); err != nil {
@@ -209,7 +209,7 @@ func (n *localNode) PutRateLimit(
 // reconfigures the order-size policy, mirroring PutRateLimit, including its
 // handling of missing.
 func (n *localNode) PutOrderSizeLimit(
-	ctx context.Context, limit domain.LimitOrderSize, write domain.LimitWrite,
+	ctx context.Context, _ MutationKey, limit domain.LimitOrderSize, write domain.LimitWrite,
 	missing domain.MissingAccountPolicy, caller domain.Caller,
 ) (marketdata.Sink, error) {
 	if err := n.beginLivePolicyConfiguration(); err != nil {
@@ -295,7 +295,7 @@ func (n *localNode) PutOrderSizeLimit(
 // PutPositionLimit writes with the given intent and reconfigures the policy,
 // including the missing-account handling of PutRateLimit.
 func (n *localNode) PutPositionLimit(
-	ctx context.Context, limit domain.LimitPosition, write domain.LimitWrite,
+	ctx context.Context, _ MutationKey, limit domain.LimitPosition, write domain.LimitWrite,
 	missing domain.MissingAccountPolicy, caller domain.Caller,
 ) (marketdata.Sink, error) {
 	if err := n.beginLivePolicyConfiguration(); err != nil {
@@ -357,7 +357,7 @@ func (n *localNode) PutPositionLimit(
 // leave a kill-switch silently skipped by the engine, and only the asset
 // dictionary can catch it.
 func (n *localNode) PutSpotFundsPnlBoundsLimit(
-	ctx context.Context, limit domain.LimitSpotFundsPnlBounds, write domain.LimitWrite,
+	ctx context.Context, _ MutationKey, limit domain.LimitSpotFundsPnlBounds, write domain.LimitWrite,
 	missing domain.MissingAccountPolicy, caller domain.Caller,
 ) (marketdata.Sink, error) {
 	if err := n.beginLivePolicyConfiguration(); err != nil {
@@ -643,7 +643,7 @@ func (n *localNode) resolvedSpotFundsPnlBounds(
 // tighten-only caller is refused outright, since removing a barrier only
 // loosens. The permanent Spot Funds limit-mode policy cannot be deleted.
 func (n *localNode) DeleteLimit(
-	ctx context.Context, target LimitTarget, caller domain.Caller,
+	ctx context.Context, _ MutationKey, target LimitTarget, caller domain.Caller,
 ) (marketdata.Sink, error) {
 	if target.Policy == domain.PolicySpotFundsLimitMode {
 		return nil, fmt.Errorf("funds limit mode is permanent; change its mode instead: %w", domain.ErrInvalid)

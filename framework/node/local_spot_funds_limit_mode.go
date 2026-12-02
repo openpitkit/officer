@@ -95,7 +95,7 @@ func (n *localNode) SpotFundsLimitMode(ctx context.Context) (domain.SpotFundsLim
 }
 
 func (n *localNode) SetSpotFundsLimitMode(
-	ctx context.Context, mode domain.SpotFundsLimitMode, caller domain.Caller,
+	ctx context.Context, _ MutationKey, mode domain.SpotFundsLimitMode, caller domain.Caller,
 ) error {
 	if err := domain.ValidateSpotFundsLimitMode(mode); err != nil {
 		return err

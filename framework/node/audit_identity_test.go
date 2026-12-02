@@ -48,14 +48,14 @@ func TestAuditIdentityCapturedBeforeRenameAndDelete(t *testing.T) {
 	realm := &auditIdentityRealm{RealmStore: original}
 	n.realm = realm
 	ctx := context.Background()
-	account, err := n.CreateAccount(ctx, domain.Account{Code: "before"}, testCaller)
+	account, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{Code: "before"}, testCaller)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := n.SetAccountNotes(ctx, account.Code, "note", testCaller); err != nil {
+	if err := n.SetAccountNotes(ctx, NewMutationKey(), account.Code, "note", testCaller); err != nil {
 		t.Fatal(err)
 	}
-	updated, err := n.UpdateAccount(ctx, account.Code, domain.Account{Code: "after"}, testCaller)
+	updated, err := n.UpdateAccount(ctx, NewMutationKey(), account.Code, domain.Account{Code: "after"}, testCaller)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestAuditIdentityCapturedBeforeRenameAndDelete(t *testing.T) {
 		next := newFakeEngine()
 		return fakeBuild(next, new(engine.Snapshot))(snapshot)
 	}
-	if err := n.DeleteAccount(ctx, updated.Code, true, testCaller); err != nil {
+	if err := n.DeleteAccount(ctx, NewMutationKey(), updated.Code, true, testCaller); err != nil {
 		t.Fatal(err)
 	}
 	if account.EngineAccountID == 0 {

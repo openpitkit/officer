@@ -59,16 +59,16 @@ func TestSubmitChecksAuthorityForTheAssignedOrder(t *testing.T) {
 			}
 			n, st := newTestNode(t, newFakeEngine(), WithOrderAuthorizer(authorize))
 			var err error
-			account, err = n.CreateAccount(ctx, testAccount("acc-1"), testCaller)
+			account, err = n.CreateAccount(ctx, NewMutationKey(), testAccount("acc-1"), testCaller)
 			if err != nil {
 				t.Fatal(err)
 			}
 			order := domain.Order{Account: account.Code, BaseAsset: "AAPL", QuoteAsset: "USD",
 				Side: domain.OrderSideBuy, AmountKind: domain.OrderAmountKindQuantity, AmountValue: "1", Price: "100"}
 			if mode == domain.SubmitModeHold {
-				_, err = n.SubmitOrder(ctx, order, domain.MissingAccountReject, testCaller, nil)
+				_, err = n.SubmitOrder(ctx, NewMutationKey(), order, domain.MissingAccountReject, testCaller, nil)
 			} else {
-				_, _, err = n.SubmitImmediate(ctx, order, domain.MissingAccountReject, testCaller, nil)
+				_, _, err = n.SubmitImmediate(ctx, NewMutationKey(), order, domain.MissingAccountReject, testCaller, nil)
 			}
 			if !errors.Is(err, domain.ErrForbidden) || concrete.IsZero() {
 				t.Fatalf("submit error = %v, assigned id = %s", err, concrete)

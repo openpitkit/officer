@@ -24,6 +24,7 @@ import (
 
 	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/framework/node"
 	"go.openpit.dev/officer/framework/store"
 )
 
@@ -54,7 +55,7 @@ func (s *Service) CreateGroup(
 	if err := validateOptionalCurrency(group.Currency); err != nil {
 		return domain.AccountGroup{}, err
 	}
-	return s.node.CreateGroup(ctx, group, caller)
+	return s.node.CreateGroup(ctx, node.NewMutationKey(), group, caller)
 }
 
 // UpdateGroup validates the old and new group metadata and updates the group.
@@ -81,7 +82,7 @@ func (s *Service) UpdateGroup(
 	}
 	s.marketDataMu.Lock()
 	defer s.marketDataMu.Unlock()
-	return s.node.UpdateGroup(ctx, oldCode, group, caller)
+	return s.node.UpdateGroup(ctx, node.NewMutationKey(), oldCode, group, caller)
 }
 
 // ListGroups returns the groups in the realm within the account scope's list
@@ -198,7 +199,7 @@ func (s *Service) SetGroupNotes(ctx context.Context, code, notes string) error {
 	if err := domain.ValidateNotes(notes); err != nil {
 		return err
 	}
-	return s.node.SetGroupNotes(ctx, code, notes, caller)
+	return s.node.SetGroupNotes(ctx, node.NewMutationKey(), code, notes, caller)
 }
 
 // SetGroupCurrency validates and sets or clears a group-level currency.
@@ -216,7 +217,7 @@ func (s *Service) SetGroupCurrency(ctx context.Context, code, currency string) e
 	if err := validateOptionalCurrency(currency); err != nil {
 		return err
 	}
-	return s.node.SetGroupCurrency(ctx, code, currency, caller)
+	return s.node.SetGroupCurrency(ctx, node.NewMutationKey(), code, currency, caller)
 }
 
 // SetDefaultGroupCurrency sets or clears the reserved default group currency.
@@ -231,7 +232,7 @@ func (s *Service) SetDefaultGroupCurrency(ctx context.Context, currency string) 
 	if err := validateOptionalCurrency(currency); err != nil {
 		return err
 	}
-	return s.node.SetDefaultGroupCurrency(ctx, currency, caller)
+	return s.node.SetDefaultGroupCurrency(ctx, node.NewMutationKey(), currency, caller)
 }
 
 // SetGroupBlocked validates the code and blocks or unblocks the group with
@@ -252,7 +253,7 @@ func (s *Service) SetGroupBlocked(
 	if err := domain.ValidateBlockReason(reason); err != nil {
 		return err
 	}
-	return s.node.SetGroupBlocked(ctx, code, blocked, reason, caller)
+	return s.node.SetGroupBlocked(ctx, node.NewMutationKey(), code, blocked, reason, caller)
 }
 
 // DeleteGroup validates the code and removes the group. Destructive
@@ -279,7 +280,7 @@ func (s *Service) DeleteGroup(ctx context.Context, code string, force bool) erro
 	}
 	s.marketDataMu.Lock()
 	defer s.marketDataMu.Unlock()
-	return s.node.DeleteGroup(ctx, code, force, caller)
+	return s.node.DeleteGroup(ctx, node.NewMutationKey(), code, force, caller)
 }
 
 func validateOptionalCurrency(currency string) error {

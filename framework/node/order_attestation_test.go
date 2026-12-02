@@ -78,23 +78,23 @@ func TestNodeOrderCommandAttestations(t *testing.T) {
 				switch name {
 				case "hold":
 					var v OrderOutcome
-					v, err = n.SubmitOrder(ctx, order, domain.MissingAccountCreate, testCaller, nil)
+					v, err = n.SubmitOrder(ctx, NewMutationKey(), order, domain.MissingAccountCreate, testCaller, nil)
 					received = v.AttestedEvent
 				case "immediate":
 					var v OrderOutcome
-					v, _, err = n.SubmitImmediate(ctx, order, domain.MissingAccountCreate, testCaller, nil)
+					v, _, err = n.SubmitImmediate(ctx, NewMutationKey(), order, domain.MissingAccountCreate, testCaller, nil)
 					received = v.AttestedEvent
 				case "confirm":
 					var v OrderOutcome
-					v, err = n.ConfirmOrder(ctx, order.ExternalID, testCaller)
+					v, err = n.ConfirmOrder(ctx, NewMutationKey(), order.ExternalID, testCaller)
 					received = v.AttestedEvent
 				case "cancel":
 					var v OrderOutcome
-					v, _, err = n.CancelOrder(ctx, order.ExternalID, "20", "cancel", testCaller)
+					v, _, err = n.CancelOrder(ctx, NewMutationKey(), order.ExternalID, "20", "cancel", testCaller)
 					received = v.AttestedEvent
 				case "report":
 					var v ExecutionReportOutcome
-					v, err = n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{Order: order.ExternalID, OrderStatus: domain.OrderStatusAccepted}, testCaller)
+					v, err = n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{Order: order.ExternalID, OrderStatus: domain.OrderStatusAccepted}, testCaller)
 					received = v.AttestedEvent
 				}
 				after, readErr := n.realm.GetOrder(ctx, order.ExternalID)

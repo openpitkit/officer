@@ -157,7 +157,7 @@ func TestLocalNode_RestoreBackupNarrowedGeneralSettingsWithTradingConnection(t *
 		backup.CredentialFormPlaintext,
 	)
 
-	if _, _, err := target.RestoreBackup(ctx, archive, backup.RestoreOptions{
+	if _, _, err := target.RestoreBackup(ctx, node.NewMutationKey(), archive, backup.RestoreOptions{
 		Scope: scope, Mode: backup.RestoreModeReplaceAll,
 	}, auth.SystemCaller()); err != nil {
 		t.Fatalf("RestoreBackup: %v", err)

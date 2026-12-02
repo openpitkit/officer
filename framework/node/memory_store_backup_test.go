@@ -731,7 +731,7 @@ func TestLocalNodeRestoreRollbackPreservesActiveSigningPrivateMaterial(t *testin
 		}}},
 		backup.CredentialFormPlaintext,
 	)
-	if _, _, err := n.RestoreBackup(ctx, archive, backup.RestoreOptions{
+	if _, _, err := n.RestoreBackup(ctx, NewMutationKey(), archive, backup.RestoreOptions{
 		Scope: backup.Scope{All: true}, Mode: backup.RestoreModeOverwrite,
 	}, testCaller); !errors.Is(err, errRestoreAuditFailed) {
 		t.Fatalf("RestoreBackup: got %v, want errRestoreAuditFailed", err)
@@ -788,7 +788,7 @@ func TestLocalNodeRestoreRollbackRefusesAfterReplaceAllPrunesSigningKey(t *testi
 		}}},
 		backup.CredentialFormPlaintext,
 	)
-	_, _, err = n.RestoreBackup(ctx, archive, backup.RestoreOptions{
+	_, _, err = n.RestoreBackup(ctx, NewMutationKey(), archive, backup.RestoreOptions{
 		Scope: backup.Scope{All: true},
 		Mode:  backup.RestoreModeReplaceAll,
 	}, testCaller)

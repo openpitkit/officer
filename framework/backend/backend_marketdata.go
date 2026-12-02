@@ -32,6 +32,7 @@ import (
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/health"
 	"go.openpit.dev/officer/framework/marketdata"
+	"go.openpit.dev/officer/framework/node"
 )
 
 // MarketDataProvider is one built-in provider type the operator can configure.
@@ -594,7 +595,7 @@ func (s *Service) CreateMarketDataInstance(
 	if err != nil {
 		return domain.MarketDataInstance{}, err
 	}
-	return n.CreateMarketDataInstance(ctx, instance, caller)
+	return n.CreateMarketDataInstance(ctx, node.NewMutationKey(), instance, caller)
 }
 
 // SetMarketDataInstanceEnabled toggles one source instance.
@@ -613,7 +614,7 @@ func (s *Service) SetMarketDataInstanceEnabled(
 		return err
 	}
 	return s.node.SetMarketDataInstanceEnabled(
-		ctx, instanceID, enabled, caller,
+		ctx, node.NewMutationKey(), instanceID, enabled, caller,
 	)
 }
 
@@ -674,7 +675,7 @@ func (s *Service) UpdateMarketDataInstanceSettings(
 		return err
 	}
 	return n.UpdateMarketDataInstanceSettings(
-		ctx, instanceID, instance.Label, instance.Credentials, caller,
+		ctx, node.NewMutationKey(), instanceID, instance.Label, instance.Credentials, caller,
 	)
 }
 
@@ -694,7 +695,7 @@ func (s *Service) DeleteMarketDataInstance(
 	if err != nil {
 		return err
 	}
-	return s.node.DeleteMarketDataInstance(ctx, instanceID, caller)
+	return s.node.DeleteMarketDataInstance(ctx, node.NewMutationKey(), instanceID, caller)
 }
 
 // UpsertMarketDataInstrument validates and persists one instrument mapping,
@@ -720,7 +721,7 @@ func (s *Service) UpsertMarketDataInstrument(
 	if err != nil {
 		return err
 	}
-	if err := n.UpsertMarketDataInstrument(ctx, instrument, caller); err != nil {
+	if err := n.UpsertMarketDataInstrument(ctx, node.NewMutationKey(), instrument, caller); err != nil {
 		return err
 	}
 	if s.md != nil {
@@ -772,7 +773,7 @@ func (s *Service) SetMarketDataInstrumentEnabled(
 		return err
 	}
 	return s.node.SetMarketDataInstrumentEnabled(
-		ctx, instance, externalSymbol, enabled, caller,
+		ctx, node.NewMutationKey(), instance, externalSymbol, enabled, caller,
 	)
 }
 
@@ -796,7 +797,7 @@ func (s *Service) DeleteMarketDataInstrument(
 		return err
 	}
 	return s.node.DeleteMarketDataInstrument(
-		ctx, instance, externalSymbol, caller,
+		ctx, node.NewMutationKey(), instance, externalSymbol, caller,
 	)
 }
 

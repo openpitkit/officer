@@ -192,11 +192,11 @@ func (s *Service) decideOrderReview(
 	switch stored.Review.Mode {
 	case domain.SubmitModeHold:
 		var decision engine.OrderResult
-		outcome, decision, err = decideHold(ctx, stored.Order.ExternalID, caller)
+		outcome, decision, err = decideHold(ctx, node.NewMutationKey(), stored.Order.ExternalID, caller)
 		verdict, rejects = decision.Verdict, decision.Rejects
 	case domain.SubmitModeImmediate:
 		var decision engine.ImmediateResult
-		outcome, decision, err = decideImmediate(ctx, stored.Order.ExternalID, caller)
+		outcome, decision, err = decideImmediate(ctx, node.NewMutationKey(), stored.Order.ExternalID, caller)
 		verdict, rejects = decision.Verdict, decision.Rejects
 	default:
 		return domain.Order{}, VenueSendResult{}, fmt.Errorf("backend: order review mode %q is invalid", stored.Review.Mode)
@@ -241,7 +241,7 @@ func (s *Service) CancelOrderReview(
 	if err != nil {
 		return domain.Order{}, Attestation{}, nil, err
 	}
-	outcome, err := s.node.CancelOrderReview(ctx, stored.Order.ExternalID, caller)
+	outcome, err := s.node.CancelOrderReview(ctx, node.NewMutationKey(), stored.Order.ExternalID, caller)
 	att := attestationReceipt(outcome.AttestedEvent)
 	if err != nil {
 		return domain.Order{}, Attestation{}, nil, err

@@ -96,7 +96,7 @@ func TestLocalNode_SharedMarketDataServiceClosesOnlyAtFinalShutdown(t *testing.T
 	if _, err := n.realm.CreateAsset(ctx, domain.Asset{Code: "AAPL"}); err != nil {
 		t.Fatalf("CreateAsset: %v", err)
 	}
-	if err := n.DeleteAsset(ctx, "AAPL", true, testCaller); err != nil {
+	if err := n.DeleteAsset(ctx, NewMutationKey(), "AAPL", true, testCaller); err != nil {
 		t.Fatalf("DeleteAsset: %v", err)
 	}
 	if first.running || !second.running {

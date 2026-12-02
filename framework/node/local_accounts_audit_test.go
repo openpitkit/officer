@@ -32,14 +32,14 @@ func TestLocalNode_UpdateAccountAuditFilesRenameUnderBothCodes(t *testing.T) {
 	n, realm := newTestNode(t, engine)
 	ctx := context.Background()
 
-	created, err := n.CreateAccount(ctx, domain.Account{
+	created, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
 		Code: "account-old", Title: "Before",
 	}, testCaller)
 	if err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	updated, err := n.UpdateAccount(
-		ctx,
+		ctx, NewMutationKey(),
 		created.Code,
 		domain.Account{Code: "account-new", Title: "After"},
 		testCaller,
@@ -88,14 +88,14 @@ func TestLocalNode_UpdateAccountTitleOnlyAuditsOnce(t *testing.T) {
 	n, realm := newTestNode(t, engine)
 	ctx := context.Background()
 
-	created, err := n.CreateAccount(ctx, domain.Account{
+	created, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
 		Code: "account-a", Title: "Before",
 	}, testCaller)
 	if err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	if _, err := n.UpdateAccount(
-		ctx,
+		ctx, NewMutationKey(),
 		created.Code,
 		domain.Account{Code: created.Code, Title: "After"},
 		testCaller,

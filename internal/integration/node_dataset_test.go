@@ -65,7 +65,7 @@ func TestNodeHydratesAndResetsItsConfiguredDataset(t *testing.T) {
 		t.Fatalf("Health = %+v, %v", health, err)
 	}
 	caller := domain.Caller{Source: domain.SourceSystem}
-	if _, err := first.CreateAccount(ctx, domain.Account{Code: "persisted"}, caller); err != nil {
+	if _, err := first.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "persisted"}, caller); err != nil {
 		t.Fatal(err)
 	}
 	if err := first.Close(); err != nil {
@@ -84,7 +84,7 @@ func TestNodeHydratesAndResetsItsConfiguredDataset(t *testing.T) {
 	if err != nil || len(accounts) != 1 || accounts[0].Code != "persisted" {
 		t.Fatalf("rehydrated accounts = %+v, %v", accounts, err)
 	}
-	if _, err := second.ResetDatabase(ctx, caller); err != nil {
+	if _, err := second.ResetDatabase(ctx, node.NewMutationKey(), caller); err != nil {
 		t.Fatal(err)
 	}
 	accounts, err = second.ListAccounts(ctx)

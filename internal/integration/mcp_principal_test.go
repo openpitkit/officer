@@ -24,6 +24,7 @@ import (
 	"go.openpit.dev/officer/framework/backend"
 	"go.openpit.dev/officer/framework/domain"
 	frameworkmcp "go.openpit.dev/officer/framework/mcp"
+	"go.openpit.dev/officer/framework/node"
 )
 
 type principalStoreSource struct {
@@ -52,14 +53,14 @@ func TestMCPGuardPersistsOperatorPrincipal(t *testing.T) {
 	target, _ := newLocalNode(t)
 	for _, code := range []string{"AAPL", "USD"} {
 		if _, err := target.CreateAsset(
-			ctx, domain.Asset{Code: code}, domain.Caller{Source: domain.SourceSystem},
+			ctx, node.NewMutationKey(), domain.Asset{Code: code}, domain.Caller{Source: domain.SourceSystem},
 		); err != nil {
 			t.Fatalf("CreateAsset(%s): %v", code, err)
 		}
 	}
 	// The account exists, as an agent may not register one.
 	if _, err := target.CreateAccount(
-		ctx, domain.Account{Code: "mcp-account"}, domain.Caller{Source: domain.SourceSystem},
+		ctx, node.NewMutationKey(), domain.Account{Code: "mcp-account"}, domain.Caller{Source: domain.SourceSystem},
 	); err != nil {
 		t.Fatalf("CreateAccount(mcp-account): %v", err)
 	}

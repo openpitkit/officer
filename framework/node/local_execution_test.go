@@ -58,7 +58,7 @@ func TestLocalNode_VenueManagedReports(t *testing.T) {
 				if status == domain.OrderStatusFilled {
 					in.FillQuantity, in.FillPrice, in.LeavesQuantity = "2", "400", "0"
 				}
-				_, err := n.ApplyExecutionReport(ctx, in, caller)
+				_, err := n.ApplyExecutionReport(ctx, NewMutationKey(), in, caller)
 				if source == domain.SourceAPI {
 					if !errors.Is(err, domain.ErrVenueOrderManaged) {
 						t.Fatalf("manual report = %v", err)
@@ -156,14 +156,14 @@ func TestLocalNode_ApplyExecutionReportPersistsBothLegs(t *testing.T) {
 	ctx := context.Background()
 
 	const id domain.AccountID = "acc-1"
-	if _, err := n.CreateAccount(ctx, domain.Account{
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
 		Code: id, Currency: "USD",
 	}, testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	order := testOrder(t, st, id)
 
-	if _, err := n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+	if _, err := n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 		Order:          order.ExternalID,
 		BaseAsset:      "AAPL",
 		QuoteAsset:     "USD",
@@ -215,13 +215,13 @@ func TestLocalNode_ApplyExecutionReportLeavesAccountPnlUnchangedWithoutMatch(t *
 	n, st := newTestNode(t, eng)
 	ctx := context.Background()
 	const id domain.AccountID = "acc-1"
-	if _, err := n.CreateAccount(ctx, domain.Account{
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
 		Code: id, Currency: "USD", Pnl: "7",
 	}, testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	order := testOrder(t, st, id)
-	if _, err := n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+	if _, err := n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 		Order:          order.ExternalID,
 		FillQuantity:   "2",
 		FillPrice:      "400",
@@ -275,7 +275,7 @@ func TestLocalNode_ApplyExecutionReportPostEngineStoreFailureFatals(t *testing.T
 	}
 	order := testOrder(t, realm, "acc-1")
 
-	_, err = n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+	_, err = n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 		Order:          order.ExternalID,
 		BaseAsset:      "AAPL",
 		QuoteAsset:     "USD",
@@ -392,7 +392,7 @@ func TestLocalNode_ApplyExecutionReportChainFailurePhases(t *testing.T) {
 			}
 
 			_, err := n.ApplyExecutionReport(
-				ctx,
+				ctx, NewMutationKey(),
 
 				domain.ExecutionReportInput{
 					Order:          order.ExternalID,
@@ -470,7 +470,7 @@ func TestLocalNode_ApplyExecutionReportDuplicateIDDoesNotReachEngineOrFatal(t *t
 		LockPrice:      "400",
 		OrderStatus:    domain.OrderStatusFilled,
 	}
-	first, err := n.ApplyExecutionReport(ctx, input, testCaller)
+	first, err := n.ApplyExecutionReport(ctx, NewMutationKey(), input, testCaller)
 	if err != nil {
 		t.Fatalf("ApplyExecutionReport first: %v", err)
 	}
@@ -480,7 +480,7 @@ func TestLocalNode_ApplyExecutionReportDuplicateIDDoesNotReachEngineOrFatal(t *t
 
 	input.Order = secondOrder.ExternalID
 	input.ExternalID = first.ReportID
-	_, err = n.ApplyExecutionReport(ctx, input, testCaller)
+	_, err = n.ApplyExecutionReport(ctx, NewMutationKey(), input, testCaller)
 	if !errors.Is(err, domain.ErrAlreadyExists) {
 		t.Fatalf("duplicate ApplyExecutionReport = %v, want ErrAlreadyExists", err)
 	}
@@ -522,7 +522,7 @@ func TestLocalNode_WorkflowExecutionReportPanicPhases(t *testing.T) {
 			t.Cleanup(func() { _ = n.Close() })
 			order := testOrder(t, st.realm, "acc-1")
 			const reportID domain.ExternalID = "workflow-panic-report"
-			_, err := n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+			_, err := n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 				ExternalID: reportID, Order: order.ExternalID,
 				OrderStatus: domain.OrderStatusAccepted,
 			}, testCaller)
@@ -607,7 +607,7 @@ func TestLocalNode_ApplyExecutionReportWorkflowAuditFailureFatalsAfterCommit(
 	realm := st.realm
 	order := testOrder(t, realm, "acc-1")
 
-	_, err := n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+	_, err := n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 		Order:       order.ExternalID,
 		OrderStatus: domain.OrderStatusAccepted,
 	}, testCaller)
@@ -664,7 +664,7 @@ func TestLocalNode_ApplyExecutionReportDeletesComputedZeroSettledPosition(t *tes
 		t.Fatalf("UpsertBalance: %v", err)
 	}
 
-	_, err := n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+	_, err := n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 		Order:          order.ExternalID,
 		BaseAsset:      "AAPL",
 		QuoteAsset:     "USD",
@@ -707,7 +707,7 @@ func TestLocalNode_ApplyExecutionReportDeletesEmptySettledPosition(t *testing.T)
 		t.Fatalf("UpsertBalance: %v", err)
 	}
 
-	_, err := n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+	_, err := n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 		Order:          order.ExternalID,
 		BaseAsset:      "AAPL",
 		QuoteAsset:     "USD",
@@ -733,12 +733,12 @@ func TestLocalNode_ApplyExecutionReportIgnoresReportAssetFields(t *testing.T) {
 	ctx := context.Background()
 
 	const id domain.AccountID = "acc-1"
-	if _, err := n.CreateAccount(ctx, testAccount(id), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount(id), testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	order := testOrder(t, st, id)
 
-	if _, err := n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+	if _, err := n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 		Order:          order.ExternalID,
 		BaseAsset:      "GOLD",
 		QuoteAsset:     "EUR",
@@ -773,7 +773,7 @@ func TestLocalNode_ApplyExecutionReportUsesOrderAccountOverRouteKey(t *testing.T
 	n, st := newTestNode(t, eng)
 	ctx := context.Background()
 
-	order, err := n.SubmitOrder(ctx, domain.Order{
+	order, err := n.SubmitOrder(ctx, NewMutationKey(), domain.Order{
 		Account:     "acc-1",
 		BaseAsset:   "AAPL",
 		QuoteAsset:  "USD",
@@ -786,7 +786,7 @@ func TestLocalNode_ApplyExecutionReportUsesOrderAccountOverRouteKey(t *testing.T
 		t.Fatalf("SubmitOrder: %v", err)
 	}
 
-	if _, err := n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+	if _, err := n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 		Order:          order.ExternalID,
 		FillQuantity:   "2",
 		FillPrice:      "100",
@@ -822,12 +822,12 @@ func TestLocalNode_ApplyExecutionReportAuditsEngineBlock(t *testing.T) {
 	ctx := context.Background()
 
 	const id domain.AccountID = "acc-1"
-	if _, err := n.CreateAccount(ctx, testAccount(id), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount(id), testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	order := testOrder(t, st, id)
 
-	if _, err := n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+	if _, err := n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 		Order:          order.ExternalID,
 		BaseAsset:      "AAPL",
 		QuoteAsset:     "USD",
@@ -907,7 +907,7 @@ func TestLocalNode_ApplyExecutionReportForce(t *testing.T) {
 	ctx := context.Background()
 
 	const id domain.AccountID = "acc-1"
-	if _, err := n.CreateAccount(ctx, testAccount(id), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount(id), testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	order := testOrder(t, st, id)
@@ -917,7 +917,7 @@ func TestLocalNode_ApplyExecutionReportForce(t *testing.T) {
 		t.Fatalf("UpdateOrderStatus: %v", err)
 	}
 
-	if _, err := n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+	if _, err := n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 		Order:          order.ExternalID,
 		BaseAsset:      "AAPL",
 		QuoteAsset:     "USD",
@@ -984,7 +984,7 @@ func TestLocalNode_ForcedRejectedReportWithNoStoredReservation(t *testing.T) {
 		t.Fatalf("CreateOrder: %v", err)
 	}
 
-	_, err = n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+	_, err = n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 		Order:       order.ExternalID,
 		Force:       true,
 		OrderStatus: domain.OrderStatusRejected,
@@ -1016,12 +1016,12 @@ func TestLocalNode_RepeatedForcedCancellationUsesPreReportReservation(t *testing
 		LeavesQuantity: "3",
 		OrderStatus:    domain.OrderStatusCancelled,
 	}
-	if _, err := n.ApplyExecutionReport(ctx, report, testCaller); err != nil {
+	if _, err := n.ApplyExecutionReport(ctx, NewMutationKey(), report, testCaller); err != nil {
 		t.Fatalf("first terminal report: %v", err)
 	}
 	report.Force = true
 	eng.execReportOutcomes = nil
-	if _, err := n.ApplyExecutionReport(ctx, report, testCaller); err != nil {
+	if _, err := n.ApplyExecutionReport(ctx, NewMutationKey(), report, testCaller); err != nil {
 		t.Fatalf("repeated forced terminal report: %v", err)
 	}
 	if len(eng.execReportLeaves) != 2 ||
@@ -1053,7 +1053,7 @@ func TestLocalNode_TerminalNoFillStatusesRejectFill(t *testing.T) {
 			n, st := newTestNode(t, eng)
 			order := testOrder(t, st, "acc-1")
 			_, err := n.ApplyExecutionReport(
-				context.Background(),
+				context.Background(), NewMutationKey(),
 
 				domain.ExecutionReportInput{
 					Order:          order.ExternalID,
@@ -1100,7 +1100,7 @@ func TestLocalNode_TerminalNoFillWithNoStoredReservationErrors(t *testing.T) {
 		t.Fatalf("CreateOrder: %v", err)
 	}
 
-	_, err = n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+	_, err = n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 		Order:          order.ExternalID,
 		LeavesQuantity: "4",
 		OrderStatus:    domain.OrderStatusCancelled,
@@ -1145,7 +1145,7 @@ func TestLocalNode_TerminalNoFillUsesReservationWithoutStoredLeaves(t *testing.T
 	}
 
 	if _, err := n.ApplyExecutionReport(
-		ctx,
+		ctx, NewMutationKey(),
 
 		domain.ExecutionReportInput{
 			Order:       order.ExternalID,
@@ -1182,7 +1182,7 @@ func TestLocalNode_TerminalOverFillPreservesRawLeavesAndSuppliesZeroRemainder(t 
 	ctx := context.Background()
 	order := testOrder(t, st, "acc-1")
 
-	if _, err := n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+	if _, err := n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 		Order:          order.ExternalID,
 		FillQuantity:   "6",
 		FillPrice:      "400",
@@ -1237,7 +1237,7 @@ func TestLocalNode_PartialOverFillAuditsRecordedReservation(t *testing.T) {
 	}}
 
 	if _, err := n.ApplyExecutionReport(
-		ctx,
+		ctx, NewMutationKey(),
 
 		domain.ExecutionReportInput{
 			Order:          order.ExternalID,
@@ -1290,7 +1290,7 @@ func TestLocalNode_TerminalFillWithinRecordedReservationHasNoOverFillMarker(t *t
 	ctx := context.Background()
 	order := testOrder(t, st, "acc-1")
 
-	if _, err := n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+	if _, err := n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 		Order:          order.ExternalID,
 		FillQuantity:   "2",
 		FillPrice:      "400",
@@ -1329,7 +1329,7 @@ func TestLocalNode_TerminalReportRecordsCallerLeavesAndForwardsReservation(t *te
 		t.Fatalf("RecordOrderSettlement: %v", err)
 	}
 
-	if _, err := n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+	if _, err := n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 		Order:          order.ExternalID,
 		LeavesQuantity: "0.250",
 		OrderStatus:    domain.OrderStatusCancelled,
@@ -1382,7 +1382,7 @@ func TestLocalNode_CorruptStoredLeavesDoesNotBlockCancellation(t *testing.T) {
 				t.Fatalf("RecordOrderSettlement: %v", err)
 			}
 
-			_, err := n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+			_, err := n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 				Order:       order.ExternalID,
 				OrderStatus: domain.OrderStatusCancelled,
 			}, testCaller)
@@ -1417,12 +1417,12 @@ func TestLocalNode_ApplyExecutionReportForceOnOpenOrderDoesNotAuditForced(t *tes
 	ctx := context.Background()
 
 	const id domain.AccountID = "acc-1"
-	if _, err := n.CreateAccount(ctx, testAccount(id), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount(id), testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	order := testOrder(t, st, id)
 
-	if _, err := n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+	if _, err := n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 		Order:          order.ExternalID,
 		BaseAsset:      "AAPL",
 		QuoteAsset:     "USD",
@@ -1454,7 +1454,7 @@ func TestLocalNode_ApplyExecutionReportForceWorkflowAuditsBypass(t *testing.T) {
 	ctx := context.Background()
 
 	const id domain.AccountID = "acc-1"
-	if _, err := n.CreateAccount(ctx, testAccount(id), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount(id), testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	order := testOrder(t, st, id)
@@ -1464,7 +1464,7 @@ func TestLocalNode_ApplyExecutionReportForceWorkflowAuditsBypass(t *testing.T) {
 		t.Fatalf("UpdateOrderStatus: %v", err)
 	}
 
-	if _, err := n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+	if _, err := n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 		Order:       order.ExternalID,
 		Force:       true,
 		OrderStatus: domain.OrderStatusAccepted,
@@ -1496,12 +1496,12 @@ func TestLocalNode_ApplyExecutionReportStatusOnlyNoAccountWrites(t *testing.T) {
 	ctx := context.Background()
 
 	const id domain.AccountID = "acc-1"
-	if _, err := n.CreateAccount(ctx, testAccount(id), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount(id), testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	order := testOrder(t, st, id)
 
-	if _, err := n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+	if _, err := n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 		Order:       order.ExternalID,
 		BaseAsset:   "UNUSED_BASE",
 		QuoteAsset:  "UNUSED_QUOTE",
@@ -1560,12 +1560,12 @@ func TestLocalNode_ApplyExecutionReportUsesOrderFields(t *testing.T) {
 	ctx := context.Background()
 
 	const id domain.AccountID = "acc-1"
-	if _, err := n.CreateAccount(ctx, testAccount(id), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount(id), testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	order := testOrder(t, st, id)
 
-	if _, err := n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+	if _, err := n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 		Order:          order.ExternalID,
 		Account:        "wrong-account",
 		BaseAsset:      "WRONG",
@@ -1598,14 +1598,14 @@ func TestLocalNode_ApplyExecutionReportIgnoresCanceledContext(t *testing.T) {
 	ctx := context.Background()
 
 	const id domain.AccountID = "acc-1"
-	if _, err := n.CreateAccount(ctx, testAccount(id), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount(id), testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	order := testOrder(t, st, id)
 
 	reportCtx, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err := n.ApplyExecutionReport(reportCtx, domain.ExecutionReportInput{
+	if _, err := n.ApplyExecutionReport(reportCtx, NewMutationKey(), domain.ExecutionReportInput{
 		Order:          order.ExternalID,
 		BaseAsset:      "AAPL",
 		QuoteAsset:     "USD",
@@ -1634,11 +1634,11 @@ func TestLocalNode_ApplyExecutionReportUsesAccountChain(t *testing.T) {
 	ctx := context.Background()
 
 	const id domain.AccountID = "acc-1"
-	if _, err := n.CreateAccount(ctx, testAccount(id), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount(id), testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	order := testOrder(t, st, id)
-	if _, err := n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+	if _, err := n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 		Order:          order.ExternalID,
 		BaseAsset:      "AAPL",
 		QuoteAsset:     "USD",
@@ -1664,7 +1664,7 @@ func TestLocalNode_ApplyExecutionReportRejectsChainAccountMismatch(t *testing.T)
 	order := testOrder(t, st, "acc-1")
 
 	_, err := n.ApplyExecutionReport(
-		ctx,
+		ctx, NewMutationKey(),
 
 		domain.ExecutionReportInput{
 			Order:          order.ExternalID,
@@ -1710,7 +1710,7 @@ func TestLocalNode_ApplyExecutionReportRoutesFillableStatusesThroughEngine(t *te
 
 			const id domain.AccountID = "acc-1"
 			order := testOrder(t, st, id)
-			if _, err := n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+			if _, err := n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 				Order:          order.ExternalID,
 				FillQuantity:   "1",
 				FillPrice:      "400",
@@ -1763,7 +1763,7 @@ func TestLocalNode_ApplyExecutionReportRejectsFillWithNonFillStatus(t *testing.T
 
 			const id domain.AccountID = "acc-1"
 			order := testOrder(t, st, id)
-			_, err := n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+			_, err := n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 				Order:          order.ExternalID,
 				FillQuantity:   "1",
 				FillPrice:      "400",
@@ -1827,7 +1827,7 @@ func TestLocalNode_ApplyExecutionReportRoutesTerminalReportsThroughEngine(t *tes
 				t.Fatalf("UpdateOrderStatus: %v", err)
 			}
 			commission := &domain.Commission{Amount: "-0.25", Currency: "USD"}
-			if _, err := n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+			if _, err := n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 				Order:          order.ExternalID,
 				LeavesQuantity: tc.leaves,
 				Commission:     commission,
@@ -1889,7 +1889,7 @@ func TestLocalNode_ApplyExecutionReportRegistersThirdCommissionAsset(t *testing.
 	if _, ok, err := st.GetAsset(ctx, "BNB"); err != nil || ok {
 		t.Fatalf("GetAsset(BNB) before report = ok %v err %v, want absent", ok, err)
 	}
-	if _, err := n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+	if _, err := n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 		Order:          order.ExternalID,
 		LeavesQuantity: "2",
 		Commission:     &domain.Commission{Amount: "-0.01", Currency: "BNB"},
@@ -1948,7 +1948,7 @@ func TestLocalNode_ApplyExecutionReportPersistsAuditSafeOriginalRequest(t *testi
 		Force:          true,
 	}
 	want := domain.ExecutionReportRequestFromInput(in)
-	result, err := n.ApplyExecutionReport(ctx, in, testCaller)
+	result, err := n.ApplyExecutionReport(ctx, NewMutationKey(), in, testCaller)
 	if err != nil {
 		t.Fatalf("ApplyExecutionReport: %v", err)
 	}
@@ -2004,7 +2004,7 @@ func TestLocalNode_ApplyExecutionReportPersistsWorkflowStatusesWithoutEngine(t *
 
 			const id domain.AccountID = "acc-1"
 			order := testOrder(t, st, id)
-			result, err := n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+			result, err := n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 				ExternalID:  reportID,
 				Order:       order.ExternalID,
 				OrderStatus: tc.status,
@@ -2117,7 +2117,7 @@ func TestLocalNode_ApplyExecutionReportRejectsInvalidWorkflowReport(t *testing.T
 			in := tc.in
 			in.Order = order.ExternalID
 
-			if _, err := n.ApplyExecutionReport(ctx, in, testCaller); !errors.Is(err, domain.ErrInvalid) {
+			if _, err := n.ApplyExecutionReport(ctx, NewMutationKey(), in, testCaller); !errors.Is(err, domain.ErrInvalid) {
 				t.Fatalf("ApplyExecutionReport error = %v, want ErrInvalid", err)
 			}
 			if len(eng.execReportCalls) != 0 {
@@ -2147,7 +2147,7 @@ func TestLocalNode_ApplyExecutionReportWorkflowLeavesRecordsCallerValue(t *testi
 	ctx := context.Background()
 	order := testOrder(t, st, "acc-1")
 
-	if _, err := n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+	if _, err := n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 		Order:          order.ExternalID,
 		LeavesQuantity: "1.23000",
 		OrderStatus:    domain.OrderStatusAccepted,
@@ -2200,7 +2200,7 @@ func TestLocalNode_ApplyExecutionReportWorkflowCommissionLeaves(t *testing.T) {
 			n, st := newTestNode(t, eng)
 			ctx := context.Background()
 			order := testOrder(t, st, "acc-1")
-			if _, err := n.ApplyExecutionReport(ctx,
+			if _, err := n.ApplyExecutionReport(ctx, NewMutationKey(),
 				domain.ExecutionReportInput{
 					Order:          order.ExternalID,
 					LeavesQuantity: tc.leaves,
@@ -2250,12 +2250,12 @@ func TestLocalNode_ApplyExecutionReportNilPersistenceErrors(t *testing.T) {
 	realm := n.realm
 
 	const id domain.AccountID = "acc-1"
-	if _, err := n.CreateAccount(ctx, testAccount(id), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount(id), testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	order := testOrder(t, realm, id)
 
-	_, err := n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+	_, err := n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 		Order:          order.ExternalID,
 		FillQuantity:   "1",
 		FillPrice:      "400",
@@ -2298,7 +2298,7 @@ func TestLocalNode_PartialFillCancellationUsesPreReportReservation(t *testing.T)
 	ctx := context.Background()
 
 	const id domain.AccountID = "acc-1"
-	if _, err := n.CreateAccount(ctx, testAccount(id), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount(id), testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	order := testOrder(t, st, id)
@@ -2309,7 +2309,7 @@ func TestLocalNode_PartialFillCancellationUsesPreReportReservation(t *testing.T)
 		t.Fatalf("initial leaves = %q, want 2", order.Leaves)
 	}
 
-	if _, err := n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+	if _, err := n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 		Order:          order.ExternalID,
 		BaseAsset:      "AAPL",
 		QuoteAsset:     "USD",
@@ -2331,7 +2331,7 @@ func TestLocalNode_PartialFillCancellationUsesPreReportReservation(t *testing.T)
 	if partial.Order.Leaves != "1" || partial.Order.ReservedQuantity != "1" {
 		t.Fatalf("leaves after partial = %q, want 1", partial.Order.Leaves)
 	}
-	if _, err := n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+	if _, err := n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 		Order:          order.ExternalID,
 		LeavesQuantity: "0",
 		OrderStatus:    domain.OrderStatusCancelled,
@@ -2427,12 +2427,12 @@ func TestLocalNode_ApplyExecutionReportRejectsInvalidStatusBeforeEngine(t *testi
 	ctx := context.Background()
 
 	const id domain.AccountID = "acc-1"
-	if _, err := n.CreateAccount(ctx, testAccount(id), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount(id), testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	order := testOrder(t, st, id)
 
-	_, err := n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+	_, err := n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 		Order:        order.ExternalID,
 		BaseAsset:    "AAPL",
 		QuoteAsset:   "USD",
@@ -2465,7 +2465,7 @@ func TestLocalNode_ApplyExecutionReportRejectsFillOnWorkflowStatus(t *testing.T)
 	n, st := newTestNode(t, eng)
 	ctx := context.Background()
 	order := testOrder(t, st, "acc-1")
-	_, err := n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+	_, err := n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 		Order:        order.ExternalID,
 		FillQuantity: "1",
 		FillPrice:    "400",
@@ -2488,7 +2488,7 @@ func TestLocalNode_TerminalFillReleasesOwnRemainderAndPreservesReportedLeaves(t 
 
 	const id domain.AccountID = "acc-1"
 	order := testOrder(t, st, id)
-	_, err := n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+	_, err := n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 		Order:          order.ExternalID,
 		FillQuantity:   "1",
 		FillPrice:      "400",
@@ -2535,7 +2535,7 @@ func TestLocalNode_TerminalFillWithoutLeavesIsRejected(t *testing.T) {
 
 	const id domain.AccountID = "acc-1"
 	order := testOrder(t, st, id)
-	if _, err := n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+	if _, err := n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 		Order:        order.ExternalID,
 		FillQuantity: "1",
 		FillPrice:    "400",

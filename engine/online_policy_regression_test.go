@@ -65,19 +65,19 @@ func TestLocalNode_BrokerBarrierRemovalKeepsNativeEngineAndSink(t *testing.T) {
 		Principal: domain.PrincipalOperator,
 	}
 
-	if sink, err := n.PutRateLimit(ctx, domain.LimitRate{Mode: domain.RuleModeReject,
+	if sink, err := n.PutRateLimit(ctx, node.NewMutationKey(), domain.LimitRate{Mode: domain.RuleModeReject,
 		Scope: domain.ScopeBroker, MaxOrders: 100, Window: time.Second,
 	}, domain.LimitWriteReplace, domain.MissingAccountCreate, caller); err != nil || sink == nil {
 		t.Fatalf("PutRateLimit first barrier = (sink %T, %v), want one SDK-required rebuild", sink, err)
 	}
-	if sink, err := n.PutRateLimit(ctx, domain.LimitRate{Mode: domain.RuleModeReject,
+	if sink, err := n.PutRateLimit(ctx, node.NewMutationKey(), domain.LimitRate{Mode: domain.RuleModeReject,
 		Scope: domain.ScopeAsset, Asset: "USD", MaxOrders: 50, Window: time.Second,
 	}, domain.LimitWriteReplace, domain.MissingAccountCreate, caller); err != nil || sink != nil {
 		t.Fatalf("PutRateLimit asset = (sink %T, %v), want online success", sink, err)
 	}
 	sinkBefore := n.CurrentMarketDataSink()
 	buildsBefore := builds
-	if sink, err := n.DeleteLimit(ctx, node.LimitTarget{Mode: domain.RuleModeReject,
+	if sink, err := n.DeleteLimit(ctx, node.NewMutationKey(), node.LimitTarget{Mode: domain.RuleModeReject,
 		Policy: domain.PolicyRateLimit, Scope: domain.ScopeBroker,
 	}, caller); err != nil || sink != nil {
 		t.Fatalf("DeleteLimit rate broker = (sink %T, %v), want online success", sink, err)
@@ -86,13 +86,13 @@ func TestLocalNode_BrokerBarrierRemovalKeepsNativeEngineAndSink(t *testing.T) {
 		t.Fatal("rate broker removal rebuilt engine or replaced market-data sink")
 	}
 
-	if sink, err := n.PutOrderSizeLimit(ctx, domain.LimitOrderSize{
+	if sink, err := n.PutOrderSizeLimit(ctx, node.NewMutationKey(), domain.LimitOrderSize{
 		Mode:  domain.RuleModeReject,
 		Scope: domain.ScopeBroker, MaxQuantity: "100",
 	}, domain.LimitWriteReplace, domain.MissingAccountCreate, caller); err != nil || sink == nil {
 		t.Fatalf("PutOrderSizeLimit first barrier = (sink %T, %v), want one SDK-required rebuild", sink, err)
 	}
-	if sink, err := n.PutOrderSizeLimit(ctx, domain.LimitOrderSize{
+	if sink, err := n.PutOrderSizeLimit(ctx, node.NewMutationKey(), domain.LimitOrderSize{
 		Mode:  domain.RuleModeReject,
 		Scope: domain.ScopeUnderlyingAsset, Asset: "USD", MaxQuantity: "50",
 	}, domain.LimitWriteReplace, domain.MissingAccountCreate, caller); err != nil || sink != nil {
@@ -100,7 +100,7 @@ func TestLocalNode_BrokerBarrierRemovalKeepsNativeEngineAndSink(t *testing.T) {
 	}
 	sinkBefore = n.CurrentMarketDataSink()
 	buildsBefore = builds
-	if sink, err := n.DeleteLimit(ctx, node.LimitTarget{
+	if sink, err := n.DeleteLimit(ctx, node.NewMutationKey(), node.LimitTarget{
 		Policy: domain.PolicyOrderSizeLimit, Scope: domain.ScopeBroker, Mode: domain.RuleModeReject,
 	}, caller); err != nil || sink != nil {
 		t.Fatalf("DeleteLimit order-size broker = (sink %T, %v), want online success", sink, err)

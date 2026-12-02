@@ -71,6 +71,14 @@ when the paths `go list ./...` reports without an `internal` path element drift
 from the list. The module's `go.mod` ignore directive keeps npm's
 `web/node_modules` tree out of `go list ./...`.
 
+When calling a mutating `node.Node` method, pass a `node.MutationKey` after
+the context. Use an opaque nonempty string from the caller or create one with
+`node.NewMutationKey()` when starting the operation. If delivery fails and
+the outcome is unknown, transmit the same key and arguments on every retry.
+A remote implementation must return the original result for a repeat and
+refuse a key reused for a different operation. The built-in in-process node
+accepts the key and executes the command directly.
+
 ### Composing your own Officer
 
 `Register` fills a builder with the default composition: the SQLite store, one

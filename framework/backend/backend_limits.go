@@ -61,7 +61,7 @@ func (s *Service) PutSpotFundsLimitMode(ctx context.Context, limit domain.LimitS
 	}
 	s.marketDataMu.Lock()
 	defer s.marketDataMu.Unlock()
-	if err := s.node.SetSpotFundsLimitMode(ctx, limit.Mode, caller); err != nil {
+	if err := s.node.SetSpotFundsLimitMode(ctx, node.NewMutationKey(), limit.Mode, caller); err != nil {
 		return domain.LimitSpotFundsLimitMode{}, err
 	}
 	return persistedSpotFundsLimitMode(ctx, s.node)
@@ -168,7 +168,7 @@ func (s *Service) PutRateLimit(
 	s.marketDataMu.Lock()
 	defer s.marketDataMu.Unlock()
 	n := s.node
-	sink, err := n.PutRateLimit(ctx, scoped, write, scopedMissing, caller)
+	sink, err := n.PutRateLimit(ctx, node.NewMutationKey(), scoped, write, scopedMissing, caller)
 	if err := s.finishLimitChangeLocked(sink, err); err != nil {
 		return domain.LimitRate{}, err
 	}
@@ -209,7 +209,7 @@ func (s *Service) PutOrderSizeLimit(
 	s.marketDataMu.Lock()
 	defer s.marketDataMu.Unlock()
 	n := s.node
-	sink, err := n.PutOrderSizeLimit(ctx, scoped, write, scopedMissing, caller)
+	sink, err := n.PutOrderSizeLimit(ctx, node.NewMutationKey(), scoped, write, scopedMissing, caller)
 	if err := s.finishLimitChangeLocked(sink, err); err != nil {
 		return domain.LimitOrderSize{}, err
 	}
@@ -251,7 +251,7 @@ func (s *Service) PutPositionLimit(
 	s.marketDataMu.Lock()
 	defer s.marketDataMu.Unlock()
 	n := s.node
-	sink, err := n.PutPositionLimit(ctx, scoped, write, scopedMissing, caller)
+	sink, err := n.PutPositionLimit(ctx, node.NewMutationKey(), scoped, write, scopedMissing, caller)
 	if err := s.finishLimitChangeLocked(sink, err); err != nil {
 		return domain.LimitPosition{}, err
 	}
@@ -298,7 +298,7 @@ func (s *Service) PutSpotFundsPnlBoundsLimit(
 	defer s.marketDataMu.Unlock()
 	n := s.node
 	sink, err := n.PutSpotFundsPnlBoundsLimit(
-		ctx, scoped, write, scopedMissing, caller,
+		ctx, node.NewMutationKey(), scoped, write, scopedMissing, caller,
 	)
 	if err := s.finishLimitChangeLocked(sink, err); err != nil {
 		return domain.LimitSpotFundsPnlBounds{}, err
@@ -328,7 +328,7 @@ func (s *Service) DeleteLimit(ctx context.Context, target node.LimitTarget) erro
 	s.marketDataMu.Lock()
 	defer s.marketDataMu.Unlock()
 	n := s.node
-	sink, err := n.DeleteLimit(ctx, target, caller)
+	sink, err := n.DeleteLimit(ctx, node.NewMutationKey(), target, caller)
 	return s.finishLimitChangeLocked(sink, err)
 }
 

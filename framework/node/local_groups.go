@@ -37,7 +37,7 @@ import (
 // CreateGroup persists a new account group, publishes its stable engine id, and
 // applies its group-owned runtime state without replacing the engine or sink.
 func (n *localNode) CreateGroup(
-	ctx context.Context, group domain.AccountGroup, caller domain.Caller,
+	ctx context.Context, _ MutationKey, group domain.AccountGroup, caller domain.Caller,
 ) (domain.AccountGroup, error) {
 	if err := n.beginLiveIdentityPublication(); err != nil {
 		return domain.AccountGroup{}, err
@@ -202,7 +202,7 @@ func (n *localNode) GetGroup(
 // Auto-creating that record also publishes the assigned engine group id into
 // the live resolver under the identity gate.
 func (n *localNode) SetGroupNotes(
-	ctx context.Context, code, notes string, caller domain.Caller,
+	ctx context.Context, _ MutationKey, code, notes string, caller domain.Caller,
 ) error {
 	if err := n.beginLiveIdentityPublication(); err != nil {
 		return err
@@ -240,7 +240,7 @@ func (n *localNode) SetGroupNotes(
 // UpdateGroup replaces a group's public code and title while retaining its
 // stable EngineGroupID and SDK-owned membership and block state.
 func (n *localNode) UpdateGroup(
-	ctx context.Context,
+	ctx context.Context, _ MutationKey,
 	oldCode string,
 	group domain.AccountGroup,
 	caller domain.Caller,
@@ -321,7 +321,7 @@ func renamedGroupAuditCodes(prevCode, code string) []string {
 // admitted account lanes. The SDK chain itself routes on the group's synthetic
 // administrative key; the gate is not a replacement lane.
 func (n *localNode) SetGroupBlocked(
-	ctx context.Context, code string, blocked bool, reason string, caller domain.Caller,
+	ctx context.Context, _ MutationKey, code string, blocked bool, reason string, caller domain.Caller,
 ) error {
 	if err := n.beginLiveIdentityPublication(); err != nil {
 		return err
@@ -543,7 +543,7 @@ func (n *localNode) ensureGroupRegisteredLocked(
 // rate-limit barrier is configured, since the engine rebuild would reset every
 // rate-limit window.
 func (n *localNode) DeleteGroup(
-	ctx context.Context, code string, force bool, caller domain.Caller,
+	ctx context.Context, _ MutationKey, code string, force bool, caller domain.Caller,
 ) error {
 	if err := n.beginEngineRestart(); err != nil {
 		return err
