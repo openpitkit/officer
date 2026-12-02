@@ -361,8 +361,8 @@ func TestOrderReviewAlertDecisionBeforePublication(t *testing.T) {
 	entered := make(chan domain.Order, 1)
 	release := make(chan struct{})
 	unblock := sync.OnceFunc(func() { close(release) })
-	builder.SetNodeBuilder(func(ctx context.Context, st store.Store, fatal frameworkapp.FatalShutdownHook) (node.Node, fwengine.Engine, error) {
-		n, eng, err := node.NewLocalNode(ctx, domain.DefaultRealm, st, engine.NewOpenPitEngineBuildFunc(), fatal)
+	builder.SetNodeBuilder(func(ctx context.Context, st store.Store, fatal frameworkapp.FatalShutdownHook, options ...node.LocalOption) (node.Node, fwengine.Engine, error) {
+		n, eng, err := node.NewLocalNode(ctx, domain.DefaultRealm, st, engine.NewOpenPitEngineBuildFunc(), fatal, options...)
 		if err != nil {
 			return nil, eng, err
 		}
