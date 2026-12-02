@@ -93,10 +93,14 @@ func newOrderReviewTestNode(t *testing.T, mode string, held ...bool) (*localNode
 	}
 	var err error
 	if mode == domain.SubmitModeHold {
-		order, err = n.SubmitOrder(context.Background(), order, domain.MissingAccountCreate, testCaller)
+		var submitted OrderOutcome
+		submitted, err = n.SubmitOrder(context.Background(), order, domain.MissingAccountCreate, testCaller, nil)
+		order = submitted.Order
 	} else {
 		var result engine.ImmediateResult
-		order, result, err = n.SubmitImmediate(context.Background(), order, domain.MissingAccountCreate, testCaller)
+		var submitted OrderOutcome
+		submitted, result, err = n.SubmitImmediate(context.Background(), order, domain.MissingAccountCreate, testCaller, nil)
+		order = submitted.Order
 		if eng.held && err == nil && (!reflect.DeepEqual(result.Lock, eng.submitLock) || result.SettlementLockPrice != "100" || result.ExecutionReport != nil) {
 			t.Fatalf("held immediate result lost lock estimate or executed: %+v", result)
 		}
@@ -699,7 +703,7 @@ func TestLocalNode_HeldReviewPublicGuards(t *testing.T) {
 				calls := eng.preTradeCalls
 				switch operation {
 				case "cancel":
-					_, _, err = n.CancelOrder(ctx, waiting.ExternalID, "0", testCaller)
+					_, _, err = n.CancelOrder(ctx, waiting.ExternalID, "0", "", testCaller)
 				case "confirm":
 					_, err = n.ConfirmOrder(ctx, waiting.ExternalID, testCaller)
 				case "report":
@@ -888,9 +892,13 @@ func TestLocalNode_OrderReviewAccept(t *testing.T) {
 			input := waiting
 			var accepted domain.Order
 			if mode == domain.SubmitModeHold {
-				accepted, err = baseline.SubmitOrder(context.Background(), input, domain.MissingAccountCreate, testCaller)
+				var submitted OrderOutcome
+				submitted, err = baseline.SubmitOrder(context.Background(), input, domain.MissingAccountCreate, testCaller, nil)
+				accepted = submitted.Order
 			} else {
-				accepted, _, err = baseline.SubmitImmediate(context.Background(), input, domain.MissingAccountCreate, testCaller)
+				var submitted OrderOutcome
+				submitted, _, err = baseline.SubmitImmediate(context.Background(), input, domain.MissingAccountCreate, testCaller, nil)
+				accepted = submitted.Order
 			}
 			if err != nil {
 				t.Fatalf("baseline submit: %v", err)
@@ -1086,7 +1094,7 @@ func TestLocalNode_OrderReviewNonWaiting(t *testing.T) {
 			order, err := n.SubmitOrder(context.Background(), domain.Order{
 				Account: "non-waiting", ExternalID: "non-waiting-order", BaseAsset: "AAPL", QuoteAsset: "USD",
 				Side: domain.OrderSideBuy, AmountKind: domain.OrderAmountKindQuantity, AmountValue: "1", Price: "100",
-			}, domain.MissingAccountCreate, testCaller)
+			}, domain.MissingAccountCreate, testCaller, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

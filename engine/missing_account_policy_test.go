@@ -161,10 +161,7 @@ func TestPutOrderSizeLimit_CreatedAccountBarrierIsEnforced(t *testing.T) {
 	assertAutoCreatedByBarrier(t, n, account)
 	fundMissingAccount(t, n, caller, account)
 
-	within, err := n.SubmitOrder(
-		ctx, missingAccountOrder(account, "0.5"),
-		domain.MissingAccountCreate, caller,
-	)
+	within, err := n.SubmitOrder(ctx, missingAccountOrder(account, "0.5"), domain.MissingAccountCreate, caller, nil)
 	if err != nil {
 		t.Fatalf("SubmitOrder within barrier: %v", err)
 	}
@@ -172,10 +169,7 @@ func TestPutOrderSizeLimit_CreatedAccountBarrierIsEnforced(t *testing.T) {
 		t.Fatalf("order within barrier status = %q, want committed", within.Status)
 	}
 
-	over, err := n.SubmitOrder(
-		ctx, missingAccountOrder(account, "5"),
-		domain.MissingAccountCreate, caller,
-	)
+	over, err := n.SubmitOrder(ctx, missingAccountOrder(account, "5"), domain.MissingAccountCreate, caller, nil)
 	if err != nil {
 		t.Fatalf("SubmitOrder over barrier: %v", err)
 	}
@@ -202,10 +196,7 @@ func TestPutRateLimit_CreatedAccountBarrierIsEnforced(t *testing.T) {
 	assertAutoCreatedByBarrier(t, n, account)
 	fundMissingAccount(t, n, caller, account)
 
-	first, err := n.SubmitOrder(
-		ctx, missingAccountOrder(account, "0.5"),
-		domain.MissingAccountCreate, caller,
-	)
+	first, err := n.SubmitOrder(ctx, missingAccountOrder(account, "0.5"), domain.MissingAccountCreate, caller, nil)
 	if err != nil {
 		t.Fatalf("first SubmitOrder: %v", err)
 	}
@@ -213,10 +204,7 @@ func TestPutRateLimit_CreatedAccountBarrierIsEnforced(t *testing.T) {
 		t.Fatalf("first order status = %q, want committed", first.Status)
 	}
 
-	second, err := n.SubmitOrder(
-		ctx, missingAccountOrder(account, "0.5"),
-		domain.MissingAccountCreate, caller,
-	)
+	second, err := n.SubmitOrder(ctx, missingAccountOrder(account, "0.5"), domain.MissingAccountCreate, caller, nil)
 	if err != nil {
 		t.Fatalf("second SubmitOrder: %v", err)
 	}
@@ -254,19 +242,13 @@ func TestPutSpotFundsPnlBoundsLimit_CreatedAccountBarrierIsEnforced(t *testing.T
 	// Buy high, then sell low: the round trip realizes an account-currency loss
 	// well past the barrier the create call installed.
 	buy := missingAccountOrder(account, "1")
-	if _, result, err := n.SubmitImmediate(
-		ctx, buy,
-		domain.MissingAccountCreate, caller,
-	); err != nil || result.Verdict != domain.VerdictAccept {
+	if _, result, err := n.SubmitImmediate(ctx, buy, domain.MissingAccountCreate, caller, nil); err != nil || result.Verdict != domain.VerdictAccept {
 		t.Fatalf("buy SubmitImmediate: err=%v result=%+v", err, result)
 	}
 	sell := buy
 	sell.Side = domain.OrderSideSell
 	sell.Price = "1"
-	if _, result, err := n.SubmitImmediate(
-		ctx, sell,
-		domain.MissingAccountCreate, caller,
-	); err != nil || result.Verdict != domain.VerdictAccept {
+	if _, result, err := n.SubmitImmediate(ctx, sell, domain.MissingAccountCreate, caller, nil); err != nil || result.Verdict != domain.VerdictAccept {
 		t.Fatalf("sell SubmitImmediate: err=%v result=%+v", err, result)
 	}
 
@@ -317,9 +299,7 @@ func TestPutSpotFundsPnlBoundsLimit_UnrealizedAndTotalBlockOnNextOrder(t *testin
 
 			mark("100")
 			buy := missingAccountOrder(account, "1")
-			if _, result, err := n.SubmitImmediate(
-				ctx, buy, domain.MissingAccountCreate, caller,
-			); err != nil || result.Verdict != domain.VerdictAccept {
+			if _, result, err := n.SubmitImmediate(ctx, buy, domain.MissingAccountCreate, caller, nil); err != nil || result.Verdict != domain.VerdictAccept {
 				t.Fatalf("buy at the mark: err=%v result=%+v", err, result)
 			}
 			if stored, _, err := n.GetAccountState(ctx, account); err != nil || stored.Blocked {
@@ -328,9 +308,7 @@ func TestPutSpotFundsPnlBoundsLimit_UnrealizedAndTotalBlockOnNextOrder(t *testin
 
 			// An unrealized loss of 50 on the one BTC, past the -10 bound.
 			mark("50")
-			if _, result, err := n.SubmitImmediate(
-				ctx, buy, domain.MissingAccountCreate, caller,
-			); err != nil || result.Verdict != domain.VerdictReject {
+			if _, result, err := n.SubmitImmediate(ctx, buy, domain.MissingAccountCreate, caller, nil); err != nil || result.Verdict != domain.VerdictReject {
 				t.Fatalf("order after the breach: err=%v result=%+v, want rejected", err, result)
 			}
 			assertPnlBlocked(t, n, account, wantDetails)
@@ -342,9 +320,7 @@ func TestPutSpotFundsPnlBoundsLimit_UnrealizedAndTotalBlockOnNextOrder(t *testin
 			assertPnlBlocked(t, n, account, wantDetails)
 			mark = btcMarker(t, n, caller)
 			mark("100")
-			if _, result, err := n.SubmitImmediate(
-				ctx, buy, domain.MissingAccountCreate, caller,
-			); err != nil || result.Verdict != domain.VerdictReject {
+			if _, result, err := n.SubmitImmediate(ctx, buy, domain.MissingAccountCreate, caller, nil); err != nil || result.Verdict != domain.VerdictReject {
 				t.Fatalf("order after the restart: err=%v result=%+v, want rejected", err, result)
 			}
 
@@ -356,9 +332,7 @@ func TestPutSpotFundsPnlBoundsLimit_UnrealizedAndTotalBlockOnNextOrder(t *testin
 			if stored, _, err := n.GetAccountState(ctx, account); err != nil || stored.Blocked {
 				t.Fatalf("account after the unblock = %+v (err %v), want not blocked", stored, err)
 			}
-			if _, result, err := n.SubmitImmediate(
-				ctx, buy, domain.MissingAccountCreate, caller,
-			); err != nil || result.Verdict != domain.VerdictAccept {
+			if _, result, err := n.SubmitImmediate(ctx, buy, domain.MissingAccountCreate, caller, nil); err != nil || result.Verdict != domain.VerdictAccept {
 				t.Fatalf("order after the unblock: err=%v result=%+v, want accepted", err, result)
 			}
 		})
@@ -390,9 +364,7 @@ func TestPutSpotFundsPnlBoundsLimit_RestartWithinBoundStaysUnblocked(t *testing.
 	}
 	fundMissingAccount(t, n, caller, account)
 	btcMarker(t, n, caller)("100")
-	if _, result, err := n.SubmitImmediate(
-		ctx, missingAccountOrder(account, "1"), domain.MissingAccountCreate, caller,
-	); err != nil || result.Verdict != domain.VerdictAccept {
+	if _, result, err := n.SubmitImmediate(ctx, missingAccountOrder(account, "1"), domain.MissingAccountCreate, caller, nil); err != nil || result.Verdict != domain.VerdictAccept {
 		t.Fatalf("buy at the mark: err=%v result=%+v", err, result)
 	}
 
@@ -430,9 +402,7 @@ func TestPutSpotFundsPnlBoundsLimit_RealizedBlocksAtPreTrade(t *testing.T) {
 	sell.Side = domain.OrderSideSell
 	sell.Price = "1"
 	for _, o := range []domain.Order{buy, sell} {
-		if _, result, err := n.SubmitImmediate(
-			ctx, o, domain.MissingAccountCreate, caller,
-		); err != nil || result.Verdict != domain.VerdictAccept {
+		if _, result, err := n.SubmitImmediate(ctx, o, domain.MissingAccountCreate, caller, nil); err != nil || result.Verdict != domain.VerdictAccept {
 			t.Fatalf("%s SubmitImmediate: err=%v result=%+v", o.Side, err, result)
 		}
 	}
@@ -443,9 +413,7 @@ func TestPutSpotFundsPnlBoundsLimit_RealizedBlocksAtPreTrade(t *testing.T) {
 	); err != nil {
 		t.Fatalf("unblock: %v", err)
 	}
-	if _, result, err := n.SubmitImmediate(
-		ctx, buy, domain.MissingAccountCreate, caller,
-	); err != nil || result.Verdict != domain.VerdictReject {
+	if _, result, err := n.SubmitImmediate(ctx, buy, domain.MissingAccountCreate, caller, nil); err != nil || result.Verdict != domain.VerdictReject {
 		t.Fatalf("order after the unblock: err=%v result=%+v, want rejected", err, result)
 	}
 	assertPnlBlocked(t, n, account, "realized pnl")

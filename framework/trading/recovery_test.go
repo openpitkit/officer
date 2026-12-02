@@ -191,7 +191,7 @@ func TestClaimReportFailure(t *testing.T) {
 					if failure == "sink-error" {
 						return claimErr
 					}
-					if _, _, err := f.n.CancelOrder(ctx, order.ExternalID, "0", testCaller); err != nil {
+					if _, _, err := f.n.CancelOrder(ctx, order.ExternalID, "0", "", testCaller); err != nil {
 						return err
 					}
 				}

@@ -41,6 +41,7 @@ import (
 // touches an engine or a store, so the backend validation/routing tests run in
 // isolation.
 type fakeNode struct {
+	attestor     node.OrderAttestorFactory
 	version      string
 	accounts     []domain.Account
 	assets       []domain.Asset
@@ -915,7 +916,7 @@ func (n *fakeNode) recordRejected(order domain.Order, rejects []domain.OrderReje
 	n.appendEvent(order.ExternalID, domain.OrderEventPreTradeRejected, payload)
 }
 
-func (n *fakeNode) SubmitOrder(
+func (n *fakeNode) submitOrder(
 	_ context.Context, o domain.Order,
 	missing domain.MissingAccountPolicy, caller domain.Caller,
 ) (domain.Order, error) {
@@ -977,7 +978,37 @@ func (n *fakeNode) SubmitOrder(
 	return order, nil
 }
 
-func (n *fakeNode) SubmitOrderWithAttestation(
+func (n *fakeNode) SubmitOrder(ctx context.Context, o domain.Order, missing domain.MissingAccountPolicy,
+	caller domain.Caller, destination *domain.TradingDestination) (node.OrderOutcome, error) {
+	var build func(domain.Order, fwengine.OrderResult) store.EventAttestor
+	if n.attestor != nil && !o.DropCopy {
+		attest, err := n.attestor(ctx, n, node.OrderOperation{RequestType: domain.AttestationRequestSubmit,
+			Mode: domain.SubmitModeHold, Caller: caller, Order: o.ExternalID})
+		if err != nil {
+			return node.OrderOutcome{}, err
+		}
+		build = func(o domain.Order, result fwengine.OrderResult) store.EventAttestor {
+			return attest(o, node.OrderDecision{Verdict: result.Verdict, Rejects: result.Rejects,
+				Reviews: result.Reviews, SettlementLockPrice: result.SettlementLockPrice})
+		}
+	}
+	order, result, err := n.submitOrderWithAttestor(ctx, o, missing, caller, destination, build)
+	if err != nil {
+		return node.OrderOutcome{}, err
+	}
+	out := node.OrderOutcome{Order: order, Verdict: result.Verdict, Rejects: result.Rejects, Reviews: result.Reviews}
+	for _, event := range n.orderEvents[order.ExternalID] {
+		att, ok := n.attestations[event.ExternalID]
+		event.Attestation = &att
+		if ok && att.RequestType == domain.AttestationRequestSubmit &&
+			(event.Type == domain.OrderEventPreTradeAccepted || event.Type == domain.OrderEventPreTradeReview || event.Type == domain.OrderEventPreTradeRejected) {
+			out.AttestedEvent = &event
+		}
+	}
+	return out, nil
+}
+
+func (n *fakeNode) submitOrderWithAttestor(
 	ctx context.Context,
 	o domain.Order,
 	missing domain.MissingAccountPolicy,
@@ -987,7 +1018,7 @@ func (n *fakeNode) SubmitOrderWithAttestation(
 ) (domain.Order, fwengine.OrderResult, error) {
 	snapshot := n.snapshotOrderTxn()
 	before := len(n.orderEvents[o.ExternalID])
-	order, err := n.SubmitOrder(ctx, o, missing, caller)
+	order, err := n.submitOrder(ctx, o, missing, caller)
 	if err != nil {
 		return domain.Order{}, fwengine.OrderResult{}, err
 	}
@@ -1016,7 +1047,7 @@ func (n *fakeNode) SubmitOrderWithAttestation(
 	return order, result, nil
 }
 
-func (n *fakeNode) SubmitImmediate(
+func (n *fakeNode) submitImmediate(
 	_ context.Context, o domain.Order,
 	missing domain.MissingAccountPolicy, _ domain.Caller,
 ) (domain.Order, fwengine.ImmediateResult, error) {
@@ -1127,7 +1158,37 @@ func completeFakeImmediateResult(
 	return result
 }
 
-func (n *fakeNode) SubmitImmediateWithAttestation(
+func (n *fakeNode) SubmitImmediate(ctx context.Context, o domain.Order, missing domain.MissingAccountPolicy,
+	caller domain.Caller, destination *domain.TradingDestination) (node.OrderOutcome, fwengine.ImmediateResult, error) {
+	var build func(domain.Order, fwengine.ImmediateResult) store.EventAttestor
+	if n.attestor != nil && !o.DropCopy {
+		attest, err := n.attestor(ctx, n, node.OrderOperation{RequestType: domain.AttestationRequestSubmit,
+			Mode: domain.SubmitModeImmediate, Caller: caller, Order: o.ExternalID})
+		if err != nil {
+			return node.OrderOutcome{}, fwengine.ImmediateResult{}, err
+		}
+		build = func(o domain.Order, result fwengine.ImmediateResult) store.EventAttestor {
+			return attest(o, node.OrderDecision{Verdict: result.Verdict, Rejects: result.Rejects,
+				Reviews: result.Reviews, SettlementLockPrice: result.SettlementLockPrice, Persistence: result.Persistence})
+		}
+	}
+	order, result, err := n.submitImmediateWithAttestor(ctx, o, missing, caller, destination, build)
+	if err != nil {
+		return node.OrderOutcome{}, fwengine.ImmediateResult{}, err
+	}
+	out := node.OrderOutcome{Order: order, Verdict: result.Verdict, Rejects: result.Rejects, Reviews: result.Reviews}
+	for _, event := range n.orderEvents[order.ExternalID] {
+		att, ok := n.attestations[event.ExternalID]
+		event.Attestation = &att
+		if ok && att.RequestType == domain.AttestationRequestSubmit &&
+			(event.Type == domain.OrderEventPreTradeAccepted || event.Type == domain.OrderEventPreTradeReview || event.Type == domain.OrderEventPreTradeRejected) {
+			out.AttestedEvent = &event
+		}
+	}
+	return out, result, nil
+}
+
+func (n *fakeNode) submitImmediateWithAttestor(
 	ctx context.Context,
 	o domain.Order,
 	missing domain.MissingAccountPolicy,
@@ -1137,7 +1198,7 @@ func (n *fakeNode) SubmitImmediateWithAttestation(
 ) (domain.Order, fwengine.ImmediateResult, error) {
 	snapshot := n.snapshotOrderTxn()
 	before := len(n.orderEvents[o.ExternalID])
-	order, result, err := n.SubmitImmediate(ctx, o, missing, caller)
+	order, result, err := n.submitImmediate(ctx, o, missing, caller)
 	if err != nil {
 		return domain.Order{}, fwengine.ImmediateResult{}, err
 	}
@@ -1354,7 +1415,7 @@ func (n *fakeNode) CancelOrderReview(
 	return order, nil
 }
 
-func (n *fakeNode) ConfirmOrder(
+func (n *fakeNode) confirmOrder(
 	_ context.Context, orderID domain.ExternalID, _ domain.Caller,
 ) (domain.Order, error) {
 	n.recordCall("ConfirmOrder", orderID)
@@ -1375,26 +1436,50 @@ func (n *fakeNode) ConfirmOrder(
 	return order, nil
 }
 
-func (n *fakeNode) ConfirmOrderWithAttestation(
+func (n *fakeNode) ConfirmOrder(
 	ctx context.Context,
 	orderID domain.ExternalID,
 	caller domain.Caller,
-	attest store.EventAttestor,
-) (domain.Order, error) {
+) (node.OrderOutcome, error) {
+	var recorded *domain.OrderEvent
+	var attest store.EventAttestor
+	if n.attestor != nil {
+		op := node.OrderOperation{RequestType: domain.AttestationRequestConfirm, Order: orderID, Caller: caller}
+		detail, err := n.readOrder(op.Order)
+		if err != nil {
+			return node.OrderOutcome{}, err
+		}
+		op.Recorded = &detail
+		factory, err := n.attestor(ctx, n, op)
+		if err != nil {
+			return node.OrderOutcome{}, err
+		}
+		if factory != nil {
+			inner := factory(n.orders[orderID], node.OrderDecision{})
+			attest = func(ctx context.Context, event domain.OrderEvent) (domain.EventAttestation, bool, error) {
+				att, ok, err := inner(ctx, event)
+				if ok && err == nil && (recorded == nil || event.Type == domain.OrderEventFill) {
+					event.Attestation = &att
+					recorded = &event
+				}
+				return att, ok, err
+			}
+		}
+	}
 	snapshot := n.snapshotOrderTxn()
 	before := len(n.orderEvents[orderID])
-	order, err := n.ConfirmOrder(ctx, orderID, caller)
+	order, err := n.confirmOrder(ctx, orderID, caller)
 	if err != nil {
-		return domain.Order{}, err
+		return node.OrderOutcome{}, err
 	}
 	if err := n.attestNewEvents(ctx, orderID, before, attest); err != nil {
 		n.restoreOrderTxn(snapshot)
-		return domain.Order{}, err
+		return node.OrderOutcome{}, err
 	}
-	return order, nil
+	return node.OrderOutcome{Order: order, AttestedEvent: recorded}, nil
 }
 
-func (n *fakeNode) CancelOrder(
+func (n *fakeNode) cancelOrder(
 	_ context.Context,
 	orderID domain.ExternalID,
 	leavesQuantity string,
@@ -1449,27 +1534,51 @@ func (n *fakeNode) CancelOrder(
 	return order, fwengine.ExecutionReportResult{Persistence: &persistence}, nil
 }
 
-func (n *fakeNode) CancelOrderWithAttestation(
+func (n *fakeNode) CancelOrder(
 	ctx context.Context,
 	orderID domain.ExternalID,
-	leavesQuantity string,
+	leavesQuantity, reason string,
 	caller domain.Caller,
-	attest store.EventAttestor,
-) (domain.Order, fwengine.ExecutionReportResult, error) {
+) (node.OrderOutcome, fwengine.ExecutionReportResult, error) {
+	var recorded *domain.OrderEvent
+	var attest store.EventAttestor
+	if n.attestor != nil {
+		op := node.OrderOperation{RequestType: domain.AttestationRequestCancel, Order: orderID, Caller: caller, Reason: reason}
+		detail, err := n.readOrder(op.Order)
+		if err != nil {
+			return node.OrderOutcome{}, fwengine.ExecutionReportResult{}, err
+		}
+		op.Recorded = &detail
+		factory, err := n.attestor(ctx, n, op)
+		if err != nil {
+			return node.OrderOutcome{}, fwengine.ExecutionReportResult{}, err
+		}
+		if factory != nil {
+			inner := factory(n.orders[orderID], node.OrderDecision{})
+			attest = func(ctx context.Context, event domain.OrderEvent) (domain.EventAttestation, bool, error) {
+				att, ok, err := inner(ctx, event)
+				if ok && err == nil && (recorded == nil || event.Type == domain.OrderEventFill) {
+					event.Attestation = &att
+					recorded = &event
+				}
+				return att, ok, err
+			}
+		}
+	}
 	snapshot := n.snapshotOrderTxn()
 	before := len(n.orderEvents[orderID])
-	order, result, err := n.CancelOrder(ctx, orderID, leavesQuantity, caller)
+	order, result, err := n.cancelOrder(ctx, orderID, leavesQuantity, caller)
 	if err != nil {
-		return domain.Order{}, fwengine.ExecutionReportResult{}, err
+		return node.OrderOutcome{}, fwengine.ExecutionReportResult{}, err
 	}
 	if err := n.attestNewEvents(ctx, orderID, before, attest); err != nil {
 		n.restoreOrderTxn(snapshot)
-		return domain.Order{}, fwengine.ExecutionReportResult{}, err
+		return node.OrderOutcome{}, fwengine.ExecutionReportResult{}, err
 	}
-	return order, result, nil
+	return node.OrderOutcome{Order: order, AttestedEvent: recorded}, result, nil
 }
 
-func (n *fakeNode) ApplyExecutionReport(
+func (n *fakeNode) applyExecutionReport(
 	_ context.Context, in domain.ExecutionReportInput, caller domain.Caller,
 ) (fwengine.ExecutionReportResult, error) {
 	n.recordCall("ApplyExecutionReport", in.Order)
@@ -1558,35 +1667,63 @@ func (n *fakeNode) ApplyExecutionReport(
 	}, nil
 }
 
-func (n *fakeNode) ApplyExecutionReportWithAttestation(
+func (n *fakeNode) ApplyExecutionReport(
 	ctx context.Context,
 	in domain.ExecutionReportInput,
 	caller domain.Caller,
-	attest store.EventAttestor,
-) (fwengine.ExecutionReportResult, error) {
+) (node.ExecutionReportOutcome, error) {
+	var recorded *domain.OrderEvent
+	var attest store.EventAttestor
+	if n.attestor != nil {
+		op := node.OrderOperation{RequestType: domain.AttestationRequestExecutionReport, Order: in.Order, Caller: caller, ReportStatus: in.OrderStatus}
+		detail, err := n.readOrder(op.Order)
+		if err != nil {
+			return node.ExecutionReportOutcome{}, err
+		}
+		op.Recorded = &detail
+		factory, err := n.attestor(ctx, n, op)
+		if err != nil {
+			return node.ExecutionReportOutcome{}, err
+		}
+		if factory != nil {
+			inner := factory(n.orders[in.Order], node.OrderDecision{})
+			attest = func(ctx context.Context, event domain.OrderEvent) (domain.EventAttestation, bool, error) {
+				att, ok, err := inner(ctx, event)
+				if ok && err == nil && (recorded == nil || event.Type == domain.OrderEventFill) {
+					event.Attestation = &att
+					recorded = &event
+				}
+				return att, ok, err
+			}
+		}
+	}
 	snapshot := n.snapshotOrderTxn()
 	before := len(n.orderEvents[in.Order])
-	result, err := n.ApplyExecutionReport(ctx, in, caller)
+	result, err := n.applyExecutionReport(ctx, in, caller)
 	if err != nil {
-		return fwengine.ExecutionReportResult{}, err
+		return node.ExecutionReportOutcome{}, err
 	}
 	if attest != nil && len(n.orderEvents[in.Order]) == before {
 		n.restoreOrderTxn(snapshot)
-		return fwengine.ExecutionReportResult{}, fmt.Errorf(
+		return node.ExecutionReportOutcome{}, fmt.Errorf(
 			"fake node: settlement has no event to attest: %w", domain.ErrInvalid,
 		)
 	}
 	if err := n.attestNewEvents(ctx, in.Order, before, attest); err != nil {
 		n.restoreOrderTxn(snapshot)
-		return fwengine.ExecutionReportResult{}, err
+		return node.ExecutionReportOutcome{}, err
 	}
-	return result, nil
+	return node.ExecutionReportOutcome{ExecutionReportResult: result, AttestedEvent: recorded}, nil
 }
 
 func (n *fakeNode) GetOrder(
 	_ context.Context, id domain.ExternalID,
 ) (domain.OrderDetail, error) {
 	n.getOrderCount.Add(1)
+	return n.readOrder(id)
+}
+
+func (n *fakeNode) readOrder(id domain.ExternalID) (domain.OrderDetail, error) {
 	if n.getOrderErr != nil {
 		return domain.OrderDetail{}, n.getOrderErr
 	}
@@ -2159,6 +2296,9 @@ func newOfficerService(
 	opts ...backend.Option,
 ) *backend.Service {
 	t.Helper()
+	if fake, ok := n.(*fakeNode); ok && signer != nil {
+		fake.attestor = backend.NewOrderAttestor(signer)
+	}
 	svc, err := backend.New(
 		n, md, signer, engine.LockSettlementPrice,
 		append([]backend.Option{

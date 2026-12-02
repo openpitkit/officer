@@ -85,6 +85,8 @@ type localNode struct {
 	pnlResetOwner         PnlResetSchedulerOwner
 	tradingAccessObserver func(context.Context, domain.Account, domain.Caller) error
 	orderReviewObserver   OrderReviewObserver
+	orderAuthorizer       OrderAuthorizer
+	orderAttestor         atomic.Pointer[OrderAttestorFactory]
 
 	mutate     sync.Mutex
 	reportMu   sync.Mutex
@@ -133,6 +135,7 @@ func NewLocalNode(
 	st store.Store,
 	build engine.BuildFunc,
 	fatal func(error),
+	options ...LocalOption,
 ) (Node, engine.Engine, error) {
 	if st == nil {
 		return nil, nil, fmt.Errorf("nil store")
@@ -152,6 +155,11 @@ func NewLocalNode(
 		build:   build,
 		realmID: realm,
 		fatal:   fatal,
+	}
+	for _, option := range options {
+		if err := option(n); err != nil {
+			return nil, nil, err
+		}
 	}
 	realmStore, err := st.ForRealm(ctx, realm)
 	if err != nil {
