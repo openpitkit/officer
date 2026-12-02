@@ -472,23 +472,21 @@ type Node interface {
 	// hold order. Accept commits the reservation and records accepted/committed
 	// events; reject records its reasons and keeps the order waiting. Both audit
 	// confirm_order_review. A repeated review verdict is an error with no write.
-	// attestFor may be nil; otherwise its attestor stamps each recorded event.
+	// The node's configured attestor stamps the decision in the write transaction.
 	// It returns the stored order and the engine decision.
 	ConfirmOrderReview(
 		ctx context.Context, order domain.ExternalID, caller domain.Caller,
-		attestFor func(domain.Order, engine.OrderResult) store.EventAttestor,
-	) (domain.Order, engine.OrderResult, error)
+	) (OrderOutcome, engine.OrderResult, error)
 
 	// ConfirmImmediateReview re-runs pre-trade for a waiting immediate order.
 	// Accept commits and settles its fill with the same events and execution
 	// report audit as immediate submit; reject records reasons and keeps it
 	// waiting. Both audit confirm_order_review. Review is an error with no write.
-	// attestFor may be nil; otherwise its attestor stamps each recorded event.
+	// The node's configured attestor stamps the decision in the write transaction.
 	// It returns the stored order and the engine decision including settlement.
 	ConfirmImmediateReview(
 		ctx context.Context, order domain.ExternalID, caller domain.Caller,
-		attestFor func(domain.Order, engine.ImmediateResult) store.EventAttestor,
-	) (domain.Order, engine.ImmediateResult, error)
+	) (OrderOutcome, engine.ImmediateResult, error)
 
 	// ForceOrderReview commits a held waiting order without a pre-trade call
 	// or engine operation. It preserves the hold and clears the review row.
@@ -497,11 +495,10 @@ type Node interface {
 	// internal error. A missing review row, empty lock or empty or zero
 	// reserved quantity is an explicit error.
 	// An account blocked by its own flag or its group returns domain.ErrConflict.
-	// A non-nil attestFor builds the attestor for the accepted event.
+	// The result includes the accepted event when signing is configured.
 	ForceOrderReview(
 		ctx context.Context, order domain.ExternalID, caller domain.Caller,
-		attestFor func(domain.Order, engine.OrderResult) store.EventAttestor,
-	) (domain.Order, engine.OrderResult, error)
+	) (OrderOutcome, engine.OrderResult, error)
 
 	// ForceImmediateReview fills a held waiting order through one execution
 	// report using its stored lock and quantity, without a pre-trade call.
@@ -512,23 +509,21 @@ type Node interface {
 	// A missing review row, empty lock or empty or zero reserved quantity is
 	// an explicit error. Once the report reaches the engine, every failure
 	// is fatal and requires reconciliation.
-	// A non-nil attestFor builds the attestor for the accepted event.
+	// The result includes the accepted event when signing is configured.
 	ForceImmediateReview(
 		ctx context.Context, order domain.ExternalID, caller domain.Caller,
-		attestFor func(domain.Order, engine.ImmediateResult) store.EventAttestor,
-	) (domain.Order, engine.ImmediateResult, error)
+	) (OrderOutcome, engine.ImmediateResult, error)
 
 	// CancelOrderReview closes a waiting order. Without a hold there is no
 	// engine operation. A held review uses an engine cancel execution report
 	// with the stored reserved quantity as remainder and the first-run lock
 	// to release the hold. Both paths clear the review row, record cancelled
-	// with zero leaves and audit cancel_order_review. A non-nil attest stamps
-	// the event atomically.
+	// with zero leaves and audit cancel_order_review. Its outcome includes
+	// the cancellation event when signing is configured.
 	// It returns the stored cancelled order.
 	CancelOrderReview(
 		ctx context.Context, order domain.ExternalID, caller domain.Caller,
-		attest store.EventAttestor,
-	) (domain.Order, error)
+	) (OrderOutcome, error)
 
 	// ConfirmOrder adds one idempotent history event for an untouched workflow
 	// order. It never changes engine state, balances, locks, leaves, or status.

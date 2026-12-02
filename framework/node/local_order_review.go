@@ -192,7 +192,21 @@ func (n *localNode) recordReviewRejection(
 		caller, state.account.EngineAccountID, domain.AuditActionConfirmOrderReview)
 }
 
-func (n *localNode) ConfirmOrderReview(
+func (n *localNode) ConfirmOrderReview(ctx context.Context, id domain.ExternalID, caller domain.Caller) (OrderOutcome, engine.OrderResult, error) {
+	op := OrderOperation{RequestType: domain.AttestationRequestReviewConfirm, Order: id, Caller: caller}
+	var recorded *domain.OrderEvent
+	_, factory, err := n.recordedOperation(ctx, op, &recorded)
+	if err != nil {
+		return OrderOutcome{}, engine.OrderResult{}, err
+	}
+	order, decision, err := n.confirmOrderReview(ctx, id, caller, factory.hold())
+	if err != nil {
+		return OrderOutcome{}, engine.OrderResult{}, err
+	}
+	return OrderOutcome{Order: order, AttestedEvent: recorded}, decision, nil
+}
+
+func (n *localNode) confirmOrderReview(
 	ctx context.Context, order domain.ExternalID, caller domain.Caller,
 	attestFor func(domain.Order, engine.OrderResult) store.EventAttestor,
 ) (resultOrder domain.Order, resultDecision engine.OrderResult, resultErr error) {
@@ -294,7 +308,21 @@ func (n *localNode) ConfirmOrderReview(
 	return state.order, result, nil
 }
 
-func (n *localNode) ConfirmImmediateReview(
+func (n *localNode) ConfirmImmediateReview(ctx context.Context, id domain.ExternalID, caller domain.Caller) (OrderOutcome, engine.ImmediateResult, error) {
+	op := OrderOperation{RequestType: domain.AttestationRequestReviewConfirm, Order: id, Caller: caller}
+	var recorded *domain.OrderEvent
+	_, factory, err := n.recordedOperation(ctx, op, &recorded)
+	if err != nil {
+		return OrderOutcome{}, engine.ImmediateResult{}, err
+	}
+	order, decision, err := n.confirmImmediateReview(ctx, id, caller, factory.immediate())
+	if err != nil {
+		return OrderOutcome{}, engine.ImmediateResult{}, err
+	}
+	return OrderOutcome{Order: order, AttestedEvent: recorded}, decision, nil
+}
+
+func (n *localNode) confirmImmediateReview(
 	ctx context.Context, order domain.ExternalID, caller domain.Caller,
 	attestFor func(domain.Order, engine.ImmediateResult) store.EventAttestor,
 ) (resultOrder domain.Order, resultDecision engine.ImmediateResult, resultErr error) {
@@ -445,7 +473,21 @@ func (n *localNode) runImmediateReviewReport(
 	return result, nil
 }
 
-func (n *localNode) ForceOrderReview(
+func (n *localNode) ForceOrderReview(ctx context.Context, id domain.ExternalID, caller domain.Caller) (OrderOutcome, engine.OrderResult, error) {
+	op := OrderOperation{RequestType: domain.AttestationRequestReviewForce, Order: id, Caller: caller}
+	var recorded *domain.OrderEvent
+	_, factory, err := n.recordedOperation(ctx, op, &recorded)
+	if err != nil {
+		return OrderOutcome{}, engine.OrderResult{}, err
+	}
+	order, decision, err := n.forceOrderReview(ctx, id, caller, factory.hold())
+	if err != nil {
+		return OrderOutcome{}, engine.OrderResult{}, err
+	}
+	return OrderOutcome{Order: order, AttestedEvent: recorded}, decision, nil
+}
+
+func (n *localNode) forceOrderReview(
 	ctx context.Context, order domain.ExternalID, caller domain.Caller,
 	attestFor func(domain.Order, engine.OrderResult) store.EventAttestor,
 ) (resultOrder domain.Order, resultDecision engine.OrderResult, resultErr error) {
@@ -512,7 +554,21 @@ func (n *localNode) ForceOrderReview(
 	return state.order, result, nil
 }
 
-func (n *localNode) ForceImmediateReview(
+func (n *localNode) ForceImmediateReview(ctx context.Context, id domain.ExternalID, caller domain.Caller) (OrderOutcome, engine.ImmediateResult, error) {
+	op := OrderOperation{RequestType: domain.AttestationRequestReviewForce, Order: id, Caller: caller}
+	var recorded *domain.OrderEvent
+	_, factory, err := n.recordedOperation(ctx, op, &recorded)
+	if err != nil {
+		return OrderOutcome{}, engine.ImmediateResult{}, err
+	}
+	order, decision, err := n.forceImmediateReview(ctx, id, caller, factory.immediate())
+	if err != nil {
+		return OrderOutcome{}, engine.ImmediateResult{}, err
+	}
+	return OrderOutcome{Order: order, AttestedEvent: recorded}, decision, nil
+}
+
+func (n *localNode) forceImmediateReview(
 	ctx context.Context, order domain.ExternalID, caller domain.Caller,
 	attestFor func(domain.Order, engine.ImmediateResult) store.EventAttestor,
 ) (resultOrder domain.Order, resultDecision engine.ImmediateResult, resultErr error) {
@@ -556,7 +612,21 @@ func (n *localNode) ForceImmediateReview(
 	return state.order, result, nil
 }
 
-func (n *localNode) CancelOrderReview(
+func (n *localNode) CancelOrderReview(ctx context.Context, id domain.ExternalID, caller domain.Caller) (OrderOutcome, error) {
+	op := OrderOperation{RequestType: domain.AttestationRequestReviewCancel, Order: id, Caller: caller}
+	var recorded *domain.OrderEvent
+	factory, err := n.storedAttestor(ctx, op, &recorded)
+	if err != nil {
+		return OrderOutcome{}, err
+	}
+	order, err := n.cancelOrderReview(ctx, id, caller, factory)
+	if err != nil {
+		return OrderOutcome{}, err
+	}
+	return OrderOutcome{Order: order, AttestedEvent: recorded}, nil
+}
+
+func (n *localNode) cancelOrderReview(
 	ctx context.Context, order domain.ExternalID, caller domain.Caller, attest store.EventAttestor,
 ) (resultOrder domain.Order, resultErr error) {
 	ctx, finish := PostCommitNotifications(ctx)
@@ -566,7 +636,7 @@ func (n *localNode) CancelOrderReview(
 	if err != nil {
 		return domain.Order{}, fmt.Errorf("get order: %w", err)
 	}
-	if err := n.authorizeOrder(ctx, domain.AttestationRequestReviewCancel, "", detail.Order, caller); err != nil {
+	if err := n.authorizeOrder(ctx, domain.AttestationRequestReviewCancel, recordedOrderMode(detail), detail.Order, caller); err != nil {
 		return domain.Order{}, err
 	}
 	eng, done, err := n.beginLane()

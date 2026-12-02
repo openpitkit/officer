@@ -126,11 +126,11 @@ func TestLocalNodeHeldReviewLifecycle(t *testing.T) {
 							t.Fatalf("restart balances = %+v; want %+v", after, before)
 						}
 					}
-					var confirmed domain.Order
+					var confirmed node.OrderOutcome
 					if mode == domain.SubmitModeImmediate {
-						confirmed, _, err = n.ConfirmImmediateReview(ctx, order.ExternalID, caller, nil)
+						confirmed, _, err = n.ConfirmImmediateReview(ctx, order.ExternalID, caller)
 					} else {
-						confirmed, _, err = n.ConfirmOrderReview(ctx, order.ExternalID, caller, nil)
+						confirmed, _, err = n.ConfirmOrderReview(ctx, order.ExternalID, caller)
 					}
 					if err != nil {
 						t.Fatalf("held confirm: %v", err)
@@ -198,7 +198,7 @@ func TestLocalNodeHeldReviewCancel(t *testing.T) {
 						n, _ = newLocalNodeAt(t, path, engine.NewOpenPitEngineBuildFunc())
 						heldReviewBalances(t, n, "0", "500", "5")
 					}
-					cancelled, err := n.CancelOrderReview(ctx, order.ExternalID, caller, nil)
+					cancelled, err := n.CancelOrderReview(ctx, order.ExternalID, caller)
 					if err != nil {
 						t.Fatalf("held cancel: %v", err)
 					}
@@ -244,11 +244,11 @@ func TestLocalNodeHeldReviewCancelAfterRejectedConfirm(t *testing.T) {
 			var verdict domain.Verdict
 			var rejects []domain.OrderReject
 			if mode == domain.SubmitModeImmediate {
-				stored, result, confirmErr := n.ConfirmImmediateReview(ctx, order.ExternalID, caller, nil)
-				confirmed, verdict, rejects, err = stored, result.Verdict, result.Rejects, confirmErr
+				stored, result, confirmErr := n.ConfirmImmediateReview(ctx, order.ExternalID, caller)
+				confirmed, verdict, rejects, err = stored.Order, result.Verdict, result.Rejects, confirmErr
 			} else {
-				stored, result, confirmErr := n.ConfirmOrderReview(ctx, order.ExternalID, caller, nil)
-				confirmed, verdict, rejects, err = stored, result.Verdict, result.Rejects, confirmErr
+				stored, result, confirmErr := n.ConfirmOrderReview(ctx, order.ExternalID, caller)
+				confirmed, verdict, rejects, err = stored.Order, result.Verdict, result.Rejects, confirmErr
 			}
 			if err != nil || verdict != domain.VerdictReject || len(rejects) != 1 || rejects[0].Code != domain.RejectCodeRateLimitExceeded {
 				t.Fatalf("held confirm = %+v, verdict=%s rejects=%+v, %v", confirmed, verdict, rejects, err)
@@ -258,7 +258,7 @@ func TestLocalNodeHeldReviewCancelAfterRejectedConfirm(t *testing.T) {
 				t.Fatalf("rejected held confirm state = %+v, %v", detail, err)
 			}
 			heldReviewBalances(t, n, "0", "500", "5")
-			cancelled, err := n.CancelOrderReview(ctx, order.ExternalID, caller, nil)
+			cancelled, err := n.CancelOrderReview(ctx, order.ExternalID, caller)
 			if err != nil || cancelled.Status != domain.OrderStatusCancelled || cancelled.Leaves != "0" || cancelled.ReservedQuantity != "0" {
 				t.Fatalf("held cancel after rejected confirm = %+v, %v", cancelled, err)
 			}
@@ -297,11 +297,11 @@ func forceReviewOrder(
 	caller domain.Caller,
 ) (domain.Order, error) {
 	if mode == domain.SubmitModeImmediate {
-		forced, _, err := n.ForceImmediateReview(ctx, order, caller, nil)
-		return forced, err
+		forced, _, err := n.ForceImmediateReview(ctx, order, caller)
+		return forced.Order, err
 	}
-	forced, _, err := n.ForceOrderReview(ctx, order, caller, nil)
-	return forced, err
+	forced, _, err := n.ForceOrderReview(ctx, order, caller)
+	return forced.Order, err
 }
 
 func TestLocalNodeHeldReviewForce(t *testing.T) {
@@ -362,7 +362,7 @@ func TestLocalNodeHeldReviewForce(t *testing.T) {
 						if _, err := submitReviewOrder(ctx, baseline, mode, baselineOrder, caller); err != nil {
 							t.Fatal(err)
 						}
-						if _, _, err := baseline.ConfirmImmediateReview(ctx, baselineOrder.ExternalID, caller, nil); err != nil {
+						if _, _, err := baseline.ConfirmImmediateReview(ctx, baselineOrder.ExternalID, caller); err != nil {
 							t.Fatal(err)
 						}
 						confirmed := heldReviewBalances(t, baseline, "0", "0", "0")

@@ -200,9 +200,10 @@ func (n *localNode) applyExecutionReport(
 	if err != nil {
 		return engine.ExecutionReportResult{}, fmt.Errorf("get execution report order: %w", err)
 	}
-	attest, err = n.guardOrderEvent(ctx, domain.AttestationRequestExecutionReport, routeDetail, caller, attest)
-	if err != nil {
-		return engine.ExecutionReportResult{}, err
+	if n.orderAuthorizer != nil {
+		if err := n.authorizeOrder(ctx, domain.AttestationRequestExecutionReport, recordedOrderMode(routeDetail), routeDetail.Order, caller); err != nil {
+			return engine.ExecutionReportResult{}, err
+		}
 	}
 	account := routeDetail.Order.Account
 
@@ -484,9 +485,10 @@ func (n *localNode) recordWorkflowExecutionReport(
 	if err != nil {
 		return engine.ExecutionReportResult{}, fmt.Errorf("get execution report order: %w", err)
 	}
-	attest, err = n.guardOrderEvent(ctx, domain.AttestationRequestExecutionReport, routeDetail, caller, attest)
-	if err != nil {
-		return engine.ExecutionReportResult{}, err
+	if n.orderAuthorizer != nil {
+		if err := n.authorizeOrder(ctx, domain.AttestationRequestExecutionReport, recordedOrderMode(routeDetail), routeDetail.Order, caller); err != nil {
+			return engine.ExecutionReportResult{}, err
+		}
 	}
 	account := routeDetail.Order.Account
 	if err := n.ensureAccountAndAssetsRegisteredExclusive(

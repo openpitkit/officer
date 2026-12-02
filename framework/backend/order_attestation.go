@@ -51,19 +51,18 @@ func NewOrderAttestor(signer fwsigning.Service) node.OrderAttestorFactory {
 			if err != nil {
 				return nil, err
 			}
-			if op.RequestType == domain.AttestationRequestConfirm || op.RequestType == domain.AttestationRequestCancel {
-				if err := s.requireNoVenueOrder(ctx, op.Order); err != nil {
-					return nil, err
-				}
-			}
+
 			var bound domain.ApprovalPayload
 			switch op.RequestType {
 			case domain.AttestationRequestConfirm:
-				bound, _, err = s.authorizeShortcutSubmitVerdict(ctx, detail, "confirmed")
+				bound, _, err = s.verifyShortcutSubmitVerdict(ctx, detail, "confirmed")
 			case domain.AttestationRequestCancel:
-				bound, _, err = s.authorizeShortcutSubmitVerdict(ctx, detail, "cancelled")
+				bound, _, err = s.verifyShortcutSubmitVerdict(ctx, detail, "cancelled")
 			case domain.AttestationRequestReviewConfirm, domain.AttestationRequestReviewForce, domain.AttestationRequestReviewCancel:
-				bound, _, err = s.verifyReviewApproval(ctx, detail, string(op.RequestType))
+				if op.Caller.TightenOnly() {
+					return nil, fmt.Errorf("MCP caller cannot decide an order review: %w", domain.ErrForbidden)
+				}
+				bound, err = s.verifyWaitingReview(ctx, detail, string(op.RequestType))
 			case domain.AttestationRequestExecutionReport:
 			default:
 				return nil, fmt.Errorf("unknown attested operation %q: %w", op.RequestType, domain.ErrInvalid)
@@ -115,7 +114,7 @@ func NewOrderAttestor(signer fwsigning.Service) node.OrderAttestorFactory {
 					default:
 						return domain.ApprovalPayload{}, false, fmt.Errorf("unknown attested operation %q: %w", op.RequestType, domain.ErrInvalid)
 					}
-				}, nil)
+				})
 		}, nil
 	}
 }

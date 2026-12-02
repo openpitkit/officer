@@ -157,6 +157,9 @@ func NewLocalNode(
 		fatal:   fatal,
 	}
 	for _, option := range options {
+		if option == nil {
+			return nil, nil, errors.New("nil local node option")
+		}
 		if err := option(n); err != nil {
 			return nil, nil, err
 		}

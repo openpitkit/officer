@@ -1304,7 +1304,7 @@ func (n *localNode) ConfirmOrder(
 	if err != nil {
 		return OrderOutcome{}, err
 	}
-	stored, err := n.confirmOrder(ctx, order, caller, attest)
+	stored, err := n.confirmOrder(ctx, order, caller, attest, &recorded)
 	if err != nil {
 		return OrderOutcome{}, err
 	}
@@ -1316,14 +1316,16 @@ func (n *localNode) confirmOrder(
 	order domain.ExternalID,
 	caller domain.Caller,
 	attest store.EventAttestor,
+	recorded **domain.OrderEvent,
 ) (domain.Order, error) {
 	routeDetail, err := n.realm.GetOrder(ctx, order)
 	if err != nil {
 		return domain.Order{}, fmt.Errorf("get order: %w", err)
 	}
-	attest, err = n.guardOrderEvent(ctx, domain.AttestationRequestConfirm, routeDetail, caller, attest)
-	if err != nil {
-		return domain.Order{}, err
+	if n.orderAuthorizer != nil {
+		if err := n.authorizeOrder(ctx, domain.AttestationRequestConfirm, recordedOrderMode(routeDetail), routeDetail.Order, caller); err != nil {
+			return domain.Order{}, err
+		}
 	}
 	eng, done, err := n.beginLane()
 	if err != nil {
@@ -1419,9 +1421,14 @@ func (n *localNode) confirmOrder(
 			state.err = err
 			return err
 		}
-		if orderEventExists(events, domain.OrderEventConfirmed) {
-			state.confirmed = detail.Order
-			return nil
+		for _, event := range events {
+			if event.Type == domain.OrderEventConfirmed {
+				if event.Attestation != nil {
+					*recorded = &event
+				}
+				state.confirmed = detail.Order
+				return nil
+			}
 		}
 		if _, err := recordOrderSettlementWithAttestation(
 			state.ctx,
@@ -1502,9 +1509,10 @@ func (n *localNode) cancelOrder(
 			"get order: %w", err,
 		)
 	}
-	attest, err = n.guardOrderEvent(ctx, domain.AttestationRequestCancel, routeDetail, caller, attest)
-	if err != nil {
-		return domain.Order{}, engine.ExecutionReportResult{}, err
+	if n.orderAuthorizer != nil {
+		if err := n.authorizeOrder(ctx, domain.AttestationRequestCancel, recordedOrderMode(routeDetail), routeDetail.Order, caller); err != nil {
+			return domain.Order{}, engine.ExecutionReportResult{}, err
+		}
 	}
 	eng, done, err := n.beginLane()
 	if err != nil {
@@ -1701,15 +1709,6 @@ func requireNoExecutionReportActivity(
 		}
 	}
 	return nil
-}
-
-func orderEventExists(events []domain.OrderEvent, eventType domain.OrderEventType) bool {
-	for _, event := range events {
-		if event.Type == eventType {
-			return true
-		}
-	}
-	return false
 }
 
 func submittedOrderDraft(o domain.Order, caller domain.Caller) domain.Order {
