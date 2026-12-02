@@ -380,10 +380,10 @@ func TestAlpacaRuntimeEndToEnd(t *testing.T) {
 			st, err = sqlite.New(dbPath, domain.DefaultRealm)
 			return st, err
 		})
-		builder.SetNodeBuilder(func(ctx context.Context, st store.Store, fatal app.FatalShutdownHook) (node.Node, fwengine.Engine, error) {
+		builder.SetNodeBuilder(func(ctx context.Context, st store.Store, fatal app.FatalShutdownHook, options ...node.LocalOption) (node.Node, fwengine.Engine, error) {
 			var eng fwengine.Engine
 			var err error
-			n, eng, err = node.NewLocalNode(ctx, domain.DefaultRealm, st, engine.NewOpenPitEngineBuildFunc(), fatal)
+			n, eng, err = node.NewLocalNode(ctx, domain.DefaultRealm, st, engine.NewOpenPitEngineBuildFunc(), fatal, options...)
 			return n, eng, err
 		})
 		builder.SetSigningFactory(func(st store.RealmStore) (fwsigning.Service, error) { return signing.New(st) })

@@ -160,14 +160,19 @@ func (n *localNode) runExecutionReportChain(
 func (n *localNode) ApplyExecutionReport(
 	ctx context.Context, _ MutationKey, in domain.ExecutionReportInput, caller domain.Caller,
 ) (ExecutionReportOutcome, error) {
+	requiresEngine, err := domain.ExecutionReportRequiresEngine(in)
+	if err != nil {
+		return ExecutionReportOutcome{}, err
+	}
 	var recorded *domain.OrderEvent
 	attest, err := n.storedAttestor(ctx, OrderOperation{
-		RequestType: domain.AttestationRequestExecutionReport, Caller: caller, Order: in.Order, ReportStatus: in.OrderStatus,
+		RequestType: domain.AttestationRequestExecutionReport, Caller: caller,
+		Order: in.Order, ReportStatus: in.OrderStatus, Force: in.Force,
 	}, &recorded)
 	if err != nil {
 		return ExecutionReportOutcome{}, err
 	}
-	result, err := n.applyExecutionReport(ctx, in, caller, attest)
+	result, err := n.applyExecutionReport(ctx, in, caller, requiresEngine, attest)
 	if err != nil {
 		return ExecutionReportOutcome{}, err
 	}
@@ -178,16 +183,13 @@ func (n *localNode) applyExecutionReport(
 	ctx context.Context,
 	in domain.ExecutionReportInput,
 	caller domain.Caller,
+	requiresEngine bool,
 	attest store.EventAttestor,
 ) (engine.ExecutionReportResult, error) {
 	request := domain.ExecutionReportRequestFromInput(in)
 	status := in.OrderStatus
 	// The report is a fact from the venue; caller cancellation must not cancel it.
 	ctx = context.WithoutCancel(ctx)
-	requiresEngine, err := domain.ExecutionReportRequiresEngine(in)
-	if err != nil {
-		return engine.ExecutionReportResult{}, err
-	}
 	// Report ids are realm-wide while account chains only serialize one account.
 	// Keep the availability check and persistence ordered across all chains.
 	n.reportMu.Lock()

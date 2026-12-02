@@ -182,14 +182,14 @@ func Register(b *frameworkapp.Builder, cfg Config) error {
 	b.SetNodeBuilder(func(
 		ctx context.Context,
 		st store.Store,
-		fatalHook frameworkapp.FatalShutdownHook,
+		fatalHook frameworkapp.FatalShutdownHook, options ...node.LocalOption,
 	) (node.Node, fwengine.Engine, error) {
 		return node.NewLocalNode(
 			ctx,
 			domain.DefaultRealm,
 			st,
 			engine.NewOpenPitEngineBuildFunc(),
-			fatalHook,
+			fatalHook, options...,
 		)
 	})
 	b.AddNodeHook(func(ctx context.Context, st store.Store, n node.Node) error {

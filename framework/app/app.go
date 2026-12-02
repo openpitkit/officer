@@ -50,10 +50,11 @@ type StoreFactory func() (store.Store, error)
 
 // NodeBuilder builds the composition's node over the opened store, together
 // with the engine build function the node seeds and rebuilds from, and returns
-// the initial engine handle. Build rejects a result without a node or without
+// the initial engine handle. A local builder forwards the options to
+// node.NewLocalNode before wrapping the node. Build rejects a result without a node or without
 // an engine, and binds the realm-scoped services to the node's realm.
 type NodeBuilder func(
-	context.Context, store.Store, FatalShutdownHook,
+	context.Context, store.Store, FatalShutdownHook, ...node.LocalOption,
 ) (node.Node, engine.Engine, error)
 
 // NodeHook composes services over the opened store and built node.
@@ -281,7 +282,20 @@ func (b *Builder) Build(
 	}
 	logger.Info("store migrated", "path", st.Path())
 
-	localNode, eng, err := b.nodeBuilder(ctx, st, fatalHook)
+	// The signer binds to the realm selected by the node builder. Install its
+	// factory before the builder can wrap the node; commands during startup
+	// report unconfigured until the realm's signer is ready.
+	var orderFactory node.OrderAttestorFactory
+	signerReady := make(chan struct{})
+	orderAttestor := node.WithOrderAttestor(func(ctx context.Context, n node.Node, op node.OrderOperation) (node.OrderAttestor, error) {
+		select {
+		case <-signerReady:
+			return orderFactory(ctx, n, op)
+		default:
+			return nil, signing.ErrNotConfigured
+		}
+	})
+	localNode, eng, err := b.nodeBuilder(ctx, st, fatalHook, orderAttestor)
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("build node: %w", err), st.Close())
 	}
@@ -315,6 +329,8 @@ func (b *Builder) Build(
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("build signing service: %w", err), localNode.Close())
 	}
+	orderFactory = backend.NewOrderAttestor(signer)
+	close(signerReady)
 
 	manager, err := marketdata.NewManager(
 		b.mdRegistry,

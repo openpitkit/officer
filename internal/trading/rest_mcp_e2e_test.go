@@ -301,13 +301,13 @@ func newTradingE2E(t *testing.T, sealed bool, providers ...fwtrading.Provider) *
 		}
 		return st, nil
 	})
-	f.builder.SetNodeBuilder(func(ctx context.Context, st store.Store, fatal app.FatalShutdownHook) (node.Node, fwengine.Engine, error) {
+	f.builder.SetNodeBuilder(func(ctx context.Context, st store.Store, fatal app.FatalShutdownHook, options ...node.LocalOption) (node.Node, fwengine.Engine, error) {
 		var err error
 		f.realm, err = st.ForRealm(ctx, domain.DefaultRealm)
 		if err != nil {
 			return nil, nil, err
 		}
-		n, core, err := node.NewLocalNode(ctx, domain.DefaultRealm, st, engine.NewOpenPitEngineBuildFunc(), fatal)
+		n, core, err := node.NewLocalNode(ctx, domain.DefaultRealm, st, engine.NewOpenPitEngineBuildFunc(), fatal, options...)
 		f.core = core
 		return n, core, err
 	})

@@ -252,7 +252,7 @@ func TestBuildOverRefusesBeforeFactory(t *testing.T) {
 			b.SetStoreFactory(func() (store.Store, error) { panic("unexpected store factory") })
 		}, "store factory"},
 		{"node_builder", func(b *app.Builder) {
-			b.SetNodeBuilder(func(context.Context, store.Store, app.FatalShutdownHook) (node.Node, engine.Engine, error) {
+			b.SetNodeBuilder(func(context.Context, store.Store, app.FatalShutdownHook, ...node.LocalOption) (node.Node, engine.Engine, error) {
 				panic("unexpected node builder")
 			})
 		}, "node builder"},
@@ -367,7 +367,7 @@ func TestBuildJoinsCloseErrors(t *testing.T) {
 			}
 			b.SetStoreFactory(func() (store.Store, error) { return st, nil })
 			b.SetNodeBuilder(func(context.Context, store.Store,
-				app.FatalShutdownHook) (node.Node, engine.Engine, error) {
+				app.FatalShutdownHook, ...node.LocalOption) (node.Node, engine.Engine, error) {
 				return n, struct{ engine.Engine }{}, nil
 			})
 			b.SetSigningFactory(func(store.RealmStore) (signing.Service, error) {
