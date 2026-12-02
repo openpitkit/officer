@@ -83,10 +83,10 @@ func submitObservedReviewOrder(
 	n *localNode, ctx context.Context, mode string, order domain.Order,
 ) (domain.Order, []domain.ReviewMark, error) {
 	if mode == domain.SubmitModeHold {
-		got, result, err := n.SubmitOrderWithAttestation(ctx, order, domain.MissingAccountCreate, testCaller, nil, nil)
+		got, result, err := n.submitOrder(ctx, order, domain.MissingAccountCreate, testCaller, nil, nil)
 		return got, result.Reviews, err
 	}
-	got, result, err := n.SubmitImmediateWithAttestation(ctx, order, domain.MissingAccountCreate, testCaller, nil, nil)
+	got, result, err := n.submitImmediate(ctx, order, domain.MissingAccountCreate, testCaller, nil, nil)
 	return got, result.Reviews, err
 }
 
@@ -204,7 +204,7 @@ func TestLocalNode_OrderReviewObserverDecisions(t *testing.T) {
 								{Asset: "USD", Outcome: domain.AdjustmentOutcomeAccepted{HeldDelta: "-100", HeldResult: "0", BalanceResult: "1000", IncomingResult: "0"}},
 							}
 						}
-						order, err = n.CancelOrderReview(context.Background(), waiting.ExternalID, testCaller, nil)
+						order, err = n.cancelOrderReview(context.Background(), waiting.ExternalID, testCaller, nil)
 					}
 					if err != nil {
 						t.Fatal(err)
@@ -264,7 +264,7 @@ func TestLocalNode_OrderReviewObserverFailureKeepsCommittedState(t *testing.T) {
 					order, _, err = confirmReviewForTest(n, mode, input.ExternalID, nil)
 				case "cancel":
 					status = domain.OrderStatusCancelled
-					order, err = n.CancelOrderReview(context.Background(), input.ExternalID, testCaller, nil)
+					order, err = n.cancelOrderReview(context.Background(), input.ExternalID, testCaller, nil)
 				}
 				var alertErr *domain.OrderReviewAlertError
 				if !errors.As(err, &alertErr) || alertErr.Step != step || !errors.Is(err, cause) {

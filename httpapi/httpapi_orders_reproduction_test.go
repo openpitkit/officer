@@ -216,7 +216,7 @@ func TestOrderReproduction_ByteExactSignedToken(t *testing.T) {
 
 	id := extID("repro-1")
 	payload := reproPayload(id)
-	token, err := signer.Sign(payload)
+	token, err := signer.Sign(t.Context(), payload)
 	if err != nil {
 		t.Fatalf("sign: %v", err)
 	}
@@ -377,7 +377,7 @@ func TestOrderReproduction_PreservesOrderedRejectsAndDetails(t *testing.T) {
 	payload.RejectPolicy = first.Policy
 	payload.RejectReason = first.Reason
 	payload.RejectDetails = first.Details
-	token, err := signer.Sign(payload)
+	token, err := signer.Sign(t.Context(), payload)
 	if err != nil {
 		t.Fatalf("sign: %v", err)
 	}
@@ -460,7 +460,7 @@ func TestOrderReproduction_RotatedKeyResolvesNonActive(t *testing.T) {
 		t.Fatalf("generate old key: %v", err)
 	}
 	id := extID("repro-rot")
-	token, err := signer.Sign(reproPayload(id))
+	token, err := signer.Sign(t.Context(), reproPayload(id))
 	if err != nil {
 		t.Fatalf("sign under old key: %v", err)
 	}
@@ -614,7 +614,7 @@ func TestOrderReproduction_SignedResultFields(t *testing.T) {
 			Details: "realized=-1500,lower=-1000",
 		}},
 	}
-	token, err := signer.Sign(payload)
+	token, err := signer.Sign(t.Context(), payload)
 	if err != nil {
 		t.Fatalf("sign: %v", err)
 	}
@@ -851,9 +851,9 @@ type reproRecordingSigner struct {
 	signed []domain.ApprovalPayload
 }
 
-func (s *reproRecordingSigner) Sign(payload domain.ApprovalPayload) (string, error) {
+func (s *reproRecordingSigner) Sign(ctx context.Context, payload domain.ApprovalPayload) (string, error) {
 	s.signed = append(s.signed, payload)
-	return s.Service.Sign(payload)
+	return s.Service.Sign(ctx, payload)
 }
 
 func TestImmediateSettlementRejectsMissingPersistenceOrderStatus(t *testing.T) {
@@ -1184,7 +1184,7 @@ func TestOrderReproduction_ConfirmOrderShape(t *testing.T) {
 		LeavesQuantity: "10",
 		Blocks:         []domain.AttestationBlock{},
 	}
-	token, err := signer.Sign(payload)
+	token, err := signer.Sign(t.Context(), payload)
 	if err != nil {
 		t.Fatalf("sign: %v", err)
 	}
@@ -1277,7 +1277,7 @@ func TestOrderReproduction_ConfirmSignedAsAnswered(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sign none: %v", err)
 	}
-	later, err := signer.Sign(reproPayload(id))
+	later, err := signer.Sign(t.Context(), reproPayload(id))
 	if err != nil {
 		t.Fatalf("sign: %v", err)
 	}

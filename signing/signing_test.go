@@ -172,10 +172,25 @@ func TestNewRejectsNilStore(t *testing.T) {
 	}
 }
 
+func TestSigningOperationsHonorCallerCancellation(t *testing.T) {
+	svc, _ := newServiceWithKey(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := svc.ActivePublicKey(ctx, FormatPEMPKCS8); !errors.Is(err, context.Canceled) {
+		t.Fatalf("ActivePublicKey error = %v", err)
+	}
+	if _, err := svc.Sign(ctx, samplePayload()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Sign error = %v", err)
+	}
+	if _, err := svc.SignNone(ctx, samplePayload()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("SignNone error = %v", err)
+	}
+}
+
 func TestSignVerifyRoundTrip(t *testing.T) {
 	svc, _ := newServiceWithKey(t)
 	p := samplePayload()
-	token, err := svc.Sign(p)
+	token, err := svc.Sign(t.Context(), p)
 	if err != nil {
 		t.Fatalf("Sign: %v", err)
 	}
@@ -218,7 +233,7 @@ func TestSignVerifyRejectRoundTrip(t *testing.T) {
 		},
 	}
 
-	token, err := svc.Sign(p)
+	token, err := svc.Sign(t.Context(), p)
 	if err != nil {
 		t.Fatalf("Sign reject: %v", err)
 	}
@@ -236,7 +251,7 @@ func TestSignVerifyRejectRoundTrip(t *testing.T) {
 func TestVerifyTamperedByteFails(t *testing.T) {
 	svc, _ := newServiceWithKey(t)
 	p := samplePayload()
-	token, err := svc.Sign(p)
+	token, err := svc.Sign(t.Context(), p)
 	if err != nil {
 		t.Fatalf("Sign: %v", err)
 	}
@@ -258,7 +273,7 @@ func TestVerifyTamperedByteFails(t *testing.T) {
 func TestVerifyUnknownKeyIDFails(t *testing.T) {
 	svc, _ := newServiceWithKey(t)
 	p := samplePayload()
-	token, err := svc.Sign(p)
+	token, err := svc.Sign(t.Context(), p)
 	if err != nil {
 		t.Fatalf("Sign: %v", err)
 	}
@@ -274,7 +289,7 @@ func TestVerifyUnknownKeyIDFails(t *testing.T) {
 func TestVerifyWrongKeyFails(t *testing.T) {
 	svc, _ := newServiceWithKey(t)
 	p := samplePayload()
-	token, err := svc.Sign(p)
+	token, err := svc.Sign(t.Context(), p)
 	if err != nil {
 		t.Fatalf("Sign: %v", err)
 	}
@@ -285,7 +300,7 @@ func TestVerifyWrongKeyFails(t *testing.T) {
 		t.Fatalf("GenerateKey rotate: %v", err)
 	}
 	// Re-sign payload bytes with the NEW key but keep the OLD keyId binding.
-	resigned, err := svc.Sign(p)
+	resigned, err := svc.Sign(t.Context(), p)
 	if err != nil {
 		t.Fatalf("Sign with new key: %v", err)
 	}
@@ -313,7 +328,7 @@ func TestPublicKeyByID_ResolvesRotatedKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GenerateKey: %v", err)
 	}
-	oldActive, err := svc.ActivePublicKey(FormatPEMPKCS8)
+	oldActive, err := svc.ActivePublicKey(ctx, FormatPEMPKCS8)
 	if err != nil {
 		t.Fatalf("ActivePublicKey: %v", err)
 	}
@@ -343,7 +358,7 @@ func TestPublicKeyByID_ResolvesRotatedKey(t *testing.T) {
 	if newByID == oldByID {
 		t.Fatalf("new key shares public material with the old key")
 	}
-	if got, err := svc.ActivePublicKey(FormatPEMPKCS8); err != nil || got != newByID {
+	if got, err := svc.ActivePublicKey(ctx, FormatPEMPKCS8); err != nil || got != newByID {
 		t.Fatalf("active key should now be the new key, got %q err %v", got, err)
 	}
 }
@@ -364,7 +379,7 @@ func TestPublicKeyByID_UnknownAndEmpty(t *testing.T) {
 func TestParamBindingTamperRejected(t *testing.T) {
 	svc, _ := newServiceWithKey(t)
 	p := samplePayload()
-	token, err := svc.Sign(p)
+	token, err := svc.Sign(t.Context(), p)
 	if err != nil {
 		t.Fatalf("Sign: %v", err)
 	}
@@ -395,7 +410,7 @@ func TestSignVerifyEmptyOrderExternalID(t *testing.T) {
 	svc, _ := newServiceWithKey(t)
 	p := samplePayload()
 	p.OrderExternalID = ""
-	token, err := svc.Sign(p)
+	token, err := svc.Sign(t.Context(), p)
 	if err != nil {
 		t.Fatalf("Sign: %v", err)
 	}
@@ -416,7 +431,7 @@ func TestSignVerifyEmptyOrderExternalID(t *testing.T) {
 func TestVerifyOrderExternalIDMismatchRejected(t *testing.T) {
 	svc, _ := newServiceWithKey(t)
 	p := samplePayload()
-	token, err := svc.Sign(p)
+	token, err := svc.Sign(t.Context(), p)
 	if err != nil {
 		t.Fatalf("Sign: %v", err)
 	}
@@ -431,7 +446,7 @@ func TestVerifyEmptyPayloadOrderExternalIDRejectedForCreatedOrder(t *testing.T) 
 	svc, _ := newServiceWithKey(t)
 	p := samplePayload()
 	p.OrderExternalID = ""
-	token, err := svc.Sign(p)
+	token, err := svc.Sign(t.Context(), p)
 	if err != nil {
 		t.Fatalf("Sign: %v", err)
 	}
@@ -549,7 +564,7 @@ func TestCanonicalBytesRejectWithoutRejectListStaysStable(t *testing.T) {
 func TestVerifyRejectsNoneAlgWhenESignEnabled(t *testing.T) {
 	svc, _ := newServiceWithKey(t)
 	p := samplePayload()
-	token, err := svc.SignNone(p)
+	token, err := svc.SignNone(t.Context(), p)
 	if err != nil {
 		t.Fatalf("SignNone: %v", err)
 	}
@@ -562,7 +577,7 @@ func TestVerifyRejectsUnsupportedPayloadVersion(t *testing.T) {
 	svc, _ := newServiceWithKey(t)
 	p := samplePayload()
 	p.Version = 2
-	token, err := svc.Sign(p)
+	token, err := svc.Sign(t.Context(), p)
 	if err != nil {
 		t.Fatalf("Sign: %v", err)
 	}
@@ -744,7 +759,7 @@ func assertImportSignsVerifies(t *testing.T, material, format string, priv ed255
 		t.Fatalf("imported public key mismatch")
 	}
 	p := samplePayload()
-	token, err := svc.Sign(p)
+	token, err := svc.Sign(t.Context(), p)
 	if err != nil {
 		t.Fatalf("Sign: %v", err)
 	}
@@ -776,7 +791,7 @@ func TestActivePublicKeyExportRoundTrips(t *testing.T) {
 	wantPub := ed25519.PublicKey(active.PublicKey)
 
 	// pem-pkcs8 (PKIX/SPKI)
-	pemStr, err := svc.ActivePublicKey(FormatPEMPKCS8)
+	pemStr, err := svc.ActivePublicKey(t.Context(), FormatPEMPKCS8)
 	if err != nil {
 		t.Fatalf("export pem: %v", err)
 	}
@@ -793,7 +808,7 @@ func TestActivePublicKeyExportRoundTrips(t *testing.T) {
 	}
 
 	// openssh authorized_keys
-	sshStr, err := svc.ActivePublicKey(FormatOpenSSH)
+	sshStr, err := svc.ActivePublicKey(t.Context(), FormatOpenSSH)
 	if err != nil {
 		t.Fatalf("export openssh: %v", err)
 	}
@@ -810,7 +825,7 @@ func TestActivePublicKeyExportRoundTrips(t *testing.T) {
 	}
 
 	// raw-base64
-	rawStr, err := svc.ActivePublicKey(FormatRawBase64)
+	rawStr, err := svc.ActivePublicKey(t.Context(), FormatRawBase64)
 	if err != nil {
 		t.Fatalf("export raw: %v", err)
 	}
@@ -826,7 +841,7 @@ func TestActivePublicKeyExportRoundTrips(t *testing.T) {
 func TestActivePublicKeyNoKey(t *testing.T) {
 	st := newFakeStore()
 	svc, _ := New(st)
-	if _, err := svc.ActivePublicKey(FormatPEMPKCS8); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := svc.ActivePublicKey(t.Context(), FormatPEMPKCS8); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("expected ErrNotFound with no active key, got %v", err)
 	}
 }
@@ -834,7 +849,7 @@ func TestActivePublicKeyNoKey(t *testing.T) {
 func TestSignNoActiveKey(t *testing.T) {
 	st := newFakeStore()
 	svc, _ := New(st)
-	if _, err := svc.Sign(samplePayload()); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := svc.Sign(t.Context(), samplePayload()); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("expected ErrNotFound signing without a key, got %v", err)
 	}
 }
@@ -852,7 +867,7 @@ func TestReloadDropsActiveKeyRemovedOutsideService(t *testing.T) {
 	if err := svc.Reload(context.Background()); err != nil {
 		t.Fatalf("Reload: %v", err)
 	}
-	if _, err := svc.Sign(samplePayload()); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := svc.Sign(t.Context(), samplePayload()); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("Sign after Reload = %v, want ErrNotFound", err)
 	}
 }

@@ -444,27 +444,14 @@ type Node interface {
 	// SubmitOrder records the order, runs the engine pre-trade, persists the
 	// lifecycle events and final status, and audits the action. missing decides
 	// whether the order's account, when it does not exist yet, is registered
-	// first or reported as domain.ErrAccountMissing.
+	// first or reported as domain.ErrAccountMissing. A non-nil destination is
+	// retained for a trading order waiting for review. The configured attestor
+	// records the decision envelope in the same transaction as the event.
 	SubmitOrder(
 		ctx context.Context, o domain.Order,
 		missing domain.MissingAccountPolicy, caller domain.Caller,
-	) (domain.Order, error)
-
-	// SubmitOrderWithAttestation runs SubmitOrder and, in the same store
-	// transaction, stamps an attestation onto each lifecycle event it records:
-	// attestFor receives the persisted order and the engine pre-trade result and
-	// returns the attestor applied to every event, so a verdict and its
-	// attestation are durable together or not at all. It returns the recorded
-	// order with the engine result. missing follows SubmitOrder. destination is
-	// recorded for a trading order waiting for review; nil denotes a gateway order.
-	SubmitOrderWithAttestation(
-		ctx context.Context,
-		o domain.Order,
-		missing domain.MissingAccountPolicy,
-		caller domain.Caller,
 		destination *domain.TradingDestination,
-		attestFor func(domain.Order, engine.OrderResult) store.EventAttestor,
-	) (domain.Order, engine.OrderResult, error)
+	) (OrderOutcome, error)
 
 	// SubmitImmediate records the order, runs the engine pre-trade and, on accept,
 	// commits and settles the fill in the same engine call at the order's own
@@ -478,44 +465,28 @@ type Node interface {
 	SubmitImmediate(
 		ctx context.Context, o domain.Order,
 		missing domain.MissingAccountPolicy, caller domain.Caller,
-	) (domain.Order, engine.ImmediateResult, error)
-
-	// SubmitImmediateWithAttestation runs SubmitImmediate and, in the same store
-	// transaction, stamps an attestation onto each lifecycle and settling event
-	// it records: attestFor receives the persisted order and the engine immediate
-	// result and returns the attestor applied to every event. missing follows
-	// SubmitOrder; auditing is as for SubmitImmediate. destination is recorded for
-	// a trading order waiting for review; nil denotes a gateway order.
-	SubmitImmediateWithAttestation(
-		ctx context.Context,
-		o domain.Order,
-		missing domain.MissingAccountPolicy,
-		caller domain.Caller,
 		destination *domain.TradingDestination,
-		attestFor func(domain.Order, engine.ImmediateResult) store.EventAttestor,
-	) (domain.Order, engine.ImmediateResult, error)
+	) (OrderOutcome, engine.ImmediateResult, error)
 
 	// ConfirmOrderReview re-runs pre-trade with the confirmed flag for a waiting
 	// hold order. Accept commits the reservation and records accepted/committed
 	// events; reject records its reasons and keeps the order waiting. Both audit
 	// confirm_order_review. A repeated review verdict is an error with no write.
-	// attestFor may be nil; otherwise its attestor stamps each recorded event.
+	// The node's configured attestor stamps the decision in the write transaction.
 	// It returns the stored order and the engine decision.
 	ConfirmOrderReview(
 		ctx context.Context, order domain.ExternalID, caller domain.Caller,
-		attestFor func(domain.Order, engine.OrderResult) store.EventAttestor,
-	) (domain.Order, engine.OrderResult, error)
+	) (OrderOutcome, engine.OrderResult, error)
 
 	// ConfirmImmediateReview re-runs pre-trade for a waiting immediate order.
 	// Accept commits and settles its fill with the same events and execution
 	// report audit as immediate submit; reject records reasons and keeps it
 	// waiting. Both audit confirm_order_review. Review is an error with no write.
-	// attestFor may be nil; otherwise its attestor stamps each recorded event.
+	// The node's configured attestor stamps the decision in the write transaction.
 	// It returns the stored order and the engine decision including settlement.
 	ConfirmImmediateReview(
 		ctx context.Context, order domain.ExternalID, caller domain.Caller,
-		attestFor func(domain.Order, engine.ImmediateResult) store.EventAttestor,
-	) (domain.Order, engine.ImmediateResult, error)
+	) (OrderOutcome, engine.ImmediateResult, error)
 
 	// ForceOrderReview commits a held waiting order without a pre-trade call
 	// or engine operation. It preserves the hold and clears the review row.
@@ -524,11 +495,10 @@ type Node interface {
 	// internal error. A missing review row, empty lock or empty or zero
 	// reserved quantity is an explicit error.
 	// An account blocked by its own flag or its group returns domain.ErrConflict.
-	// A non-nil attestFor builds the attestor for the accepted event.
+	// The result includes the accepted event when signing is configured.
 	ForceOrderReview(
 		ctx context.Context, order domain.ExternalID, caller domain.Caller,
-		attestFor func(domain.Order, engine.OrderResult) store.EventAttestor,
-	) (domain.Order, engine.OrderResult, error)
+	) (OrderOutcome, engine.OrderResult, error)
 
 	// ForceImmediateReview fills a held waiting order through one execution
 	// report using its stored lock and quantity, without a pre-trade call.
@@ -539,23 +509,21 @@ type Node interface {
 	// A missing review row, empty lock or empty or zero reserved quantity is
 	// an explicit error. Once the report reaches the engine, every failure
 	// is fatal and requires reconciliation.
-	// A non-nil attestFor builds the attestor for the accepted event.
+	// The result includes the accepted event when signing is configured.
 	ForceImmediateReview(
 		ctx context.Context, order domain.ExternalID, caller domain.Caller,
-		attestFor func(domain.Order, engine.ImmediateResult) store.EventAttestor,
-	) (domain.Order, engine.ImmediateResult, error)
+	) (OrderOutcome, engine.ImmediateResult, error)
 
 	// CancelOrderReview closes a waiting order. Without a hold there is no
 	// engine operation. A held review uses an engine cancel execution report
 	// with the stored reserved quantity as remainder and the first-run lock
 	// to release the hold. Both paths clear the review row, record cancelled
-	// with zero leaves and audit cancel_order_review. A non-nil attest stamps
-	// the event atomically.
+	// with zero leaves and audit cancel_order_review. Its outcome includes
+	// the cancellation event when signing is configured.
 	// It returns the stored cancelled order.
 	CancelOrderReview(
 		ctx context.Context, order domain.ExternalID, caller domain.Caller,
-		attest store.EventAttestor,
-	) (domain.Order, error)
+	) (OrderOutcome, error)
 
 	// ConfirmOrder adds one idempotent history event for an untouched workflow
 	// order. It never changes engine state, balances, locks, leaves, or status.
@@ -563,16 +531,7 @@ type Node interface {
 	// domain.ErrExecutionReportRequired.
 	ConfirmOrder(
 		ctx context.Context, order domain.ExternalID, caller domain.Caller,
-	) (domain.Order, error)
-
-	// ConfirmOrderWithAttestation runs ConfirmOrder and stamps the attestation
-	// attest returns onto the confirmation event in the same store transaction.
-	ConfirmOrderWithAttestation(
-		ctx context.Context,
-		order domain.ExternalID,
-		caller domain.Caller,
-		attest store.EventAttestor,
-	) (domain.Order, error)
+	) (OrderOutcome, error)
 
 	// CancelOrder synthesizes a cancellation report for an untouched workflow
 	// order using its stored lock. Caller leaves is optional and recorded when
@@ -581,35 +540,16 @@ type Node interface {
 	CancelOrder(
 		ctx context.Context,
 		order domain.ExternalID,
-		leavesQuantity string,
+		leavesQuantity, reason string,
 		caller domain.Caller,
-	) (domain.Order, engine.ExecutionReportResult, error)
-
-	// CancelOrderWithAttestation runs CancelOrder and stamps the attestation
-	// attest returns onto the cancellation event in the same store transaction.
-	CancelOrderWithAttestation(
-		ctx context.Context,
-		order domain.ExternalID,
-		leavesQuantity string,
-		caller domain.Caller,
-		attest store.EventAttestor,
-	) (domain.Order, engine.ExecutionReportResult, error)
+	) (OrderOutcome, engine.ExecutionReportResult, error)
 
 	// ApplyExecutionReport serializes reports on the account pipeline, records the
-	// resulting order state, and audits the action.
+	// resulting order state, and audits the action. Its outcome includes the
+	// exact stamped report event when signing is configured.
 	ApplyExecutionReport(
 		ctx context.Context, in domain.ExecutionReportInput, caller domain.Caller,
-	) (engine.ExecutionReportResult, error)
-
-	// ApplyExecutionReportWithAttestation runs ApplyExecutionReport and stamps
-	// the attestation attest returns onto each report event it records, in the
-	// same store transaction as the event.
-	ApplyExecutionReportWithAttestation(
-		ctx context.Context,
-		in domain.ExecutionReportInput,
-		caller domain.Caller,
-		attest store.EventAttestor,
-	) (engine.ExecutionReportResult, error)
+	) (ExecutionReportOutcome, error)
 
 	// PersistEventAttestation stamps the signed attestation envelope onto the
 	// order-history event addressed by its opaque external id. It is write-once:

@@ -467,15 +467,10 @@ func TestSubmitOrder_RealStoreRequiresRegisteredCallerPrincipal(t *testing.T) {
 		AmountValue: "1",
 		Price:       "150",
 	}
-	submitted, err := service.SubmitOrder(
-		ctx,
-		order,
-		domain.MissingAccountReject,
-		domain.Caller{
-			Source:    domain.SourceMCP,
-			Principal: domain.PrincipalOperator,
-		},
-	)
+	submitted, err := service.SubmitOrder(ctx, order, domain.MissingAccountReject, domain.Caller{
+		Source:    domain.SourceMCP,
+		Principal: domain.PrincipalOperator,
+	}, nil)
 	if err != nil {
 		t.Fatalf("operator submission: %v", err)
 	}
@@ -493,15 +488,10 @@ func TestSubmitOrder_RealStoreRequiresRegisteredCallerPrincipal(t *testing.T) {
 
 	const missingPrincipal = "principal-not-in-dictionary"
 	order.ExternalID = "missing-principal-order"
-	_, err = service.SubmitOrder(
-		ctx,
-		order,
-		domain.MissingAccountReject,
-		domain.Caller{
-			Source:    domain.SourceMCP,
-			Principal: missingPrincipal,
-		},
-	)
+	_, err = service.SubmitOrder(ctx, order, domain.MissingAccountReject, domain.Caller{
+		Source:    domain.SourceMCP,
+		Principal: missingPrincipal,
+	}, nil)
 	// The principal is stamped from the authenticated caller, not client
 	// input: an unknown one is a host wiring failure, never bad client input.
 	if !internalFailureAnswer(err) {

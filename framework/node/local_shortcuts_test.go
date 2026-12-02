@@ -68,7 +68,7 @@ func TestLocalNode_VenueManagedShortcuts(t *testing.T) {
 				if action == "confirm" {
 					_, err = n.ConfirmOrder(context.Background(), order.ExternalID, caller)
 				} else {
-					_, _, err = n.CancelOrder(context.Background(), order.ExternalID, "20", caller)
+					_, _, err = n.CancelOrder(context.Background(), order.ExternalID, "20", "", caller)
 				}
 				if !errors.Is(err, domain.ErrVenueOrderManaged) {
 					t.Fatalf("%s = %v", action, err)
@@ -118,11 +118,11 @@ func submitShortcutOrder(
 		AmountKind:  domain.OrderAmountKindQuantity,
 		AmountValue: "20",
 		Price:       "100",
-	}, domain.MissingAccountCreate, testCaller)
+	}, domain.MissingAccountCreate, testCaller, nil)
 	if err != nil {
 		t.Fatalf("SubmitOrder: %v", err)
 	}
-	return order
+	return order.Order
 }
 
 func TestLocalNode_ConfirmOrderIsHistoryOnlyAndIdempotent(t *testing.T) {
@@ -189,9 +189,7 @@ func TestLocalNode_CancelOrderUsesPreReportLeaves(t *testing.T) {
 	if _, err := n.ConfirmOrder(ctx, order.ExternalID, testCaller); err != nil {
 		t.Fatalf("ConfirmOrder before cancel: %v", err)
 	}
-	cancelled, result, err := n.CancelOrder(
-		ctx, order.ExternalID, "0", testCaller,
-	)
+	cancelled, result, err := n.CancelOrder(ctx, order.ExternalID, "0", "", testCaller)
 	if err != nil {
 		t.Fatalf("CancelOrder: %v", err)
 	}
@@ -251,9 +249,7 @@ func TestLocalNode_CancelOrderRejectsInvalidVenueLeaves(t *testing.T) {
 			n, realm := newTestNode(t, eng)
 			order := submitShortcutOrder(t, n, realm, eng)
 
-			_, _, err := n.CancelOrder(
-				context.Background(), order.ExternalID, tc.leaves, testCaller,
-			)
+			_, _, err := n.CancelOrder(context.Background(), order.ExternalID, tc.leaves, "", testCaller)
 			if !errors.Is(err, domain.ErrInvalid) {
 				t.Fatalf("CancelOrder error = %v, want ErrInvalid", err)
 			}
@@ -279,12 +275,23 @@ func TestLocalNode_CancelOrderAttestorFailureFailsStop(t *testing.T) {
 		},
 	)
 	eng := newFakeEngine()
+	attestErr := errors.New("cancel attestation failed")
+	factory := func(_ context.Context, _ Node, op OrderOperation) (OrderAttestor, error) {
+		if op.RequestType != domain.AttestationRequestCancel {
+			return nil, nil
+		}
+		return func(domain.Order, OrderDecision) store.EventAttestor {
+			return func(context.Context, domain.OrderEvent) (domain.EventAttestation, bool, error) {
+				return domain.EventAttestation{}, false, attestErr
+			}
+		}, nil
+	}
 	var fatalErr error
 	n := newTestNodeWithStore(
 		t,
 		wrapped,
 		eng,
-		func(err error) { fatalErr = err },
+		func(err error) { fatalErr = err }, WithOrderAttestor(factory),
 	)
 	order := submitShortcutOrder(t, n, n.realm, eng)
 	eng.execReportOutcomes = []engine.BalanceOutcome{{
@@ -298,17 +305,10 @@ func TestLocalNode_CancelOrderAttestorFailureFailsStop(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetOrder before cancel: %v", err)
 	}
-	attestErr := errors.New("cancel attestation failed")
-	attest := func(
-		context.Context, domain.OrderEvent,
-	) (domain.EventAttestation, bool, error) {
-		return domain.EventAttestation{}, false, attestErr
-	}
-
-	if _, _, err := n.CancelOrderWithAttestation(
-		ctx, order.ExternalID, "20", testCaller, attest,
+	if _, _, err := n.CancelOrder(
+		ctx, order.ExternalID, "20", "", testCaller,
 	); !errors.Is(err, attestErr) {
-		t.Fatalf("CancelOrderWithAttestation error = %v, want attestor error", err)
+		t.Fatalf("cancelOrder error = %v, want attestor error", err)
 	}
 	if len(eng.execReportCalls) != 1 {
 		t.Fatalf("engine calls = %+v, want one applied cancellation", eng.execReportCalls)
@@ -356,7 +356,7 @@ func TestLocalNode_CancelOrderAfterEngineRebuildUsesStoredState(t *testing.T) {
 		t.Fatalf("rebuildEngineFromStore: %v", err)
 	}
 
-	cancelled, _, err := n.CancelOrder(ctx, order.ExternalID, "20", testCaller)
+	cancelled, _, err := n.CancelOrder(ctx, order.ExternalID, "20", "", testCaller)
 	if err != nil {
 		t.Fatalf("CancelOrder after rebuild: %v", err)
 	}
@@ -397,7 +397,7 @@ func TestLocalNode_ShortcutsRequireExplicitReportAfterActivity(t *testing.T) {
 	if _, err := n.ConfirmOrder(ctx, order.ExternalID, testCaller); !errors.Is(err, domain.ErrExecutionReportRequired) {
 		t.Fatalf("ConfirmOrder error = %v, want ErrExecutionReportRequired", err)
 	}
-	if _, _, err := n.CancelOrder(ctx, order.ExternalID, "", testCaller); !errors.Is(err, domain.ErrExecutionReportRequired) {
+	if _, _, err := n.CancelOrder(ctx, order.ExternalID, "", "", testCaller); !errors.Is(err, domain.ErrExecutionReportRequired) {
 		t.Fatalf("CancelOrder error = %v, want ErrExecutionReportRequired", err)
 	}
 	if len(eng.execReportCalls) != 0 {
@@ -433,9 +433,7 @@ func TestLocalNode_ShortcutsRejectTerminalOrderWithoutReportEvent(t *testing.T) 
 	); !errors.Is(err, domain.ErrTerminalOrder) {
 		t.Fatalf("ConfirmOrder error = %v, want ErrTerminalOrder", err)
 	}
-	if _, _, err := n.CancelOrder(
-		ctx, order.ExternalID, "", testCaller,
-	); !errors.Is(err, domain.ErrTerminalOrder) {
+	if _, _, err := n.CancelOrder(ctx, order.ExternalID, "", "", testCaller); !errors.Is(err, domain.ErrTerminalOrder) {
 		t.Fatalf("CancelOrder error = %v, want ErrTerminalOrder", err)
 	}
 	if len(eng.execReportCalls) != 0 {

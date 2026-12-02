@@ -117,8 +117,6 @@ func finishOrderReviewNotifications(operationErr, notificationErr error) (*Alert
 
 type eventPayloadBuilder func(domain.OrderEvent) (domain.ApprovalPayload, bool, error)
 
-type signedEventCapture func(Attestation, domain.ApprovalPayload)
-
 type decisionPayloadInputs struct {
 	mode                string
 	approvalID          string
@@ -128,19 +126,6 @@ type decisionPayloadInputs struct {
 	reviews             []domain.ReviewMark
 	settlementLockPrice string
 	persistence         *engine.ExecutionReportPersistence
-}
-
-// captureDecisionEvent returns a capture that saves the verdict's attestation
-// and payload, excluding lifecycle and settlement events.
-func captureDecisionEvent(
-	issued *Attestation, payload *domain.ApprovalPayload,
-) signedEventCapture {
-	return func(att Attestation, p domain.ApprovalPayload) {
-		if p.Result == nil && p.Verdict != "" {
-			*issued = att
-			*payload = p
-		}
-	}
 }
 
 // signerOrErr returns the configured signer or an unconfigured error. The
@@ -153,36 +138,16 @@ func (s *Service) signerOrErr() (fwsigning.Service, error) {
 	return s.signer, nil
 }
 
-func missingAttestationError(requestType domain.AttestationRequestType) error {
-	return fmt.Errorf("backend: %s attestation missing", requestType)
+func attestationReceipt(event *domain.OrderEvent) Attestation {
+	if event == nil || event.Attestation == nil {
+		return Attestation{}
+	}
+	return Attestation{SignedAttestation: event.Attestation.SignedEnvelope, KeyID: event.Attestation.KeyID,
+		EventExternalID: event.ExternalID.String(), Signed: event.Attestation.Alg != fwsigning.AlgNone}
 }
 
-func persistedEventAttestation(
-	ctx context.Context,
-	n node.Node,
-	order domain.ExternalID,
-	eventType domain.OrderEventType,
-) (Attestation, bool, error) {
-	detail, err := n.GetOrder(ctx, order)
-	if err != nil {
-		return Attestation{}, false, err
-	}
-	for i := len(detail.Events) - 1; i >= 0; i-- {
-		event := detail.Events[i]
-		if event.Order != order || event.Type != eventType {
-			continue
-		}
-		if event.Attestation == nil || event.Attestation.SignedEnvelope == "" {
-			continue
-		}
-		return Attestation{
-			SignedAttestation: event.Attestation.SignedEnvelope,
-			KeyID:             event.Attestation.KeyID,
-			EventExternalID:   event.ExternalID.String(),
-			Signed:            event.Attestation.Alg != fwsigning.AlgNone,
-		}, true, nil
-	}
-	return Attestation{}, false, nil
+func missingAttestationError(requestType domain.AttestationRequestType) error {
+	return fmt.Errorf("backend: %s attestation missing", requestType)
 }
 
 func recordedSubmitMode(detail domain.OrderDetail) (string, error) {
@@ -228,7 +193,6 @@ func eventAttestor(
 	keyID string,
 	requestType domain.AttestationRequestType,
 	build eventPayloadBuilder,
-	capture signedEventCapture,
 ) store.EventAttestor {
 	return func(
 		ctx context.Context, event domain.OrderEvent,
@@ -244,16 +208,14 @@ func eventAttestor(
 		payload.RequestType = string(actualRequestType)
 		payload.EventExternalID = event.ExternalID.String()
 		var envelope string
-		signed := false
 		if off {
 			payload.KeyID = ""
 			payload.Alg = fwsigning.AlgNone
-			envelope, err = signer.SignNone(payload)
+			envelope, err = signer.SignNone(ctx, payload)
 		} else {
 			payload.KeyID = keyID
 			payload.Alg = fwsigning.AlgEd25519
-			envelope, err = signer.Sign(payload)
-			signed = true
+			envelope, err = signer.Sign(ctx, payload)
 		}
 		if err != nil {
 			return domain.EventAttestation{}, false, err
@@ -265,14 +227,6 @@ func eventAttestor(
 			RequestType:    requestType,
 			Mode:           payload.Mode,
 			IssuedAt:       payload.IssuedAt,
-		}
-		if capture != nil {
-			capture(Attestation{
-				SignedAttestation: envelope,
-				KeyID:             payload.KeyID,
-				EventExternalID:   event.ExternalID.String(),
-				Signed:            signed,
-			}, payload)
 		}
 		att.RequestType = actualRequestType
 		return att, true, nil
@@ -339,12 +293,12 @@ func (s *Service) ListSigningKeys(ctx context.Context) ([]domain.SigningKey, err
 // ActivePublicKey exports the active public key in the given format
 // (pem-pkcs8 | openssh | raw-base64). A missing active key reports
 // domain.ErrNotFound.
-func (s *Service) ActivePublicKey(format string) (string, error) {
+func (s *Service) ActivePublicKey(ctx context.Context, format string) (string, error) {
 	signer, err := s.signerOrErr()
 	if err != nil {
 		return "", err
 	}
-	return signer.ActivePublicKey(format)
+	return signer.ActivePublicKey(ctx, format)
 }
 
 // PublicKeyByID exports the public key bound to keyID in the given format
@@ -447,12 +401,7 @@ func (s *Service) submitOrder(
 		return SignedApproval{}, err
 	}
 	o.Account, missing = scopedAccount, scopedMissing
-	signer, err := s.signerOrErr()
-	if err != nil {
-		return SignedApproval{}, err
-	}
-	off, keyID, err := signingMode(ctx, signer)
-	if err != nil {
+	if _, err := s.signerOrErr(); err != nil {
 		return SignedApproval{}, err
 	}
 	if mode == "" {
@@ -472,97 +421,24 @@ func (s *Service) submitOrder(
 	// a duplicate id is rejected by the store with domain.ErrAlreadyExists.
 
 	n := s.node
-	submitApprovalID, err := newNonce()
-	if err != nil {
-		return SignedApproval{}, err
-	}
-
-	var (
-		order   domain.Order
-		rejects []domain.OrderReject
-		reviews []domain.ReviewMark
-		verdict domain.Verdict
-		issued  Attestation
-		payload domain.ApprovalPayload
-	)
+	var outcome node.OrderOutcome
 	switch mode {
 	case SubmitModeHold:
-		var result engine.OrderResult
-		attestFor := func(
-			persisted domain.Order, submitted engine.OrderResult,
-		) store.EventAttestor {
-			return eventAttestor(
-				signer, off, keyID, domain.AttestationRequestSubmit,
-				func(event domain.OrderEvent) (domain.ApprovalPayload, bool, error) {
-					eventOrder := orderForEvent(persisted, o.Account, event, caller)
-					return s.buildDecisionEventPayload(eventOrder, event, decisionPayloadInputs{
-						mode:                SubmitModeHold,
-						approvalID:          submitApprovalID,
-						verdict:             submitted.Verdict,
-						rejects:             submitted.Rejects,
-						reviews:             submitted.Reviews,
-						settlementLockPrice: submitted.SettlementLockPrice,
-					})
-				},
-				captureDecisionEvent(&issued, &payload),
-			)
-		}
-		order, result, err = n.SubmitOrderWithAttestation(
-			ctx, o, missing, caller, destination, attestFor)
-		if err != nil {
-			if auditErr := s.auditApproval(
-				ctx, n, o.Account, domain.AuditActionApprovalFailed,
-				domain.NewAuditDetail(domain.AuditDetailSubmitAttestationFailed, domain.AuditDetailParams{
-					"error": err.Error(),
-				}),
-			); auditErr != nil {
-				return SignedApproval{}, errors.Join(err, auditErr)
-			}
-			return SignedApproval{}, err
-		}
-		verdict = result.Verdict
-		rejects = result.Rejects
-		reviews = result.Reviews
-	default:
-		var result engine.ImmediateResult
-		attestFor := func(
-			persisted domain.Order, immediate engine.ImmediateResult,
-		) store.EventAttestor {
-			return eventAttestor(
-				signer, off, keyID, domain.AttestationRequestSubmit,
-				func(event domain.OrderEvent) (domain.ApprovalPayload, bool, error) {
-					eventOrder := orderForEvent(persisted, o.Account, event, caller)
-					return s.buildDecisionEventPayload(eventOrder, event, decisionPayloadInputs{
-						mode:                SubmitModeImmediate,
-						approvalID:          submitApprovalID,
-						verdict:             immediate.Verdict,
-						rejects:             immediate.Rejects,
-						reviews:             immediate.Reviews,
-						settlementLockPrice: immediate.SettlementLockPrice,
-						persistence:         immediate.Persistence,
-					})
-				},
-				captureDecisionEvent(&issued, &payload),
-			)
-		}
-		order, result, err = n.SubmitImmediateWithAttestation(
-			ctx, o, missing, caller, destination, attestFor)
-		if err != nil {
-			if auditErr := s.auditApproval(
-				ctx, n, o.Account, domain.AuditActionApprovalFailed,
-				domain.NewAuditDetail(domain.AuditDetailSubmitAttestationFailed, domain.AuditDetailParams{
-					"error": err.Error(),
-				}),
-			); auditErr != nil {
-				return SignedApproval{}, errors.Join(err, auditErr)
-			}
-			return SignedApproval{}, err
-		}
-		verdict = result.Verdict
-		rejects = result.Rejects
-		reviews = result.Reviews
+		outcome, err = n.SubmitOrder(ctx, o, missing, caller, destination)
+	case SubmitModeImmediate:
+		outcome, _, err = n.SubmitImmediate(ctx, o, missing, caller, destination)
 	}
-
+	if err != nil {
+		if auditErr := s.auditApproval(ctx, n, o.Account, domain.AuditActionApprovalFailed,
+			domain.NewAuditDetail(domain.AuditDetailSubmitAttestationFailed, domain.AuditDetailParams{
+				"error": err.Error(),
+			})); auditErr != nil {
+			return SignedApproval{}, errors.Join(err, auditErr)
+		}
+		return SignedApproval{}, err
+	}
+	order, verdict := outcome.Order, outcome.Verdict
+	issued := attestationReceipt(outcome.AttestedEvent)
 	switch verdict {
 	case domain.VerdictAccept, domain.VerdictReject, domain.VerdictReview:
 	default:
@@ -593,8 +469,8 @@ func (s *Service) submitOrder(
 		KeyID:           issued.KeyID,
 		OrderExternalID: order.ExternalID.String(),
 		Verdict:         verdict,
-		Reasons:         rejectReasons(payload, rejects),
-		Reviews:         reviews,
+		Reasons:         rejectReasons(domain.ApprovalPayload{Verdict: verdict}, outcome.Rejects),
+		Reviews:         outcome.Reviews,
 		Signed:          issued.Signed,
 	}, nil
 }
@@ -641,7 +517,8 @@ func (s *Service) SubmitDropCopyOrder(
 
 	// A drop-copy submit must never be signed. Its pre-trade decision was not
 	// enforced, so a submit attestation would falsely claim risk approval.
-	return n.SubmitOrder(ctx, o, domain.MissingAccountCreate, caller)
+	outcome, err := n.SubmitOrder(ctx, o, domain.MissingAccountCreate, caller, nil)
+	return outcome.Order, err
 }
 
 func isDropCopyOrder(order domain.Order) bool {
@@ -685,55 +562,21 @@ func (s *Service) ConfirmExecution(
 	if err := s.scope.Visible(caller, stored.Order.Account); err != nil {
 		return domain.Order{}, Attestation{}, err
 	}
-	payload, signer, err := s.authorizeShortcutSubmitVerdict(
+	payload, _, err := s.authorizeShortcutSubmitVerdict(
 		ctx, stored, "confirmed",
 	)
 	if err != nil {
 		return domain.Order{}, Attestation{}, err
 	}
 
-	off, keyID, err := signingMode(ctx, signer)
+	outcome, err := n.ConfirmOrder(ctx, order, caller)
 	if err != nil {
 		return domain.Order{}, Attestation{}, err
 	}
-	var att Attestation
-	attest := eventAttestor(
-		signer, off, keyID, domain.AttestationRequestConfirm,
-		func(event domain.OrderEvent) (domain.ApprovalPayload, bool, error) {
-			if event.Type != domain.OrderEventConfirmed {
-				return domain.ApprovalPayload{}, false, nil
-			}
-			confirmedOrder := stored.Order
-			confirmedOrder.Source = caller.Source
-			confirmedOrder.Principal = caller.Principal
-			p, err := s.buildLifecyclePayload(
-				confirmedOrder, SubmitModeHold, domain.AttestationRequestConfirm,
-				"confirmed", "", payload.ApprovalID)
-			if err != nil {
-				return domain.ApprovalPayload{}, false, err
-			}
-			return p, true, nil
-		},
-		func(got Attestation, _ domain.ApprovalPayload) {
-			att = got
-		},
-	)
-	confirmed, err := n.ConfirmOrderWithAttestation(
-		ctx, order, caller, attest)
-	if err != nil {
-		return domain.Order{}, Attestation{}, err
-	}
+	confirmed := outcome.Order
+	att := attestationReceipt(outcome.AttestedEvent)
 	if att.SignedAttestation == "" {
-		var ok bool
-		att, ok, err = persistedEventAttestation(
-			ctx, n, order, domain.OrderEventConfirmed)
-		if err != nil {
-			return domain.Order{}, Attestation{}, err
-		}
-		if !ok {
-			return domain.Order{}, Attestation{}, missingAttestationError(
-				domain.AttestationRequestConfirm)
-		}
+		return domain.Order{}, Attestation{}, missingAttestationError(domain.AttestationRequestConfirm)
 	}
 	detail := domain.NewAuditDetail(domain.AuditDetailConfirmApproval, domain.AuditDetailParams{
 		"approval": payload.ApprovalID,
@@ -785,71 +628,19 @@ func (s *Service) CancelOrder(
 	if err := s.scope.Visible(caller, stored.Order.Account); err != nil {
 		return domain.Order{}, Attestation{}, err
 	}
-	payload, signer, err := s.authorizeShortcutSubmitVerdict(
+	payload, _, err := s.authorizeShortcutSubmitVerdict(
 		ctx, stored, "cancelled",
 	)
 	if err != nil {
 		return domain.Order{}, Attestation{}, err
 	}
 
-	off, keyID, err := signingMode(ctx, signer)
+	outcome, _, err := n.CancelOrder(ctx, order, leavesQuantity, reason, caller)
 	if err != nil {
 		return domain.Order{}, Attestation{}, err
 	}
-	var att Attestation
-	attest := eventAttestor(
-		signer, off, keyID, domain.AttestationRequestCancel,
-		func(event domain.OrderEvent) (domain.ApprovalPayload, bool, error) {
-			if event.Type != domain.OrderEventCancelled ||
-				event.Payload.ExecutionReport == nil {
-				return domain.ApprovalPayload{}, false, nil
-			}
-			status := domain.OrderStatus(event.Payload.OrderStatus)
-			if status == "" {
-				return domain.ApprovalPayload{}, false, fmt.Errorf(
-					"backend: cancel execution report event missing order status",
-				)
-			}
-			persistence := engine.ExecutionReportPersistence{
-				OrderStatus: status,
-				Commission:  event.Payload.Commission,
-				Leaves:      event.Payload.LeavesQuantity,
-			}
-			if event.Payload.RejectCode != "" || event.Payload.RejectReason != "" {
-				persistence.Blocks = []domain.AccountBlock{{
-					Account: stored.Order.Account,
-					Policy:  event.Payload.RejectPolicy,
-					Code:    event.Payload.RejectCode,
-					Reason:  event.Payload.RejectReason,
-					Details: event.Payload.RejectDetails,
-				}}
-			}
-			cancelledOrder := stored.Order
-			cancelledOrder.Status = status
-			cancelledOrder.Source = caller.Source
-			cancelledOrder.Principal = caller.Principal
-			p, err := s.buildExecutionReportPayload(cancelledOrder, SubmitModeHold, persistence)
-			if err != nil {
-				return domain.ApprovalPayload{}, false, err
-			}
-			p.ApprovalRef = payload.ApprovalID
-			p.PolicySummary = "order cancelled by shortcut"
-			p.ExecutionReport = event.Payload.ExecutionReport
-			p.Result.Outcome = "cancelled"
-			p.RejectReason = reason
-			return p, true, nil
-		},
-		func(got Attestation, p domain.ApprovalPayload) {
-			if p.Result != nil && p.Result.OrderStatus == string(domain.OrderStatusCancelled) {
-				att = got
-			}
-		},
-	)
-	cancelled, _, err := n.CancelOrderWithAttestation(
-		ctx, order, leavesQuantity, caller, attest)
-	if err != nil {
-		return domain.Order{}, Attestation{}, err
-	}
+	cancelled := outcome.Order
+	att := attestationReceipt(outcome.AttestedEvent)
 	if att.SignedAttestation == "" {
 		return domain.Order{}, Attestation{}, missingAttestationError(
 			domain.AttestationRequestCancel)
@@ -885,6 +676,15 @@ func (s *Service) authorizeShortcutSubmitVerdict(
 	if err := s.requireNoVenueOrder(ctx, stored.Order.ExternalID); err != nil {
 		return domain.ApprovalPayload{}, nil, err
 	}
+	return s.verifyShortcutSubmitVerdict(ctx, stored, action)
+}
+
+func (s *Service) verifyShortcutSubmitVerdict(ctx context.Context, stored domain.OrderDetail,
+	action string) (domain.ApprovalPayload, fwsigning.Service, error) {
+	if err := domain.RequireOrderNotAwaitingReview(stored.Order.Status); err != nil {
+		return domain.ApprovalPayload{}, nil, err
+	}
+
 	if isDropCopyOrder(stored.Order) {
 		return domain.ApprovalPayload{}, nil, fmt.Errorf(
 			"backend: drop-copy order has no signed hold approval recorded by Officer and cannot be %s: %w",

@@ -30,12 +30,14 @@ import (
 	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/engine"
+	"go.openpit.dev/officer/framework/node"
 	fwsigning "go.openpit.dev/officer/framework/signing"
 	"go.openpit.dev/officer/framework/store"
 	"go.openpit.dev/officer/framework/trading"
 )
 
 type paperSendTestNode struct {
+	attestor node.OrderAttestorFactory
 	*tradingTestNode
 	accepted            bool
 	reviews             []domain.ReviewMark
@@ -57,7 +59,35 @@ type paperSendTestNode struct {
 	audits              []store.AuditEntry
 }
 
-func (n *paperSendTestNode) SubmitOrderWithAttestation(
+func (n *paperSendTestNode) SubmitOrder(ctx context.Context, o domain.Order, missing domain.MissingAccountPolicy,
+	caller domain.Caller, destination *domain.TradingDestination) (node.OrderOutcome, error) {
+	var build func(domain.Order, engine.OrderResult) store.EventAttestor
+	if n.attestor != nil && !o.DropCopy {
+		attest, err := n.attestor(ctx, n, node.OrderOperation{RequestType: domain.AttestationRequestSubmit,
+			Mode: domain.SubmitModeHold, Caller: caller, Order: o.ExternalID})
+		if err != nil {
+			return node.OrderOutcome{}, err
+		}
+		build = func(o domain.Order, result engine.OrderResult) store.EventAttestor {
+			return attest(o, node.OrderDecision{Verdict: result.Verdict, Rejects: result.Rejects,
+				Reviews: result.Reviews, SettlementLockPrice: result.SettlementLockPrice})
+		}
+	}
+	order, result, err := n.submitOrderWithAttestor(ctx, o, missing, caller, destination, build)
+	if err != nil {
+		return node.OrderOutcome{}, err
+	}
+	out := node.OrderOutcome{Order: order, Verdict: result.Verdict, Rejects: result.Rejects, Reviews: result.Reviews}
+	for _, event := range n.orderEvents {
+		if event.Attestation != nil && event.Attestation.RequestType == domain.AttestationRequestSubmit &&
+			(event.Type == domain.OrderEventPreTradeAccepted || event.Type == domain.OrderEventPreTradeReview || event.Type == domain.OrderEventPreTradeRejected) {
+			out.AttestedEvent = &event
+		}
+	}
+	return out, nil
+}
+
+func (n *paperSendTestNode) submitOrderWithAttestor(
 	ctx context.Context, o domain.Order, missing domain.MissingAccountPolicy,
 	_ domain.Caller,
 	destination *domain.TradingDestination,
@@ -123,29 +153,38 @@ func (n *paperSendTestNode) GetOrder(_ context.Context, id domain.ExternalID) (d
 	return domain.OrderDetail{Order: *n.order, Events: n.orderEvents, Review: n.review}, nil
 }
 
-func (n *paperSendTestNode) CancelOrderWithAttestation(
-	ctx context.Context, id domain.ExternalID, leaves string, caller domain.Caller,
-	attest store.EventAttestor,
-) (domain.Order, engine.ExecutionReportResult, error) {
+func (n *paperSendTestNode) CancelOrder(
+	ctx context.Context, id domain.ExternalID, leaves, reason string, caller domain.Caller,
+) (node.OrderOutcome, engine.ExecutionReportResult, error) {
 	n.cancels++
 	if ctx.Err() != nil || !reflect.DeepEqual(caller, auth.SystemCaller()) {
-		return domain.Order{}, engine.ExecutionReportResult{}, errors.New("missing cancellation context")
+		return node.OrderOutcome{}, engine.ExecutionReportResult{}, errors.New("missing cancellation context")
 	}
 	if n.cancelErr != nil {
-		return domain.Order{}, engine.ExecutionReportResult{}, n.cancelErr
+		return node.OrderOutcome{}, engine.ExecutionReportResult{}, n.cancelErr
 	}
-	_, _, err := attest(ctx, domain.OrderEvent{
+	event := domain.OrderEvent{
 		ExternalID: "cancel-event", Order: id, Type: domain.OrderEventCancelled,
 		Payload: domain.OrderEventPayload{
 			OrderStatus: string(domain.OrderStatusCancelled), LeavesQuantity: leaves,
 			ExecutionReport: &domain.ExecutionReportRequest{Order: id, LeavesQuantity: leaves},
 		},
-	})
+	}
+	detail, err := n.GetOrder(ctx, id)
 	if err != nil {
-		return domain.Order{}, engine.ExecutionReportResult{}, err
+		return node.OrderOutcome{}, engine.ExecutionReportResult{}, err
+	}
+	factory, err := n.attestor(ctx, n, node.OrderOperation{RequestType: domain.AttestationRequestCancel, Caller: caller, Reason: reason, Order: id, Recorded: &detail})
+	if err != nil {
+		return node.OrderOutcome{}, engine.ExecutionReportResult{}, err
+	}
+	att, _, err := factory(*n.order, node.OrderDecision{})(ctx, event)
+	event.Attestation = &att
+	if err != nil {
+		return node.OrderOutcome{}, engine.ExecutionReportResult{}, err
 	}
 	n.order.Status, n.order.Leaves = domain.OrderStatusCancelled, leaves
-	return *n.order, engine.ExecutionReportResult{}, nil
+	return node.OrderOutcome{Order: *n.order, AttestedEvent: &event}, engine.ExecutionReportResult{}, nil
 }
 
 func (n *paperSendTestNode) GetVenueOrder(ctx context.Context, id domain.ExternalID) (domain.VenueOrder, bool, error) {
@@ -183,7 +222,7 @@ func (*paperSendTestSigner) ListKeys(context.Context) ([]domain.SigningKey, erro
 	return []domain.SigningKey{{KeyID: "paper-key", Active: true}}, nil
 }
 
-func (s *paperSendTestSigner) Sign(payload domain.ApprovalPayload) (string, error) {
+func (s *paperSendTestSigner) Sign(_ context.Context, payload domain.ApprovalPayload) (string, error) {
 	s.payload = payload
 	if s.reviewTokens != nil {
 		token := fmt.Sprintf("paper-review-envelope-%d", len(s.reviewTokens))
@@ -251,6 +290,7 @@ func newPaperSendTestService(t *testing.T) (*Service, *paperSendTestNode, *paper
 	n.access = []domain.TradingAccess{{Account: "acct-1", Connection: "connection-1", VenueAccount: "remote-1"}}
 	rt := &paperSendTestRuntime{tradingTestRuntime: runtime, n: n}
 	signer := &paperSendTestSigner{}
+	n.attestor = NewOrderAttestor(signer)
 	s.node, s.trading, s.signer = n, rt, signer
 	return s, n, rt, signer
 }

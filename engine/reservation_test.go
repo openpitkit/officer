@@ -992,14 +992,14 @@ func TestSubmitImmediate_SellCarriesReservationBaseBalance(t *testing.T) {
 		AmountValue: "1",
 		Price:       "73406.8115",
 	}
-	if _, result, err := n.SubmitImmediate(ctx, buy, domain.MissingAccountCreate, caller); err != nil || result.Verdict != domain.VerdictAccept {
+	if _, result, err := n.SubmitImmediate(ctx, buy, domain.MissingAccountCreate, caller, nil); err != nil || result.Verdict != domain.VerdictAccept {
 		t.Fatalf("buy SubmitImmediate: %v result=%+v", err, result)
 	}
 
 	sell := buy
 	sell.Side = domain.OrderSideSell
 	sell.Price = "54268.522"
-	_, result, err := n.SubmitImmediate(ctx, sell, domain.MissingAccountCreate, caller)
+	_, result, err := n.SubmitImmediate(ctx, sell, domain.MissingAccountCreate, caller, nil)
 	if err != nil || result.Verdict != domain.VerdictAccept {
 		t.Fatalf("sell SubmitImmediate: %v result=%+v", err, result)
 	}
