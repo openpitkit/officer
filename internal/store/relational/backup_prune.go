@@ -15,18 +15,13 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-// Backup group of the SQLite store: the pruning helpers restoreTx.prune uses to
-// remove rows outside the archive scope under a replace-all restore, plus the
-// small shared scanning and comparison utilities they and the restore helpers use.
-
-package sqlite
+package relational
 
 import (
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
-
 	"go.openpit.dev/officer/framework/backup"
 	"go.openpit.dev/officer/framework/domain"
 )
@@ -143,8 +138,8 @@ func archiveScopeAccounts(
 // balances/adjustments/orders cascade) and then the in-scope groups it omits
 // (account links clear via SET NULL). The resolved account scope decides which
 // existing rows are in scope; an All/empty selector prunes the whole realm. A
-// group is in scope when the selector names it directly or it owns an in-scope
-// account, so a restored account's group link always survives.
+// Group is in scope when the selector names it directly or it owns an in-scope
+// Account, so a restored account's group link always survives.
 func (rt *restoreTx) pruneAccountsGroups(
 	ctx context.Context, scope backup.Scope, accounts accountScope, data backup.Data,
 ) error {
@@ -187,7 +182,7 @@ func (rt *restoreTx) pruneAccountsGroups(
 	for _, code := range scope.Accounts.Groups {
 		inScopeGroups[code] = true
 	}
-	groups, err := scanStrings(rt.tx.QueryContext(ctx, `SELECT code FROM account_group`))
+	groups, err := ScanStrings(rt.tx.QueryContext(ctx, `SELECT code FROM account_group`))
 	if err != nil {
 		return fmt.Errorf("store: prune groups scan: %w", err)
 	}
@@ -270,10 +265,10 @@ func (rt *restoreTx) prunePositions(
 // limit_order_size, limit_position and limit_spot_funds_pnl_bound. Each barrier
 // is identified by its domain.LimitKey, including every axis, the rule mode
 // for policies identified by domain.LimitPolicyHasMode, P&L policy and account
-// group. A realm-wide barrier has neither an account nor an account group
+// Group. A realm-wide barrier has neither an account nor an account group
 // and is pruned only when the selector imposes no narrowing. An account_group
 // P&L barrier is in scope when the selector imposes no narrowing, when its
-// group is selected, or when it is the group of an
+// Group is selected, or when it is the group of an
 // in-scope archived account.
 func (rt *restoreTx) pruneLimits(
 	ctx context.Context, selector backup.EntitySelector, accounts accountScope, data backup.Data,
@@ -345,12 +340,12 @@ func (table limitTable) pruneQuery() (string, error) {
 // The account/asset axes are read back as codes (NULL = empty) to rebuild
 // the portable key. A realm-wide barrier (empty account) is in scope only when
 // the selector imposes no narrowing, matching the export filter; an
-// account-bound barrier is in scope when its account is.
+// Account-bound barrier is in scope when its account is.
 func (rt *restoreTx) pruneLimitTable(
 	ctx context.Context, selector backup.EntitySelector, accounts accountScope,
 	policy string, keep map[domain.LimitKey]bool,
 ) error {
-	description, err := limitTableForPolicy(policy)
+	description, err := LimitTableForPolicy(policy)
 	if err != nil {
 		return err
 	}
@@ -640,7 +635,7 @@ func (rt *restoreTx) pruneGeneralSettings(ctx context.Context, data backup.Data)
 	for command := range data.McpAccess {
 		keepMcp[command] = true
 	}
-	commands, err := scanStrings(rt.tx.QueryContext(ctx, `SELECT command FROM mcp_access`))
+	commands, err := ScanStrings(rt.tx.QueryContext(ctx, `SELECT command FROM mcp_access`))
 	if err != nil {
 		return fmt.Errorf("store: prune mcp access: %w", err)
 	}
@@ -659,7 +654,7 @@ func (rt *restoreTx) pruneGeneralSettings(ctx context.Context, data backup.Data)
 	for _, entry := range data.Settings {
 		keepSettings[entry.Key] = true
 	}
-	keys, err := scanStrings(rt.tx.QueryContext(ctx, `SELECT key FROM setting`))
+	keys, err := ScanStrings(rt.tx.QueryContext(ctx, `SELECT key FROM setting`))
 	if err != nil {
 		return fmt.Errorf("store: prune setting: %w", err)
 	}
@@ -678,7 +673,7 @@ func (rt *restoreTx) pruneGeneralSettings(ctx context.Context, data backup.Data)
 	for _, key := range data.SigningKeys {
 		keepKeys[key.KeyID] = true
 	}
-	keyIDs, err := scanStrings(rt.tx.QueryContext(ctx, `SELECT key_id FROM signing_key`))
+	keyIDs, err := ScanStrings(rt.tx.QueryContext(ctx, `SELECT key_id FROM signing_key`))
 	if err != nil {
 		return fmt.Errorf("store: prune signing keys: %w", err)
 	}
@@ -865,7 +860,7 @@ func (rt *restoreTx) pruneExecutionReportLinks(
 
 // pruneByExternalID deletes the in-scope rows of an account-addressed,
 // external-id-keyed table whose external id the archive omits. The row's
-// account is read back as a code so the scope's account selector can decide
+// Account is read back as a code so the scope's account selector can decide
 // whether it is in scope.
 func (rt *restoreTx) pruneByExternalID(
 	ctx context.Context, accounts accountScope, table string, keep map[string]bool,
@@ -981,8 +976,6 @@ func (rt *restoreTx) pruneAudit(
 	return nil
 }
 
-// --- Replace-all prune scope helpers ----------------------------------------
-
 // codePair is a two-code row read back during a prune scan.
 type codePair struct{ a, b string }
 
@@ -1003,8 +996,8 @@ func scanCodePairs(rows *sql.Rows) (result []codePair, resultErr error) {
 	return out, nil
 }
 
-// scanStrings scans a single-text-column result into a slice and closes it.
-func scanStrings(rows *sql.Rows, err error) (result []string, resultErr error) {
+// ScanStrings scans a single-text-column result into a slice and closes it.
+func ScanStrings(rows *sql.Rows, err error) (result []string, resultErr error) {
 	if err != nil {
 		return nil, err
 	}
@@ -1024,7 +1017,7 @@ func scanStrings(rows *sql.Rows, err error) (result []string, resultErr error) {
 }
 
 // auditRowInScope reports whether an audit row is in scope. A row with no
-// account is realm-wide and in scope only when the selector imposes no
+// Account is realm-wide and in scope only when the selector imposes no
 // narrowing; an account-bound row is in scope when its account is.
 func auditRowInScope(selector backup.EntitySelector, accounts accountScope, account string) bool {
 	if account == "" {
@@ -1032,8 +1025,6 @@ func auditRowInScope(selector backup.EntitySelector, accounts accountScope, acco
 	}
 	return accounts.in(account)
 }
-
-// --- Restore helpers --------------------------------------------------------
 
 // skip reports whether a dictionary/settings row at the given section should be
 // skipped under the restore mode: insert-missing skips an existing row, and it

@@ -37,6 +37,7 @@ import (
 
 	"go.openpit.dev/officer/framework/domain"
 	fwstore "go.openpit.dev/officer/framework/store"
+	"go.openpit.dev/officer/internal/store/relational"
 )
 
 // auditSelect is the shared projection for audit reads. The surrogate id is
@@ -108,23 +109,16 @@ func (r *realmStore) AppendAuditBatch(
 	return nil
 }
 
-func validateAuditDecision(
-	action domain.AuditAction,
-	orderID string, verdict domain.Verdict, rejectCode string,
-) error {
-	return domain.ValidateAuditDecision(action, orderID, verdict, rejectCode)
-}
-
 func appendAudit(
 	ctx context.Context,
 	q sqlReadWriter,
 	dictionaries *enumDictionaries,
 	entry fwstore.AuditEntry,
 ) error {
-	if err := requireSource("audit", entry.Source); err != nil {
+	if err := relational.RequireSource("audit", entry.Source); err != nil {
 		return err
 	}
-	if err := validateAuditDecision(
+	if err := relational.ValidateAuditDecision(
 		entry.Action, entry.OrderID, entry.Verdict, entry.RejectCode,
 	); err != nil {
 		return domain.Internal(err)
@@ -132,7 +126,7 @@ func appendAudit(
 	if err := entry.Detail.Validate(); err != nil {
 		return fmt.Errorf("store: append audit: %w", err)
 	}
-	detailParams, detailFields, err := encodeAuditDetail(entry.Detail)
+	detailParams, detailFields, err := relational.EncodeAuditDetail(entry.Detail)
 	if err != nil {
 		return err
 	}
@@ -564,20 +558,6 @@ func auditRowFromScanned(
 		Detail:       decoded,
 		OrderID:      orderID, Verdict: domain.Verdict(verdict), RejectCode: rejectCode,
 	}, nil
-}
-
-// encodeAuditDetail encodes a detail's parameters and tail as the
-// detail_params object and the detail_fields array.
-func encodeAuditDetail(detail domain.AuditDetail) (string, string, error) {
-	paramsJSON, err := json.Marshal(detail.Params)
-	if err != nil {
-		return "", "", fmt.Errorf("store: encode audit detail params: %w", err)
-	}
-	fieldsJSON, err := json.Marshal(detail.Fields)
-	if err != nil {
-		return "", "", fmt.Errorf("store: encode audit detail fields: %w", err)
-	}
-	return string(paramsJSON), string(fieldsJSON), nil
 }
 
 // scannedAuditDetail holds the four detail columns of one audit row.

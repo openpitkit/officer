@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	fwstore "go.openpit.dev/officer/framework/store"
+	"go.openpit.dev/officer/internal/store/relational"
 )
 
 // appendDecimalRangeFilter binds the user's plain decimal bounds. The column
@@ -125,7 +126,7 @@ func appendTimeRangeFilter(
 			op = " > ?"
 		}
 		*clauses = append(*clauses, column+op)
-		*args = append(*args, timeStr(*filter.Min))
+		*args = append(*args, relational.TimeString(*filter.Min))
 	}
 	if filter.Max != nil {
 		op := " <= ?"
@@ -133,6 +134,6 @@ func appendTimeRangeFilter(
 			op = " < ?"
 		}
 		*clauses = append(*clauses, column+op)
-		*args = append(*args, timeStr(*filter.Max))
+		*args = append(*args, relational.TimeString(*filter.Max))
 	}
 }

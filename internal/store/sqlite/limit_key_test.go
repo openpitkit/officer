@@ -19,6 +19,7 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
@@ -30,7 +31,9 @@ import (
 	"go.openpit.dev/officer/framework/backup"
 	"go.openpit.dev/officer/framework/domain"
 	fwstore "go.openpit.dev/officer/framework/store"
+	"go.openpit.dev/officer/framework/store/sqlrestore"
 	"go.openpit.dev/officer/framework/web/httpapi"
+	"go.openpit.dev/officer/internal/store/relational"
 )
 
 func TestCountingLimitModeStorage(t *testing.T) {
@@ -174,61 +177,19 @@ func TestScanPolicyRowUnknownKindIsInternalError(t *testing.T) {
 	}
 }
 
-func TestSQLLimitTableRejectsInvalidKeyShape(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name  string
-		shape limitKeyShape
-	}{
-		{"zero", limitKeyShapeInvalid},
-		{"unknown", limitKeyShape(255)},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			table := limitTable{name: "limit_rate", noun: "rate limit", keyShape: tc.shape}
-			t.Run("where", func(t *testing.T) {
-				t.Parallel()
-				_, err := table.pnlAxisKeyed()
-				if err == nil || errors.Is(err, domain.ErrInvalid) {
-					t.Fatalf("pnlAxisKeyed error = %v, want internal error", err)
-				}
-				if !strings.Contains(err.Error(), table.name) {
-					t.Fatalf("pnlAxisKeyed error = %v, want table", err)
-				}
-			})
-			t.Run("prune", func(t *testing.T) {
-				t.Parallel()
-				query, err := table.pruneQuery()
-				if err == nil || errors.Is(err, domain.ErrInvalid) {
-					t.Fatalf("pruneQuery error = %v, want internal error", err)
-				}
-				if !strings.Contains(err.Error(), table.name) {
-					t.Fatalf("pruneQuery error = %v, want table", err)
-				}
-				if query != "" {
-					t.Fatalf("pruneQuery = %q, want empty query", query)
-				}
-			})
-		})
-	}
+type pruneProbe struct {
+	*sql.Tx
+	stop error
 }
 
-func TestSQLLimitTableRejectsGenericPnlPrune(t *testing.T) {
-	t.Parallel()
-	table := limitTable{name: "limit_spot_funds_pnl_bound", keyShape: limitKeyShapePnlAxis}
-	query, err := table.pruneQuery()
-	if err == nil || errors.Is(err, domain.ErrInvalid) {
-		t.Fatalf("pruneQuery error = %v, want internal error", err)
+func (p pruneProbe) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	if !strings.HasPrefix(strings.TrimSpace(query), "DELETE ") {
+		return nil, p.stop
 	}
-	if !strings.Contains(err.Error(), table.name) {
-		t.Fatalf("pruneQuery error = %v, want table", err)
-	}
-	if query != "" {
-		t.Fatalf("pruneQuery = %q, want empty query", query)
-	}
+	return p.Tx.ExecContext(ctx, query, args...)
 }
 
-func requireSQLKeyPrune(t *testing.T, ctx context.Context, rs fwstore.RealmStore, data backup.Data, want []domain.KeyedLimit) {
+func requireSQLKeyPrune(t *testing.T, ctx context.Context, rs fwstore.RealmStore, archive backup.Archive, scope backup.Scope, want []domain.KeyedLimit) {
 	t.Helper()
 	db, err := rs.(*realmStore).db()
 	if err != nil {
@@ -257,10 +218,19 @@ func requireSQLKeyPrune(t *testing.T, ctx context.Context, rs fwstore.RealmStore
 	if len(before) != 2 {
 		t.Fatalf("before prune row ids = %v, want pair", before)
 	}
-	summary := backup.NewSummary()
-	rt := restoreTx{tx: tx, mode: backup.RestoreModeReplaceAll, summary: &summary}
-	if err := rt.pruneLimits(ctx, backup.EntitySelector{All: true}, accountScope{matchesAll: true}, data); err != nil {
+	opts := backup.RestoreOptions{Scope: scope, Mode: backup.RestoreModeReplaceAll}
+	plan, err := backup.PrepareRestore(archive, opts)
+	if err != nil {
 		t.Fatal(err)
+	}
+	r := rs.(*realmStore)
+	dictionaries, err := r.dictionaries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := errors.New("stop at the first write after pruning")
+	if _, err := sqlrestore.Apply(ctx, pruneProbe{tx, stop}, plan, opts, r.restoreConnector(dictionaries)); !errors.Is(err, stop) {
+		t.Fatalf("restore after pruning: got %v, want %v", err, stop)
 	}
 	got := sqlKeyRowIDs(t, ctx, tx, table)
 	expected := before[:len(want)]
@@ -503,7 +473,7 @@ func TestSQLLimitKeyAxes(t *testing.T) {
 							}
 						}
 						if strings.HasSuffix(operation, "_direct") {
-							requireSQLKeyPrune(t, ctx, rs, archive.Data, want)
+							requireSQLKeyPrune(t, ctx, rs, archive, scope, want)
 							return
 						}
 						if _, err := rs.RestoreBackup(ctx, archive, backup.RestoreOptions{Scope: scope, Mode: mode}); err != nil {
@@ -547,11 +517,11 @@ func insertSQLKeyLimit(t *testing.T, ctx context.Context, rs fwstore.RealmStore,
 	case domain.LimitRate:
 		_, err = db.ExecContext(ctx, `INSERT INTO limit_rate (scope, account_id, asset_id, max_orders, window) VALUES (?, (SELECT id FROM account WHERE code = ?), (SELECT id FROM asset WHERE code = ?), ?, ?)`, limit.Scope, limit.Account, limit.Asset, int64(limit.MaxOrders), limit.Window.String())
 	case domain.LimitOrderSize:
-		_, err = db.ExecContext(ctx, `INSERT INTO limit_order_size (scope, account_id, asset_id, max_quantity, max_notional, mode) VALUES (?, (SELECT id FROM account WHERE code = ?), (SELECT id FROM asset WHERE code = ?), ?, ?, ?)`, limit.Scope, limit.Account, limit.Asset, nullableString(limit.MaxQuantity), nullableString(limit.MaxNotional), limit.Mode)
+		_, err = db.ExecContext(ctx, `INSERT INTO limit_order_size (scope, account_id, asset_id, max_quantity, max_notional, mode) VALUES (?, (SELECT id FROM account WHERE code = ?), (SELECT id FROM asset WHERE code = ?), ?, ?, ?)`, limit.Scope, limit.Account, limit.Asset, relational.NullableString(limit.MaxQuantity), relational.NullableString(limit.MaxNotional), limit.Mode)
 	case domain.LimitPosition:
 		_, err = db.ExecContext(ctx, `INSERT INTO limit_position (scope, account_id, asset_id, max_position) VALUES (?, (SELECT id FROM account WHERE code = ?), (SELECT id FROM asset WHERE code = ?), ?)`, limit.Scope, limit.Account, limit.Asset, limit.MaxPosition)
 	case domain.LimitSpotFundsPnlBounds:
-		_, err = db.ExecContext(ctx, `INSERT INTO limit_spot_funds_pnl_bound (axis, scope, account_id, account_group_id, currency_asset_id, lower_bound, upper_bound, mode) VALUES (?, ?, (SELECT id FROM account WHERE code = ?), (SELECT id FROM account_group WHERE code = ?), (SELECT id FROM asset WHERE code = ?), ?, ?, ?)`, limit.Axis, limit.Scope, limit.Account, limit.AccountGroup, limit.Currency, nullableString(limit.LowerBound), nullableString(limit.UpperBound), limit.Mode)
+		_, err = db.ExecContext(ctx, `INSERT INTO limit_spot_funds_pnl_bound (axis, scope, account_id, account_group_id, currency_asset_id, lower_bound, upper_bound, mode) VALUES (?, ?, (SELECT id FROM account WHERE code = ?), (SELECT id FROM account_group WHERE code = ?), (SELECT id FROM asset WHERE code = ?), ?, ?, ?)`, limit.Axis, limit.Scope, limit.Account, limit.AccountGroup, limit.Currency, relational.NullableString(limit.LowerBound), relational.NullableString(limit.UpperBound), limit.Mode)
 	default:
 		t.Fatalf("unsupported barrier %T", limit)
 	}

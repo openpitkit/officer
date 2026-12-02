@@ -27,6 +27,7 @@ import (
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/store"
 	"go.openpit.dev/officer/framework/trading"
+	"go.openpit.dev/officer/internal/store/relational"
 )
 
 func newClassifierStore(t *testing.T) store.Store {
@@ -153,7 +154,7 @@ func TestDecodeTestExecutionPolicy(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			policy, err := decodeTestExecutionPolicy(tc.rules)
+			policy, err := relational.DecodeTestExecutionPolicy(tc.rules)
 			if tc.wantError != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
 					t.Fatalf("decode error = %v, want %q", err, tc.wantError)

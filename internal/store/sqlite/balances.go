@@ -34,6 +34,7 @@ import (
 
 	"go.openpit.dev/officer/framework/domain"
 	fwstore "go.openpit.dev/officer/framework/store"
+	"go.openpit.dev/officer/internal/store/relational"
 )
 
 // balanceFrom is the shared source block for balance reads. The JOINs surface
@@ -78,11 +79,11 @@ func (r *realmStore) UpsertBalance(ctx context.Context, balance domain.Balance) 
 	if err != nil {
 		return err
 	}
-	accountID, err := resolveAccountID(ctx, db, balance.Account)
+	accountID, err := relational.ResolveAccountID(ctx, db, balance.Account)
 	if err != nil {
 		return err
 	}
-	assetID, err := resolveAssetID(ctx, db, balance.Asset)
+	assetID, err := relational.ResolveAssetID(ctx, db, balance.Asset)
 	if err != nil {
 		return err
 	}
@@ -97,13 +98,13 @@ func (r *realmStore) UpsertBalance(ctx context.Context, balance domain.Balance) 
 		  incoming, realized_pnl, realized_pnl_halt_reason, average_entry_price, updated_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		accountID, assetID,
-		settleOrZero(balance.Available),
-		settleOrZero(balance.Held),
-		settleOrZero(balance.Incoming),
-		nullablePnl(balance.RealizedPnl, balance.RealizedPnlHaltReason),
+		relational.SettleOrZero(balance.Available),
+		relational.SettleOrZero(balance.Held),
+		relational.SettleOrZero(balance.Incoming),
+		relational.NullablePnl(balance.RealizedPnl, balance.RealizedPnlHaltReason),
 		balance.RealizedPnlHaltReason,
 		balance.AverageEntryPrice,
-		timeStr(updatedAt),
+		relational.TimeString(updatedAt),
 	)
 	if err != nil {
 		return fmt.Errorf("store: upsert balance: %w", err)

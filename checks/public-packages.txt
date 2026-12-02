@@ -1,4 +1,5 @@
 go.openpit.dev/officer
+go.openpit.dev/officer/backuprestore
 go.openpit.dev/officer/cmd/pit-officer
 go.openpit.dev/officer/engine
 go.openpit.dev/officer/examples/customhost
@@ -21,6 +22,7 @@ go.openpit.dev/officer/framework/secret
 go.openpit.dev/officer/framework/signing
 go.openpit.dev/officer/framework/store
 go.openpit.dev/officer/framework/store/schema
+go.openpit.dev/officer/framework/store/sqlrestore
 go.openpit.dev/officer/framework/trading
 go.openpit.dev/officer/framework/web/httpapi
 go.openpit.dev/officer/framework/web/httpapi/dto

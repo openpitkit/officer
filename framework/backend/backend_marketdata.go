@@ -1043,10 +1043,12 @@ func validateMarketDataInstance(registry *marketdata.Registry, instance domain.M
 	if err := domain.ValidateMarketDataInstance(instance); err != nil {
 		return err
 	}
-	return validateMarketDataProvider(registry, instance)
+	return ValidateMarketDataProvider(registry, instance)
 }
 
-func validateMarketDataProvider(
+// ValidateMarketDataProvider checks the provider and its credentials by
+// constructing and closing the connector before it starts a subscription.
+func ValidateMarketDataProvider(
 	registry *marketdata.Registry, instance domain.MarketDataInstance,
 ) error {
 	if !registry.Known(instance.Provider) {

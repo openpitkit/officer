@@ -34,6 +34,7 @@ import (
 	"time"
 
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/internal/store/relational"
 )
 
 // --- Signing keys -----------------------------------------------------------
@@ -59,7 +60,7 @@ func (r *realmStore) UpsertSigningKey(
 	if err != nil {
 		return err
 	}
-	if err := requireAt("signing key", key.CreatedAt); err != nil {
+	if err := relational.RequireAt("signing key", key.CreatedAt); err != nil {
 		return err
 	}
 	db, err := r.db()
@@ -78,7 +79,7 @@ func (r *realmStore) UpsertSigningKey(
 		   created_at  = excluded.created_at,
 		   active      = excluded.active`,
 		key.KeyID, key.Alg, privateKey, key.PublicKey,
-		timeStr(key.CreatedAt), key.Active,
+		relational.TimeString(key.CreatedAt), key.Active,
 	); err != nil {
 		return fmt.Errorf("store: upsert signing key: %w", err)
 	}
@@ -265,18 +266,4 @@ func scanSigningKeyListRow(rows *sql.Rows) (domain.SigningKey, error) {
 	key.PublicKey = publicKey
 	key.CreatedAt = parsed
 	return key, nil
-}
-
-func resolveSigningKeyID(ctx context.Context, q sqlQueryer, keyID string) (int64, error) {
-	var id int64
-	err := q.QueryRowContext(
-		ctx, `SELECT id FROM signing_key WHERE key_id = ?`, keyID,
-	).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, fmt.Errorf("signing key %q: %w", keyID, domain.ErrInvalid)
-	}
-	if err != nil {
-		return 0, fmt.Errorf("store: resolve signing key %q: %w", keyID, err)
-	}
-	return id, nil
 }
