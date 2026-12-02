@@ -17,7 +17,7 @@
 
 import type { ComponentType, ReactElement } from "react";
 
-import type { Permission } from "../auth/auth-context";
+import type { EntryPermissions } from "../auth/auth-context";
 import { createOrderedRegistry } from "./store";
 
 /**
@@ -25,14 +25,13 @@ import { createOrderedRegistry } from "./store";
  * same id replaces, and unregister removes. Visibility predicates belong to
  * render consumers; route removal is the structural hide/remove API.
  */
-export interface RouteEntry {
+export interface RouteEntry extends EntryPermissions {
   id: string;
   path: string;
   order: number;
   Component?: ComponentType;
   element?: ReactElement;
   end?: boolean;
-  permission?: Permission;
   redirectTo?: string;
 }
 

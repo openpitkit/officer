@@ -34,6 +34,9 @@ export { AuthProvider } from "./auth/AuthProvider";
 export { allowAllAuth } from "./auth/defaultAuth";
 export {
   useAuth,
+  entryPermitted,
+  type AccountVisibility,
+  type EntryPermissions,
   useHasPermission,
   useUser,
   type AuthContextValue,

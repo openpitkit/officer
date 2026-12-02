@@ -109,11 +109,13 @@ export function registerCustomHostComposition(): void {
     id: hostWidgetID,
     order: 1000,
     Component: HostReferenceWidget,
+    permission: hostPermission,
   });
   registerWidget({
     id: hostWidgetID,
     order: 1000,
     Component: ReplacementHostReferenceWidget,
+    permission: hostPermission,
   });
   registerRowAction<object, object>({
     id: hostActionID,

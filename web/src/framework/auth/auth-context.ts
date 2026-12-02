@@ -23,6 +23,31 @@ import { createContext, useContext } from "react";
 /** A permission identifier. This package declares none. */
 export type Permission = string;
 
+/** Rights required to display an entry. Both conditions apply when supplied. */
+export interface EntryPermissions {
+  permission?: Permission;
+  anyPermission?: readonly Permission[];
+}
+
+/** Check an entry against the host's effective permission predicate. */
+export function entryPermitted(
+  entry: EntryPermissions,
+  hasPermission: (right: Permission) => boolean,
+): boolean {
+  return (
+    (entry.permission === undefined || hasPermission(entry.permission)) &&
+    (entry.anyPermission === undefined ||
+      entry.anyPermission.some(hasPermission))
+  );
+}
+
+/** Effective account and group selection supplied by the host. */
+export interface AccountVisibility {
+  readonly all: boolean;
+  readonly accounts: readonly string[];
+  readonly accountGroups: readonly string[];
+}
+
 /**
  * The current user. Deliberately thin: the built-in default has no real users.
  */
@@ -33,6 +58,8 @@ export interface User {
 }
 
 export interface AuthContextValue {
+  /** Omit for a standalone session with unrestricted account visibility. */
+  visibility?: AccountVisibility;
   /** The current user, or null when anonymous. */
   user: User | null;
   /** Whether the current user may perform the given permission. */

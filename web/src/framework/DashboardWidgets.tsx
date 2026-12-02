@@ -16,6 +16,17 @@
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
 import { getWidgets } from "./registries/widgets";
+import {
+  entryPermitted,
+  useAuth,
+  type AccountVisibility,
+} from "./auth/auth-context";
+
+const unrestricted: AccountVisibility = {
+  all: true,
+  accounts: [],
+  accountGroups: [],
+};
 
 export function DashboardWidgets<Props extends object = object>({
   ids,
@@ -25,13 +36,25 @@ export function DashboardWidgets<Props extends object = object>({
   props?: Props;
 }) {
   const idSet = ids ? new Set(ids) : null;
+  const { hasPermission, visibility = unrestricted } = useAuth();
   return (
     <>
       {getWidgets()
         .filter((entry) => idSet === null || idSet.has(entry.id))
+        .filter(
+          (entry) =>
+            entryPermitted(entry, hasPermission) &&
+            (entry.accountScope !== "all" || visibility.all),
+        )
         .map((entry) => {
           const Component = entry.Component;
-          return <Component key={entry.id} {...(props ?? {})} />;
+          return (
+            <Component
+              key={entry.id}
+              {...(props ?? {})}
+              visibility={visibility}
+            />
+          );
         })}
     </>
   );

@@ -30,11 +30,12 @@ const EMPTY_ASSET_CLASS_FILTERS: AssetClassListFilters = {};
 /** Poll GET /asset-classes with server-side filtering, sorting, and paging. */
 export function useAssetClasses(
   filters: AssetClassListFilters = EMPTY_ASSET_CLASS_FILTERS,
+  enabled = true,
 ): PollingResult<PagedResult<AssetClass>> {
   const api = useOfficerApi();
   const fetcher = useCallback(
     (signal: AbortSignal) => api.fetchAssetClassesPage(filters, signal),
     [api, filters],
   );
-  return usePolling(fetcher, 5000, JSON.stringify(filters));
+  return usePolling(fetcher, 5000, JSON.stringify(filters), enabled);
 }

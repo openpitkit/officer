@@ -17,7 +17,7 @@
 
 import type { ComponentType } from "react";
 
-import type { Permission } from "../auth/auth-context";
+import type { EntryPermissions } from "../auth/auth-context";
 
 /**
  * Routes carry their default Component. Page entries override the component
@@ -26,11 +26,10 @@ import type { Permission } from "../auth/auth-context";
  * Host apps hide pages by unregistering route/nav ids or gating with when,
  * replace pages here, and remove structure with the route/nav unregister APIs.
  */
-export interface PageEntry {
+export interface PageEntry extends EntryPermissions {
   id: string;
   titleKey?: string;
   Component: ComponentType;
-  permission?: Permission;
   when?: () => boolean;
 }
 

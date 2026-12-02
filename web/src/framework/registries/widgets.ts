@@ -16,6 +16,7 @@
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
 import type { ComponentType } from "react";
+import type { AccountVisibility, EntryPermissions } from "../auth/auth-context";
 
 import { createOrderedRegistry } from "./store";
 
@@ -23,10 +24,12 @@ import { createOrderedRegistry } from "./store";
  * Dashboard widgets are ordered extension points. Register adds or replaces by
  * id, and unregister structurally removes an entry from future snapshots.
  */
-export interface WidgetEntry<Props = object> {
+export interface WidgetEntry<Props = object> extends EntryPermissions {
   id: string;
   order: number;
-  Component: ComponentType<Props>;
+  /** A widget consuming desk-wide totals requires unrestricted visibility. */
+  accountScope?: "visible" | "all";
+  Component: ComponentType<Props & { visibility: AccountVisibility }>;
 }
 
 const widgets = createOrderedRegistry<WidgetEntry<object>>();

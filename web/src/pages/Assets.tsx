@@ -98,6 +98,7 @@ import { absoluteAppUrl, shareUrl } from "@/lib/shareLink";
 import { sortDirection } from "@/lib/sortDirection";
 import { knownPageCount } from "@/lib/tablePagination";
 import { usePersistentPageSize } from "@/lib/tablePageSize";
+import { useReferencePageFeatures } from "@/lib/referencePageFeatures";
 import { useAssetCodeSuggestions } from "@/lib/useAssetCodeSuggestions";
 import { cn } from "@/lib/utils";
 
@@ -147,6 +148,7 @@ function CreateAssetDialog({
   onCreated: () => void;
 }) {
   const { t } = useTranslation("assets");
+  const features = useReferencePageFeatures();
   const { createAsset } = useOfficerApi();
   const [open, setOpen] = useState(false);
   const [code, setCode] = useState("");
@@ -232,23 +234,25 @@ function CreateAssetDialog({
               disabled={busy}
             />
           </div>
-          <div className="flex flex-col gap-y-2">
-            <Label htmlFor="asset-class">{t("createAsset.classLabel")}</Label>
-            <Autocomplete
-              id="asset-class"
-              value={assetClass}
-              onChange={setAssetClass}
-              suggestions={classSuggestions}
-              placeholder="fiat"
-              spellCheck={false}
-              disabled={busy}
-              onClear={() => setAssetClass("")}
-              clearLabel={t("filters.clearField")}
-            />
-            <p className="text-[0.6875rem] text-muted">
-              {t("createAsset.classHint")}
-            </p>
-          </div>
+          {features.classes && (
+            <div className="flex flex-col gap-y-2">
+              <Label htmlFor="asset-class">{t("createAsset.classLabel")}</Label>
+              <Autocomplete
+                id="asset-class"
+                value={assetClass}
+                onChange={setAssetClass}
+                suggestions={classSuggestions}
+                placeholder="fiat"
+                spellCheck={false}
+                disabled={busy}
+                onClear={() => setAssetClass("")}
+                clearLabel={t("filters.clearField")}
+              />
+              <p className="text-[0.6875rem] text-muted">
+                {t("createAsset.classHint")}
+              </p>
+            </div>
+          )}
         </div>
         {error && (
           <ErrorBanner message={error} onDismiss={() => setError(null)} />
@@ -421,6 +425,7 @@ function EditAssetDialog({
   onDone: (updated: Asset) => void;
 }) {
   const { t } = useTranslation("assets");
+  const features = useReferencePageFeatures();
   const { updateAsset } = useOfficerApi();
   const [code, setCode] = useState("");
   const [title, setTitle] = useState("");
@@ -508,22 +513,24 @@ function EditAssetDialog({
               disabled={busy}
             />
           </div>
-          <div className="flex flex-col gap-y-2">
-            <Label htmlFor="asset-edit-class">
-              {t("editAsset.classLabel")}
-            </Label>
-            <Autocomplete
-              id="asset-edit-class"
-              value={assetClass}
-              onChange={setAssetClass}
-              suggestions={classSuggestions}
-              placeholder="fiat"
-              spellCheck={false}
-              disabled={busy}
-              onClear={() => setAssetClass("")}
-              clearLabel={t("filters.clearField")}
-            />
-          </div>
+          {features.classes && (
+            <div className="flex flex-col gap-y-2">
+              <Label htmlFor="asset-edit-class">
+                {t("editAsset.classLabel")}
+              </Label>
+              <Autocomplete
+                id="asset-edit-class"
+                value={assetClass}
+                onChange={setAssetClass}
+                suggestions={classSuggestions}
+                placeholder="fiat"
+                spellCheck={false}
+                disabled={busy}
+                onClear={() => setAssetClass("")}
+                clearLabel={t("filters.clearField")}
+              />
+            </div>
+          )}
         </div>
         {error && (
           <ErrorBanner message={error} onDismiss={() => setError(null)} />
@@ -784,6 +791,7 @@ function DeleteClassConfirm({
   onDone: () => void;
 }) {
   const { t } = useTranslation("assets");
+  const features = useReferencePageFeatures();
   const { deleteAssetClass } = useOfficerApi();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -795,14 +803,16 @@ function DeleteClassConfirm({
     onOpenChange(next);
   };
 
-  // Delete straight away; a class with linked assets is force-detached (the
-  // backend clears the assets' class link) so the operator is never blocked.
+  // Removing a linked class detaches its assets and requires force deletion.
   const submit = async () => {
     if (!assetClass) return;
     setBusy(true);
     setError(null);
     try {
-      await deleteAssetClass(assetClass.code, assetClass.assetCount > 0);
+      await deleteAssetClass(
+        assetClass.code,
+        features.forceDelete && assetClass.assetCount > 0,
+      );
       changeOpen(false);
       onDone();
     } catch (err) {
@@ -888,6 +898,7 @@ function AssetsTable({
   onOpenHistory: (asset: Asset) => void;
   onDelete: (asset: Asset) => void;
 }) {
+  const features = useReferencePageFeatures();
   const { t } = useTranslation("assets");
   const { t: tc } = useTranslation("common");
   return (
@@ -987,11 +998,13 @@ function AssetsTable({
                         onClick={() => onFilterAsset(asset)}
                       />
                     )}
-                    <EditButton
-                      size={28}
-                      onClick={() => onEditAsset(asset)}
-                      title={t("actions.editTitle")}
-                    />
+                    {features.manage && (
+                      <EditButton
+                        size={28}
+                        onClick={() => onEditAsset(asset)}
+                        title={t("actions.editTitle")}
+                      />
+                    )}
                   </span>
                 </div>
               </TableCell>
@@ -1010,7 +1023,8 @@ function AssetsTable({
                   >
                     {asset.assetClass || t("noClass")}
                   </span>
-                  {asset.assetClass !== "" &&
+                  {features.classes &&
+                    asset.assetClass !== "" &&
                     selectedClass !== asset.assetClass && (
                       <span className="ml-auto flex shrink-0 items-center">
                         <FilterByButton
@@ -1030,40 +1044,52 @@ function AssetsTable({
 
               <TableCell className="w-[12.5rem] text-right">
                 <RowActions>
-                  <PositionsButton
-                    title={t("links.positions")}
-                    href={absoluteAppUrl(
-                      `/positions?asset=${encodeURIComponent(asset.code)}`,
-                    )}
-                    onClick={() => onOpenPositions(asset)}
-                  />
-                  <TradingButton
-                    title={t("links.orders")}
-                    href={absoluteAppUrl(
-                      `/orders?baseAsset=${encodeURIComponent(asset.code)}`,
-                    )}
-                    onClick={() => onOpenOrders(asset)}
-                  />
-                  <TradesButton
-                    title={t("links.trades")}
-                    href={absoluteAppUrl(
-                      `/orders?tab=trades&baseAsset=${encodeURIComponent(
-                        asset.code,
-                      )}`,
-                    )}
-                    onClick={() => onOpenTrades(asset)}
-                  />
-                  <HistoryButton
-                    title={t("links.audit")}
-                    href={absoluteAppUrl(
-                      `/audit?asset=${encodeURIComponent(asset.code)}`,
-                    )}
-                    onClick={() => onOpenHistory(asset)}
-                  />
-                  <DeleteButton
-                    title={tc("rowActions.deleteTitle", { entity: asset.code })}
-                    onClick={() => onDelete(asset)}
-                  />
+                  {features.hasPage("positions") && (
+                    <PositionsButton
+                      title={t("links.positions")}
+                      href={absoluteAppUrl(
+                        `/positions?asset=${encodeURIComponent(asset.code)}`,
+                      )}
+                      onClick={() => onOpenPositions(asset)}
+                    />
+                  )}
+                  {features.hasPage("orders") && (
+                    <TradingButton
+                      title={t("links.orders")}
+                      href={absoluteAppUrl(
+                        `/orders?baseAsset=${encodeURIComponent(asset.code)}`,
+                      )}
+                      onClick={() => onOpenOrders(asset)}
+                    />
+                  )}
+                  {features.hasPage("orders") && (
+                    <TradesButton
+                      title={t("links.trades")}
+                      href={absoluteAppUrl(
+                        `/orders?tab=trades&baseAsset=${encodeURIComponent(
+                          asset.code,
+                        )}`,
+                      )}
+                      onClick={() => onOpenTrades(asset)}
+                    />
+                  )}
+                  {features.hasPage("audit") && (
+                    <HistoryButton
+                      title={t("links.audit")}
+                      href={absoluteAppUrl(
+                        `/audit?asset=${encodeURIComponent(asset.code)}`,
+                      )}
+                      onClick={() => onOpenHistory(asset)}
+                    />
+                  )}
+                  {features.manage && (
+                    <DeleteButton
+                      title={tc("rowActions.deleteTitle", {
+                        entity: asset.code,
+                      })}
+                      onClick={() => onDelete(asset)}
+                    />
+                  )}
                 </RowActions>
               </TableCell>
             </TableRow>
@@ -1101,6 +1127,7 @@ function ClassesPanel({
   onEdit: (assetClass: AssetClass) => void;
   onDelete: (assetClass: AssetClass) => void;
 }) {
+  const features = useReferencePageFeatures();
   const { t } = useTranslation("assets");
   const { t: tc } = useTranslation("common");
   return (
@@ -1198,11 +1225,13 @@ function ClassesPanel({
                     )}
                   </span>
                   <span className="ml-auto flex shrink-0 items-center">
-                    <EditButton
-                      size={28}
-                      onClick={() => onEdit(assetClass)}
-                      title={t("classes.actions.editTitle")}
-                    />
+                    {features.manage && (
+                      <EditButton
+                        size={28}
+                        onClick={() => onEdit(assetClass)}
+                        title={t("classes.actions.editTitle")}
+                      />
+                    )}
                   </span>
                 </div>
               </TableCell>
@@ -1227,30 +1256,37 @@ function ClassesPanel({
 
               <TableCell className="w-[8.5rem] text-right">
                 <RowActions>
-                  <FilterByButton
-                    title={tc("rowActions.filterByTitle", {
-                      field: assetClass.code,
-                    })}
-                    href={absoluteAppUrl(
-                      `/assets?class=${encodeURIComponent(assetClass.code)}`,
+                  {features.assets && (
+                    <FilterByButton
+                      title={tc("rowActions.filterByTitle", {
+                        field: assetClass.code,
+                      })}
+                      href={absoluteAppUrl(
+                        `/assets?class=${encodeURIComponent(assetClass.code)}`,
+                      )}
+                      onClick={() => onSelect(assetClass.code)}
+                    />
+                  )}
+                  {features.assets && (
+                    <ShareLinkButton
+                      href={absoluteAppUrl(
+                        `/assets?class=${encodeURIComponent(assetClass.code)}`,
+                      )}
+                      title={tc("rowActions.shareTitle", {
+                        entity: assetClass.code,
+                      })}
+                      copiedTitle={tc("rowActions.copiedLink")}
+                    />
+                  )}
+                  {features.manage &&
+                    (features.forceDelete || assetClass.assetCount === 0) && (
+                      <DeleteButton
+                        title={tc("rowActions.deleteTitle", {
+                          entity: assetClass.code,
+                        })}
+                        onClick={() => onDelete(assetClass)}
+                      />
                     )}
-                    onClick={() => onSelect(assetClass.code)}
-                  />
-                  <ShareLinkButton
-                    href={absoluteAppUrl(
-                      `/assets?class=${encodeURIComponent(assetClass.code)}`,
-                    )}
-                    title={tc("rowActions.shareTitle", {
-                      entity: assetClass.code,
-                    })}
-                    copiedTitle={tc("rowActions.copiedLink")}
-                  />
-                  <DeleteButton
-                    title={tc("rowActions.deleteTitle", {
-                      entity: assetClass.code,
-                    })}
-                    onClick={() => onDelete(assetClass)}
-                  />
                 </RowActions>
               </TableCell>
             </TableRow>
@@ -1266,6 +1302,7 @@ function ClassesPanel({
 // ---------------------------------------------------------------------------
 
 export function Assets() {
+  const features = useReferencePageFeatures();
   const { t } = useTranslation("assets");
   const { t: tc } = useTranslation("common");
   const { fetchAssetClasses } = useOfficerApi();
@@ -1273,10 +1310,14 @@ export function Assets() {
   const [searchParams] = useSearchParams();
 
   const initialTab: AssetsTab =
-    searchParams.get("tab") === "classes" ? "classes" : "assets";
+    features.classes &&
+    (!features.assets || searchParams.get("tab") === "classes")
+      ? "classes"
+      : "assets";
   const seedAssets = initialTab === "assets";
   const seedClasses = initialTab === "classes";
-  const [tab, setTab] = useState<AssetsTab>(initialTab);
+  const [selectedTab, setTab] = useState<AssetsTab>(initialTab);
+  const tab = features[selectedTab] ? selectedTab : initialTab;
   const [assetSort, setAssetSort] = useState<{
     sort?: string;
     order?: SortOrder;
@@ -1299,7 +1340,7 @@ export function Assets() {
   // A shared deep link (?class=<code>) seeds the initial exact-class filter,
   // matching the "filter by class" action; the operator owns it thereafter.
   const [selectedClass, setSelectedClass] = useState<string | null>(() =>
-    seedAssets ? searchParams.get("class") : null,
+    features.classes && seedAssets ? searchParams.get("class") : null,
   );
   const [selectedAsset, setSelectedAsset] = useState<string | null>(() =>
     seedAssets ? searchParams.get("asset") : null,
@@ -1311,7 +1352,9 @@ export function Assets() {
   const [classSearch, setClassSearch] = useState(
     seedClasses
       ? (searchParams.get("code") ?? "")
-      : (searchParams.get("classSearch") ?? ""),
+      : features.classes
+        ? (searchParams.get("classSearch") ?? "")
+        : "",
   );
   const debouncedClassSearch = useDebouncedValue(
     classSearch,
@@ -1378,9 +1421,10 @@ export function Assets() {
       debouncedClassSearch,
     ],
   );
-  const { load, reload } = useAssets(assetListFilters);
+  const { load, reload } = useAssets(assetListFilters, features.assets);
   const { load: classesLoad, reload: reloadClasses } = useAssetClasses(
     assetClassListFilters,
+    features.classes,
   );
 
   const assetPageData = load.state === "ready" ? load.data : null;
@@ -1399,7 +1443,7 @@ export function Assets() {
 
   useEffect(() => {
     const query = (selectedClass ?? debouncedClassSearch).trim();
-    if (query === "") {
+    if (!features.classes || query === "") {
       return;
     }
     const controller = new AbortController();
@@ -1423,7 +1467,12 @@ export function Assets() {
         }
       });
     return () => controller.abort();
-  }, [debouncedClassSearch, fetchAssetClasses, selectedClass]);
+  }, [
+    features.classes,
+    debouncedClassSearch,
+    fetchAssetClasses,
+    selectedClass,
+  ]);
 
   const loadError = load.state === "error" ? load.error : null;
   const classesError = classesLoad.state === "error" ? classesLoad.error : null;
@@ -1556,34 +1605,43 @@ export function Assets() {
           />
           <RefreshButton
             onClick={reloadAll}
-            busy={load.state === "loading" || classesLoad.state === "loading"}
+            busy={
+              (features.assets && load.state === "loading") ||
+              (features.classes && classesLoad.state === "loading")
+            }
           />
-          <CreateClassDialog onCreated={reloadClasses} />
-          <CreateAssetDialog
-            classSuggestions={classSuggestions}
-            onCreated={reloadAll}
-          />
+          {features.manage && features.classes && (
+            <CreateClassDialog onCreated={reloadClasses} />
+          )}
+          {features.manage && features.assets && (
+            <CreateAssetDialog
+              classSuggestions={classSuggestions}
+              onCreated={reloadAll}
+            />
+          )}
         </>
       }
     >
       <p className="text-xs text-muted-lt">{t("page.description")}</p>
 
       <div className="flex w-fit gap-1 rounded-card border border-border bg-surface-2 p-1">
-        {(["assets", "classes"] as AssetsTab[]).map((tabId) => (
-          <button
-            key={tabId}
-            type="button"
-            onClick={() => setTab(tabId)}
-            className={[
-              "rounded-badge px-3 py-1 text-xs font-medium transition-colors duration-[180ms]",
-              tab === tabId
-                ? "bg-accent-dim text-accent"
-                : "text-muted-lt hover:bg-surface-hover hover:text-text",
-            ].join(" ")}
-          >
-            {t(`tabs.${tabId}`)}
-          </button>
-        ))}
+        {(["assets", "classes"] as AssetsTab[])
+          .filter((tabId) => features[tabId])
+          .map((tabId) => (
+            <button
+              key={tabId}
+              type="button"
+              onClick={() => setTab(tabId)}
+              className={[
+                "rounded-badge px-3 py-1 text-xs font-medium transition-colors duration-[180ms]",
+                tab === tabId
+                  ? "bg-accent-dim text-accent"
+                  : "text-muted-lt hover:bg-surface-hover hover:text-text",
+              ].join(" ")}
+            >
+              {t(`tabs.${tabId}`)}
+            </button>
+          ))}
       </div>
 
       {/* Assets panel */}
@@ -1609,28 +1667,30 @@ export function Assets() {
               </div>
             }
           >
-            <AutocompleteFilterField
-              label={t("filters.classLabel")}
-              value={classFilterValue}
-              placeholder={t("filters.classPlaceholder")}
-              suggestions={visibleClassSuggestions}
-              onChange={(value) => {
-                // Typing switches from an exact class selection to a substring
-                // search, so only one class filter is ever active.
-                setSelectedClass(null);
-                setClassSearch(value);
-                setAssetPage(0);
-                setClassPage(0);
-              }}
-              onClear={() => {
-                setSelectedClass(null);
-                setClassSearch("");
-                setAssetPage(0);
-                setClassPage(0);
-              }}
-              clearLabel={tc("filters.clearField")}
-              width={180}
-            />
+            {features.classes && (
+              <AutocompleteFilterField
+                label={t("filters.classLabel")}
+                value={classFilterValue}
+                placeholder={t("filters.classPlaceholder")}
+                suggestions={visibleClassSuggestions}
+                onChange={(value) => {
+                  // Typing switches from an exact class selection to a substring
+                  // search, so only one class filter is ever active.
+                  setSelectedClass(null);
+                  setClassSearch(value);
+                  setAssetPage(0);
+                  setClassPage(0);
+                }}
+                onClear={() => {
+                  setSelectedClass(null);
+                  setClassSearch("");
+                  setAssetPage(0);
+                  setClassPage(0);
+                }}
+                clearLabel={tc("filters.clearField")}
+                width={180}
+              />
+            )}
             <AutocompleteFilterField
               label={t("filters.searchLabel")}
               value={assetFilterValue}
@@ -1661,7 +1721,7 @@ export function Assets() {
               title={t("empty.title")}
               hint={isFiltered ? t("empty.hintFiltered") : t("empty.hintEmpty")}
               action={
-                isFiltered ? undefined : (
+                !features.manage || isFiltered ? undefined : (
                   <CreateAssetDialog
                     classSuggestions={classSuggestions}
                     onCreated={reloadAll}
@@ -1772,7 +1832,7 @@ export function Assets() {
                   : t("classes.empty.hintEmpty")
               }
               action={
-                isClassFiltered ? undefined : (
+                !features.manage || isClassFiltered ? undefined : (
                   <CreateClassDialog onCreated={reloadClasses} />
                 )
               }

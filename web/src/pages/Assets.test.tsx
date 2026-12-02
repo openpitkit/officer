@@ -328,6 +328,7 @@ describe("Assets", () => {
     await waitFor(() =>
       expect(useAssetsMock).toHaveBeenLastCalledWith(
         expect.objectContaining({ code: "apple", codeMatch: "contains" }),
+        true,
       ),
     );
     expect(screen.queryByText("Bitcoin")).not.toBeInTheDocument();
@@ -340,6 +341,7 @@ describe("Assets", () => {
     await waitFor(() =>
       expect(useAssetsMock).toHaveBeenLastCalledWith(
         expect.objectContaining({ sort: "title", order: "desc" }),
+        true,
       ),
     );
   });
@@ -356,6 +358,7 @@ describe("Assets", () => {
     await waitFor(() =>
       expect(useAssetsMock).toHaveBeenLastCalledWith(
         expect.objectContaining({ limit: 5, offset: 0 }),
+        true,
       ),
     );
     expect(screen.getAllByText("Page 1 of 2")).toHaveLength(2);
@@ -365,6 +368,7 @@ describe("Assets", () => {
     await waitFor(() =>
       expect(useAssetsMock).toHaveBeenLastCalledWith(
         expect.objectContaining({ limit: 5, offset: 5 }),
+        true,
       ),
     );
   });
@@ -404,6 +408,7 @@ describe("Assets", () => {
     await waitFor(() =>
       expect(useAssetsMock).toHaveBeenLastCalledWith(
         expect.objectContaining({ code: "btc", codeMatch: "contains" }),
+        true,
       ),
     );
     fireEvent.click(
@@ -445,6 +450,7 @@ describe("Assets classes tab", () => {
     await waitFor(() =>
       expect(useAssetClassesMock).toHaveBeenLastCalledWith(
         expect.objectContaining({ limit: 5, offset: 0 }),
+        true,
       ),
     );
     expect(screen.getAllByText("Page 1 of 2")).toHaveLength(2);
@@ -454,6 +460,7 @@ describe("Assets classes tab", () => {
     await waitFor(() =>
       expect(useAssetClassesMock).toHaveBeenLastCalledWith(
         expect.objectContaining({ limit: 5, offset: 5 }),
+        true,
       ),
     );
   });
@@ -464,6 +471,7 @@ describe("Assets classes tab", () => {
     await waitFor(() =>
       expect(useAssetClassesMock).toHaveBeenLastCalledWith(
         expect.objectContaining({ sort: "assetCount", order: "desc" }),
+        true,
       ),
     );
   });

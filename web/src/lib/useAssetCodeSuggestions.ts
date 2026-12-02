@@ -16,6 +16,7 @@
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
 import { useOfficerApi } from "@/framework";
+import { useReferencePageFeatures } from "@/lib/referencePageFeatures";
 import { useCodeSuggestions } from "@/lib/useCodeSuggestions";
 
 export function useAssetCodeSuggestions(
@@ -23,5 +24,6 @@ export function useAssetCodeSuggestions(
   enabled: boolean,
 ): { codes: string[]; failed: boolean } {
   const { fetchAssets } = useOfficerApi();
-  return useCodeSuggestions(query, enabled, fetchAssets);
+  const { assets } = useReferencePageFeatures();
+  return useCodeSuggestions(query, enabled && assets, fetchAssets);
 }
