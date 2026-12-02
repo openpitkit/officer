@@ -187,7 +187,10 @@ func (s *Service) ListKeys(ctx context.Context) ([]domain.SigningKey, error) {
 }
 
 // ActivePublicKey exports the active public key in the given format.
-func (s *Service) ActivePublicKey(format string) (string, error) {
+func (s *Service) ActivePublicKey(ctx context.Context, format string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	s.mu.RLock()
 	active := s.active
 	s.mu.RUnlock()
@@ -222,7 +225,10 @@ func (s *Service) Fingerprint(pub []byte) string {
 // Sign builds the signed envelope for payload, using the active key. It
 // sets KeyID and Alg on a copy of the payload, signs the canonical bytes, and
 // returns the base64url-encoded envelope.
-func (s *Service) Sign(payload domain.ApprovalPayload) (string, error) {
+func (s *Service) Sign(ctx context.Context, payload domain.ApprovalPayload) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	s.mu.RLock()
 	active := s.active
 	key := s.signKey
@@ -253,7 +259,10 @@ func (s *Service) Sign(payload domain.ApprovalPayload) (string, error) {
 
 // SignNone builds an unsigned (eSign-off) envelope so Service satisfies
 // the framework signing seam.
-func (s *Service) SignNone(payload domain.ApprovalPayload) (string, error) {
+func (s *Service) SignNone(ctx context.Context, payload domain.ApprovalPayload) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	return SignNone(payload)
 }
 

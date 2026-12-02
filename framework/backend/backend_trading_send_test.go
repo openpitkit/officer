@@ -183,7 +183,7 @@ func (*paperSendTestSigner) ListKeys(context.Context) ([]domain.SigningKey, erro
 	return []domain.SigningKey{{KeyID: "paper-key", Active: true}}, nil
 }
 
-func (s *paperSendTestSigner) Sign(payload domain.ApprovalPayload) (string, error) {
+func (s *paperSendTestSigner) Sign(_ context.Context, payload domain.ApprovalPayload) (string, error) {
 	s.payload = payload
 	if s.reviewTokens != nil {
 		token := fmt.Sprintf("paper-review-envelope-%d", len(s.reviewTokens))

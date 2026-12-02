@@ -92,7 +92,7 @@ func handleGetActivePublicKey(svc backend.ControlPlane) http.HandlerFunc {
 			)
 			return
 		}
-		pub, err := svc.ActivePublicKey(format)
+		pub, err := svc.ActivePublicKey(r.Context(), format)
 		if err != nil {
 			httpx.WriteErr(w, err)
 			return

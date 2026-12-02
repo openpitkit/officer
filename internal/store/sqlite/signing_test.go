@@ -211,7 +211,7 @@ func TestSigningKeyRotationErasesRetiredPrivateMaterial(t *testing.T) {
 			var envelopes []string
 			active := first
 			for _, rotate := range []string{"generate", "import"} {
-				envelope, err := svc.Sign(payload)
+				envelope, err := svc.Sign(ctx, payload)
 				if err != nil {
 					t.Fatalf("Sign before %s: %v", rotate, err)
 				}
@@ -266,7 +266,7 @@ func TestSigningKeyRotationErasesRetiredPrivateMaterial(t *testing.T) {
 				if err != nil {
 					t.Fatalf("reload signing service: %v", err)
 				}
-				envelope, err = svc.Sign(payload)
+				envelope, err = svc.Sign(ctx, payload)
 				if err != nil {
 					t.Fatalf("Sign after %s: %v", rotate, err)
 				}
