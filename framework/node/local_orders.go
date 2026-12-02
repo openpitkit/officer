@@ -38,30 +38,30 @@ import (
 
 func recordOrderSubmissionWithAttestation(
 	ctx context.Context,
-	realm store.RealmStore,
+	journal store.TradingJournal,
 	o domain.Order,
 	submitted domain.OrderEvent,
 	apply func(domain.Order) (domain.OrderSettlement, error),
 	attest store.EventAttestor,
 ) (domain.Order, error) {
 	if attest == nil {
-		return realm.RecordOrderSubmission(ctx, o, submitted, apply)
+		return journal.RecordOrderSubmission(ctx, o, submitted, apply)
 	}
-	return realm.RecordOrderSubmissionWithAttestation(
+	return journal.RecordOrderSubmissionWithAttestation(
 		ctx, o, submitted, apply, attest,
 	)
 }
 
 func recordOrderSettlementWithAttestation(
 	ctx context.Context,
-	realm store.RealmStore,
+	journal store.TradingJournal,
 	st domain.OrderSettlement,
 	attest store.EventAttestor,
 ) (domain.ExternalID, error) {
 	if attest == nil {
-		return realm.RecordOrderSettlement(ctx, st)
+		return journal.RecordOrderSettlement(ctx, st)
 	}
-	return realm.RecordOrderSettlementWithAttestation(ctx, st, attest)
+	return journal.RecordOrderSettlementWithAttestation(ctx, st, attest)
 }
 
 var errOrderSubmissionChainAborted = errors.New(
