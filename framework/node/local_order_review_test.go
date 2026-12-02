@@ -1467,7 +1467,7 @@ func TestLocalNode_OrderReviewPostCommitPanic(t *testing.T) {
 					t.Fatal(err)
 				}
 				attestFor := func(request domain.AttestationRequestType) store.EventAttestor {
-					return func(_ context.Context, event domain.OrderEvent) (domain.EventAttestation, bool, error) {
+					return func(ctx context.Context, event domain.OrderEvent) (domain.EventAttestation, bool, error) {
 						if request == domain.AttestationRequestReviewCancel {
 							if event.Type != domain.OrderEventCancelled {
 								return domain.EventAttestation{}, false, nil
@@ -1487,7 +1487,7 @@ func TestLocalNode_OrderReviewPostCommitPanic(t *testing.T) {
 							}
 						}
 						issuedAt := time.Now().UTC().Format(time.RFC3339Nano)
-						envelope, err := signer.Sign(domain.ApprovalPayload{
+						envelope, err := signer.Sign(ctx, domain.ApprovalPayload{
 							Version: 1, RequestType: string(request), Mode: submitMode,
 							OrderExternalID: event.Order.String(), EventExternalID: event.ExternalID.String(),
 							Principal: event.Principal, IssuedAt: issuedAt,

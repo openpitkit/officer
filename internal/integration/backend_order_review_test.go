@@ -110,7 +110,7 @@ func replaceReviewTestPayload(t *testing.T, n *fakeNode, signer *signing.Service
 		att := n.attestations[event.ExternalID]
 		payload := verifiedReviewTestPayload(t, signer, att.SignedEnvelope, n.orders[id])
 		mutate(&payload)
-		token, err := signer.Sign(payload)
+		token, err := signer.Sign(t.Context(), payload)
 		if err != nil {
 			t.Fatal(err)
 		}

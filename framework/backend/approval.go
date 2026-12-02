@@ -248,11 +248,11 @@ func eventAttestor(
 		if off {
 			payload.KeyID = ""
 			payload.Alg = fwsigning.AlgNone
-			envelope, err = signer.SignNone(payload)
+			envelope, err = signer.SignNone(ctx, payload)
 		} else {
 			payload.KeyID = keyID
 			payload.Alg = fwsigning.AlgEd25519
-			envelope, err = signer.Sign(payload)
+			envelope, err = signer.Sign(ctx, payload)
 			signed = true
 		}
 		if err != nil {
@@ -339,12 +339,12 @@ func (s *Service) ListSigningKeys(ctx context.Context) ([]domain.SigningKey, err
 // ActivePublicKey exports the active public key in the given format
 // (pem-pkcs8 | openssh | raw-base64). A missing active key reports
 // domain.ErrNotFound.
-func (s *Service) ActivePublicKey(format string) (string, error) {
+func (s *Service) ActivePublicKey(ctx context.Context, format string) (string, error) {
 	signer, err := s.signerOrErr()
 	if err != nil {
 		return "", err
 	}
-	return signer.ActivePublicKey(format)
+	return signer.ActivePublicKey(ctx, format)
 }
 
 // PublicKeyByID exports the public key bound to keyID in the given format

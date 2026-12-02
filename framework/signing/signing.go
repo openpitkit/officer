@@ -46,17 +46,17 @@ type Service interface {
 	GenerateKey(ctx context.Context) (domain.SigningKey, error)
 	ImportKey(ctx context.Context, material, format string) (domain.SigningKey, error)
 	ListKeys(ctx context.Context) ([]domain.SigningKey, error)
-	ActivePublicKey(format string) (string, error)
+	ActivePublicKey(ctx context.Context, format string) (string, error)
 	// PublicKeyByID exports the public key bound to keyID in the given format,
 	// resolving it by id rather than by the active flag so an envelope signed under a
 	// rotated (now inactive) key still yields the key that actually signed it. An
 	// unknown id reports domain.ErrNotFound.
 	PublicKeyByID(ctx context.Context, keyID, format string) (string, error)
 	Fingerprint(pub []byte) string
-	Sign(payload domain.ApprovalPayload) (string, error)
+	Sign(ctx context.Context, payload domain.ApprovalPayload) (string, error)
 	// SignNone issues an unsigned envelope after the implementation reports
 	// eSign-off via NoESign.
-	SignNone(payload domain.ApprovalPayload) (string, error)
+	SignNone(ctx context.Context, payload domain.ApprovalPayload) (string, error)
 	Verify(ctx context.Context, envelope string, expect VerifyParams) (VerifyResult, error)
 	NoESign(ctx context.Context) (bool, error)
 	SetNoESign(ctx context.Context, off bool) error
@@ -108,7 +108,7 @@ func (unavailableService) ListKeys(context.Context) ([]domain.SigningKey, error)
 	return nil, ErrNotConfigured
 }
 
-func (unavailableService) ActivePublicKey(string) (string, error) {
+func (unavailableService) ActivePublicKey(context.Context, string) (string, error) {
 	return "", ErrNotConfigured
 }
 
@@ -122,11 +122,11 @@ func (unavailableService) PublicKeyByID(
 
 func (unavailableService) Fingerprint([]byte) string { return "" }
 
-func (unavailableService) Sign(domain.ApprovalPayload) (string, error) {
+func (unavailableService) Sign(context.Context, domain.ApprovalPayload) (string, error) {
 	return "", ErrNotConfigured
 }
 
-func (unavailableService) SignNone(domain.ApprovalPayload) (string, error) {
+func (unavailableService) SignNone(context.Context, domain.ApprovalPayload) (string, error) {
 	return "", ErrNotConfigured
 }
 
