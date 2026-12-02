@@ -176,6 +176,10 @@ const AUDIT_ACTIONS = [
   "set_panel_password",
   "issue_recovery_code",
   "use_recovery_code",
+  "save_role",
+  "set_principal_access",
+  "set_principal_state",
+  "remove_principal",
 ];
 // framework/backend/approval.go: the approval verdict, order type, recorded
 // outcome and amount kind.

@@ -105,7 +105,11 @@
       "issueAccessToken": "Emissão de token de acesso",
       "setPanelPassword": "Definição de senha do painel",
       "issueRecoveryCode": "Emissão de código de recuperação",
-      "useRecoveryCode": "Uso de código de recuperação"
+      "useRecoveryCode": "Uso de código de recuperação",
+      "saveRole": "Salvamento de papel",
+      "setPrincipalAccess": "Definição de acesso do sujeito",
+      "setPrincipalState": "Definição de estado do sujeito",
+      "removePrincipal": "Remoção de sujeito"
     }
   }
 }

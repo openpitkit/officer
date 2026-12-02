@@ -711,11 +711,15 @@ const (
 	AuditActionForceOrderReview   AuditAction = "force_order_review"
 
 	// Access control.
-	AuditActionSetAccessMode     AuditAction = "set_access_mode"
-	AuditActionIssueAccessToken  AuditAction = "issue_access_token"
-	AuditActionSetPanelPassword  AuditAction = "set_panel_password"
-	AuditActionIssueRecoveryCode AuditAction = "issue_recovery_code"
-	AuditActionUseRecoveryCode   AuditAction = "use_recovery_code"
+	AuditActionSetAccessMode      AuditAction = "set_access_mode"
+	AuditActionIssueAccessToken   AuditAction = "issue_access_token"
+	AuditActionSetPanelPassword   AuditAction = "set_panel_password"
+	AuditActionIssueRecoveryCode  AuditAction = "issue_recovery_code"
+	AuditActionUseRecoveryCode    AuditAction = "use_recovery_code"
+	AuditActionSaveRole           AuditAction = "save_role"
+	AuditActionSetPrincipalAccess AuditAction = "set_principal_access"
+	AuditActionSetPrincipalState  AuditAction = "set_principal_state"
+	AuditActionRemovePrincipal    AuditAction = "remove_principal"
 )
 
 // AuditCategory groups audit actions by operator relevance. Trading actions are
@@ -805,6 +809,10 @@ func AllAuditActions() []AuditAction {
 		AuditActionSetPanelPassword,
 		AuditActionIssueRecoveryCode,
 		AuditActionUseRecoveryCode,
+		AuditActionSaveRole,
+		AuditActionSetPrincipalAccess,
+		AuditActionSetPrincipalState,
+		AuditActionRemovePrincipal,
 		AuditActionSubmitOrder,
 		AuditActionSubmitDropCopy,
 		AuditActionExecutionReport,
