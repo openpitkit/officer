@@ -381,31 +381,37 @@ exports[`officer default registration > preserves the complete default registrat
   "widgets": [
     {
       "Component": [Function],
+      "accountScope": "all",
       "id": "counts-row",
       "order": 10,
     },
     {
       "Component": [Function],
+      "accountScope": "all",
       "id": "mcp-access-card",
       "order": 20,
     },
     {
       "Component": [Function],
+      "accountScope": "all",
       "id": "trading-connections-card",
       "order": 25,
     },
     {
       "Component": [Function],
+      "accountScope": "all",
       "id": "market-data-card",
       "order": 30,
     },
     {
       "Component": [Function],
+      "accountScope": "all",
       "id": "activity-columns",
       "order": 40,
     },
     {
       "Component": [Function],
+      "accountScope": "all",
       "id": "audit-strip",
       "order": 50,
     },

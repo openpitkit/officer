@@ -15,7 +15,7 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-import { useMemo, useSyncExternalStore } from "react";
+import { createContext, useContext, useMemo, useSyncExternalStore } from "react";
 
 import { accountScope } from "@/lib/accountScope";
 import {
@@ -24,6 +24,12 @@ import {
 } from "@/lib/browserStorage";
 
 const STORAGE_KEY = "pit-officer-global-account-filter";
+
+export const GlobalAccountFilterContext = createContext<{
+  account: string;
+  requireListedAccount: boolean;
+  setAccount: (account: string) => void;
+} | null>(null);
 
 const listeners = new Set<() => void>();
 
@@ -72,15 +78,19 @@ export function useGlobalAccountFilter() {
     getSnapshot,
     getServerSnapshot,
   );
-  const account = accountScope().showsAccounts ? stored : "";
+  const scoped = useContext(GlobalAccountFilterContext);
+  const requireListedAccount = scoped?.requireListedAccount ?? false;
+  const setAccount = scoped?.setAccount ?? setGlobalAccountFilter;
+  const account = accountScope().showsAccounts ? (scoped?.account ?? stored) : "";
 
   return useMemo(
     () => ({
       account,
       enabled: account !== "",
-      setAccount: setGlobalAccountFilter,
-      clear: () => setGlobalAccountFilter(""),
+      requireListedAccount,
+      setAccount: (next: string) => setAccount(next.trim()),
+      clear: () => setAccount(""),
     }),
-    [account],
+    [account, setAccount, requireListedAccount],
   );
 }

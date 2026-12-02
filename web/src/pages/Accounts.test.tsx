@@ -2076,7 +2076,7 @@ describe("Accounts business CSV", () => {
     );
 
     expect(screen.getByText("Desk alpha")).toBeInTheDocument();
-    expect(useAccountsMock).toHaveBeenLastCalledWith(
+    expect(lastAccountFilters()).toEqual(
       expect.objectContaining({ group: "equity-desks" }),
     );
   });
@@ -2090,7 +2090,7 @@ describe("Accounts business CSV", () => {
     );
 
     await waitFor(() =>
-      expect(useAccountsMock).toHaveBeenLastCalledWith(
+      expect(lastAccountFilters()).toEqual(
         expect.objectContaining({ group: "equity-desks" }),
       ),
     );
@@ -2390,7 +2390,7 @@ describe("Accounts business CSV", () => {
     await user.click(screen.getByRole("button", { name: /sort by status/i }));
 
     await waitFor(() =>
-      expect(useAccountsMock).toHaveBeenLastCalledWith(
+      expect(lastAccountFilters()).toEqual(
         expect.objectContaining({ sort: "status", order: "asc" }),
       ),
     );
@@ -3005,7 +3005,7 @@ describe("Accounts business CSV", () => {
     );
 
     expect(screen.getByText("Desk alpha")).toBeInTheDocument();
-    expect(useAccountsMock).toHaveBeenLastCalledWith(
+    expect(lastAccountFilters()).toEqual(
       expect.objectContaining({ group: "equity-desks" }),
     );
   });

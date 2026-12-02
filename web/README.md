@@ -213,15 +213,25 @@ scope vocabulary uses `registerPolicy`, `registerScope`, `unregisterPolicy`,
 and `unregisterScope`; locale namespaces use `registerLocaleResources` or
 `registerLocaleResourceMap`. Re-registering the same id replaces an entry,
 unregistering removes it, and permission fields hide rendered routes, nav
-entries, pages, and row actions without removing them.
+entries, pages, row actions, and widgets. A direct visit to a registered
+route with insufficient permission displays an access-denied message.
 
 Authorization is supplied by `AuthProvider`. It is required above every
 component or hook that reads authorization (`Sidebar`, `AppRoutes`,
-`RegistryRowActions`, `useAuth`, `useUser`, `useHasPermission`), which throw
+`DashboardWidgets`, `RegistryRowActions`, `useAuth`, `useUser`,
+`useHasPermission`), which throw
 without it. Mounted without props it grants every permission; the app mounts it
 that way, while a host application can pass a custom `hasPermission` predicate
 or a complete `AuthContextValue`; renderers consume it through
 `useHasPermission`.
+
+A host can pass effective account visibility in `AuthContextValue.visibility`
+as `{ all, accounts, accountGroups }`. Each mounted dashboard widget receives
+this value in its `visibility` prop. Register a widget with
+`accountScope: "all"` when it consumes precomputed totals for all accounts.
+Scoped users see widgets that can display their visible accounts.
+Routes, navigation entries, and page overrides that serve several independent
+permissions can declare `anyPermission`; at least one listed right is required.
 
 The reference composition under `src/examples/customhost` imports only
 `@openpit/officer-web` for registry and auth surfaces. It adds a private page,

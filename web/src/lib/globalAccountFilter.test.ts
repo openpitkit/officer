@@ -15,9 +15,10 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-import { renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 
+import { GlobalAccountFilterProvider } from "@/lib/GlobalAccountFilterProvider";
 import { setAccountScope } from "@/lib/accountScope";
 import {
   setGlobalAccountFilter,
@@ -27,6 +28,20 @@ import {
 describe("useGlobalAccountFilter", () => {
   beforeEach(() => {
     setGlobalAccountFilter("");
+  });
+
+  it("starts each hosted workspace with its own account selection", () => {
+    setGlobalAccountFilter("standalone");
+    const options = { wrapper: GlobalAccountFilterProvider };
+    const first = renderHook(() => useGlobalAccountFilter(), options);
+    expect(first.result.current.account).toBe("");
+    act(() => first.result.current.setAccount(" visible-account "));
+    expect(first.result.current.account).toBe("visible-account");
+    first.unmount();
+    const next = renderHook(() => useGlobalAccountFilter(), options);
+    expect(next.result.current.account).toBe("");
+    const standalone = renderHook(() => useGlobalAccountFilter());
+    expect(standalone.result.current.account).toBe("standalone");
   });
 
   it("reports the stored filter while accounts are shown", () => {

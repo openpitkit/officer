@@ -20,7 +20,15 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { AuthProvider } from "./AuthProvider";
 import { useHasPermission } from "./auth-context";
-import { RegistryRowActions, registerRowAction, unregisterRowAction } from "..";
+import {
+  DashboardWidgets,
+  RegistryRowActions,
+  registerRowAction,
+  unregisterRowAction,
+  registerWidget,
+  unregisterWidget,
+  type AccountVisibility,
+} from "..";
 
 function PermissionProbe() {
   const hasPermission = useHasPermission();
@@ -35,6 +43,8 @@ describe("AuthProvider", () => {
   afterEach(() => {
     unregisterRowAction("auth-gated-action");
     unregisterRowAction("auth-open-action");
+    unregisterWidget("visible-positions");
+    unregisterWidget("desk-total");
   });
 
   it("throws when no provider is mounted", () => {
@@ -76,5 +86,61 @@ describe("AuthProvider", () => {
 
     expect(screen.queryByRole("button", { name: "Gated action" })).toBeNull();
     expect(screen.getByRole("button", { name: "Open action" })).not.toBeNull();
+  });
+
+  it("passes the current scope to permitted widgets and withholds desk-wide totals from a scoped user", () => {
+    const accounts = [
+      { code: "first", group: "east" },
+      { code: "second", group: "west" },
+      { code: "third", group: "south" },
+    ];
+    registerWidget({
+      id: "visible-positions",
+      order: 10,
+      permission: "positions.read",
+      Component: ({ visibility }: { visibility: AccountVisibility }) => (
+        <output aria-label="visible accounts">
+          {
+            accounts.filter(
+              (account) =>
+                visibility.all ||
+                visibility.accounts.includes(account.code) ||
+                visibility.accountGroups.includes(account.group),
+            ).length
+          }
+        </output>
+      ),
+    });
+    registerWidget({
+      id: "desk-total",
+      order: 20,
+      accountScope: "all",
+      Component: () => (
+        <output aria-label="all accounts">{accounts.length}</output>
+      ),
+    });
+    const scope = { all: false, accounts: ["third"], accountGroups: ["east"] };
+    const view = (visibility: AccountVisibility, rights: string[]) => (
+      <AuthProvider
+        value={{
+          user: null,
+          visibility,
+          hasPermission: (right) => rights.includes(right),
+        }}
+      >
+        <DashboardWidgets ids={["visible-positions", "desk-total"]} />
+      </AuthProvider>
+    );
+    const { rerender } = render(view(scope, []));
+    expect(screen.queryByLabelText("visible accounts")).toBeNull();
+    expect(screen.queryByLabelText("all accounts")).toBeNull();
+    rerender(view(scope, ["positions.read"]));
+    expect(screen.getByLabelText("visible accounts")).toHaveTextContent("2");
+    expect(screen.queryByLabelText("all accounts")).toBeNull();
+    rerender(
+      view({ all: true, accounts: [], accountGroups: [] }, ["positions.read"]),
+    );
+    expect(screen.getByLabelText("visible accounts")).toHaveTextContent("3");
+    expect(screen.getByLabelText("all accounts")).toHaveTextContent("3");
   });
 });
