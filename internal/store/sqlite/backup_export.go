@@ -30,6 +30,7 @@ import (
 
 	"go.openpit.dev/officer/framework/backup"
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/internal/store/relational"
 )
 
 // exportAssets lists every asset as a portable archive asset (engine id
@@ -528,7 +529,7 @@ func (r *realmStore) exportTestExecutionPolicies(ctx context.Context) (result []
 		if err != nil {
 			return nil, fmt.Errorf("store: decode test policy connection for export: %w", domain.Internal(err))
 		}
-		if _, err := decodeStoredTestExecutionPolicy(revision, rules); err != nil {
+		if _, err := relational.DecodeStoredTestExecutionPolicy(revision, rules); err != nil {
 			return nil, fmt.Errorf("store: export test policy for connection %s: %w", connection, domain.Internal(err))
 		}
 		result = append(result, backup.TestExecutionPolicy{

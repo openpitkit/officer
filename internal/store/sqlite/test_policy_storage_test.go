@@ -30,6 +30,7 @@ import (
 	"go.openpit.dev/officer/framework/backup"
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/store"
+	"go.openpit.dev/officer/internal/store/relational"
 )
 
 func policyFixtureClassifier(provider string) (bool, error) {
@@ -645,7 +646,7 @@ func TestTestPolicyExportDoesNotClassify(t *testing.T) {
 		t.Fatalf("exported policies = %+v", archive.Data.TestExecutionPolicies)
 	}
 	row := archive.Data.TestExecutionPolicies[0]
-	got, err := decodeStoredTestExecutionPolicy(row.Revision, string(row.Rules))
+	got, err := relational.DecodeStoredTestExecutionPolicy(row.Revision, string(row.Rules))
 	if err != nil || row.Connection != id || !reflect.DeepEqual(got, want) {
 		t.Fatalf("exported row = %+v, decoded = %+v, error = %v", row, got, err)
 	}

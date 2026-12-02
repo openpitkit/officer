@@ -39,6 +39,7 @@ import (
 
 	"go.openpit.dev/officer/framework/domain"
 	fwstore "go.openpit.dev/officer/framework/store"
+	"go.openpit.dev/officer/internal/store/relational"
 )
 
 // --- Unified policy list (the barrier tables and the meta-policy setting) ----
@@ -436,15 +437,15 @@ func (r *realmStore) PutRateLimit(ctx context.Context, limit domain.LimitRate) e
 	if err != nil {
 		return err
 	}
-	ids, err := resolveLimitKeyIDs(ctx, db, key)
+	ids, err := relational.ResolveLimitKeyIDs(ctx, db, key)
 	if err != nil {
 		return err
 	}
-	predicate, err := limitKeyWhere(key, ids)
+	predicate, err := relational.LimitKeyWhere(key, ids)
 	if err != nil {
 		return err
 	}
-	accountID, assetID := ids.account, ids.asset
+	accountID, assetID := ids.Account, ids.Asset
 	return putLimitRow(ctx, db, predicate,
 		func(ctx context.Context, exec sqlExecer) error {
 			_, err := exec.ExecContext(
@@ -465,29 +466,29 @@ func (r *realmStore) PutRateLimit(ctx context.Context, limit domain.LimitRate) e
 // Returns domain.ErrNotFound when absent.
 func (r *realmStore) DeleteLimit(ctx context.Context, key domain.LimitKey) error {
 	// Reject keys without a barrier table before even opening the database.
-	if _, err := limitTableForPolicy(key.Policy()); err != nil {
+	if _, err := relational.LimitTableForPolicy(key.Policy()); err != nil {
 		return err
 	}
 	db, err := r.db()
 	if err != nil {
 		return err
 	}
-	ids, err := resolveLimitKeyIDs(ctx, db, key)
+	ids, err := relational.ResolveLimitKeyIDs(ctx, db, key)
 	if err != nil {
 		return err
 	}
-	predicate, err := limitKeyWhere(key, ids)
+	predicate, err := relational.LimitKeyWhere(key, ids)
 	if err != nil {
 		return err
 	}
 	res, err := db.ExecContext(ctx,
-		`DELETE FROM `+predicate.table+` WHERE `+predicate.where,
-		predicate.args...,
+		`DELETE FROM `+predicate.Table+` WHERE `+predicate.Where,
+		predicate.Args...,
 	)
 	if err != nil {
-		return fmt.Errorf("store: delete %s: %w", predicate.noun, err)
+		return fmt.Errorf("store: delete %s: %w", predicate.Noun, err)
 	}
-	return notFoundIfNoRows(res, predicate.noun, predicate.subject)
+	return notFoundIfNoRows(res, predicate.Noun, predicate.Subject)
 }
 
 func scanRateLimit(rows *sql.Rows) (domain.LimitRate, error) {
@@ -575,15 +576,15 @@ func (r *realmStore) PutOrderSizeLimit(ctx context.Context, limit domain.LimitOr
 	if err != nil {
 		return err
 	}
-	ids, err := resolveLimitKeyIDs(ctx, db, key)
+	ids, err := relational.ResolveLimitKeyIDs(ctx, db, key)
 	if err != nil {
 		return err
 	}
-	predicate, err := limitKeyWhere(key, ids)
+	predicate, err := relational.LimitKeyWhere(key, ids)
 	if err != nil {
 		return err
 	}
-	accountID, assetID := ids.account, ids.asset
+	accountID, assetID := ids.Account, ids.Asset
 	return putLimitRow(ctx, db, predicate,
 		func(ctx context.Context, exec sqlExecer) error {
 			_, err := exec.ExecContext(
@@ -592,8 +593,8 @@ func (r *realmStore) PutOrderSizeLimit(ctx context.Context, limit domain.LimitOr
 				 (scope, account_id, asset_id, max_quantity, max_notional, mode)
 				 VALUES (?, ?, ?, ?, ?, ?)`,
 				limit.Scope, accountID, assetID,
-				nullableString(limit.MaxQuantity),
-				nullableString(limit.MaxNotional),
+				relational.NullableString(limit.MaxQuantity),
+				relational.NullableString(limit.MaxNotional),
 				limit.Mode,
 			)
 			return err
@@ -674,15 +675,15 @@ func (r *realmStore) PutPositionLimit(ctx context.Context, limit domain.LimitPos
 	if err != nil {
 		return err
 	}
-	ids, err := resolveLimitKeyIDs(ctx, db, key)
+	ids, err := relational.ResolveLimitKeyIDs(ctx, db, key)
 	if err != nil {
 		return err
 	}
-	predicate, err := limitKeyWhere(key, ids)
+	predicate, err := relational.LimitKeyWhere(key, ids)
 	if err != nil {
 		return err
 	}
-	accountID, assetID := ids.account, ids.asset
+	accountID, assetID := ids.Account, ids.Asset
 	return putLimitRow(ctx, db, predicate,
 		func(ctx context.Context, exec sqlExecer) error {
 			_, err := exec.ExecContext(
@@ -761,19 +762,19 @@ func (r *realmStore) PutSpotFundsPnlBoundsLimit(
 	if err != nil {
 		return err
 	}
-	ids, err := resolveLimitKeyIDs(ctx, db, key)
+	ids, err := relational.ResolveLimitKeyIDs(ctx, db, key)
 	if err != nil {
 		return err
 	}
-	currencyID, err := resolveAssetID(ctx, db, limit.Currency)
+	currencyID, err := relational.ResolveAssetID(ctx, db, limit.Currency)
 	if err != nil {
 		return err
 	}
-	predicate, err := limitKeyWhere(key, ids)
+	predicate, err := relational.LimitKeyWhere(key, ids)
 	if err != nil {
 		return err
 	}
-	accountID, groupID := ids.account, ids.group
+	accountID, groupID := ids.Account, ids.Group
 	return putLimitRow(
 		ctx, db, predicate,
 		func(ctx context.Context, exec sqlExecer) error {
@@ -783,8 +784,8 @@ func (r *realmStore) PutSpotFundsPnlBoundsLimit(
 					 (axis, scope, account_id, account_group_id, currency_asset_id, lower_bound, upper_bound, mode)
 					 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 				limit.Axis, limit.Scope, accountID, groupID, currencyID,
-				nullableString(limit.LowerBound),
-				nullableString(limit.UpperBound), limit.Mode,
+				relational.NullableString(limit.LowerBound),
+				relational.NullableString(limit.UpperBound), limit.Mode,
 			)
 			return err
 		},
@@ -825,87 +826,6 @@ func scanSpotFundsPnlBoundsLimit(
 
 // --- Limits-group shared helpers --------------------------------------------
 
-type limitKeyIDs struct {
-	account, asset, group sql.NullInt64
-}
-
-type limitKeyPredicate struct {
-	table, where, noun, subject string
-	args                        []any
-}
-
-type limitKeyShape uint8
-
-const (
-	limitKeyShapeInvalid limitKeyShape = iota
-	limitKeyShapeAsset
-	limitKeyShapePnlAxis
-)
-
-type limitTable struct {
-	name, noun string
-	keyShape   limitKeyShape
-}
-
-func limitTableForPolicy(policy string) (limitTable, error) {
-	switch policy {
-	case domain.PolicyRateLimit:
-		return limitTable{name: "limit_rate", noun: "rate limit", keyShape: limitKeyShapeAsset}, nil
-	case domain.PolicyOrderSizeLimit:
-		return limitTable{name: "limit_order_size", noun: "order size limit", keyShape: limitKeyShapeAsset}, nil
-	case domain.PolicyPositionLimit:
-		return limitTable{name: "limit_position", noun: "position limit", keyShape: limitKeyShapeAsset}, nil
-	case domain.PolicySpotFundsPnlBoundsKillSwitch,
-		domain.PolicySpotFundsUnrealizedPnlBoundsKillSwitch,
-		domain.PolicySpotFundsTotalPnlBoundsKillSwitch:
-		return limitTable{name: "limit_spot_funds_pnl_bound", noun: "spot funds pnl bounds limit", keyShape: limitKeyShapePnlAxis}, nil
-	}
-	return limitTable{}, fmt.Errorf("store: policy %q has no limit barrier table", policy)
-}
-
-// limitKeyWhere chooses the barrier table and its complete key predicate.
-// The zero key or a key of a policy with no barrier table yields an internal
-// error.
-func limitKeyWhere(key domain.LimitKey, ids limitKeyIDs) (limitKeyPredicate, error) {
-	table, err := limitTableForPolicy(key.Policy())
-	if err != nil {
-		return limitKeyPredicate{}, err
-	}
-	pnlAxis, err := table.pnlAxisKeyed()
-	if err != nil {
-		return limitKeyPredicate{}, err
-	}
-	predicate := limitKeyPredicate{
-		table: table.name, noun: table.noun, subject: string(key.Scope()),
-	}
-	if pnlAxis {
-		axis, ok := domain.SpotFundsPnlAxisOf(key.Policy())
-		if !ok {
-			return limitKeyPredicate{}, fmt.Errorf("store: policy %q has no spot funds pnl axis", key.Policy())
-		}
-		predicate.where = `axis = ? AND scope = ? AND account_id IS ? AND account_group_id IS ? AND mode = ?`
-		predicate.args = []any{axis, key.Scope(), ids.account, ids.group, key.Mode()}
-		return predicate, nil
-	}
-	predicate.where = `scope = ? AND account_id IS ? AND asset_id IS ? AND mode = ?`
-	predicate.args = []any{key.Scope(), ids.account, ids.asset, key.Mode()}
-	if key.Policy() == domain.PolicyPositionLimit {
-		predicate.subject = key.Account().String() + ":" + key.Asset()
-	}
-	return predicate, nil
-}
-
-func (table limitTable) pnlAxisKeyed() (bool, error) {
-	switch table.keyShape {
-	case limitKeyShapeAsset:
-		return false, nil
-	case limitKeyShapePnlAxis:
-		return true, nil
-	default:
-		return false, fmt.Errorf("store: table %q has invalid limit key shape %d", table.name, table.keyShape)
-	}
-}
-
 // putLimitRow upserts one limit row in table using DELETE-then-INSERT inside a
 // transaction. This is required because SQLite treats NULL as distinct in
 // UNIQUE constraints: two rows with the same (scope, NULL, NULL) are considered
@@ -917,10 +837,10 @@ func (table limitTable) pnlAxisKeyed() (bool, error) {
 func putLimitRow(
 	ctx context.Context,
 	db *sql.DB,
-	predicate limitKeyPredicate,
+	predicate relational.LimitKeyPredicate,
 	insertFn func(context.Context, sqlExecer) error,
 ) (err error) {
-	table := predicate.table
+	table := predicate.Table
 	tx, err := beginTx(ctx, db, nil)
 	if err != nil {
 		return fmt.Errorf("store: begin put limit %s: %w", table, err)
@@ -929,8 +849,8 @@ func putLimitRow(
 
 	if _, err := tx.ExecContext(
 		ctx,
-		`DELETE FROM `+table+` WHERE `+predicate.where,
-		predicate.args...,
+		`DELETE FROM `+table+` WHERE `+predicate.Where,
+		predicate.Args...,
 	); err != nil {
 		return fmt.Errorf("store: delete old limit %s: %w", table, err)
 	}
@@ -941,48 +861,4 @@ func putLimitRow(
 		return fmt.Errorf("store: commit put limit %s: %w", table, err)
 	}
 	return nil
-}
-
-// resolveLimitKeyIDs resolves the key's non-empty codes to nullable surrogate
-// ids. A non-empty unknown code wraps domain.ErrInvalid.
-func resolveLimitKeyIDs(
-	ctx context.Context, q sqlQueryer, key domain.LimitKey,
-) (limitKeyIDs, error) {
-	accountID, groupID, err := resolveSubjectIDs(ctx, q, key.Account(), key.AccountGroup())
-	if err != nil {
-		return limitKeyIDs{}, err
-	}
-	ids := limitKeyIDs{account: accountID, group: groupID}
-	if key.Asset() != "" {
-		id, err := resolveAssetID(ctx, q, key.Asset())
-		if err != nil {
-			return limitKeyIDs{}, err
-		}
-		ids.asset = sql.NullInt64{Int64: id, Valid: true}
-	}
-	return ids, nil
-}
-
-func resolveSubjectIDs(
-	ctx context.Context,
-	q sqlQueryer,
-	account domain.AccountID,
-	accountGroup string,
-) (sql.NullInt64, sql.NullInt64, error) {
-	var accountID, groupID sql.NullInt64
-	if account != "" {
-		id, err := resolveAccountID(ctx, q, account)
-		if err != nil {
-			return sql.NullInt64{}, sql.NullInt64{}, err
-		}
-		accountID = sql.NullInt64{Int64: id, Valid: true}
-	}
-	if accountGroup != "" {
-		id, err := resolveGroupID(ctx, q, accountGroup)
-		if err != nil {
-			return sql.NullInt64{}, sql.NullInt64{}, err
-		}
-		groupID = sql.NullInt64{Int64: id, Valid: true}
-	}
-	return accountID, groupID, nil
 }

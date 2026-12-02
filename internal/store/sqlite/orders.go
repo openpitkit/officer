@@ -39,6 +39,7 @@ import (
 
 	"go.openpit.dev/officer/framework/domain"
 	fwstore "go.openpit.dev/officer/framework/store"
+	"go.openpit.dev/officer/internal/store/relational"
 )
 
 // --- Orders -----------------------------------------------------------------
@@ -115,22 +116,22 @@ func createOrderTx(
 	q sqlReadWriter,
 	o domain.Order,
 ) (domain.Order, error) {
-	if err := requireSource("order", o.Source); err != nil {
+	if err := relational.RequireSource("order", o.Source); err != nil {
 		return o, err
 	}
-	accountID, err := resolveAccountID(ctx, q, o.Account)
+	accountID, err := relational.ResolveAccountID(ctx, q, o.Account)
 	if err != nil {
 		return o, err
 	}
-	baseID, err := resolveAssetID(ctx, q, o.BaseAsset)
+	baseID, err := relational.ResolveAssetID(ctx, q, o.BaseAsset)
 	if err != nil {
 		return o, err
 	}
-	quoteID, err := resolveAssetID(ctx, q, o.QuoteAsset)
+	quoteID, err := relational.ResolveAssetID(ctx, q, o.QuoteAsset)
 	if err != nil {
 		return o, err
 	}
-	principalID, err := resolveOptionalPrincipalID(ctx, q, o.Principal)
+	principalID, err := relational.ResolveOptionalPrincipalID(ctx, q, o.Principal)
 	if err != nil {
 		return o, domain.Internal(err)
 	}
@@ -167,7 +168,7 @@ func createOrderTx(
 		xid.Bytes(), accountID, baseID, quoteID, principalID,
 		at, sourceID, sideID, amountKindID,
 		o.AmountValue, o.Leaves, o.ReservedQuantity, o.Price,
-		statusID, o.DropCopy, nullableBlob(o.Lock),
+		statusID, o.DropCopy, relational.NullableBlob(o.Lock),
 	); err != nil {
 		if isSQLiteUnique(err) {
 			return o, fmt.Errorf(
@@ -225,7 +226,7 @@ func (r *realmStore) recordOrderSubmission(
 	if err != nil {
 		return domain.Order{}, err
 	}
-	orderID, err := lookupOrderID(ctx, tx, order.ExternalID)
+	orderID, err := relational.LookupOrderID(ctx, tx, order.ExternalID)
 	if err != nil {
 		return domain.Order{}, err
 	}
@@ -330,7 +331,7 @@ func (r *realmStore) SetOrderLock(
 	res, err := db.ExecContext(
 		ctx,
 		`UPDATE order_record SET lock = ? WHERE external_id = ?`,
-		nullableBlob(lock), id.Bytes(),
+		relational.NullableBlob(lock), id.Bytes(),
 	)
 	if err != nil {
 		return fmt.Errorf("store: set order lock: %w", err)
@@ -366,13 +367,13 @@ func putEventAttestationTx(
 	eventID domain.ExternalID,
 	att domain.EventAttestation,
 ) error {
-	surrogate, err := lookupOrderEventID(ctx, q, eventID)
+	surrogate, err := relational.LookupOrderEventID(ctx, q, eventID)
 	if err != nil {
 		return err
 	}
 	var signingKeyID sql.NullInt64
 	if att.KeyID != "" {
-		id, err := resolveSigningKeyID(ctx, q, att.KeyID)
+		id, err := relational.ResolveSigningKeyID(ctx, q, att.KeyID)
 		if err != nil {
 			return err
 		}
@@ -726,7 +727,7 @@ func (r *realmStore) CountOrdersSince(
 ) (int, error) {
 	return r.countOrders(
 		ctx, "count orders since", restriction,
-		[]string{"o.at >= ?"}, []any{timeStr(since)},
+		[]string{"o.at >= ?"}, []any{relational.TimeString(since)},
 	)
 }
 
@@ -887,7 +888,7 @@ LEFT JOIN signing_key sk ON sk.id = ea.signing_key_id`
 func (r *realmStore) AppendOrderEvent(
 	ctx context.Context, ev domain.OrderEvent,
 ) (domain.OrderEvent, error) {
-	if err := requireSource("order event", ev.Source); err != nil {
+	if err := relational.RequireSource("order event", ev.Source); err != nil {
 		return ev, err
 	}
 	db, err := r.db()
@@ -898,7 +899,7 @@ func (r *realmStore) AppendOrderEvent(
 	if err != nil {
 		return domain.OrderEvent{}, err
 	}
-	orderID, err := lookupOrderID(ctx, db, ev.Order)
+	orderID, err := relational.LookupOrderID(ctx, db, ev.Order)
 	if err != nil {
 		return ev, err
 	}
@@ -910,7 +911,7 @@ func (r *realmStore) AppendOrderEvent(
 	if err != nil {
 		return ev, domain.Internal(err)
 	}
-	principalID, err := resolveOptionalPrincipalID(ctx, db, ev.Principal)
+	principalID, err := relational.ResolveOptionalPrincipalID(ctx, db, ev.Principal)
 	if err != nil {
 		return ev, domain.Internal(err)
 	}
@@ -1112,29 +1113,29 @@ func (r *realmStore) insertTrade(
 		sqlExecer
 	}, t domain.Trade,
 ) (domain.ExternalID, time.Time, error) {
-	if err := requireSource("trade", t.Source); err != nil {
+	if err := relational.RequireSource("trade", t.Source); err != nil {
 		return domain.ExternalID(""), time.Time{}, err
 	}
-	if err := validateCommission(t.Commission); err != nil {
+	if err := relational.ValidateCommission(t.Commission); err != nil {
 		return domain.ExternalID(""), time.Time{}, err
 	}
-	orderID, err := lookupOrderID(ctx, exec, t.Order)
+	orderID, err := relational.LookupOrderID(ctx, exec, t.Order)
 	if err != nil {
 		return domain.ExternalID(""), time.Time{}, err
 	}
-	accountID, err := resolveAccountID(ctx, exec, t.Account)
+	accountID, err := relational.ResolveAccountID(ctx, exec, t.Account)
 	if err != nil {
 		return domain.ExternalID(""), time.Time{}, domain.Internal(err)
 	}
-	baseID, err := resolveAssetID(ctx, exec, t.BaseAsset)
+	baseID, err := relational.ResolveAssetID(ctx, exec, t.BaseAsset)
 	if err != nil {
 		return domain.ExternalID(""), time.Time{}, domain.Internal(err)
 	}
-	quoteID, err := resolveAssetID(ctx, exec, t.QuoteAsset)
+	quoteID, err := relational.ResolveAssetID(ctx, exec, t.QuoteAsset)
 	if err != nil {
 		return domain.ExternalID(""), time.Time{}, domain.Internal(err)
 	}
-	principalID, err := resolveOptionalPrincipalID(ctx, exec, t.Principal)
+	principalID, err := relational.ResolveOptionalPrincipalID(ctx, exec, t.Principal)
 	if err != nil {
 		return domain.ExternalID(""), time.Time{}, domain.Internal(err)
 	}
@@ -1164,7 +1165,7 @@ func (r *realmStore) insertTrade(
 	 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		xid.Bytes(), orderID, accountID, baseID, quoteID, principalID,
 		at, sourceID, sideID, t.Quantity, t.Price, t.LockPrice,
-		commissionAmount(t.Commission), commissionCurrency(t.Commission), nullableString(t.VenueTradeID),
+		relational.CommissionAmount(t.Commission), relational.CommissionCurrency(t.Commission), relational.NullableString(t.VenueTradeID),
 	); err != nil {
 		return domain.ExternalID(""), time.Time{}, fmt.Errorf("store: create trade: %w", err)
 	}
@@ -1600,47 +1601,6 @@ func tradeFromScanned(
 	return trade, nil
 }
 
-func commissionAmount(c *domain.Commission) string {
-	if c == nil {
-		return ""
-	}
-	return c.Amount
-}
-
-func commissionCurrency(c *domain.Commission) string {
-	if c == nil {
-		return ""
-	}
-	return c.Currency
-}
-
-// validateCommission enforces the write-time Commission invariant shared by
-// insertTrade and restoreTrade: a commission is either fully absent (both amount
-// and currency empty) or fully present, and a present amount must be a valid
-// decimal. A one-sided commission (exactly one of amount/currency set) would be
-// silently dropped from the CommissionSubtotals rollup, understating the order
-// commission, so it is rejected as invalid input rather than persisted.
-func validateCommission(c *domain.Commission) error {
-	amount := commissionAmount(c)
-	currency := commissionCurrency(c)
-	if (amount == "") != (currency == "") {
-		return fmt.Errorf(
-			"store: commission requires both amount and currency: %w",
-			domain.ErrInvalid,
-		)
-	}
-	if amount == "" {
-		return nil
-	}
-	if _, err := decimal.NewFromString(amount); err != nil {
-		return fmt.Errorf(
-			"store: commission amount %q is not a valid decimal: %w",
-			amount, domain.ErrInvalid,
-		)
-	}
-	return nil
-}
-
 // commissionSubtotals rolls up the recorded commissions of the one order whose
 // rows are already in memory. It folds them through the same commissionRollup
 // the batched list read uses, so the detail and the list surface cannot report
@@ -1926,13 +1886,13 @@ func (r *realmStore) recordOrderSettlementTx(
 	}
 	// Resolve the settling account once; balance and blocks reuse it. The
 	// account is the fill's account, always present on a settlement.
-	accountID, err := resolveAccountID(ctx, tx, st.Account)
+	accountID, err := relational.ResolveAccountID(ctx, tx, st.Account)
 	if err != nil {
 		return "", domain.Internal(err)
 	}
 	// Resolve the order surrogate id before any writes. Events, the optional
 	// report, lock rewrite and status advance all reuse it.
-	orderID, err := lookupOrderID(ctx, tx, st.Order)
+	orderID, err := relational.LookupOrderID(ctx, tx, st.Order)
 	if err != nil {
 		return "", err
 	}
@@ -1989,7 +1949,7 @@ func (r *realmStore) recordOrderSettlementTx(
 	// stays a post-commit write owned by the caller). A block names its own
 	// account, which may differ from the fill account in principle, so resolve it.
 	for _, blk := range st.Blocks {
-		blkAccountID, err := resolveAccountID(ctx, tx, blk.Account)
+		blkAccountID, err := relational.ResolveAccountID(ctx, tx, blk.Account)
 		if err != nil {
 			return "", domain.Internal(err)
 		}
@@ -2054,7 +2014,7 @@ func (r *realmStore) recordOrderSettlementTx(
 		if _, err := tx.ExecContext(
 			ctx,
 			`UPDATE order_record SET lock = ? WHERE id = ?`,
-			nullableBlob(st.Lock), orderID,
+			relational.NullableBlob(st.Lock), orderID,
 		); err != nil {
 			return "", fmt.Errorf("store: settlement lock: %w", err)
 		}
@@ -2103,7 +2063,7 @@ func (r *realmStore) recordOrderSettlementTx(
 		if err != nil {
 			return "", err
 		}
-		if err := insertOrderReview(ctx, tx, orderID, st.Order, review); err != nil {
+		if err := relational.InsertOrderReview(ctx, tx, orderID, st.Order, review); err != nil {
 			return "", err
 		}
 	}
@@ -2220,10 +2180,10 @@ func appendOrderEventReturningTx(
 	orderID int64,
 	ev domain.OrderEvent,
 ) (domain.OrderEvent, int64, error) {
-	if err := requireSource("order event", ev.Source); err != nil {
+	if err := relational.RequireSource("order event", ev.Source); err != nil {
 		return domain.OrderEvent{}, 0, err
 	}
-	principalID, err := resolveOptionalPrincipalID(ctx, tx, ev.Principal)
+	principalID, err := relational.ResolveOptionalPrincipalID(ctx, tx, ev.Principal)
 	if err != nil {
 		return domain.OrderEvent{}, 0, domain.Internal(err)
 	}
@@ -2299,7 +2259,7 @@ func settleBalanceTx(
 	accountID int64,
 	bal domain.BalanceSettlement,
 ) error {
-	assetID, err := resolveAssetID(ctx, tx, bal.Asset)
+	assetID, err := relational.ResolveAssetID(ctx, tx, bal.Asset)
 	if err != nil {
 		return domain.Internal(err)
 	}
@@ -2315,9 +2275,9 @@ func settleBalanceTx(
 		return fmt.Errorf("store: settle balance %q read: %w", bal.Asset, err)
 	}
 
-	available := settleOrZero(settlementResultOrPrevious(bal.Outcome.BalanceResult, prevAvail))
-	held := settleOrZero(settlementResultOrPrevious(bal.Outcome.HeldResult, prevHeld))
-	incoming := settleOrZero(settlementResultOrPrevious(bal.Outcome.IncomingResult, prevIncoming))
+	available := relational.SettleOrZero(settlementResultOrPrevious(bal.Outcome.BalanceResult, prevAvail))
+	held := relational.SettleOrZero(settlementResultOrPrevious(bal.Outcome.HeldResult, prevHeld))
+	incoming := relational.SettleOrZero(settlementResultOrPrevious(bal.Outcome.IncomingResult, prevIncoming))
 	realized := settlementResultOrPrevious(
 		bal.Outcome.RealizedPnlResult, prevRealized.String)
 	pnlHaltReason := settlementPnlHaltReason(
@@ -2344,7 +2304,7 @@ func settleBalanceTx(
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		accountID, assetID,
 		available, held, incoming,
-		nullablePnl(realized, domain.PnlHaltReason(pnlHaltReason)),
+		relational.NullablePnl(realized, domain.PnlHaltReason(pnlHaltReason)),
 		pnlHaltReason, averageEntryPrice,
 		nowStr(),
 	); err != nil {
@@ -2415,75 +2375,6 @@ func decimalZeroOrEmpty(value string) bool {
 }
 
 // --- Orders-group small helpers ---------------------------------------------
-
-// lookupOrderID resolves an order's external id to its surrogate id, mapping a
-// missing order onto domain.ErrNotFound. It is the orders-group analogue of the
-// dictionary resolvers in store.go; it joins the order's children and the
-// settlement writes to the order without exposing the surrogate id.
-func lookupOrderID(
-	ctx context.Context, q sqlQueryer, id domain.ExternalID,
-) (int64, error) {
-	var orderID int64
-	err := q.QueryRowContext(
-		ctx, `SELECT id FROM order_record WHERE external_id = ?`, id.Bytes(),
-	).Scan(&orderID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, fmt.Errorf("order %q: %w", id.String(), domain.ErrNotFound)
-	}
-	if err != nil {
-		return 0, fmt.Errorf("store: resolve order %q: %w", id.String(), err)
-	}
-	return orderID, nil
-}
-
-// lookupOrderEventID resolves an event's external id to its surrogate id,
-// mapping a missing event onto domain.ErrNotFound. It is the analogue of
-// lookupOrderID for the event stream; it keys the 1:1 attestation onto the event
-// without exposing the surrogate id.
-func lookupOrderEventID(
-	ctx context.Context, q sqlQueryer, id domain.ExternalID,
-) (int64, error) {
-	var eventID int64
-	err := q.QueryRowContext(
-		ctx, `SELECT id FROM order_event WHERE external_id = ?`, id.Bytes(),
-	).Scan(&eventID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, fmt.Errorf("order event %q: %w", id.String(), domain.ErrNotFound)
-	}
-	if err != nil {
-		return 0, fmt.Errorf("store: resolve order event %q: %w", id.String(), err)
-	}
-	return eventID, nil
-}
-
-// nullableBlob maps a nil byte slice to a NULL column value and a non-nil slice
-// (including an empty one) to itself, so the lock column distinguishes "no lock"
-// (NULL) from a present-but-empty serialized lock.
-func nullableBlob(b []byte) any {
-	if b == nil {
-		return nil
-	}
-	return b
-}
-
-// settleOrZero maps an empty amount string to "0" so a balance column is never
-// written empty.
-func settleOrZero(s string) string {
-	if s == "" {
-		return "0"
-	}
-	return s
-}
-
-// nullablePnl stores an engine-reported P&L value only while it is
-// authoritative. Empty and halted states are represented as SQL NULL, never as
-// a zero Officer invented.
-func nullablePnl(pnl string, haltReason domain.PnlHaltReason) any {
-	if pnl == "" || haltReason != "" {
-		return nil
-	}
-	return pnl
-}
 
 func settlementResultOrPrevious(next, prev string) string {
 	if next != "" {

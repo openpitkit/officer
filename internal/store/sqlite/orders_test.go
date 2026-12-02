@@ -35,6 +35,7 @@ import (
 
 	"go.openpit.dev/officer/framework/domain"
 	fwstore "go.openpit.dev/officer/framework/store"
+	"go.openpit.dev/officer/internal/store/relational"
 )
 
 // seedOrderFixtures creates the dictionary rows the orders group references: an
@@ -71,11 +72,11 @@ func seedBalance(
 ) {
 	t.Helper()
 	r := rs.(*realmStore)
-	accountID, err := resolveAccountID(ctx, r.rawDB(), account)
+	accountID, err := relational.ResolveAccountID(ctx, r.rawDB(), account)
 	if err != nil {
 		t.Fatalf("resolve account %q: %v", account, err)
 	}
-	assetID, err := resolveAssetID(ctx, r.rawDB(), asset)
+	assetID, err := relational.ResolveAssetID(ctx, r.rawDB(), asset)
 	if err != nil {
 		t.Fatalf("resolve asset %q: %v", asset, err)
 	}
@@ -103,11 +104,11 @@ func getBalanceRow(
 ) (balanceRow, bool) {
 	t.Helper()
 	r := rs.(*realmStore)
-	accountID, err := resolveAccountID(ctx, r.rawDB(), account)
+	accountID, err := relational.ResolveAccountID(ctx, r.rawDB(), account)
 	if err != nil {
 		t.Fatalf("resolve account %q: %v", account, err)
 	}
-	assetID, err := resolveAssetID(ctx, r.rawDB(), asset)
+	assetID, err := relational.ResolveAssetID(ctx, r.rawDB(), asset)
 	if err != nil {
 		t.Fatalf("resolve asset %q: %v", asset, err)
 	}
@@ -155,7 +156,7 @@ func seedClearSigningKey(
 		 (key_id, alg, private_key, public_key, created_at, active)
 		 VALUES (?, ?, ?, ?, ?, ?)`,
 		key.KeyID, key.Alg, key.PrivateKey, key.PublicKey,
-		timeStr(key.CreatedAt), key.Active,
+		relational.TimeString(key.CreatedAt), key.Active,
 	); err != nil {
 		t.Fatalf("seed signing key %q: %v", key.KeyID, err)
 	}

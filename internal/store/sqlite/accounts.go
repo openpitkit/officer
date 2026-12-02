@@ -34,6 +34,7 @@ import (
 
 	"go.openpit.dev/officer/framework/domain"
 	fwstore "go.openpit.dev/officer/framework/store"
+	"go.openpit.dev/officer/internal/store/relational"
 )
 
 // --- Assets -----------------------------------------------------------------
@@ -55,7 +56,7 @@ func (r *realmStore) CreateAsset(
 	if err != nil {
 		return domain.Asset{}, err
 	}
-	classID, err := optionalClassID(ctx, db, asset.AssetClass)
+	classID, err := relational.OptionalClassID(ctx, db, asset.AssetClass)
 	if err != nil {
 		return domain.Asset{}, err
 	}
@@ -205,14 +206,14 @@ func (r *realmStore) UpdateAsset(
 	}
 	defer rollbackTransaction(ctx, &err, tx)
 
-	assetID, err := resolveAssetID(ctx, tx, oldCode)
+	assetID, err := relational.ResolveAssetID(ctx, tx, oldCode)
 	if err != nil {
 		if errors.Is(err, domain.ErrInvalid) {
 			return domain.Asset{}, fmt.Errorf("asset %q: %w", oldCode, domain.ErrNotFound)
 		}
 		return domain.Asset{}, err
 	}
-	classID, err := optionalClassID(ctx, tx, asset.AssetClass)
+	classID, err := relational.OptionalClassID(ctx, tx, asset.AssetClass)
 	if err != nil {
 		return domain.Asset{}, err
 	}
@@ -257,7 +258,7 @@ func (r *realmStore) DeleteAsset(ctx context.Context, code string, force bool) (
 	}
 	defer rollbackTransaction(ctx, &err, tx)
 
-	assetID, err := resolveAssetID(ctx, tx, code)
+	assetID, err := relational.ResolveAssetID(ctx, tx, code)
 	if err != nil {
 		if errors.Is(err, domain.ErrInvalid) {
 			return fmt.Errorf("asset %q: %w", code, domain.ErrNotFound)
@@ -475,7 +476,7 @@ func (r *realmStore) DeleteAssetClass(
 	}
 	defer rollbackTransaction(ctx, &err, tx)
 
-	classID, err := resolveAssetClassID(ctx, tx, code)
+	classID, err := relational.ResolveAssetClassID(ctx, tx, code)
 	if err != nil {
 		if errors.Is(err, domain.ErrInvalid) {
 			return fmt.Errorf("asset class %q: %w", code, domain.ErrNotFound)
@@ -691,7 +692,7 @@ func (r *realmStore) CreateGroup(
 	if err != nil {
 		return domain.AccountGroup{}, err
 	}
-	assetID, err := nullableAssetID(ctx, db, group.Currency)
+	assetID, err := relational.NullableAssetID(ctx, db, group.Currency)
 	if err != nil {
 		return domain.AccountGroup{}, err
 	}
@@ -924,7 +925,7 @@ func (r *realmStore) SetGroupCurrency(
 	if err != nil {
 		return err
 	}
-	assetID, err := nullableAssetID(ctx, db, currency)
+	assetID, err := relational.NullableAssetID(ctx, db, currency)
 	if err != nil {
 		return err
 	}
@@ -1023,7 +1024,7 @@ func (r *realmStore) DeleteGroup(
 	}
 	defer rollbackTransaction(ctx, &err, tx)
 
-	groupID, err := resolveGroupID(ctx, tx, code)
+	groupID, err := relational.ResolveGroupID(ctx, tx, code)
 	if err != nil {
 		if errors.Is(err, domain.ErrInvalid) {
 			return fmt.Errorf("group %q: %w", code, domain.ErrNotFound)
@@ -1167,11 +1168,11 @@ func (r *realmStore) CreateAccount(
 	}
 	defer rollbackTransaction(ctx, &err, tx)
 
-	groupID, err := optionalGroupID(ctx, tx, account.GroupCode)
+	groupID, err := relational.OptionalGroupID(ctx, tx, account.GroupCode)
 	if err != nil {
 		return domain.Account{}, err
 	}
-	currencyID, err := nullableAssetID(ctx, tx, account.Currency)
+	currencyID, err := relational.NullableAssetID(ctx, tx, account.Currency)
 	if err != nil {
 		return domain.Account{}, err
 	}
@@ -1453,7 +1454,7 @@ func (r *realmStore) SetAccountGroup(
 		return err
 	}
 	defer rollbackTransaction(ctx, &err, tx)
-	groupID, err := optionalGroupID(ctx, tx, groupCode)
+	groupID, err := relational.OptionalGroupID(ctx, tx, groupCode)
 	if err != nil {
 		return err
 	}
@@ -1481,7 +1482,7 @@ func (r *realmStore) SetAccountCurrency(
 	if err != nil {
 		return err
 	}
-	assetID, err := nullableAssetID(ctx, db, currency)
+	assetID, err := relational.NullableAssetID(ctx, db, currency)
 	if err != nil {
 		return err
 	}
@@ -1603,7 +1604,7 @@ func (r *realmStore) DeleteAccount(
 	}
 	defer rollbackTransaction(ctx, &err, tx)
 
-	accountID, err := resolveAccountID(ctx, tx, code)
+	accountID, err := relational.ResolveAccountID(ctx, tx, code)
 	if err != nil {
 		if errors.Is(err, domain.ErrInvalid) {
 			return fmt.Errorf("account %q: %w", code, domain.ErrNotFound)
@@ -1994,60 +1995,6 @@ func scanAccountRow(row *sql.Row) (domain.Account, error) {
 }
 
 // --- Group-1 shared small helpers -------------------------------------------
-
-// optionalGroupID resolves an optional group code to a nullable surrogate id: an
-// empty code yields a NULL group link; a non-empty unknown code wraps
-// domain.ErrInvalid.
-func optionalGroupID(
-	ctx context.Context, q sqlQueryer, code string,
-) (sql.NullInt64, error) {
-	if code == "" {
-		return sql.NullInt64{}, nil
-	}
-	id, err := resolveGroupID(ctx, q, code)
-	if err != nil {
-		return sql.NullInt64{}, err
-	}
-	return sql.NullInt64{Int64: id, Valid: true}, nil
-}
-
-// nullableString maps an empty string to a NULL column value and a non-empty
-// string to itself. It backs optional text columns.
-func nullableString(s string) sql.NullString {
-	if s == "" {
-		return sql.NullString{}
-	}
-	return sql.NullString{String: s, Valid: true}
-}
-
-// optionalClassID resolves an optional asset-class code to a nullable surrogate
-// id: an empty code yields a NULL class link; a non-empty unknown code wraps
-// domain.ErrInvalid. It mirrors optionalGroupID.
-func optionalClassID(
-	ctx context.Context, q sqlQueryer, code string,
-) (sql.NullInt64, error) {
-	if code == "" {
-		return sql.NullInt64{}, nil
-	}
-	id, err := resolveAssetClassID(ctx, q, code)
-	if err != nil {
-		return sql.NullInt64{}, err
-	}
-	return sql.NullInt64{Int64: id, Valid: true}, nil
-}
-
-func nullableAssetID(
-	ctx context.Context, q sqlQueryer, code string,
-) (sql.NullInt64, error) {
-	if code == "" {
-		return sql.NullInt64{}, nil
-	}
-	id, err := resolveAssetID(ctx, q, code)
-	if err != nil {
-		return sql.NullInt64{}, err
-	}
-	return sql.NullInt64{Int64: id, Valid: true}, nil
-}
 
 func setAccountCurrencyFields(
 	account *domain.Account,

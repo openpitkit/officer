@@ -144,7 +144,7 @@ func (s *Service) RestoreBackup(
 		restoreOpts.DisableTradingConnections = true
 	}
 	restoreOpts.ValidateMarketDataInstance = func(instance domain.MarketDataInstance) error {
-		return validateMarketDataProvider(s.registry, instance)
+		return ValidateMarketDataProvider(s.registry, instance)
 	}
 	restoreOpts.TradingProviderRequiresFeeAccount = func(provider string) (bool, error) {
 		if err := s.requireTradingRuntime(); err != nil {

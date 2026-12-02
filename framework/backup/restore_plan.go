@@ -58,6 +58,9 @@ func PrepareRestore(archive Archive, opts RestoreOptions) (RestorePlan, error) {
 	if err != nil {
 		return RestorePlan{}, err
 	}
+	if err := ValidateScope(opts.Scope, "restore"); err != nil {
+		return RestorePlan{}, err
+	}
 	scope := opts.Scope.Normalize()
 	if err := ValidatePnlResetScope(archive.Data, scope); err != nil {
 		return RestorePlan{}, err

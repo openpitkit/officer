@@ -44,6 +44,7 @@ import (
 	fwstore "go.openpit.dev/officer/framework/store"
 	"go.openpit.dev/officer/framework/trading"
 	"go.openpit.dev/officer/internal/logtest"
+	"go.openpit.dev/officer/internal/store/relational"
 )
 
 func TestBackupOrderReviewHeldRequired(t *testing.T) {
@@ -1910,7 +1911,7 @@ func TestBackupRestoreOverwritePreservesTargetOnlyExecutionReportLinks(t *testin
 	if err != nil {
 		t.Fatalf("db: %v", err)
 	}
-	orderRowID, err := lookupOrderID(ctx, db, orderID)
+	orderRowID, err := relational.LookupOrderID(ctx, db, orderID)
 	if err != nil {
 		t.Fatalf("lookupOrderID: %v", err)
 	}
@@ -1922,7 +1923,7 @@ func TestBackupRestoreOverwritePreservesTargetOnlyExecutionReportLinks(t *testin
 	).Scan(&reportRowID); err != nil {
 		t.Fatalf("resolve archived report: %v", err)
 	}
-	targetEventRowID, err := lookupOrderEventID(ctx, db, targetEvent.ExternalID)
+	targetEventRowID, err := relational.LookupOrderEventID(ctx, db, targetEvent.ExternalID)
 	if err != nil {
 		t.Fatalf("lookup target event: %v", err)
 	}
@@ -1950,7 +1951,7 @@ func TestBackupRestoreOverwritePreservesTargetOnlyExecutionReportLinks(t *testin
 	if err != nil {
 		t.Fatalf("target-only report row id: %v", err)
 	}
-	archiveEventRowID, err := lookupOrderEventID(ctx, db, archiveEvent.ExternalID)
+	archiveEventRowID, err := relational.LookupOrderEventID(ctx, db, archiveEvent.ExternalID)
 	if err != nil {
 		t.Fatalf("lookup archived event: %v", err)
 	}
@@ -2137,35 +2138,6 @@ func TestBackupRestoreOverwriteReconcilesReparentedReportLinks(t *testing.T) {
 	}
 	if linkCount != 1 {
 		t.Fatalf("restored report links = %d, want one source-order event", linkCount)
-	}
-}
-
-func TestRestoreExecutionReportEventMissingReportIsNotFound(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	_, realm := newRealmStore(t, domain.DefaultRealm)
-	r := realm.(*realmStore)
-	db, err := r.db()
-	if err != nil {
-		t.Fatalf("db: %v", err)
-	}
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatalf("BeginTx: %v", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	summary := backup.NewSummary()
-	rt := restoreTx{
-		tx:      tx,
-		mode:    backup.RestoreModeOverwrite,
-		summary: &summary,
-	}
-	err = rt.restoreExecutionReportEvent(ctx, backup.ExecutionReportEventLink{
-		Report: domain.ExternalID("missing-report"),
-		Event:  domain.ExternalID("missing-event"),
-	})
-	if !errors.Is(err, domain.ErrNotFound) {
-		t.Fatalf("restoreExecutionReportEvent = %v, want ErrNotFound", err)
 	}
 }
 
