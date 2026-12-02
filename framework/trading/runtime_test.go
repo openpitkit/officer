@@ -28,6 +28,7 @@ import (
 
 	"go.openpit.dev/officer/framework/backend"
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/framework/node"
 	"go.openpit.dev/officer/framework/trading"
 )
 
@@ -412,7 +413,7 @@ func TestClaimPrecedesSendAndCancelShortcutRefuses(t *testing.T) {
 	if !claimSeen {
 		t.Fatal("venue send happened without a persisted claim")
 	}
-	_, _, err := f.n.CancelOrder(testCtx, order.ExternalID, "0", testCaller)
+	_, _, err := f.n.CancelOrder(testCtx, order.ExternalID, "0", "", testCaller)
 	if !errors.Is(err, domain.ErrVenueOrderManaged) {
 		t.Fatalf("cancel shortcut = %v", err)
 	}
@@ -423,7 +424,7 @@ func TestCancelWinsClaimRace(t *testing.T) {
 	f.start()
 	order := f.submit("10")
 	f.venue.onPreCheck = func(context.Context, trading.Order) error {
-		_, _, err := f.n.CancelOrder(testCtx, order.ExternalID, "0", testCaller)
+		_, _, err := f.n.CancelOrder(testCtx, order.ExternalID, "0", "", testCaller)
 		return err
 	}
 	_, err := f.runtime.Send(testCtx, order.ExternalID, f.dest)
@@ -473,7 +474,9 @@ func TestEligibility(t *testing.T) {
 				draft := f.draft("10")
 				draft.DropCopy = true
 				var err error
-				order, err = f.n.SubmitOrder(testCtx, draft, domain.MissingAccountReject, testCaller)
+				var submitted node.OrderOutcome
+				submitted, err = f.n.SubmitOrder(testCtx, draft, domain.MissingAccountReject, testCaller, nil)
+				order = submitted.Order
 				must(t, err)
 			case "immediate":
 				order = f.submitWithMode(f.draft("10"), backend.SubmitModeImmediate)

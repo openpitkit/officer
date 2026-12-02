@@ -25,7 +25,7 @@ import (
 
 	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/domain"
-	"go.openpit.dev/officer/framework/engine"
+
 	"go.openpit.dev/officer/framework/node"
 )
 
@@ -47,16 +47,16 @@ func (n *venueTestNode) GetVenueOrder(context.Context, domain.ExternalID) (domai
 	}
 	return *n.venue, true, n.venueErr
 }
-func (n *venueTestNode) ApplyExecutionReport(_ context.Context, in domain.ExecutionReportInput, caller domain.Caller) (engine.ExecutionReportResult, error) {
+func (n *venueTestNode) ApplyExecutionReport(_ context.Context, in domain.ExecutionReportInput, caller domain.Caller) (node.ExecutionReportOutcome, error) {
 	if caller.Source != domain.SourceSystem && n.venue != nil {
-		return engine.ExecutionReportResult{}, domain.ErrVenueOrderManaged
+		return node.ExecutionReportOutcome{}, domain.ErrVenueOrderManaged
 	}
 	n.reports++
 	n.caller = caller
 	n.detail.Order.Status = in.OrderStatus
 	n.detail.Events = append(n.detail.Events, domain.OrderEvent{Type: domain.OrderEventFill, Payload: domain.OrderEventPayload{FillQuantity: in.FillQuantity, FillPrice: in.FillPrice}})
 	n.detail.Trades = append(n.detail.Trades, domain.Trade{Quantity: in.FillQuantity, Price: in.FillPrice})
-	return engine.ExecutionReportResult{}, nil
+	return node.ExecutionReportOutcome{}, nil
 }
 
 func TestGetOrderVenue(t *testing.T) {

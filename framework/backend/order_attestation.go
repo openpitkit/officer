@@ -40,16 +40,21 @@ func NewOrderAttestor(signer fwsigning.Service) node.OrderAttestorFactory {
 		mode := op.Mode
 		var approvalRef string
 		if op.RequestType != domain.AttestationRequestSubmit {
-			detail, err := n.GetOrder(ctx, op.Order)
-			if err != nil {
-				return nil, err
+			if op.Recorded == nil || op.Recorded.Order.ExternalID != op.Order {
+				return nil, fmt.Errorf("attestation missing the recorded order: %w", domain.ErrInvalid)
 			}
+			detail := *op.Recorded
 			if detail.Order.DropCopy && op.RequestType == domain.AttestationRequestExecutionReport {
 				return nil, nil
 			}
 			mode, err = recordedSubmitMode(detail)
 			if err != nil {
 				return nil, err
+			}
+			if op.RequestType == domain.AttestationRequestConfirm || op.RequestType == domain.AttestationRequestCancel {
+				if err := s.requireNoVenueOrder(ctx, op.Order); err != nil {
+					return nil, err
+				}
 			}
 			var bound domain.ApprovalPayload
 			switch op.RequestType {

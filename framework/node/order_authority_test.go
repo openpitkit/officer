@@ -53,9 +53,9 @@ func TestSubmitChecksAuthorityForTheAssignedOrder(t *testing.T) {
 			order := domain.Order{Account: account.Code, BaseAsset: "AAPL", QuoteAsset: "USD",
 				Side: domain.OrderSideBuy, AmountKind: domain.OrderAmountKindQuantity, AmountValue: "1", Price: "100"}
 			if mode == domain.SubmitModeHold {
-				_, err = n.SubmitOrder(ctx, order, domain.MissingAccountReject, testCaller)
+				_, err = n.SubmitOrder(ctx, order, domain.MissingAccountReject, testCaller, nil)
 			} else {
-				_, _, err = n.SubmitImmediate(ctx, order, domain.MissingAccountReject, testCaller)
+				_, _, err = n.SubmitImmediate(ctx, order, domain.MissingAccountReject, testCaller, nil)
 			}
 			if !errors.Is(err, domain.ErrForbidden) || concrete.IsZero() {
 				t.Fatalf("submit error = %v, assigned id = %s", err, concrete)

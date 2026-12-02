@@ -2666,15 +2666,11 @@ func TestLocalNode_AgentAutoCreateAccountRefused(t *testing.T) {
 		n *localNode, account domain.AccountID, asset string,
 	) error{
 		"order": func(n *localNode, account domain.AccountID, asset string) error {
-			_, err := n.SubmitOrder(
-				ctx, order(account, asset, false), domain.MissingAccountCreate, agentCaller,
-			)
+			_, err := n.SubmitOrder(ctx, order(account, asset, false), domain.MissingAccountCreate, agentCaller, nil)
 			return err
 		},
 		"drop copy": func(n *localNode, account domain.AccountID, asset string) error {
-			_, err := n.SubmitOrder(
-				ctx, order(account, asset, true), domain.MissingAccountCreate, agentCaller,
-			)
+			_, err := n.SubmitOrder(ctx, order(account, asset, true), domain.MissingAccountCreate, agentCaller, nil)
 			return err
 		},
 		"adjustment": func(n *localNode, account domain.AccountID, _ string) error {

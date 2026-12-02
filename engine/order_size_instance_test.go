@@ -447,8 +447,7 @@ func assertOrderSizeNodeStatus(
 	t *testing.T, n node.Node, caller domain.Caller, qty string, want domain.OrderStatus,
 ) {
 	t.Helper()
-	out, err := n.SubmitOrder(context.Background(), missingAccountOrder("instance-account", qty),
-		domain.MissingAccountReject, caller)
+	out, err := n.SubmitOrder(context.Background(), missingAccountOrder("instance-account", qty), domain.MissingAccountReject, caller, nil)
 	if err != nil || out.Status != want {
 		t.Fatalf("quantity %s submit = %+v, %v; want %s", qty, out, err, want)
 	}
@@ -479,7 +478,7 @@ func TestOrderSizeInstances_NodeLifecycle(t *testing.T) {
 	otherTarget := missingAccountOrder(limit.Account, "6")
 	otherTarget.BaseAsset, otherTarget.QuoteAsset = "USDT", "BTC"
 	otherTarget.Side = domain.OrderSideSell
-	if out, err := n.SubmitOrder(ctx, otherTarget, domain.MissingAccountReject, caller); err != nil || out.Status != domain.OrderStatusAwaitingReview {
+	if out, err := n.SubmitOrder(ctx, otherTarget, domain.MissingAccountReject, caller, nil); err != nil || out.Status != domain.OrderStatusAwaitingReview {
 		t.Fatalf("second target submit = %+v, %v; want awaiting_review", out, err)
 	}
 	assertOrderSizeNodeStatus(t, n, caller, "11", domain.OrderStatusRejected)
@@ -488,7 +487,7 @@ func TestOrderSizeInstances_NodeLifecycle(t *testing.T) {
 	}, caller); err != nil || *builds != before {
 		t.Fatalf("delete non-last review: builds %d -> %d, error %v", before, *builds, err)
 	}
-	if out, err := n.SubmitOrder(ctx, otherTarget, domain.MissingAccountReject, caller); err != nil || out.Status != domain.OrderStatusCommitted {
+	if out, err := n.SubmitOrder(ctx, otherTarget, domain.MissingAccountReject, caller, nil); err != nil || out.Status != domain.OrderStatusCommitted {
 		t.Fatalf("deleted review target submit = %+v, %v; want committed", out, err)
 	}
 	assertOrderSizeNodeStatus(t, n, caller, "6", domain.OrderStatusAwaitingReview)

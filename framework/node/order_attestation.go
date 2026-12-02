@@ -34,6 +34,7 @@ type OrderOperation struct {
 	Order        domain.ExternalID
 	Reason       string
 	ReportStatus domain.OrderStatus
+	Recorded     *domain.OrderDetail
 }
 
 // OrderDecision carries the result used to serialize the recorded events.
@@ -43,6 +44,54 @@ type OrderDecision struct {
 	Reviews             []domain.ReviewMark
 	SettlementLockPrice string
 	Persistence         *engine.ExecutionReportPersistence
+}
+
+// ExecutionReportOutcome binds the engine result to the event issued for this
+// specific report, including when several reports address the same order.
+type ExecutionReportOutcome struct {
+	engine.ExecutionReportResult
+	AttestedEvent *domain.OrderEvent
+}
+
+// OrderOutcome is the persisted order and the decision event stamped in the
+// same transaction. An unsigned operation has no attested event.
+type OrderOutcome struct {
+	domain.Order
+	AttestedEvent *domain.OrderEvent
+	Verdict       domain.Verdict
+	Rejects       []domain.OrderReject
+	Reviews       []domain.ReviewMark
+}
+
+// captureEvent selects the event representing the command's result. Immediate
+// submit also signs the resulting fill; its receipt still carries pre-trade.
+func (a OrderAttestor) captureEvent(request domain.AttestationRequestType, result **domain.OrderEvent) OrderAttestor {
+	if a == nil {
+		return nil
+	}
+	return func(o domain.Order, d OrderDecision) store.EventAttestor {
+		attest := a(o, d)
+		if attest == nil {
+			return nil
+		}
+		return func(ctx context.Context, event domain.OrderEvent) (domain.EventAttestation, bool, error) {
+			att, ok, err := attest(ctx, event)
+			if err == nil && ok && att.RequestType == request {
+				selected := true
+				switch request {
+				case domain.AttestationRequestSubmit, domain.AttestationRequestReviewConfirm, domain.AttestationRequestReviewForce:
+					selected = event.Type == domain.OrderEventPreTradeAccepted || event.Type == domain.OrderEventPreTradeRejected || event.Type == domain.OrderEventPreTradeReview
+				case domain.AttestationRequestExecutionReport:
+					selected = *result == nil || event.Type == domain.OrderEventFill
+				}
+				if selected {
+					event.Attestation = &att
+					*result = &event
+				}
+			}
+			return att, ok, err
+		}
+	}
 }
 
 // OrderAttestorFactory prepares a signing operation before the journal
@@ -59,28 +108,42 @@ func WithOrderAttestor(factory OrderAttestorFactory) LocalOption {
 		if factory == nil {
 			return errors.New("nil order attestor factory")
 		}
-		n.orderAttestor = factory
+		n.orderAttestor.Store(&factory)
 		return nil
 	}
 }
 
-func (n *localNode) prepareAttestation(ctx context.Context, op OrderOperation) (OrderAttestor, error) {
-	if n.orderAttestor == nil {
-		return nil, nil
+// ConfigureLocalOrderAttestor binds a local node to its signer when composing
+// the services for its realm. A factory provided at node construction takes
+// precedence. Remote nodes own their signing configuration on their host.
+func ConfigureLocalOrderAttestor(n Node, factory OrderAttestorFactory) {
+	if local, ok := n.(*localNode); ok && factory != nil {
+		local.orderAttestor.CompareAndSwap(nil, &factory)
 	}
-	return n.orderAttestor(ctx, n, op)
 }
 
-func (n *localNode) storedAttestor(ctx context.Context, op OrderOperation) (store.EventAttestor, error) {
-	attest, err := n.prepareAttestation(ctx, op)
-	if err != nil || attest == nil {
-		return nil, err
+func (n *localNode) prepareAttestation(ctx context.Context, op OrderOperation) (OrderAttestor, error) {
+	factory := n.orderAttestor.Load()
+	if factory == nil {
+		return nil, nil
+	}
+	return (*factory)(ctx, n, op)
+}
+
+func (n *localNode) storedAttestor(ctx context.Context, op OrderOperation, recorded **domain.OrderEvent) (store.EventAttestor, error) {
+	if n.orderAttestor.Load() == nil {
+		return nil, nil
 	}
 	detail, err := n.realm.GetOrder(ctx, op.Order)
 	if err != nil {
 		return nil, err
 	}
-	return attest(detail.Order, OrderDecision{}), nil
+	op.Recorded = &detail
+	attest, err := n.prepareAttestation(ctx, op)
+	if err != nil || attest == nil {
+		return nil, err
+	}
+	return attest.captureEvent(op.RequestType, recorded)(detail.Order, OrderDecision{}), nil
 }
 
 func (a OrderAttestor) hold() func(domain.Order, engine.OrderResult) store.EventAttestor {

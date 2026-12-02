@@ -197,9 +197,9 @@ func TestLocalNode_ReviewSurvivesRestart(t *testing.T) {
 				Side: domain.OrderSideBuy, AmountKind: domain.OrderAmountKindQuantity, AmountValue: "1", Price: "100",
 			}
 			if mode == domain.SubmitModeHold {
-				_, err = n.SubmitOrder(ctx, order, domain.MissingAccountReject, testCaller)
+				_, err = n.SubmitOrder(ctx, order, domain.MissingAccountReject, testCaller, nil)
 			} else {
-				_, _, err = n.SubmitImmediate(ctx, order, domain.MissingAccountReject, testCaller)
+				_, _, err = n.SubmitImmediate(ctx, order, domain.MissingAccountReject, testCaller, nil)
 			}
 			if err != nil {
 				t.Fatalf("submit review: %v", err)
@@ -285,7 +285,7 @@ func TestLocalNode_ColdStartCreateAccountThenTrade(t *testing.T) {
 		AmountKind:  domain.OrderAmountKindQuantity,
 		AmountValue: "10",
 		Price:       "100",
-	}, domain.MissingAccountCreate, testCaller); err != nil {
+	}, domain.MissingAccountCreate, testCaller, nil); err != nil {
 		t.Fatalf("SubmitOrder: %v", err)
 	}
 	if order, err := n.SubmitOrder(ctx, domain.Order{
@@ -296,7 +296,7 @@ func TestLocalNode_ColdStartCreateAccountThenTrade(t *testing.T) {
 		AmountKind:  domain.OrderAmountKindQuantity,
 		AmountValue: "5",
 		Price:       "100",
-	}, domain.MissingAccountCreate, testCaller); err != nil {
+	}, domain.MissingAccountCreate, testCaller, nil); err != nil {
 		t.Fatalf("second SubmitOrder: %v", err)
 	} else if order.Status != domain.OrderStatusCommitted {
 		t.Fatalf("second SubmitOrder status = %q, want committed", order.Status)

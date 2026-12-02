@@ -164,12 +164,11 @@ func submitReviewOrder(
 	caller domain.Caller,
 ) (domain.Order, error) {
 	if mode == domain.SubmitModeImmediate {
-		stored, _, err := n.SubmitImmediate(
-			ctx, order, domain.MissingAccountReject, caller,
-		)
-		return stored, err
+		stored, _, err := n.SubmitImmediate(ctx, order, domain.MissingAccountReject, caller, nil)
+		return stored.Order, err
 	}
-	return n.SubmitOrder(ctx, order, domain.MissingAccountReject, caller)
+	stored, err := n.SubmitOrder(ctx, order, domain.MissingAccountReject, caller, nil)
+	return stored.Order, err
 }
 
 func TestLocalNodeHeldReviewCancel(t *testing.T) {

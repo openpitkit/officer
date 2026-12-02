@@ -159,23 +159,19 @@ func (n *localNode) runExecutionReportChain(
 // balances, engine-block UPDATEs, and reflected status/leaves atomically.
 func (n *localNode) ApplyExecutionReport(
 	ctx context.Context, in domain.ExecutionReportInput, caller domain.Caller,
-) (engine.ExecutionReportResult, error) {
+) (ExecutionReportOutcome, error) {
+	var recorded *domain.OrderEvent
 	attest, err := n.storedAttestor(ctx, OrderOperation{
 		RequestType: domain.AttestationRequestExecutionReport, Caller: caller, Order: in.Order, ReportStatus: in.OrderStatus,
-	})
+	}, &recorded)
 	if err != nil {
-		return engine.ExecutionReportResult{}, err
+		return ExecutionReportOutcome{}, err
 	}
-	return n.applyExecutionReport(ctx, in, caller, attest)
-}
-
-func (n *localNode) ApplyExecutionReportWithAttestation(
-	ctx context.Context,
-	in domain.ExecutionReportInput,
-	caller domain.Caller,
-	attest store.EventAttestor,
-) (engine.ExecutionReportResult, error) {
-	return n.applyExecutionReport(ctx, in, caller, attest)
+	result, err := n.applyExecutionReport(ctx, in, caller, attest)
+	if err != nil {
+		return ExecutionReportOutcome{}, err
+	}
+	return ExecutionReportOutcome{ExecutionReportResult: result, AttestedEvent: recorded}, err
 }
 
 func (n *localNode) applyExecutionReport(

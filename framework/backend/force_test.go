@@ -28,7 +28,7 @@ import (
 
 	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/domain"
-	"go.openpit.dev/officer/framework/engine"
+
 	"go.openpit.dev/officer/framework/node"
 	"go.openpit.dev/officer/framework/store"
 )
@@ -85,9 +85,9 @@ func (n *forceTestNode) GetOrder(context.Context, domain.ExternalID) (domain.Ord
 	return n.order, nil
 }
 
-func (n *forceTestNode) ApplyExecutionReport(_ context.Context, in domain.ExecutionReportInput, caller domain.Caller) (engine.ExecutionReportResult, error) {
+func (n *forceTestNode) ApplyExecutionReport(_ context.Context, in domain.ExecutionReportInput, caller domain.Caller) (node.ExecutionReportOutcome, error) {
 	n.calls = append(n.calls, forceNodeCall{domain.AuditActionExecutionReport, string(in.Order), in.Force, caller})
-	return engine.ExecutionReportResult{}, nil
+	return node.ExecutionReportOutcome{}, nil
 }
 
 func (n *forceTestNode) AppendAudit(ctx context.Context, entry store.AuditEntry, caller domain.Caller) error {

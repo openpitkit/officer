@@ -100,18 +100,18 @@ func (*shortcutRecorder) GetVenueOrder(context.Context, domain.ExternalID) (doma
 	return domain.VenueOrder{}, false, nil
 }
 
-func (r *shortcutRecorder) ConfirmOrderWithAttestation(
-	context.Context, domain.ExternalID, domain.Caller, store.EventAttestor,
-) (domain.Order, error) {
+func (r *shortcutRecorder) ConfirmOrder(
+	context.Context, domain.ExternalID, domain.Caller,
+) (node.OrderOutcome, error) {
 	r.writes = append(r.writes, "confirm")
-	return r.stored.Order, nil
+	return node.OrderOutcome{Order: r.stored.Order}, nil
 }
 
-func (r *shortcutRecorder) CancelOrderWithAttestation(
-	context.Context, domain.ExternalID, string, domain.Caller, store.EventAttestor,
-) (domain.Order, engine.ExecutionReportResult, error) {
+func (r *shortcutRecorder) CancelOrder(
+	context.Context, domain.ExternalID, string, string, domain.Caller,
+) (node.OrderOutcome, engine.ExecutionReportResult, error) {
 	r.writes = append(r.writes, "cancel")
-	return r.stored.Order, engine.ExecutionReportResult{}, nil
+	return node.OrderOutcome{Order: r.stored.Order}, engine.ExecutionReportResult{}, nil
 }
 
 func (r *shortcutRecorder) AppendAudit(context.Context, store.AuditEntry, domain.Caller) error {

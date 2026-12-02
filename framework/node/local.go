@@ -86,7 +86,7 @@ type localNode struct {
 	tradingAccessObserver func(context.Context, domain.Account, domain.Caller) error
 	orderReviewObserver   OrderReviewObserver
 	orderAuthorizer       OrderAuthorizer
-	orderAttestor         OrderAttestorFactory
+	orderAttestor         atomic.Pointer[OrderAttestorFactory]
 
 	mutate     sync.Mutex
 	reportMu   sync.Mutex

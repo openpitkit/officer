@@ -83,10 +83,10 @@ func submitObservedReviewOrder(
 	n *localNode, ctx context.Context, mode string, order domain.Order,
 ) (domain.Order, []domain.ReviewMark, error) {
 	if mode == domain.SubmitModeHold {
-		got, result, err := n.SubmitOrderWithAttestation(ctx, order, domain.MissingAccountCreate, testCaller, nil, nil)
+		got, result, err := n.submitOrder(ctx, order, domain.MissingAccountCreate, testCaller, nil, nil)
 		return got, result.Reviews, err
 	}
-	got, result, err := n.SubmitImmediateWithAttestation(ctx, order, domain.MissingAccountCreate, testCaller, nil, nil)
+	got, result, err := n.submitImmediate(ctx, order, domain.MissingAccountCreate, testCaller, nil, nil)
 	return got, result.Reviews, err
 }
 

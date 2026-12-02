@@ -269,36 +269,31 @@ type submitImmediateChainState struct {
 // review it commits the reservation when held, leaving the funds held while
 // awaiting review; otherwise it rolls the reservation back. It records
 // pre_trade_review with awaiting_review status, audits the decision, and
-// returns Reviews through SubmitOrderWithAttestation. missing decides whether
+// returns the recorded review marks. missing decides whether
 // an order for an account Officer does not know yet registers that account or
 // is rejected.
 func (n *localNode) SubmitOrder(
-	ctx context.Context, o domain.Order,
-	missing domain.MissingAccountPolicy, caller domain.Caller,
-) (domain.Order, error) {
-	var attest OrderAttestor
+	ctx context.Context, o domain.Order, missing domain.MissingAccountPolicy,
+	caller domain.Caller, destination *domain.TradingDestination,
+) (OrderOutcome, error) {
+	var factory OrderAttestor
 	if !o.DropCopy {
 		var err error
-		attest, err = n.prepareAttestation(ctx, OrderOperation{
+		factory, err = n.prepareAttestation(ctx, OrderOperation{
 			RequestType: domain.AttestationRequestSubmit, Mode: domain.SubmitModeHold, Caller: caller, Order: o.ExternalID,
 		})
 		if err != nil {
-			return domain.Order{}, err
+			return OrderOutcome{}, err
 		}
 	}
-	order, _, err := n.submitOrder(ctx, o, missing, caller, nil, attest.hold())
-	return order, err
-}
-
-func (n *localNode) SubmitOrderWithAttestation(
-	ctx context.Context,
-	o domain.Order,
-	missing domain.MissingAccountPolicy,
-	caller domain.Caller,
-	destination *domain.TradingDestination,
-	attestFor func(domain.Order, engine.OrderResult) store.EventAttestor,
-) (domain.Order, engine.OrderResult, error) {
-	return n.submitOrder(ctx, o, missing, caller, destination, attestFor)
+	var recorded *domain.OrderEvent
+	attest := factory.captureEvent(domain.AttestationRequestSubmit, &recorded)
+	order, decision, err := n.submitOrder(ctx, o, missing, caller, destination, attest.hold())
+	if err != nil {
+		return OrderOutcome{}, err
+	}
+	return OrderOutcome{Order: order, AttestedEvent: recorded, Verdict: decision.Verdict,
+		Rejects: decision.Rejects, Reviews: decision.Reviews}, nil
 }
 
 func (n *localNode) submitOrder(
@@ -845,30 +840,27 @@ var errImmediateHeldReviewCompleted = errors.New("immediate held review complete
 // without a hold.
 // missing is handled as in SubmitOrder. The backend audits the issued approval.
 func (n *localNode) SubmitImmediate(
-	ctx context.Context, o domain.Order,
-	missing domain.MissingAccountPolicy, caller domain.Caller,
-) (domain.Order, engine.ImmediateResult, error) {
-	if o.DropCopy {
-		return n.submitImmediate(ctx, o, missing, caller, nil, nil)
+	ctx context.Context, o domain.Order, missing domain.MissingAccountPolicy,
+	caller domain.Caller, destination *domain.TradingDestination,
+) (OrderOutcome, engine.ImmediateResult, error) {
+	var factory OrderAttestor
+	if !o.DropCopy {
+		var err error
+		factory, err = n.prepareAttestation(ctx, OrderOperation{
+			RequestType: domain.AttestationRequestSubmit, Mode: domain.SubmitModeImmediate, Caller: caller, Order: o.ExternalID,
+		})
+		if err != nil {
+			return OrderOutcome{}, engine.ImmediateResult{}, err
+		}
 	}
-	attest, err := n.prepareAttestation(ctx, OrderOperation{
-		RequestType: domain.AttestationRequestSubmit, Mode: domain.SubmitModeImmediate, Caller: caller, Order: o.ExternalID,
-	})
+	var recorded *domain.OrderEvent
+	attest := factory.captureEvent(domain.AttestationRequestSubmit, &recorded)
+	order, decision, err := n.submitImmediate(ctx, o, missing, caller, destination, attest.immediate())
 	if err != nil {
-		return domain.Order{}, engine.ImmediateResult{}, err
+		return OrderOutcome{}, engine.ImmediateResult{}, err
 	}
-	return n.submitImmediate(ctx, o, missing, caller, nil, attest.immediate())
-}
-
-func (n *localNode) SubmitImmediateWithAttestation(
-	ctx context.Context,
-	o domain.Order,
-	missing domain.MissingAccountPolicy,
-	caller domain.Caller,
-	destination *domain.TradingDestination,
-	attestFor func(domain.Order, engine.ImmediateResult) store.EventAttestor,
-) (domain.Order, engine.ImmediateResult, error) {
-	return n.submitImmediate(ctx, o, missing, caller, destination, attestFor)
+	return OrderOutcome{Order: order, AttestedEvent: recorded, Verdict: decision.Verdict,
+		Rejects: decision.Rejects, Reviews: decision.Reviews}, decision, nil
 }
 
 func (n *localNode) submitImmediate(
@@ -1304,23 +1296,19 @@ func chainRootCause(err error) error {
 // order. It never calls the engine or changes the order, lock, or balances.
 func (n *localNode) ConfirmOrder(
 	ctx context.Context, order domain.ExternalID, caller domain.Caller,
-) (domain.Order, error) {
+) (OrderOutcome, error) {
+	var recorded *domain.OrderEvent
 	attest, err := n.storedAttestor(ctx, OrderOperation{
 		RequestType: domain.AttestationRequestConfirm, Caller: caller, Order: order,
-	})
+	}, &recorded)
 	if err != nil {
-		return domain.Order{}, err
+		return OrderOutcome{}, err
 	}
-	return n.confirmOrder(ctx, order, caller, attest)
-}
-
-func (n *localNode) ConfirmOrderWithAttestation(
-	ctx context.Context,
-	order domain.ExternalID,
-	caller domain.Caller,
-	attest store.EventAttestor,
-) (domain.Order, error) {
-	return n.confirmOrder(ctx, order, caller, attest)
+	stored, err := n.confirmOrder(ctx, order, caller, attest)
+	if err != nil {
+		return OrderOutcome{}, err
+	}
+	return OrderOutcome{Order: stored, AttestedEvent: recorded}, err
 }
 
 func (n *localNode) confirmOrder(
@@ -1483,26 +1471,21 @@ func (n *localNode) confirmOrder(
 func (n *localNode) CancelOrder(
 	ctx context.Context,
 	order domain.ExternalID,
-	leavesQuantity string,
+	leavesQuantity, reason string,
 	caller domain.Caller,
-) (domain.Order, engine.ExecutionReportResult, error) {
+) (OrderOutcome, engine.ExecutionReportResult, error) {
+	var recorded *domain.OrderEvent
 	attest, err := n.storedAttestor(ctx, OrderOperation{
-		RequestType: domain.AttestationRequestCancel, Caller: caller, Order: order,
-	})
+		RequestType: domain.AttestationRequestCancel, Caller: caller, Order: order, Reason: reason,
+	}, &recorded)
 	if err != nil {
-		return domain.Order{}, engine.ExecutionReportResult{}, err
+		return OrderOutcome{}, engine.ExecutionReportResult{}, err
 	}
-	return n.cancelOrder(ctx, order, leavesQuantity, caller, attest)
-}
-
-func (n *localNode) CancelOrderWithAttestation(
-	ctx context.Context,
-	order domain.ExternalID,
-	leavesQuantity string,
-	caller domain.Caller,
-	attest store.EventAttestor,
-) (domain.Order, engine.ExecutionReportResult, error) {
-	return n.cancelOrder(ctx, order, leavesQuantity, caller, attest)
+	stored, result, err := n.cancelOrder(ctx, order, leavesQuantity, caller, attest)
+	if err != nil {
+		return OrderOutcome{}, engine.ExecutionReportResult{}, err
+	}
+	return OrderOutcome{Order: stored, AttestedEvent: recorded}, result, err
 }
 
 func (n *localNode) cancelOrder(

@@ -130,109 +130,24 @@ func (s *Service) ApplyExecutionReport(
 			return engine.ExecutionReportResult{}, Attestation{}, err
 		}
 	}
+	if !isDropCopyOrder(stored.Order) {
+		if _, err := s.signerOrErr(); err != nil {
+			return engine.ExecutionReportResult{}, Attestation{}, err
+		}
+	}
+	outcome, err := n.ApplyExecutionReport(ctx, in, caller)
+	if err != nil {
+		return engine.ExecutionReportResult{}, Attestation{}, err
+	}
 	if isDropCopyOrder(stored.Order) {
-		// Drop-copy never enforced a pre-trade verdict, so signing its lifecycle
-		// would falsely represent risk approval.
-		result, err := n.ApplyExecutionReport(ctx, in, caller)
-		return result, Attestation{}, err
+		return outcome.ExecutionReportResult, Attestation{}, nil
 	}
-	mode, err := recordedSubmitMode(stored)
-	if err != nil {
-		return engine.ExecutionReportResult{}, Attestation{}, err
-	}
-	signer, err := s.signerOrErr()
-	if err != nil {
-		return engine.ExecutionReportResult{}, Attestation{}, err
-	}
-	off, signingKeyID, err := signingMode(ctx, signer)
-	if err != nil {
-		return engine.ExecutionReportResult{}, Attestation{}, err
-	}
-	var att Attestation
-	attPriority := 0
-	attest := eventAttestor(
-		signer, off, signingKeyID, domain.AttestationRequestExecutionReport,
-		func(event domain.OrderEvent) (domain.ApprovalPayload, bool, error) {
-			if event.Type != domain.OrderEventFill &&
-				event.Type != domain.OrderEventCommission {
-				eventType, ok := domain.ExecutionReportStatusChangeEvent(
-					domain.OrderStatus(event.Payload.OrderStatus))
-				if !ok || event.Type != eventType {
-					eventType, ok = domain.ExecutionReportStatusChangeEvent(
-						targetStatus)
-				}
-				if !ok || event.Type != eventType {
-					return domain.ApprovalPayload{}, false, nil
-				}
-			}
-			if event.Payload.OrderStatus == "" &&
-				event.Type != domain.OrderEventFill &&
-				event.Type != domain.OrderEventCommission {
-				return domain.ApprovalPayload{}, false, nil
-			}
-			persistence := engine.ExecutionReportPersistence{
-				OrderStatus: domain.OrderStatus(event.Payload.OrderStatus),
-				Commission:  event.Payload.Commission,
-				Leaves:      event.Payload.LeavesQuantity,
-			}
-			if persistence.OrderStatus == "" {
-				return domain.ApprovalPayload{}, false,
-					fmt.Errorf("backend: execution report event missing order status")
-			}
-			if event.Payload.FillQuantity != "" || event.Payload.FillPrice != "" {
-				persistence.Trade = &domain.Trade{
-					Order:      event.Order,
-					Account:    stored.Order.Account,
-					Source:     caller.Source,
-					Principal:  caller.Principal,
-					BaseAsset:  stored.Order.BaseAsset,
-					QuoteAsset: stored.Order.QuoteAsset,
-					Side:       stored.Order.Side,
-					Quantity:   event.Payload.FillQuantity,
-					Price:      event.Payload.FillPrice,
-					LockPrice:  event.Payload.FillLockPrice,
-					Commission: event.Payload.Commission,
-				}
-			}
-			if event.Payload.RejectCode != "" || event.Payload.RejectReason != "" {
-				persistence.Blocks = []domain.AccountBlock{{
-					Account: stored.Order.Account,
-					Policy:  event.Payload.RejectPolicy,
-					Code:    event.Payload.RejectCode,
-					Reason:  event.Payload.RejectReason,
-					Details: event.Payload.RejectDetails,
-				}}
-			}
-			order := stored.Order
-			order.Status = persistence.OrderStatus
-			order.Source = caller.Source
-			order.Principal = caller.Principal
-			p, err := s.buildExecutionReportEventPayload(
-				order, mode, event, persistence,
-			)
-			return p, err == nil, err
-		},
-		func(got Attestation, p domain.ApprovalPayload) {
-			priority := 1
-			if p.Result != nil && p.Result.FillQuantity != "" {
-				priority = 2
-			}
-			if priority > attPriority {
-				att = got
-				attPriority = priority
-			}
-		},
-	)
-	result, err := n.ApplyExecutionReportWithAttestation(
-		ctx, in, caller, attest)
-	if err != nil {
-		return engine.ExecutionReportResult{}, Attestation{}, err
-	}
+	att := attestationReceipt(outcome.AttestedEvent)
 	if att.SignedAttestation == "" {
 		return engine.ExecutionReportResult{}, Attestation{},
 			missingAttestationError(domain.AttestationRequestExecutionReport)
 	}
-	return result, att, nil
+	return outcome.ExecutionReportResult, att, nil
 }
 
 func (s *Service) buildExecutionReportEventPayload(
