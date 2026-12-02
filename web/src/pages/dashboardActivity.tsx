@@ -178,6 +178,10 @@ const AUDIT_ACTION_TITLE_KEYS = new Map<string, string>([
   ["set_panel_password", "audit.action.setPanelPassword"],
   ["issue_recovery_code", "audit.action.issueRecoveryCode"],
   ["use_recovery_code", "audit.action.useRecoveryCode"],
+  ["save_role", "audit.action.saveRole"],
+  ["set_principal_access", "audit.action.setPrincipalAccess"],
+  ["set_principal_state", "audit.action.setPrincipalState"],
+  ["remove_principal", "audit.action.removePrincipal"],
 ]);
 
 /** The display label of an `AuditEntry.action` code in the current language;

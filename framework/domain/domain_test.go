@@ -1966,6 +1966,10 @@ func TestAuditAction_Category(t *testing.T) {
 		domain.AuditActionConfirmOrderReview: domain.AuditCategoryControl,
 		domain.AuditActionCancelOrderReview:  domain.AuditCategoryControl,
 		domain.AuditActionForceOrderReview:   domain.AuditCategoryControl,
+		domain.AuditActionSaveRole:           domain.AuditCategoryControl,
+		domain.AuditActionSetPrincipalAccess: domain.AuditCategoryControl,
+		domain.AuditActionSetPrincipalState:  domain.AuditCategoryControl,
+		domain.AuditActionRemovePrincipal:    domain.AuditCategoryControl,
 	}
 	for _, action := range domain.AllAuditActions() {
 		want := domain.AuditCategoryControl

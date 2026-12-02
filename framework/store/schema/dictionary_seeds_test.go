@@ -73,3 +73,31 @@ func TestOrderReviewDictionarySeeds(t *testing.T) {
 		})
 	}
 }
+
+func TestAccessControlDictionarySeeds(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		id   int64
+		code string
+	}{
+		{61, "save_role"},
+		{62, "set_principal_access"},
+		{63, "set_principal_state"},
+		{64, "remove_principal"},
+	} {
+		t.Run(test.code, func(t *testing.T) {
+			t.Parallel()
+			for _, dictionary := range EnumDictionarySeeds() {
+				if dictionary.Table != AuditActionTable {
+					continue
+				}
+				for _, seed := range dictionary.Codes {
+					if seed.Code == test.code && seed.ID == test.id {
+						return
+					}
+				}
+			}
+			t.Fatalf("missing seed %s id=%d code=%s", AuditActionTable, test.id, test.code)
+		})
+	}
+}

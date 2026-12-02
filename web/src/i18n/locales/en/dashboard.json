@@ -105,7 +105,11 @@
       "issueAccessToken": "Issue access token",
       "setPanelPassword": "Set panel password",
       "issueRecoveryCode": "Issue recovery code",
-      "useRecoveryCode": "Use recovery code"
+      "useRecoveryCode": "Use recovery code",
+      "saveRole": "Save role",
+      "setPrincipalAccess": "Set principal access",
+      "setPrincipalState": "Set principal state",
+      "removePrincipal": "Remove principal"
     }
   }
 }

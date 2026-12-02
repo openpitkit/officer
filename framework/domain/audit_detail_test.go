@@ -54,6 +54,68 @@ func TestTestExecutionPolicyAuditDetail(t *testing.T) {
 	}
 }
 
+func TestAccessControlAuditDetails(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name   string
+		code   AuditDetailCode
+		params AuditDetailParams
+		want   string
+	}{
+		{
+			name: "role saved", code: AuditDetailSaveRole,
+			params: AuditDetailParams{"role": "operator", "permissions": `["read_audit","read_orders"]`},
+			want:   `Role operator saved; permissions: ["read_audit","read_orders"]`,
+		},
+		{
+			name: "principal access set", code: AuditDetailSetPrincipalAccess,
+			params: AuditDetailParams{
+				"principal": "risk-1", "principalTitle": "Risk operator",
+				"roles": `["operator"]`, "grants": `["block_account"]`, "denies": `["submit_order"]`,
+			},
+			want: `Principal risk-1 (Risk operator) access set; roles: ["operator"]; grants: ["block_account"]; denies: ["submit_order"]`,
+		},
+		{
+			name: "principal access cleared", code: AuditDetailSetPrincipalAccess,
+			params: AuditDetailParams{
+				"principal": "risk-1", "principalTitle": "Risk operator",
+				"roles": "[]", "grants": "[]", "denies": "[]",
+			},
+			want: "Principal risk-1 (Risk operator) access set; roles: []; grants: []; denies: []",
+		},
+		{
+			name: "principal activated", code: AuditDetailSetPrincipalState,
+			params: AuditDetailParams{
+				"principal": "risk-1", "principalTitle": "Risk operator", "state": "active",
+			},
+			want: "Principal risk-1 (Risk operator) state set to active",
+		},
+		{
+			name: "principal disabled", code: AuditDetailSetPrincipalState,
+			params: AuditDetailParams{
+				"principal": "risk-1", "principalTitle": "Risk operator", "state": "disabled",
+			},
+			want: "Principal risk-1 (Risk operator) state set to disabled",
+		},
+		{
+			name: "principal removed", code: AuditDetailRemovePrincipal,
+			params: AuditDetailParams{"principal": "risk-1", "principalTitle": "Risk operator"},
+			want:   "Principal risk-1 (Risk operator) removed",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			d := NewAuditDetail(test.code, test.params)
+			if d.Text != test.want {
+				t.Fatalf("Text = %q, want %q", d.Text, test.want)
+			}
+			if err := d.Validate(); err != nil {
+				t.Fatalf("Validate() = %v", err)
+			}
+		})
+	}
+}
+
 func TestNewAuditDetailKeepsEmptyValuesNil(t *testing.T) {
 	t.Parallel()
 	d := NewAuditDetail(AuditDetailResetDatabase, AuditDetailParams{})

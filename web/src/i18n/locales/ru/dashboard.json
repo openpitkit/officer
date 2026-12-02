@@ -105,7 +105,11 @@
       "issueAccessToken": "Выпуск токена доступа",
       "setPanelPassword": "Установка пароля панели",
       "issueRecoveryCode": "Выпуск кода восстановления",
-      "useRecoveryCode": "Использование кода восстановления"
+      "useRecoveryCode": "Использование кода восстановления",
+      "saveRole": "Сохранение роли",
+      "setPrincipalAccess": "Установка доступа субъекта",
+      "setPrincipalState": "Установка состояния субъекта",
+      "removePrincipal": "Удаление субъекта"
     }
   }
 }
