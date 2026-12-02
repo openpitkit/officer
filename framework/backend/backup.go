@@ -29,7 +29,32 @@ import (
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/marketdata"
 	"go.openpit.dev/officer/framework/node"
+	"go.openpit.dev/officer/framework/trading"
 )
+
+// BuildRestoreOptions applies the host's build policy and provider capabilities
+// while preserving the caller's scope, mode and explicit connection disable.
+func BuildRestoreOptions(
+	opts backup.RestoreOptions,
+	nonRelease bool,
+	market *marketdata.Registry,
+	tradingProvider func(string) (trading.Provider, error),
+) backup.RestoreOptions {
+	if nonRelease {
+		opts.DisableTradingConnections = true
+	}
+	opts.ValidateMarketDataInstance = func(instance domain.MarketDataInstance) error {
+		return ValidateMarketDataProvider(market, instance)
+	}
+	opts.TradingProviderRequiresFeeAccount = func(name string) (bool, error) {
+		provider, err := tradingProvider(name)
+		if err != nil {
+			return false, err
+		}
+		return provider.UnlinkedFees, nil
+	}
+	return opts
+}
 
 // ExportBackup returns a portable JSON-ready archive and conventional filename.
 func (s *Service) ExportBackup(
@@ -139,23 +164,13 @@ func (s *Service) RestoreBackup(
 		s.trading.Stop()
 		tradingStopped = true
 	}
-	restoreOpts := opts
-	if s.nonReleaseBuild {
-		restoreOpts.DisableTradingConnections = true
-	}
-	restoreOpts.ValidateMarketDataInstance = func(instance domain.MarketDataInstance) error {
-		return ValidateMarketDataProvider(s.registry, instance)
-	}
-	restoreOpts.TradingProviderRequiresFeeAccount = func(provider string) (bool, error) {
-		if err := s.requireTradingRuntime(); err != nil {
-			return false, err
-		}
-		p, err := s.tradingProvider(provider)
-		if err != nil {
-			return false, err
-		}
-		return p.UnlinkedFees, nil
-	}
+	restoreOpts := BuildRestoreOptions(opts, s.nonReleaseBuild, s.registry,
+		func(name string) (trading.Provider, error) {
+			if err := s.requireTradingRuntime(); err != nil {
+				return trading.Provider{}, err
+			}
+			return s.tradingProvider(name)
+		})
 	summary, sink, err := n.RestoreBackup(
 		ctx, node.NewMutationKey(), archive, restoreOpts, caller,
 	)

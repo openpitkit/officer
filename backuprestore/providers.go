@@ -31,10 +31,10 @@ import (
 	apptrading "go.openpit.dev/officer/internal/trading"
 )
 
-// FirstPartyOptions selects the same provider capabilities and build policy
-// as the standalone installation. Bind the returned lookup to the target store
-// before applying the options. Creating these registries starts no feeds.
-func FirstPartyOptions(scope backup.Scope, mode backup.RestoreMode) (backup.RestoreOptions, domain.ExecutionPolicyProviderLookup, error) {
+// FirstPartyOptions applies first-party provider capabilities and the caller's
+// build policy. Bind the returned lookup to the target store before applying
+// the options. Creating these registries starts no feeds.
+func FirstPartyOptions(opts backup.RestoreOptions, nonRelease bool) (backup.RestoreOptions, domain.ExecutionPolicyProviderLookup, error) {
 	market := marketdata.NewRegistry()
 	for _, provider := range appmarketdata.FirstPartyProviders() {
 		if err := market.Register(provider); err != nil {
@@ -47,19 +47,12 @@ func FirstPartyOptions(scope backup.Scope, mode backup.RestoreMode) (backup.Rest
 			return backup.RestoreOptions{}, nil, err
 		}
 	}
-	return backup.RestoreOptions{
-		Scope:                     scope,
-		Mode:                      mode,
-		DisableTradingConnections: !backend.ReleaseBuild(),
-		ValidateMarketDataInstance: func(instance domain.MarketDataInstance) error {
-			return backend.ValidateMarketDataProvider(market, instance)
-		},
-		TradingProviderRequiresFeeAccount: func(name string) (bool, error) {
+	return backend.BuildRestoreOptions(opts, nonRelease, market,
+		func(name string) (trading.Provider, error) {
 			p, ok := venues.Lookup(name)
 			if !ok {
-				return false, fmt.Errorf("unknown trading provider: %w", domain.ErrInvalid)
+				return trading.Provider{}, fmt.Errorf("unknown trading provider: %w", domain.ErrInvalid)
 			}
-			return p.UnlinkedFees, nil
-		},
-	}, venues.SupportsExecutionPolicy, nil
+			return p, nil
+		}), venues.SupportsExecutionPolicy, nil
 }
