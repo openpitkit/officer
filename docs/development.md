@@ -153,6 +153,16 @@ it returns successfully and releases them itself on error; after success,
 `BuildOver` releases them if composition fails, joining any release error with
 the composition error, or transfers them to the App for `Close`.
 
+Order commands return the signed journal event in their outcome. The local
+host may pass `node.WithOrderAttestor(backend.NewOrderAttestor(signer))` to
+`node.NewLocalNode`. A local `NodeBuilder` forwards its options to
+`node.NewLocalNode` before wrapping the node. These options bind the default
+composition's signer. The node records the event and its signed envelope in one store
+transaction. A remote host installs its own signer and sends the resulting
+event in the command response. A host with account-scoped permissions can
+install `node.WithOrderAuthorizer` to verify its request-scoped authority
+against the stable account ID and the order assigned by the store.
+
 The dashboard is optional: leave `SetSPAFactory` unset, or pass nil to remove
 the one `Register` installed. Unmatched paths then answer the typed JSON 404.
 A configured factory must return a non-nil filesystem or an error.

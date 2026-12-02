@@ -93,10 +93,14 @@ func newOrderReviewTestNode(t *testing.T, mode string, held ...bool) (*localNode
 	}
 	var err error
 	if mode == domain.SubmitModeHold {
-		order, err = n.SubmitOrder(context.Background(), order, domain.MissingAccountCreate, testCaller)
+		var submitted OrderOutcome
+		submitted, err = n.SubmitOrder(context.Background(), order, domain.MissingAccountCreate, testCaller, nil)
+		order = submitted.Order
 	} else {
 		var result engine.ImmediateResult
-		order, result, err = n.SubmitImmediate(context.Background(), order, domain.MissingAccountCreate, testCaller)
+		var submitted OrderOutcome
+		submitted, result, err = n.SubmitImmediate(context.Background(), order, domain.MissingAccountCreate, testCaller, nil)
+		order = submitted.Order
 		if eng.held && err == nil && (!reflect.DeepEqual(result.Lock, eng.submitLock) || result.SettlementLockPrice != "100" || result.ExecutionReport != nil) {
 			t.Fatalf("held immediate result lost lock estimate or executed: %+v", result)
 		}
@@ -109,12 +113,10 @@ func newOrderReviewTestNode(t *testing.T, mode string, held ...bool) (*localNode
 
 func confirmReviewForTest(n *localNode, mode string, id domain.ExternalID, attest store.EventAttestor) (domain.Order, domain.Verdict, error) {
 	if mode == domain.SubmitModeHold {
-		order, result, err := n.ConfirmOrderReview(context.Background(), id, testCaller,
-			func(domain.Order, engine.OrderResult) store.EventAttestor { return attest })
+		order, result, err := n.confirmOrderReview(context.Background(), id, testCaller, func(domain.Order, engine.OrderResult) store.EventAttestor { return attest })
 		return order, result.Verdict, err
 	}
-	order, result, err := n.ConfirmImmediateReview(context.Background(), id, testCaller,
-		func(domain.Order, engine.ImmediateResult) store.EventAttestor { return attest })
+	order, result, err := n.confirmImmediateReview(context.Background(), id, testCaller, func(domain.Order, engine.ImmediateResult) store.EventAttestor { return attest })
 	return order, result.Verdict, err
 }
 
@@ -248,16 +250,14 @@ func forceReviewForTest(
 	attestFor func(domain.Order) store.EventAttestor,
 ) (domain.Order, domain.Verdict, error) {
 	if mode == domain.SubmitModeHold {
-		order, result, err := n.ForceOrderReview(context.Background(), id, testCaller,
-			func(order domain.Order, _ engine.OrderResult) store.EventAttestor {
-				return attestFor(order)
-			})
-		return order, result.Verdict, err
-	}
-	order, result, err := n.ForceImmediateReview(context.Background(), id, testCaller,
-		func(order domain.Order, _ engine.ImmediateResult) store.EventAttestor {
+		order, result, err := n.forceOrderReview(context.Background(), id, testCaller, func(order domain.Order, _ engine.OrderResult) store.EventAttestor {
 			return attestFor(order)
 		})
+		return order, result.Verdict, err
+	}
+	order, result, err := n.forceImmediateReview(context.Background(), id, testCaller, func(order domain.Order, _ engine.ImmediateResult) store.EventAttestor {
+		return attestFor(order)
+	})
 	return order, result.Verdict, err
 }
 
@@ -396,12 +396,10 @@ func TestLocalNode_HeldReviewForceRequestCancelled(t *testing.T) {
 			var err error
 			wantStatus := domain.OrderStatusCommitted
 			if mode == domain.SubmitModeHold {
-				order, _, err = n.ForceOrderReview(ctx, waiting.ExternalID, testCaller,
-					nil)
+				order, _, err = n.forceOrderReview(ctx, waiting.ExternalID, testCaller, nil)
 			} else {
 				wantStatus = domain.OrderStatusFilled
-				order, _, err = n.ForceImmediateReview(ctx, waiting.ExternalID, testCaller,
-					nil)
+				order, _, err = n.forceImmediateReview(ctx, waiting.ExternalID, testCaller, nil)
 			}
 			if err != nil || ctx.Err() != context.Canceled || order.Status != wantStatus || len(fatals) != 0 {
 				t.Fatalf("cancelled force request: order=%+v err=%v ctx=%v fatals=%v", order, err, ctx.Err(), fatals)
@@ -476,7 +474,7 @@ func TestLocalNode_HeldReviewForceConcurrentDecisions(t *testing.T) {
 						<-start
 						var err error
 						if i == 1 && other == "cancel" {
-							_, err = n.CancelOrderReview(context.Background(), waiting.ExternalID, testCaller, nil)
+							_, err = n.cancelOrderReview(context.Background(), waiting.ExternalID, testCaller, nil)
 						} else if i == 1 && other == "confirm" {
 							_, _, err = confirmReviewForTest(n, mode, waiting.ExternalID, nil)
 						} else {
@@ -563,11 +561,10 @@ func TestLocalNode_HeldReviewForceImmediateFailure(t *testing.T) {
 			}
 			var fatals []error
 			n.fatal = func(err error) { fatals = append(fatals, err) }
-			_, _, err := n.ForceImmediateReview(context.Background(), waiting.ExternalID, testCaller,
-				func(domain.Order, engine.ImmediateResult) store.EventAttestor {
-					t.Error("failed force built attestor")
-					return nil
-				})
+			_, _, err := n.forceImmediateReview(context.Background(), waiting.ExternalID, testCaller, func(domain.Order, engine.ImmediateResult) store.EventAttestor {
+				t.Error("failed force built attestor")
+				return nil
+			})
 			if err == nil {
 				t.Fatal("failed force succeeded")
 			}
@@ -621,11 +618,10 @@ func TestLocalNode_HeldReviewCancel(t *testing.T) {
 			eng.execReportOutcomes = heldReviewCancelOutcomes()
 			preTradeCalls := eng.preTradeCalls
 			var attested []domain.OrderEvent
-			cancelled, err := n.CancelOrderReview(context.Background(), waiting.ExternalID, testCaller,
-				func(_ context.Context, event domain.OrderEvent) (domain.EventAttestation, bool, error) {
-					attested = append(attested, event)
-					return domain.EventAttestation{SignedEnvelope: "held-cancel-envelope"}, true, nil
-				})
+			cancelled, err := n.cancelOrderReview(context.Background(), waiting.ExternalID, testCaller, func(_ context.Context, event domain.OrderEvent) (domain.EventAttestation, bool, error) {
+				attested = append(attested, event)
+				return domain.EventAttestation{SignedEnvelope: "held-cancel-envelope"}, true, nil
+			})
 			if err != nil {
 				t.Fatalf("held cancel: %v", err)
 			}
@@ -668,7 +664,7 @@ func TestLocalNode_HeldReviewCancelRefusals(t *testing.T) {
 					RealmStore: original, zero: scenario == "zero", empty: scenario == "empty",
 					noLock: scenario == "lock", noReview: scenario == "row",
 				}
-				_, err := n.CancelOrderReview(context.Background(), waiting.ExternalID, testCaller, nil)
+				_, err := n.cancelOrderReview(context.Background(), waiting.ExternalID, testCaller, nil)
 				n.realm = original
 				want := map[string]string{
 					"zero": "no reserved quantity", "empty": "no reserved quantity",
@@ -699,7 +695,7 @@ func TestLocalNode_HeldReviewPublicGuards(t *testing.T) {
 				calls := eng.preTradeCalls
 				switch operation {
 				case "cancel":
-					_, _, err = n.CancelOrder(ctx, waiting.ExternalID, "0", testCaller)
+					_, _, err = n.CancelOrder(ctx, waiting.ExternalID, "0", "", testCaller)
 				case "confirm":
 					_, err = n.ConfirmOrder(ctx, waiting.ExternalID, testCaller)
 				case "report":
@@ -787,11 +783,11 @@ func testConfirmReviewDecisionPhases(t *testing.T, mode string) {
 			run := func() {
 				if mode == domain.SubmitModeHold {
 					var result engine.OrderResult
-					order, result, err = n.ConfirmOrderReview(ctx, waiting.ExternalID, testCaller, nil)
+					order, result, err = n.confirmOrderReview(ctx, waiting.ExternalID, testCaller, nil)
 					verdict = result.Verdict
 				} else {
 					var result engine.ImmediateResult
-					order, result, err = n.ConfirmImmediateReview(ctx, waiting.ExternalID, testCaller, nil)
+					order, result, err = n.confirmImmediateReview(ctx, waiting.ExternalID, testCaller, nil)
 					verdict = result.Verdict
 				}
 			}
@@ -888,9 +884,13 @@ func TestLocalNode_OrderReviewAccept(t *testing.T) {
 			input := waiting
 			var accepted domain.Order
 			if mode == domain.SubmitModeHold {
-				accepted, err = baseline.SubmitOrder(context.Background(), input, domain.MissingAccountCreate, testCaller)
+				var submitted OrderOutcome
+				submitted, err = baseline.SubmitOrder(context.Background(), input, domain.MissingAccountCreate, testCaller, nil)
+				accepted = submitted.Order
 			} else {
-				accepted, _, err = baseline.SubmitImmediate(context.Background(), input, domain.MissingAccountCreate, testCaller)
+				var submitted OrderOutcome
+				submitted, _, err = baseline.SubmitImmediate(context.Background(), input, domain.MissingAccountCreate, testCaller, nil)
+				accepted = submitted.Order
 			}
 			if err != nil {
 				t.Fatalf("baseline submit: %v", err)
@@ -997,10 +997,9 @@ func TestLocalNode_OrderReviewCancel(t *testing.T) {
 			t.Parallel()
 			n, eng, waiting := newOrderReviewTestNode(t, mode)
 			beforeCalls, beforeFlags, beforePreTrade := len(eng.submitCalls), len(eng.reviewFlags), eng.preTradeCalls
-			order, err := n.CancelOrderReview(context.Background(), waiting.ExternalID, testCaller,
-				func(context.Context, domain.OrderEvent) (domain.EventAttestation, bool, error) {
-					return domain.EventAttestation{SignedEnvelope: "cancel-envelope"}, true, nil
-				})
+			order, err := n.cancelOrderReview(context.Background(), waiting.ExternalID, testCaller, func(context.Context, domain.OrderEvent) (domain.EventAttestation, bool, error) {
+				return domain.EventAttestation{SignedEnvelope: "cancel-envelope"}, true, nil
+			})
 			if err != nil || order.Status != domain.OrderStatusCancelled || order.Leaves != "0" {
 				t.Fatalf("cancel = %+v, %v", order, err)
 			}
@@ -1027,7 +1026,7 @@ func TestLocalNode_OrderReviewRefusals(t *testing.T) {
 				t.Parallel()
 				n, eng, waiting := newOrderReviewTestNode(t, mode)
 				if scenario == "after cancel" {
-					if _, err := n.CancelOrderReview(context.Background(), waiting.ExternalID, testCaller, nil); err != nil {
+					if _, err := n.cancelOrderReview(context.Background(), waiting.ExternalID, testCaller, nil); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -1055,7 +1054,7 @@ func TestLocalNode_OrderReviewRefusals(t *testing.T) {
 					t.Fatalf("confirm refusal = %v, want ErrConflict", err)
 				}
 				if scenario != "wrong mode" {
-					if _, err := n.CancelOrderReview(context.Background(), waiting.ExternalID, testCaller, nil); !errors.Is(err, domain.ErrConflict) {
+					if _, err := n.cancelOrderReview(context.Background(), waiting.ExternalID, testCaller, nil); !errors.Is(err, domain.ErrConflict) {
 						t.Fatalf("cancel refusal = %v, want ErrConflict", err)
 					}
 				}
@@ -1086,7 +1085,7 @@ func TestLocalNode_OrderReviewNonWaiting(t *testing.T) {
 			order, err := n.SubmitOrder(context.Background(), domain.Order{
 				Account: "non-waiting", ExternalID: "non-waiting-order", BaseAsset: "AAPL", QuoteAsset: "USD",
 				Side: domain.OrderSideBuy, AmountKind: domain.OrderAmountKindQuantity, AmountValue: "1", Price: "100",
-			}, domain.MissingAccountCreate, testCaller)
+			}, domain.MissingAccountCreate, testCaller, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1100,7 +1099,7 @@ func TestLocalNode_OrderReviewNonWaiting(t *testing.T) {
 					t.Fatalf("%s confirm on %s = %v, want ErrConflict", mode, status, err)
 				}
 			}
-			if _, err := n.CancelOrderReview(context.Background(), order.ExternalID, testCaller, nil); !errors.Is(err, domain.ErrConflict) {
+			if _, err := n.cancelOrderReview(context.Background(), order.ExternalID, testCaller, nil); !errors.Is(err, domain.ErrConflict) {
 				t.Fatalf("cancel on %s = %v, want ErrConflict", status, err)
 			}
 			if after := reviewTestDetail(t, n, order.ExternalID); !reflect.DeepEqual(before, after) || eng.preTradeCalls != calls || len(reviewTestAudit(t, n, domain.AuditActionConfirmOrderReview)) != 0 || len(reviewTestAudit(t, n, domain.AuditActionCancelOrderReview)) != 0 {
@@ -1130,7 +1129,7 @@ func TestLocalNode_OrderReviewConcurrentDecisions(t *testing.T) {
 						ready.Done()
 						<-start
 						if raceCancel && i == 1 {
-							_, err := n.CancelOrderReview(context.Background(), waiting.ExternalID, testCaller, nil)
+							_, err := n.cancelOrderReview(context.Background(), waiting.ExternalID, testCaller, nil)
 							results <- err
 						} else {
 							_, _, err := confirmReviewForTest(n, mode, waiting.ExternalID, nil)
@@ -1167,9 +1166,9 @@ func TestLocalNode_OrderReviewNilAttestor(t *testing.T) {
 			n, _, waiting := newOrderReviewTestNode(t, mode)
 			var err error
 			if mode == domain.SubmitModeHold {
-				_, _, err = n.ConfirmOrderReview(context.Background(), waiting.ExternalID, testCaller, nil)
+				_, _, err = n.confirmOrderReview(context.Background(), waiting.ExternalID, testCaller, nil)
 			} else {
-				_, _, err = n.ConfirmImmediateReview(context.Background(), waiting.ExternalID, testCaller, nil)
+				_, _, err = n.confirmImmediateReview(context.Background(), waiting.ExternalID, testCaller, nil)
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -1205,7 +1204,7 @@ func TestLocalNode_OrderReviewCancelFailures(t *testing.T) {
 			case "audit":
 				n.realm = &failActionAuditRealm{RealmStore: original, action: domain.AuditActionCancelOrderReview, err: cause}
 			}
-			if _, err := n.CancelOrderReview(context.Background(), waiting.ExternalID, testCaller, attest); !errors.Is(err, cause) {
+			if _, err := n.cancelOrderReview(context.Background(), waiting.ExternalID, testCaller, attest); !errors.Is(err, cause) {
 				t.Fatalf("cancel failure = %v, want cause", err)
 			}
 			n.realm = original
@@ -1264,7 +1263,7 @@ func TestLocalNode_OrderReviewImmediatePostCommitFailure(t *testing.T) {
 			}
 			var fatals []error
 			n.fatal = func(err error) { fatals = append(fatals, err) }
-			_, _, err = n.ConfirmImmediateReview(context.Background(), waiting.ExternalID, testCaller, nil)
+			_, _, err = n.confirmImmediateReview(context.Background(), waiting.ExternalID, testCaller, nil)
 			if len(fatals) != 1 {
 				t.Fatalf("fatal calls = %d, want exactly one; err=%v", len(fatals), err)
 			}
@@ -1335,7 +1334,7 @@ func TestLocalNode_OrderReviewAllowedFrom(t *testing.T) {
 			n.fatal = func(err error) { fatals = append(fatals, err) }
 			var err error
 			if operation == "cancel" {
-				_, err = n.CancelOrderReview(context.Background(), waiting.ExternalID, testCaller, nil)
+				_, err = n.cancelOrderReview(context.Background(), waiting.ExternalID, testCaller, nil)
 				if !errors.Is(err, domain.ErrConflict) || !strings.Contains(err.Error(), "record order review cancellation") {
 					t.Fatalf("cancel guard error = %v, want settlement conflict", err)
 				}
@@ -1404,7 +1403,7 @@ func TestLocalNode_OrderReviewCancelRequestCancelled(t *testing.T) {
 	n.realm = &cancelledOrderReviewRealm{RealmStore: original, cancel: cancel}
 	var fatals []error
 	n.fatal = func(err error) { fatals = append(fatals, err) }
-	order, err := n.CancelOrderReview(ctx, waiting.ExternalID, testCaller, nil)
+	order, err := n.cancelOrderReview(ctx, waiting.ExternalID, testCaller, nil)
 	if err != nil || ctx.Err() != context.Canceled || order.Status != domain.OrderStatusCancelled || order.Leaves != "0" {
 		t.Fatalf("cancelled request result = %+v, err=%v, ctx=%v", order, err, ctx.Err())
 	}
@@ -1507,16 +1506,14 @@ func TestLocalNode_OrderReviewPostCommitPanic(t *testing.T) {
 				n.fatal = func(err error) { fatals = append(fatals, err) }
 				switch mode {
 				case "force":
-					_, _, err = n.ForceOrderReview(ctx, waiting.ExternalID, testCaller,
-						func(domain.Order, engine.OrderResult) store.EventAttestor {
-							return attestFor(domain.AttestationRequestReviewForce)
-						})
+					_, _, err = n.forceOrderReview(ctx, waiting.ExternalID, testCaller, func(domain.Order, engine.OrderResult) store.EventAttestor {
+						return attestFor(domain.AttestationRequestReviewForce)
+					})
 				case "cancel_held":
 					eng.execReportOutcomes = heldReviewCancelOutcomes()
 					fallthrough
 				case "cancel_unheld":
-					_, err = n.CancelOrderReview(ctx, waiting.ExternalID, testCaller,
-						attestFor(domain.AttestationRequestReviewCancel))
+					_, err = n.cancelOrderReview(ctx, waiting.ExternalID, testCaller, attestFor(domain.AttestationRequestReviewCancel))
 				default:
 					_, _, err = confirmReviewForTest(n, mode, waiting.ExternalID,
 						attestFor(domain.AttestationRequestReviewConfirm))

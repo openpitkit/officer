@@ -1558,7 +1558,7 @@ func TestLocalNode_DeleteAssetAllowsOrderAutoCreation(t *testing.T) {
 		Account:   account,
 		BaseAsset: "GOLD", QuoteAsset: "USD", Side: domain.OrderSideBuy,
 		AmountKind: domain.OrderAmountKindQuantity, AmountValue: "1", Price: "1",
-	}, domain.MissingAccountReject, testCaller)
+	}, domain.MissingAccountReject, testCaller, nil)
 	if err != nil {
 		t.Fatalf("SubmitOrder: %v", err)
 	}

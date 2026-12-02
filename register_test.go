@@ -97,11 +97,11 @@ type linkBeforeReportNode struct {
 	connection domain.ExternalID
 }
 
-func (n *linkBeforeReportNode) ApplyExecutionReport(ctx context.Context, in domain.ExecutionReportInput, caller domain.Caller) (engine.ExecutionReportResult, error) {
+func (n *linkBeforeReportNode) ApplyExecutionReport(ctx context.Context, in domain.ExecutionReportInput, caller domain.Caller) (node.ExecutionReportOutcome, error) {
 	if _, err := n.realm.CreateVenueOrder(ctx, domain.VenueOrder{
 		Order: in.Order, Connection: n.connection, ClientOrderID: "client-order-1", Route: "{}",
 	}); err != nil {
-		return engine.ExecutionReportResult{}, err
+		return node.ExecutionReportOutcome{}, err
 	}
 	return n.Node.ApplyExecutionReport(ctx, in, caller)
 }
@@ -449,10 +449,10 @@ func TestBuildRejectsNodeBuilderWithoutEngine(t *testing.T) {
 	}
 	var opened store.Store
 	builder.SetNodeBuilder(func(
-		buildCtx context.Context, st store.Store, fatalHook frameworkapp.FatalShutdownHook,
+		buildCtx context.Context, st store.Store, fatalHook frameworkapp.FatalShutdownHook, options ...node.LocalOption,
 	) (node.Node, engine.Engine, error) {
 		opened = st
-		built, _, err := fakeEngineNodeBuilder(buildCtx, st, fatalHook)
+		built, _, err := fakeEngineNodeBuilder(buildCtx, st, fatalHook, options...)
 		return built, nil, err
 	})
 
@@ -1235,9 +1235,9 @@ func TestRegisterPreMigrationBackups(t *testing.T) {
 	}
 	var opened store.Store
 	var backupNode node.Node
-	builder.SetNodeBuilder(func(ctx context.Context, st store.Store, fatalHook frameworkapp.FatalShutdownHook) (node.Node, engine.Engine, error) {
+	builder.SetNodeBuilder(func(ctx context.Context, st store.Store, fatalHook frameworkapp.FatalShutdownHook, options ...node.LocalOption) (node.Node, engine.Engine, error) {
 		opened = st
-		n, eng, err := fakeEngineNodeBuilder(ctx, st, fatalHook)
+		n, eng, err := fakeEngineNodeBuilder(ctx, st, fatalHook, options...)
 		backupNode = n
 		return n, eng, err
 	})
@@ -1577,8 +1577,8 @@ func TestReplacedServiceDoesNotAttachResetWorkerOrControl(t *testing.T) {
 	}
 	installs := 0
 	builder.SetSPAFactory(gateTestSPA)
-	builder.SetNodeBuilder(func(ctx context.Context, st store.Store, fatal frameworkapp.FatalShutdownHook) (node.Node, engine.Engine, error) {
-		n, eng, err := fakeEngineNodeBuilder(ctx, st, fatal)
+	builder.SetNodeBuilder(func(ctx context.Context, st store.Store, fatal frameworkapp.FatalShutdownHook, options ...node.LocalOption) (node.Node, engine.Engine, error) {
+		n, eng, err := fakeEngineNodeBuilder(ctx, st, fatal, options...)
 		if err != nil {
 			return nil, eng, err
 		}
@@ -1753,8 +1753,8 @@ func TestRegisterNodeHooksRunInOrderBeforeServices(t *testing.T) {
 		t.Fatal(err)
 	}
 	builder.SetNodeBuilder(func(ctx context.Context, st store.Store,
-		hook frameworkapp.FatalShutdownHook) (node.Node, engine.Engine, error) {
-		n, eng, err := fakeEngineNodeBuilder(ctx, st, hook)
+		hook frameworkapp.FatalShutdownHook, options ...node.LocalOption) (node.Node, engine.Engine, error) {
+		n, eng, err := fakeEngineNodeBuilder(ctx, st, hook, options...)
 		if err == nil {
 			opened, builtNode, builtEngine = st, n, eng.(*fakeEngine)
 		}
@@ -1818,8 +1818,8 @@ func TestRegisterRejectsStoreAndClosesNode(t *testing.T) {
 			var builtEngine *fakeEngine
 			var realmCallsAfterNode int
 			builder.SetNodeBuilder(func(ctx context.Context, st store.Store,
-				hook frameworkapp.FatalShutdownHook) (node.Node, engine.Engine, error) {
-				n, eng, err := fakeEngineNodeBuilder(ctx, st, hook)
+				hook frameworkapp.FatalShutdownHook, options ...node.LocalOption) (node.Node, engine.Engine, error) {
+				n, eng, err := fakeEngineNodeBuilder(ctx, st, hook, options...)
 				if err == nil {
 					builtEngine = eng.(*fakeEngine)
 					realmCallsAfterNode = probe.realmCalls
@@ -2229,10 +2229,10 @@ func buildTestApp(
 	}
 	var opened store.Store
 	builder.SetNodeBuilder(func(
-		buildCtx context.Context, st store.Store, fatalHook frameworkapp.FatalShutdownHook,
+		buildCtx context.Context, st store.Store, fatalHook frameworkapp.FatalShutdownHook, options ...node.LocalOption,
 	) (node.Node, engine.Engine, error) {
 		opened = st
-		return fakeEngineNodeBuilder(buildCtx, st, fatalHook)
+		return fakeEngineNodeBuilder(buildCtx, st, fatalHook, options...)
 	})
 	if resolver != nil {
 		builder.SetCallerResolver(resolver)
@@ -2278,7 +2278,7 @@ func TestBuildStopsEngineReturnedWithoutNode(t *testing.T) {
 	}
 	eng := &fakeEngine{running: true, sink: &fakeSink{}}
 	builder.SetNodeBuilder(func(
-		context.Context, store.Store, frameworkapp.FatalShutdownHook,
+		context.Context, store.Store, frameworkapp.FatalShutdownHook, ...node.LocalOption,
 	) (node.Node, engine.Engine, error) {
 		return nil, eng, nil
 	})
@@ -2303,7 +2303,7 @@ func TestBuildStopsEngineReturnedWithoutNode(t *testing.T) {
 // fakeEngineNodeBuilder replaces the composition's node hook with the same local
 // node over a fake engine, so these tests need no native runtime.
 func fakeEngineNodeBuilder(
-	ctx context.Context, st store.Store, fatalHook frameworkapp.FatalShutdownHook,
+	ctx context.Context, st store.Store, fatalHook frameworkapp.FatalShutdownHook, options ...node.LocalOption,
 ) (node.Node, engine.Engine, error) {
 	return node.NewLocalNode(
 		ctx,
@@ -2312,7 +2312,7 @@ func fakeEngineNodeBuilder(
 		func(engine.Snapshot) (engine.Engine, error) {
 			return &fakeEngine{running: true, sink: &fakeSink{}}, nil
 		},
-		fatalHook,
+		fatalHook, options...,
 	)
 }
 

@@ -72,7 +72,7 @@ func TestPositionLimitNodeBoundaryOpenOrderChangeAndClear(t *testing.T) {
 	checkNodePositionLimit(t, n, "10.00000001", false)
 	checkNodePositionLimit(t, n, "20", false)
 	checkNodePositionLimit(t, n, "10", true)
-	if order, err := n.SubmitOrder(context.Background(), missingAccountOrder(limit.Account, "5"), domain.MissingAccountReject, caller); err != nil || order.Status != domain.OrderStatusCommitted {
+	if order, err := n.SubmitOrder(context.Background(), missingAccountOrder(limit.Account, "5"), domain.MissingAccountReject, caller, nil); err != nil || order.Status != domain.OrderStatusCommitted {
 		t.Fatalf("commit buy of 5 = %+v, %v", order, err)
 	}
 	checkNodePositionLimit(t, n, "5.00000001", false)

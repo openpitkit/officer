@@ -54,10 +54,7 @@ func TestExclusiveOperationsBesideOrderFlow(t *testing.T) {
 	for _, trader := range traders {
 		fundMissingAccount(t, n, caller, trader)
 		// The first order publishes the traded assets before the flow starts.
-		if _, err := n.SubmitOrder(
-			ctx, missingAccountOrder(trader, "0.01"),
-			domain.MissingAccountReject, caller,
-		); err != nil {
+		if _, err := n.SubmitOrder(ctx, missingAccountOrder(trader, "0.01"), domain.MissingAccountReject, caller, nil); err != nil {
 			t.Fatalf("first SubmitOrder(%q): %v", trader, err)
 		}
 	}
@@ -76,10 +73,7 @@ func TestExclusiveOperationsBesideOrderFlow(t *testing.T) {
 					return
 				default:
 				}
-				if _, err := n.SubmitOrder(
-					ctx, missingAccountOrder(trader, "0.01"),
-					domain.MissingAccountReject, caller,
-				); err != nil {
+				if _, err := n.SubmitOrder(ctx, missingAccountOrder(trader, "0.01"), domain.MissingAccountReject, caller, nil); err != nil {
 					errs <- fmt.Errorf("SubmitOrder(%q): %w", trader, err)
 					return
 				}
