@@ -275,12 +275,23 @@ func TestLocalNode_CancelOrderAttestorFailureFailsStop(t *testing.T) {
 		},
 	)
 	eng := newFakeEngine()
+	attestErr := errors.New("cancel attestation failed")
+	factory := func(_ context.Context, _ Node, op OrderOperation) (OrderAttestor, error) {
+		if op.RequestType != domain.AttestationRequestCancel {
+			return nil, nil
+		}
+		return func(domain.Order, OrderDecision) store.EventAttestor {
+			return func(context.Context, domain.OrderEvent) (domain.EventAttestation, bool, error) {
+				return domain.EventAttestation{}, false, attestErr
+			}
+		}, nil
+	}
 	var fatalErr error
 	n := newTestNodeWithStore(
 		t,
 		wrapped,
 		eng,
-		func(err error) { fatalErr = err },
+		func(err error) { fatalErr = err }, WithOrderAttestor(factory),
 	)
 	order := submitShortcutOrder(t, n, n.realm, eng)
 	eng.execReportOutcomes = []engine.BalanceOutcome{{
@@ -294,15 +305,8 @@ func TestLocalNode_CancelOrderAttestorFailureFailsStop(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetOrder before cancel: %v", err)
 	}
-	attestErr := errors.New("cancel attestation failed")
-	attest := func(
-		context.Context, domain.OrderEvent,
-	) (domain.EventAttestation, bool, error) {
-		return domain.EventAttestation{}, false, attestErr
-	}
-
-	if _, _, err := n.cancelOrder(
-		ctx, order.ExternalID, "20", testCaller, attest,
+	if _, _, err := n.CancelOrder(
+		ctx, order.ExternalID, "20", "", testCaller,
 	); !errors.Is(err, attestErr) {
 		t.Fatalf("cancelOrder error = %v, want attestor error", err)
 	}

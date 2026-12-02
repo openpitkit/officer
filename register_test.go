@@ -97,11 +97,11 @@ type linkBeforeReportNode struct {
 	connection domain.ExternalID
 }
 
-func (n *linkBeforeReportNode) ApplyExecutionReport(ctx context.Context, in domain.ExecutionReportInput, caller domain.Caller) (engine.ExecutionReportResult, error) {
+func (n *linkBeforeReportNode) ApplyExecutionReport(ctx context.Context, in domain.ExecutionReportInput, caller domain.Caller) (node.ExecutionReportOutcome, error) {
 	if _, err := n.realm.CreateVenueOrder(ctx, domain.VenueOrder{
 		Order: in.Order, Connection: n.connection, ClientOrderID: "client-order-1", Route: "{}",
 	}); err != nil {
-		return engine.ExecutionReportResult{}, err
+		return node.ExecutionReportOutcome{}, err
 	}
 	return n.Node.ApplyExecutionReport(ctx, in, caller)
 }

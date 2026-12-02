@@ -20,10 +20,23 @@ package node
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 
 	"go.openpit.dev/officer/framework/domain"
 )
+
+func TestNodeCommandsCarryNoAttestorCallbacks(t *testing.T) {
+	contract := reflect.TypeFor[Node]()
+	for i := range contract.NumMethod() {
+		method := contract.Method(i)
+		for j := range method.Type.NumIn() {
+			if arg := method.Type.In(j); arg.Kind() == reflect.Func {
+				t.Errorf("node.%s argument %d takes a process-local callback: %s", method.Name, j, arg)
+			}
+		}
+	}
+}
 
 func TestSubmitChecksAuthorityForTheAssignedOrder(t *testing.T) {
 	t.Parallel()

@@ -22,7 +22,6 @@ import (
 	"errors"
 
 	"go.openpit.dev/officer/framework/domain"
-	"go.openpit.dev/officer/framework/store"
 )
 
 // OrderAuthorizer checks the operation against the account's stable identity,
@@ -61,35 +60,11 @@ func (n *localNode) authorizeOrder(ctx context.Context, operation domain.Attesta
 	return n.orderAuthorizer(ctx, operation, mode, account.EngineAccountID, order, caller)
 }
 
-func (n *localNode) guardOrderEvent(ctx context.Context, operation domain.AttestationRequestType,
-	detail domain.OrderDetail, caller domain.Caller, attest store.EventAttestor) (store.EventAttestor, error) {
-	if n.orderAuthorizer == nil {
-		return attest, nil
-	}
-	mode := ""
+func recordedOrderMode(detail domain.OrderDetail) string {
 	for _, event := range detail.Events {
 		if event.Attestation != nil && event.Attestation.RequestType == domain.AttestationRequestSubmit {
-			mode = event.Attestation.Mode
-			break
+			return event.Attestation.Mode
 		}
 	}
-	account, err := readOrderAccount(ctx, n.realm, detail.Order.Account)
-	if err != nil {
-		return nil, err
-	}
-	verify := func(ctx context.Context) error {
-		return n.orderAuthorizer(ctx, operation, mode, account.EngineAccountID, detail.Order, caller)
-	}
-	if err := verify(ctx); err != nil {
-		return nil, err
-	}
-	if attest == nil {
-		return nil, nil
-	}
-	return func(ctx context.Context, event domain.OrderEvent) (domain.EventAttestation, bool, error) {
-		if err := verify(ctx); err != nil {
-			return domain.EventAttestation{}, false, err
-		}
-		return attest(ctx, event)
-	}, nil
+	return ""
 }

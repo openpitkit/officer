@@ -1483,11 +1483,11 @@ func newTestNode(t *testing.T, eng *fakeEngine, options ...LocalOption) (*localN
 // newTestNode but lets a test inject a failing realm decorator and its
 // fatal-shutdown hook; a test that expects no fail-stop passes failOnFatal(t).
 func newTestNodeWithStore(
-	t *testing.T, st store.Store, eng *fakeEngine, fatal func(error),
+	t *testing.T, st store.Store, eng *fakeEngine, fatal func(error), options ...LocalOption,
 ) *localNode {
 	t.Helper()
 	var seed engine.Snapshot
-	n, _, err := NewLocalNode(context.Background(), domain.DefaultRealm, st, fakeBuild(eng, &seed), fatal)
+	n, _, err := NewLocalNode(context.Background(), domain.DefaultRealm, st, fakeBuild(eng, &seed), fatal, options...)
 	if err != nil {
 		t.Fatalf("NewLocalNode: %v", err)
 	}

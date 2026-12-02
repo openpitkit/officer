@@ -130,20 +130,48 @@ func (n *localNode) prepareAttestation(ctx context.Context, op OrderOperation) (
 	return (*factory)(ctx, n, op)
 }
 
-func (n *localNode) storedAttestor(ctx context.Context, op OrderOperation, recorded **domain.OrderEvent) (store.EventAttestor, error) {
+func (n *localNode) recordedOperation(ctx context.Context, op OrderOperation, recorded **domain.OrderEvent) (domain.Order, OrderAttestor, error) {
 	if n.orderAttestor.Load() == nil {
-		return nil, nil
+		return domain.Order{}, nil, nil
 	}
 	detail, err := n.realm.GetOrder(ctx, op.Order)
 	if err != nil {
-		return nil, err
+		return domain.Order{}, nil, err
 	}
 	op.Recorded = &detail
-	attest, err := n.prepareAttestation(ctx, op)
-	if err != nil || attest == nil {
+	factory, err := n.prepareAttestation(ctx, op)
+	if err != nil || factory == nil {
+		return detail.Order, nil, err
+	}
+	if n.orderAuthorizer != nil {
+		account, err := readOrderAccount(ctx, n.realm, detail.Order.Account)
+		if err != nil {
+			return domain.Order{}, nil, err
+		}
+		sign := factory
+		mode := recordedOrderMode(detail)
+		factory = func(order domain.Order, decision OrderDecision) store.EventAttestor {
+			attest := sign(order, decision)
+			if attest == nil {
+				return nil
+			}
+			return func(ctx context.Context, event domain.OrderEvent) (domain.EventAttestation, bool, error) {
+				if err := n.orderAuthorizer(ctx, op.RequestType, mode, account.EngineAccountID, order, op.Caller); err != nil {
+					return domain.EventAttestation{}, false, err
+				}
+				return attest(ctx, event)
+			}
+		}
+	}
+	return detail.Order, factory.captureEvent(op.RequestType, recorded), nil
+}
+
+func (n *localNode) storedAttestor(ctx context.Context, op OrderOperation, recorded **domain.OrderEvent) (store.EventAttestor, error) {
+	order, factory, err := n.recordedOperation(ctx, op, recorded)
+	if err != nil || factory == nil {
 		return nil, err
 	}
-	return attest.captureEvent(op.RequestType, recorded)(detail.Order, OrderDecision{}), nil
+	return factory(order, OrderDecision{}), nil
 }
 
 func (a OrderAttestor) hold() func(domain.Order, engine.OrderResult) store.EventAttestor {

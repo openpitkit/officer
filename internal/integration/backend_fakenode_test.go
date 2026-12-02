@@ -1246,7 +1246,25 @@ func (n *fakeNode) reviewOrder(orderID domain.ExternalID) (domain.Order, domain.
 	return order, review, nil
 }
 
-func (n *fakeNode) ForceOrderReview(
+func (n *fakeNode) ForceOrderReview(ctx context.Context, id domain.ExternalID, caller domain.Caller) (node.OrderOutcome, fwengine.OrderResult, error) {
+	var outcome node.OrderOutcome
+	factory, err := n.reviewAttestor(ctx, id, caller, domain.AttestationRequestReviewForce, &outcome)
+	if err != nil {
+		return node.OrderOutcome{}, fwengine.OrderResult{}, err
+	}
+	var decision fwengine.OrderResult
+	build := func(o domain.Order, r fwengine.OrderResult) store.EventAttestor {
+		return factory(o, node.OrderDecision{Verdict: r.Verdict, Rejects: r.Rejects, Reviews: r.Reviews,
+			SettlementLockPrice: r.SettlementLockPrice})
+	}
+	outcome.Order, decision, err = n.forceOrderReviewWithAttestor(ctx, id, caller, build)
+	if err != nil {
+		return node.OrderOutcome{}, fwengine.OrderResult{}, err
+	}
+	return outcome, decision, nil
+}
+
+func (n *fakeNode) forceOrderReviewWithAttestor(
 	ctx context.Context, orderID domain.ExternalID, _ domain.Caller,
 	attestFor func(domain.Order, fwengine.OrderResult) store.EventAttestor,
 ) (domain.Order, fwengine.OrderResult, error) {
@@ -1254,7 +1272,25 @@ func (n *fakeNode) ForceOrderReview(
 	return n.decideOrderReview(ctx, orderID, attestFor, true)
 }
 
-func (n *fakeNode) ForceImmediateReview(
+func (n *fakeNode) ForceImmediateReview(ctx context.Context, id domain.ExternalID, caller domain.Caller) (node.OrderOutcome, fwengine.ImmediateResult, error) {
+	var outcome node.OrderOutcome
+	factory, err := n.reviewAttestor(ctx, id, caller, domain.AttestationRequestReviewForce, &outcome)
+	if err != nil {
+		return node.OrderOutcome{}, fwengine.ImmediateResult{}, err
+	}
+	var decision fwengine.ImmediateResult
+	build := func(o domain.Order, r fwengine.ImmediateResult) store.EventAttestor {
+		return factory(o, node.OrderDecision{Verdict: r.Verdict, Rejects: r.Rejects, Reviews: r.Reviews,
+			SettlementLockPrice: r.SettlementLockPrice, Persistence: r.Persistence})
+	}
+	outcome.Order, decision, err = n.forceImmediateReviewWithAttestor(ctx, id, caller, build)
+	if err != nil {
+		return node.OrderOutcome{}, fwengine.ImmediateResult{}, err
+	}
+	return outcome, decision, nil
+}
+
+func (n *fakeNode) forceImmediateReviewWithAttestor(
 	ctx context.Context, orderID domain.ExternalID, _ domain.Caller,
 	attestFor func(domain.Order, fwengine.ImmediateResult) store.EventAttestor,
 ) (domain.Order, fwengine.ImmediateResult, error) {
@@ -1262,7 +1298,49 @@ func (n *fakeNode) ForceImmediateReview(
 	return n.decideImmediateReview(ctx, orderID, attestFor, true)
 }
 
-func (n *fakeNode) ConfirmOrderReview(
+func (n *fakeNode) reviewAttestor(ctx context.Context, id domain.ExternalID, caller domain.Caller,
+	request domain.AttestationRequestType, result *node.OrderOutcome) (node.OrderAttestor, error) {
+	detail, err := n.readOrder(id)
+	if err != nil {
+		return nil, err
+	}
+	factory, err := n.attestor(ctx, n, node.OrderOperation{RequestType: request, Order: id, Caller: caller, Recorded: &detail})
+	if err != nil {
+		return nil, err
+	}
+	return func(o domain.Order, d node.OrderDecision) store.EventAttestor {
+		attest := factory(o, d)
+		return func(ctx context.Context, event domain.OrderEvent) (domain.EventAttestation, bool, error) {
+			att, ok, err := attest(ctx, event)
+			if err == nil && ok && att.RequestType == request &&
+				(event.Type == domain.OrderEventCancelled || event.Type == domain.OrderEventPreTradeAccepted || event.Type == domain.OrderEventPreTradeRejected) {
+				event.Attestation = &att
+				result.AttestedEvent = &event
+			}
+			return att, ok, err
+		}
+	}, nil
+}
+
+func (n *fakeNode) ConfirmOrderReview(ctx context.Context, id domain.ExternalID, caller domain.Caller) (node.OrderOutcome, fwengine.OrderResult, error) {
+	var outcome node.OrderOutcome
+	factory, err := n.reviewAttestor(ctx, id, caller, domain.AttestationRequestReviewConfirm, &outcome)
+	if err != nil {
+		return node.OrderOutcome{}, fwengine.OrderResult{}, err
+	}
+	var decision fwengine.OrderResult
+	build := func(o domain.Order, r fwengine.OrderResult) store.EventAttestor {
+		return factory(o, node.OrderDecision{Verdict: r.Verdict, Rejects: r.Rejects, Reviews: r.Reviews,
+			SettlementLockPrice: r.SettlementLockPrice})
+	}
+	outcome.Order, decision, err = n.confirmOrderReviewWithAttestor(ctx, id, caller, build)
+	if err != nil {
+		return node.OrderOutcome{}, fwengine.OrderResult{}, err
+	}
+	return outcome, decision, nil
+}
+
+func (n *fakeNode) confirmOrderReviewWithAttestor(
 	ctx context.Context, orderID domain.ExternalID, caller domain.Caller,
 	attestFor func(domain.Order, fwengine.OrderResult) store.EventAttestor,
 ) (domain.Order, fwengine.OrderResult, error) {
@@ -1327,7 +1405,25 @@ func (n *fakeNode) decideOrderReview(
 	return order, result, nil
 }
 
-func (n *fakeNode) ConfirmImmediateReview(
+func (n *fakeNode) ConfirmImmediateReview(ctx context.Context, id domain.ExternalID, caller domain.Caller) (node.OrderOutcome, fwengine.ImmediateResult, error) {
+	var outcome node.OrderOutcome
+	factory, err := n.reviewAttestor(ctx, id, caller, domain.AttestationRequestReviewConfirm, &outcome)
+	if err != nil {
+		return node.OrderOutcome{}, fwengine.ImmediateResult{}, err
+	}
+	var decision fwengine.ImmediateResult
+	build := func(o domain.Order, r fwengine.ImmediateResult) store.EventAttestor {
+		return factory(o, node.OrderDecision{Verdict: r.Verdict, Rejects: r.Rejects, Reviews: r.Reviews,
+			SettlementLockPrice: r.SettlementLockPrice, Persistence: r.Persistence})
+	}
+	outcome.Order, decision, err = n.confirmImmediateReviewWithAttestor(ctx, id, caller, build)
+	if err != nil {
+		return node.OrderOutcome{}, fwengine.ImmediateResult{}, err
+	}
+	return outcome, decision, nil
+}
+
+func (n *fakeNode) confirmImmediateReviewWithAttestor(
 	ctx context.Context, orderID domain.ExternalID, caller domain.Caller,
 	attestFor func(domain.Order, fwengine.ImmediateResult) store.EventAttestor,
 ) (domain.Order, fwengine.ImmediateResult, error) {
@@ -1391,7 +1487,21 @@ func (n *fakeNode) decideImmediateReview(
 	return order, result, nil
 }
 
-func (n *fakeNode) CancelOrderReview(
+func (n *fakeNode) CancelOrderReview(ctx context.Context, id domain.ExternalID, caller domain.Caller) (node.OrderOutcome, error) {
+	var outcome node.OrderOutcome
+	factory, err := n.reviewAttestor(ctx, id, caller, domain.AttestationRequestReviewCancel, &outcome)
+	if err != nil {
+		return node.OrderOutcome{}, err
+	}
+	build := factory(n.orders[id], node.OrderDecision{})
+	outcome.Order, err = n.cancelOrderReviewWithAttestor(ctx, id, caller, build)
+	if err != nil {
+		return node.OrderOutcome{}, err
+	}
+	return outcome, nil
+}
+
+func (n *fakeNode) cancelOrderReviewWithAttestor(
 	ctx context.Context, orderID domain.ExternalID, caller domain.Caller, attest store.EventAttestor,
 ) (domain.Order, error) {
 	n.recordCall("CancelOrderReview", orderID)
@@ -1475,6 +1585,17 @@ func (n *fakeNode) ConfirmOrder(
 	if err := n.attestNewEvents(ctx, orderID, before, attest); err != nil {
 		n.restoreOrderTxn(snapshot)
 		return node.OrderOutcome{}, err
+	}
+	if recorded == nil {
+		for _, event := range n.orderEvents[orderID] {
+			if event.Type == domain.OrderEventConfirmed {
+				if att, ok := n.attestations[event.ExternalID]; ok {
+					event.Attestation = &att
+					recorded = &event
+				}
+				break
+			}
+		}
 	}
 	return node.OrderOutcome{Order: order, AttestedEvent: recorded}, nil
 }
