@@ -523,7 +523,7 @@ func tradingControlPlaneTools(
 			t.Fatalf("create account %s: %v", code, err)
 		}
 	}
-	connection, err := target.CreateTradingConnection(ctx, domain.TradingConnection{
+	connection, err := target.CreateTradingConnection(ctx, node.NewMutationKey(), domain.TradingConnection{
 		Provider: "venue", Label: "Paper", Mode: domain.TradingModePaper,
 		VenueIdentity: "venue-1", Enabled: true,
 		Credentials: `{"apiKey":"key-value","apiSecret":"secret-value"}`,

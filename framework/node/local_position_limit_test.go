@@ -61,7 +61,7 @@ func TestLocalNode_PositionLimitCRUD(t *testing.T) {
 	other.Account, other.Asset = "other", "USD"
 	wantSets := [][]domain.LimitPosition{{first}, {replacement}, {replacement, review}, {replacement, review, other}}
 	for i, limit := range []domain.LimitPosition{first, replacement, review, other} {
-		if sink, err := n.PutPositionLimit(ctx, limit, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller); err != nil || sink != nil {
+		if sink, err := n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller); err != nil || sink != nil {
 			t.Fatalf("PutPositionLimit = %T, %v, want online configure", sink, err)
 		}
 		if builds != 0 || n.currentEngine() != eng || len(eng.configureCalls) != i+1 {
@@ -89,7 +89,7 @@ func TestLocalNode_PositionLimitCRUD(t *testing.T) {
 	deleteSets := [][]domain.LimitPosition{{review, other}, {other}, nil}
 	for i, limit := range []domain.LimitPosition{replacement, review, other} {
 		target := LimitTarget{Mode: limit.Mode, Policy: domain.PolicyPositionLimit, Scope: limit.Scope, Account: limit.Account, Asset: limit.Asset}
-		if _, err := n.DeleteLimit(ctx, target, testCaller); err != nil {
+		if _, err := n.DeleteLimit(ctx, NewMutationKey(), target, testCaller); err != nil {
 			t.Fatal(err)
 		}
 		if builds != 0 || n.currentEngine() != eng || len(eng.configureCalls) != len(wantSets)+i+1 {
@@ -131,7 +131,7 @@ func TestLocalNode_PositionLimitMissingAccount(t *testing.T) {
 			eng.enforceResolver = true
 			n, st := newTestNode(t, eng)
 			limit := domain.LimitPosition{Mode: domain.RuleModeReject, Scope: domain.ScopeAccountAsset, Account: "fresh", Asset: "AAPL", MaxPosition: "0"}
-			_, err := n.PutPositionLimit(ctx, limit, domain.LimitWriteReplace, missing, testCaller)
+			_, err := n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteReplace, missing, testCaller)
 			if missing == domain.MissingAccountReject {
 				if !errors.Is(err, domain.ErrAccountMissing) {
 					t.Fatalf("PutPositionLimit = %v, want ErrAccountMissing", err)
@@ -161,23 +161,23 @@ func TestLocalNode_PositionLimitTightensOnly(t *testing.T) {
 	ctx := context.Background()
 	eng := newFakeEngine()
 	n, probe := newRebuildProbeNode(t, eng)
-	if _, err := n.CreateAccount(ctx, testAccount("acc"), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("acc"), testCaller); err != nil {
 		t.Fatal(err)
 	}
 	createCurrencyAssets(t, n.realm, "AAPL")
 	limit := domain.LimitPosition{Mode: domain.RuleModeReject, Scope: domain.ScopeAccountAsset, Account: "acc", Asset: "AAPL", MaxPosition: "100"}
 	for _, maximum := range []string{"100", "50", "0"} {
 		limit.MaxPosition = maximum
-		if _, err := n.PutPositionLimit(ctx, limit, domain.LimitWriteReplace, domain.MissingAccountReject, agentCaller); err != nil {
+		if _, err := n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountReject, agentCaller); err != nil {
 			t.Fatalf("agent put %s: %v", maximum, err)
 		}
 	}
 	unchanged := refusalKeepsRiskState(t, n, probe)
 	calls := len(eng.configureCalls)
 	limit.MaxPosition = "0.00000001"
-	_, err := n.PutPositionLimit(ctx, limit, domain.LimitWriteReplace, domain.MissingAccountReject, agentCaller)
+	_, err := n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountReject, agentCaller)
 	requireLoosening(t, "raise position limit", err)
-	_, err = n.DeleteLimit(ctx, LimitTarget{Mode: domain.RuleModeReject, Policy: domain.PolicyPositionLimit, Scope: limit.Scope, Account: limit.Account, Asset: limit.Asset}, agentCaller)
+	_, err = n.DeleteLimit(ctx, NewMutationKey(), LimitTarget{Mode: domain.RuleModeReject, Policy: domain.PolicyPositionLimit, Scope: limit.Scope, Account: limit.Account, Asset: limit.Asset}, agentCaller)
 	requireLoosening(t, "delete position limit", err)
 	unchanged()
 	stored, err := n.ListLimits(ctx, "acc")
@@ -208,7 +208,7 @@ func TestLocalNode_PositionLimitConfigureFailureRebuilds(t *testing.T) {
 					limit := domain.LimitPosition{Mode: domain.RuleModeReject, Scope: domain.ScopeAccountAsset, Account: "acc", Asset: "AAPL", MaxPosition: "100"}
 					var want []domain.LimitPosition
 					if operation != "create" {
-						if _, err := n.PutPositionLimit(ctx, limit, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller); err != nil {
+						if _, err := n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller); err != nil {
 							t.Fatal(err)
 						}
 						want = []domain.LimitPosition{limit}
@@ -218,10 +218,10 @@ func TestLocalNode_PositionLimitConfigureFailureRebuilds(t *testing.T) {
 					before := probe.builds
 					var err error
 					if operation == "delete" {
-						_, err = n.DeleteLimit(ctx, LimitTarget{Mode: domain.RuleModeReject, Policy: domain.PolicyPositionLimit, Scope: limit.Scope, Account: limit.Account, Asset: limit.Asset}, testCaller)
+						_, err = n.DeleteLimit(ctx, NewMutationKey(), LimitTarget{Mode: domain.RuleModeReject, Policy: domain.PolicyPositionLimit, Scope: limit.Scope, Account: limit.Account, Asset: limit.Asset}, testCaller)
 					} else {
 						limit.MaxPosition = "200"
-						_, err = n.PutPositionLimit(ctx, limit, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller)
+						_, err = n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller)
 					}
 					if !errors.Is(err, failure.cause) || !errors.Is(err, configureErr) {
 						t.Fatalf("configure error = %v, want wrapping %v and %v", err, configureErr, failure.cause)
@@ -250,7 +250,7 @@ func TestLocalNode_PositionLimitRebuildFailureFatals(t *testing.T) {
 	n.build = func(engine.Snapshot) (engine.Engine, error) { return nil, rebuildErr }
 	var fatalErr error
 	n.fatal = func(err error) { fatalErr = err }
-	_, err := n.PutPositionLimit(ctx, domain.LimitPosition{Mode: domain.RuleModeReject,
+	_, err := n.PutPositionLimit(ctx, NewMutationKey(), domain.LimitPosition{Mode: domain.RuleModeReject,
 		Scope: domain.ScopeAccountAsset, Account: "acc", Asset: "AAPL", MaxPosition: "100",
 	}, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller)
 	if !errors.Is(err, configureErr) || !errors.Is(err, rebuildErr) ||

@@ -35,7 +35,7 @@ import (
 func seedHeldReviewNode(t *testing.T, n node.Node, mixed bool) domain.Order {
 	t.Helper()
 	ctx, caller := systemCtx(), auth.SystemCaller()
-	deposit, err := n.ApplyAdjustment(ctx, "held-review-account", "held-review-deposit", domain.AdjustmentRequest{
+	deposit, err := n.ApplyAdjustment(ctx, node.NewMutationKey(), "held-review-account", "held-review-deposit", domain.AdjustmentRequest{
 		Type: domain.AdjustmentTypeDeposit, Asset: "USD",
 		Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "500"},
 	}, domain.MissingAccountCreate, caller)
@@ -47,7 +47,7 @@ func seedHeldReviewNode(t *testing.T, n node.Node, mixed bool) domain.Order {
 		modes = append(modes, domain.RuleModeReviewWithoutHold)
 	}
 	for _, mode := range modes {
-		if _, err := n.PutOrderSizeLimit(ctx, domain.LimitOrderSize{
+		if _, err := n.PutOrderSizeLimit(ctx, node.NewMutationKey(), domain.LimitOrderSize{
 			Mode: mode, Scope: domain.ScopeBroker, MaxQuantity: "4",
 		}, domain.LimitWriteAdd, domain.MissingAccountReject, caller); err != nil {
 			t.Fatal(err)
@@ -128,9 +128,9 @@ func TestLocalNodeHeldReviewLifecycle(t *testing.T) {
 					}
 					var confirmed node.OrderOutcome
 					if mode == domain.SubmitModeImmediate {
-						confirmed, _, err = n.ConfirmImmediateReview(ctx, order.ExternalID, caller)
+						confirmed, _, err = n.ConfirmImmediateReview(ctx, node.NewMutationKey(), order.ExternalID, caller)
 					} else {
-						confirmed, _, err = n.ConfirmOrderReview(ctx, order.ExternalID, caller)
+						confirmed, _, err = n.ConfirmOrderReview(ctx, node.NewMutationKey(), order.ExternalID, caller)
 					}
 					if err != nil {
 						t.Fatalf("held confirm: %v", err)
@@ -164,10 +164,10 @@ func submitReviewOrder(
 	caller domain.Caller,
 ) (domain.Order, error) {
 	if mode == domain.SubmitModeImmediate {
-		stored, _, err := n.SubmitImmediate(ctx, order, domain.MissingAccountReject, caller, nil)
+		stored, _, err := n.SubmitImmediate(ctx, node.NewMutationKey(), order, domain.MissingAccountReject, caller, nil)
 		return stored.Order, err
 	}
-	stored, err := n.SubmitOrder(ctx, order, domain.MissingAccountReject, caller, nil)
+	stored, err := n.SubmitOrder(ctx, node.NewMutationKey(), order, domain.MissingAccountReject, caller, nil)
 	return stored.Order, err
 }
 
@@ -198,7 +198,7 @@ func TestLocalNodeHeldReviewCancel(t *testing.T) {
 						n, _ = newLocalNodeAt(t, path, engine.NewOpenPitEngineBuildFunc())
 						heldReviewBalances(t, n, "0", "500", "5")
 					}
-					cancelled, err := n.CancelOrderReview(ctx, order.ExternalID, caller)
+					cancelled, err := n.CancelOrderReview(ctx, node.NewMutationKey(), order.ExternalID, caller)
 					if err != nil {
 						t.Fatalf("held cancel: %v", err)
 					}
@@ -229,7 +229,7 @@ func TestLocalNodeHeldReviewCancelAfterRejectedConfirm(t *testing.T) {
 			n, _ := newLocalNodeAt(t, path, engine.NewOpenPitEngineBuildFunc())
 			order := seedHeldReviewNode(t, n, false)
 			ctx, caller := systemCtx(), auth.SystemCaller()
-			if _, err := n.PutRateLimit(ctx, domain.LimitRate{Mode: domain.RuleModeReject,
+			if _, err := n.PutRateLimit(ctx, node.NewMutationKey(), domain.LimitRate{Mode: domain.RuleModeReject,
 				Scope: domain.ScopeAccount, Account: order.Account,
 				MaxOrders: 1, Window: time.Hour,
 			}, domain.LimitWriteAdd, domain.MissingAccountReject, caller); err != nil {
@@ -244,10 +244,10 @@ func TestLocalNodeHeldReviewCancelAfterRejectedConfirm(t *testing.T) {
 			var verdict domain.Verdict
 			var rejects []domain.OrderReject
 			if mode == domain.SubmitModeImmediate {
-				stored, result, confirmErr := n.ConfirmImmediateReview(ctx, order.ExternalID, caller)
+				stored, result, confirmErr := n.ConfirmImmediateReview(ctx, node.NewMutationKey(), order.ExternalID, caller)
 				confirmed, verdict, rejects, err = stored.Order, result.Verdict, result.Rejects, confirmErr
 			} else {
-				stored, result, confirmErr := n.ConfirmOrderReview(ctx, order.ExternalID, caller)
+				stored, result, confirmErr := n.ConfirmOrderReview(ctx, node.NewMutationKey(), order.ExternalID, caller)
 				confirmed, verdict, rejects, err = stored.Order, result.Verdict, result.Rejects, confirmErr
 			}
 			if err != nil || verdict != domain.VerdictReject || len(rejects) != 1 || rejects[0].Code != domain.RejectCodeRateLimitExceeded {
@@ -258,7 +258,7 @@ func TestLocalNodeHeldReviewCancelAfterRejectedConfirm(t *testing.T) {
 				t.Fatalf("rejected held confirm state = %+v, %v", detail, err)
 			}
 			heldReviewBalances(t, n, "0", "500", "5")
-			cancelled, err := n.CancelOrderReview(ctx, order.ExternalID, caller)
+			cancelled, err := n.CancelOrderReview(ctx, node.NewMutationKey(), order.ExternalID, caller)
 			if err != nil || cancelled.Status != domain.OrderStatusCancelled || cancelled.Leaves != "0" || cancelled.ReservedQuantity != "0" {
 				t.Fatalf("held cancel after rejected confirm = %+v, %v", cancelled, err)
 			}
@@ -276,7 +276,7 @@ func TestLocalNodeHeldReviewCancelAfterRejectedConfirm(t *testing.T) {
 			if !rejected {
 				t.Fatal("held cancel lost pre_trade_rejected event")
 			}
-			if _, err := n.DeleteLimit(ctx, node.LimitTarget{Mode: domain.RuleModeReject,
+			if _, err := n.DeleteLimit(ctx, node.NewMutationKey(), node.LimitTarget{Mode: domain.RuleModeReject,
 				Policy: domain.PolicyRateLimit, Scope: domain.ScopeAccount,
 				Account: order.Account,
 			}, caller); err != nil {
@@ -297,10 +297,10 @@ func forceReviewOrder(
 	caller domain.Caller,
 ) (domain.Order, error) {
 	if mode == domain.SubmitModeImmediate {
-		forced, _, err := n.ForceImmediateReview(ctx, order, caller)
+		forced, _, err := n.ForceImmediateReview(ctx, node.NewMutationKey(), order, caller)
 		return forced.Order, err
 	}
-	forced, _, err := n.ForceOrderReview(ctx, order, caller)
+	forced, _, err := n.ForceOrderReview(ctx, node.NewMutationKey(), order, caller)
 	return forced.Order, err
 }
 
@@ -317,7 +317,7 @@ func TestLocalNodeHeldReviewForce(t *testing.T) {
 						order.AmountKind, order.AmountValue = domain.OrderAmountKindVolume, "500"
 					}
 					ctx, caller := systemCtx(), auth.SystemCaller()
-					if _, err := n.PutRateLimit(ctx, domain.LimitRate{Mode: domain.RuleModeReject,
+					if _, err := n.PutRateLimit(ctx, node.NewMutationKey(), domain.LimitRate{Mode: domain.RuleModeReject,
 						Scope: domain.ScopeAccount, Account: order.Account,
 						MaxOrders: 1, Window: time.Hour,
 					}, domain.LimitWriteAdd, domain.MissingAccountReject, caller); err != nil {
@@ -362,7 +362,7 @@ func TestLocalNodeHeldReviewForce(t *testing.T) {
 						if _, err := submitReviewOrder(ctx, baseline, mode, baselineOrder, caller); err != nil {
 							t.Fatal(err)
 						}
-						if _, _, err := baseline.ConfirmImmediateReview(ctx, baselineOrder.ExternalID, caller); err != nil {
+						if _, _, err := baseline.ConfirmImmediateReview(ctx, node.NewMutationKey(), baselineOrder.ExternalID, caller); err != nil {
 							t.Fatal(err)
 						}
 						confirmed := heldReviewBalances(t, baseline, "0", "0", "0")
@@ -400,10 +400,10 @@ func TestLocalNodeHeldReviewForceBlocked(t *testing.T) {
 				order := seedHeldReviewNode(t, n, false)
 				ctx, caller := systemCtx(), auth.SystemCaller()
 				if tier == "group" {
-					if _, err := n.CreateGroup(ctx, domain.AccountGroup{Code: "review-desk"}, caller); err != nil {
+					if _, err := n.CreateGroup(ctx, node.NewMutationKey(), domain.AccountGroup{Code: "review-desk"}, caller); err != nil {
 						t.Fatal(err)
 					}
-					if err := n.SetAccountGroup(ctx, order.Account, "review-desk", domain.MissingAccountReject, caller); err != nil {
+					if err := n.SetAccountGroup(ctx, node.NewMutationKey(), order.Account, "review-desk", domain.MissingAccountReject, caller); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -414,9 +414,9 @@ func TestLocalNodeHeldReviewForceBlocked(t *testing.T) {
 				before := heldReviewBalances(t, n, "0", "500", "5")
 				setBlocked := func(blocked bool) error {
 					if tier == "group" {
-						return n.SetGroupBlocked(ctx, "review-desk", blocked, "risk", caller)
+						return n.SetGroupBlocked(ctx, node.NewMutationKey(), "review-desk", blocked, "risk", caller)
 					}
-					return n.SetAccountBlocked(ctx, order.Account, blocked, "risk", domain.MissingAccountReject, caller)
+					return n.SetAccountBlocked(ctx, node.NewMutationKey(), order.Account, blocked, "risk", domain.MissingAccountReject, caller)
 				}
 				if err := setBlocked(true); err != nil {
 					t.Fatal(err)

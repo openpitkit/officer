@@ -366,7 +366,7 @@ func (s *Service) CreateTradingConnection(ctx context.Context, c domain.TradingC
 	if err := domain.ValidateTradingConnection(c); err != nil {
 		return domain.TradingConnection{}, err
 	}
-	created, err := s.node.CreateTradingConnection(ctx, c, caller)
+	created, err := s.node.CreateTradingConnection(ctx, node.NewMutationKey(), c, caller)
 	if err != nil {
 		return domain.TradingConnection{}, err
 	}
@@ -479,7 +479,7 @@ func (s *Service) UpdateTradingConnectionSettings(ctx context.Context, id, label
 			return fmt.Errorf("the keys reach a different venue account; create a new connection: %w", domain.ErrConflict)
 		}
 	}
-	if err := s.node.UpdateTradingConnectionSettings(ctx, c.ExternalID, c.Label, c.Credentials, caller); err != nil {
+	if err := s.node.UpdateTradingConnectionSettings(ctx, node.NewMutationKey(), c.ExternalID, c.Label, c.Credentials, caller); err != nil {
 		return err
 	}
 	if changed {
@@ -517,7 +517,7 @@ func (s *Service) SetTradingConnectionEnabled(ctx context.Context, id string, en
 			return fmt.Errorf("enable trading connection %s: %w", connection, err)
 		}
 	}
-	if err := s.node.SetTradingConnectionEnabled(ctx, connection, enabled, caller); err != nil {
+	if err := s.node.SetTradingConnectionEnabled(ctx, node.NewMutationKey(), connection, enabled, caller); err != nil {
 		return err
 	}
 	if !enabled {
@@ -563,7 +563,7 @@ func (s *Service) grantScopeAccountLocked(ctx context.Context, id string) error 
 		}
 	}
 	grant := domain.TradingAccess{Account: account, Connection: c.ExternalID}
-	if err := s.node.PutTradingAccess(ctx, grant, p.UnlinkedFees, auth.SystemCaller()); err != nil {
+	if err := s.node.PutTradingAccess(ctx, node.NewMutationKey(), grant, p.UnlinkedFees, auth.SystemCaller()); err != nil {
 		return fmt.Errorf("grant %s access to trading connection %s: %w", account, c.ExternalID, err)
 	}
 	return nil
@@ -603,7 +603,7 @@ func (s *Service) UpsertTradingInstrument(ctx context.Context, inst domain.Tradi
 	if err := domain.ValidateTradingInstrument(inst); err != nil {
 		return err
 	}
-	return s.node.UpsertTradingInstrument(ctx, inst, caller)
+	return s.node.UpsertTradingInstrument(ctx, node.NewMutationKey(), inst, caller)
 }
 
 // DeleteTradingInstrument removes a venue-symbol mapping from a connection.
@@ -626,7 +626,7 @@ func (s *Service) DeleteTradingInstrument(ctx context.Context, connection, exter
 	if externalSymbol == "" {
 		return domain.ErrInvalid
 	}
-	return s.node.DeleteTradingInstrument(ctx, id, externalSymbol, caller)
+	return s.node.DeleteTradingInstrument(ctx, node.NewMutationKey(), id, externalSymbol, caller)
 }
 
 // DeleteTradingConnection removes a connection with no venue orders and no
@@ -647,7 +647,7 @@ func (s *Service) DeleteTradingConnection(ctx context.Context, connection string
 		return err
 	}
 	_, running := s.trading.ConnectionStatuses()[id]
-	if err := s.node.DeleteTradingConnection(ctx, id, caller); err != nil {
+	if err := s.node.DeleteTradingConnection(ctx, node.NewMutationKey(), id, caller); err != nil {
 		return err
 	}
 	if !running {
@@ -741,7 +741,7 @@ func (s *Service) PutTradingAccess(ctx context.Context, access domain.TradingAcc
 	if err != nil {
 		return domain.Internal(err)
 	}
-	return s.node.PutTradingAccess(ctx, access, p.UnlinkedFees, caller)
+	return s.node.PutTradingAccess(ctx, node.NewMutationKey(), access, p.UnlinkedFees, caller)
 }
 
 // RemoveTradingAccess revokes the grant of a trading connection to exactly one
@@ -788,7 +788,7 @@ func (s *Service) RemoveTradingAccess(ctx context.Context, connection domain.Ext
 		}
 		requireFeeAccount = p.UnlinkedFees
 	}
-	return s.node.RemoveTradingAccess(ctx, connection, account, accountGroup, requireFeeAccount, caller)
+	return s.node.RemoveTradingAccess(ctx, node.NewMutationKey(), connection, account, accountGroup, requireFeeAccount, caller)
 }
 
 // scopeTradingSubject passes the subject of a trading grant through the account
@@ -836,7 +836,7 @@ func (s *Service) SetTradingFeeAccount(ctx context.Context, connection domain.Ex
 	if !p.UnlinkedFees {
 		return fmt.Errorf("trading provider has no unlinked fees: %w", domain.ErrInvalid)
 	}
-	return s.node.SetTradingConnectionFeeAccount(ctx, connection, account, caller)
+	return s.node.SetTradingConnectionFeeAccount(ctx, node.NewMutationKey(), connection, account, caller)
 }
 
 // ListTradingDestinations includes disabled and unavailable connections among

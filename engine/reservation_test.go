@@ -957,14 +957,14 @@ func TestSubmitImmediate_SellCarriesReservationBaseBalance(t *testing.T) {
 		Source:    domain.SourcePanel,
 		Principal: domain.PrincipalOperator,
 	}
-	if _, err := n.CreateAccount(ctx, domain.Account{
+	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{
 		Code:     accountID,
 		Currency: "USDT",
 	}, caller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	if _, err := n.ApplyAdjustment(
-		ctx,
+		ctx, node.NewMutationKey(),
 		accountID,
 		testOrderXID(0x01),
 		domain.AdjustmentRequest{
@@ -992,14 +992,14 @@ func TestSubmitImmediate_SellCarriesReservationBaseBalance(t *testing.T) {
 		AmountValue: "1",
 		Price:       "73406.8115",
 	}
-	if _, result, err := n.SubmitImmediate(ctx, buy, domain.MissingAccountCreate, caller, nil); err != nil || result.Verdict != domain.VerdictAccept {
+	if _, result, err := n.SubmitImmediate(ctx, node.NewMutationKey(), buy, domain.MissingAccountCreate, caller, nil); err != nil || result.Verdict != domain.VerdictAccept {
 		t.Fatalf("buy SubmitImmediate: %v result=%+v", err, result)
 	}
 
 	sell := buy
 	sell.Side = domain.OrderSideSell
 	sell.Price = "54268.522"
-	_, result, err := n.SubmitImmediate(ctx, sell, domain.MissingAccountCreate, caller, nil)
+	_, result, err := n.SubmitImmediate(ctx, node.NewMutationKey(), sell, domain.MissingAccountCreate, caller, nil)
 	if err != nil || result.Verdict != domain.VerdictAccept {
 		t.Fatalf("sell SubmitImmediate: %v result=%+v", err, result)
 	}

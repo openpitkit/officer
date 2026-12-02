@@ -413,7 +413,7 @@ func TestClaimPrecedesSendAndCancelShortcutRefuses(t *testing.T) {
 	if !claimSeen {
 		t.Fatal("venue send happened without a persisted claim")
 	}
-	_, _, err := f.n.CancelOrder(testCtx, order.ExternalID, "0", "", testCaller)
+	_, _, err := f.n.CancelOrder(testCtx, node.NewMutationKey(), order.ExternalID, "0", "", testCaller)
 	if !errors.Is(err, domain.ErrVenueOrderManaged) {
 		t.Fatalf("cancel shortcut = %v", err)
 	}
@@ -424,7 +424,7 @@ func TestCancelWinsClaimRace(t *testing.T) {
 	f.start()
 	order := f.submit("10")
 	f.venue.onPreCheck = func(context.Context, trading.Order) error {
-		_, _, err := f.n.CancelOrder(testCtx, order.ExternalID, "0", "", testCaller)
+		_, _, err := f.n.CancelOrder(testCtx, node.NewMutationKey(), order.ExternalID, "0", "", testCaller)
 		return err
 	}
 	_, err := f.runtime.Send(testCtx, order.ExternalID, f.dest)
@@ -475,7 +475,7 @@ func TestEligibility(t *testing.T) {
 				draft.DropCopy = true
 				var err error
 				var submitted node.OrderOutcome
-				submitted, err = f.n.SubmitOrder(testCtx, draft, domain.MissingAccountReject, testCaller, nil)
+				submitted, err = f.n.SubmitOrder(testCtx, node.NewMutationKey(), draft, domain.MissingAccountReject, testCaller, nil)
 				order = submitted.Order
 				must(t, err)
 			case "immediate":
@@ -491,7 +491,7 @@ func TestEligibility(t *testing.T) {
 				order = f.submit("10")
 			}
 			if kind == "confirmed" {
-				_, err := f.n.ConfirmOrder(testCtx, order.ExternalID, testCaller)
+				_, err := f.n.ConfirmOrder(testCtx, node.NewMutationKey(), order.ExternalID, testCaller)
 				must(t, err)
 			}
 			if kind == "already-sent" {

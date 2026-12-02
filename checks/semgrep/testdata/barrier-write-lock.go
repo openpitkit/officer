@@ -19,68 +19,68 @@ package fixture
 
 func (s *Service) unlockedLimits() error {
 	// ruleid: barrier-write-lock
-	s.node.PutRateLimit(ctx, limit, write, missing, caller)
+	s.node.PutRateLimit(ctx, mutationKey, limit, write, missing, caller)
 	// ruleid: barrier-write-lock
-	s.node.PutOrderSizeLimit(ctx, limit, write, missing, caller)
+	s.node.PutOrderSizeLimit(ctx, mutationKey, limit, write, missing, caller)
 	// ruleid: barrier-write-lock
-	s.node.PutPositionLimit(ctx, limit, write, missing, caller)
+	s.node.PutPositionLimit(ctx, mutationKey, limit, write, missing, caller)
 	// ruleid: barrier-write-lock
-	s.node.PutSpotFundsPnlBoundsLimit(ctx, limit, write, missing, caller)
+	s.node.PutSpotFundsPnlBoundsLimit(ctx, mutationKey, limit, write, missing, caller)
 	// ruleid: barrier-write-lock
-	s.node.SetSpotFundsLimitMode(ctx, mode, caller)
+	s.node.SetSpotFundsLimitMode(ctx, mutationKey, mode, caller)
 	// ruleid: barrier-write-lock
-	return s.node.DeleteLimit(ctx, target, caller)
+	return s.node.DeleteLimit(ctx, mutationKey, target, caller)
 }
 
 func (s *Service) unlockedEntities() {
 	// ruleid: barrier-write-lock
-	s.node.RestoreBackup(ctx, archive, options, caller)
+	s.node.RestoreBackup(ctx, mutationKey, archive, options, caller)
 	// ruleid: barrier-write-lock
-	s.node.ResetDatabase(ctx, caller)
+	s.node.ResetDatabase(ctx, mutationKey, caller)
 	// ruleid: barrier-write-lock
-	s.node.UpdateAccount(ctx, code, account, caller)
+	s.node.UpdateAccount(ctx, mutationKey, code, account, caller)
 	// ruleid: barrier-write-lock
-	s.node.DeleteAccount(ctx, code, force, caller)
+	s.node.DeleteAccount(ctx, mutationKey, code, force, caller)
 	// ruleid: barrier-write-lock
-	s.node.UpdateGroup(ctx, code, group, caller)
+	s.node.UpdateGroup(ctx, mutationKey, code, group, caller)
 	// ruleid: barrier-write-lock
-	s.node.DeleteGroup(ctx, code, force, caller)
+	s.node.DeleteGroup(ctx, mutationKey, code, force, caller)
 	// ruleid: barrier-write-lock
-	s.node.UpdateAsset(ctx, code, asset, caller)
+	s.node.UpdateAsset(ctx, mutationKey, code, asset, caller)
 	// ruleid: barrier-write-lock
-	s.node.DeleteAsset(ctx, code, force, caller)
+	s.node.DeleteAsset(ctx, mutationKey, code, force, caller)
 }
 
 func (service *Service) unlockedAlias() (marketdata.Sink, error) {
 	n := service.node
 	// ruleid: barrier-write-lock
-	return n.PutRateLimit(ctx, limit, write, missing, caller)
+	return n.PutRateLimit(ctx, mutationKey, limit, write, missing, caller)
 }
 
 func (s *Service) unlockedAssignedAlias() {
 	var n node.Node
 	n = s.node
 	// ruleid: barrier-write-lock
-	n.SetSpotFundsLimitMode(ctx, mode, caller)
+	n.SetSpotFundsLimitMode(ctx, mutationKey, mode, caller)
 }
 
 func (s *Service) unlockedDeclaredAlias() error {
 	var n = s.node
 	// ruleid: barrier-write-lock
-	return n.DeleteLimit(ctx, target, caller)
+	return n.DeleteLimit(ctx, mutationKey, target, caller)
 }
 
 func (s *Service) unlockedTypedAlias() error {
 	var n node.Node = s.node
 	// ruleid: barrier-write-lock
-	return n.DeleteGroup(ctx, code, force, caller)
+	return n.DeleteGroup(ctx, mutationKey, code, force, caller)
 }
 
 func (s *Service) lockedDirect() error {
 	s.marketDataMu.Lock()
 	defer s.marketDataMu.Unlock()
 	// ok: barrier-write-lock
-	return s.node.DeleteAccount(ctx, code, force, caller)
+	return s.node.DeleteAccount(ctx, mutationKey, code, force, caller)
 }
 
 func (service *Service) lockedAlias() (marketdata.Sink, error) {
@@ -88,19 +88,19 @@ func (service *Service) lockedAlias() (marketdata.Sink, error) {
 	defer service.marketDataMu.Unlock()
 	n := service.node
 	// ok: barrier-write-lock
-	return n.PutOrderSizeLimit(ctx, limit, write, missing, caller)
+	return n.PutOrderSizeLimit(ctx, mutationKey, limit, write, missing, caller)
 }
 
 func (s *Service) lockedWithoutResult() {
 	s.marketDataMu.Lock()
 	defer s.marketDataMu.Unlock()
 	// ok: barrier-write-lock
-	s.node.ResetDatabase(ctx, caller)
+	s.node.ResetDatabase(ctx, mutationKey, caller)
 }
 
 func (s *Service) writeBeforeLock() error {
 	// ruleid: barrier-write-lock
-	err := s.node.UpdateAsset(ctx, code, asset, caller)
+	err := s.node.UpdateAsset(ctx, mutationKey, code, asset, caller)
 	s.marketDataMu.Lock()
 	defer s.marketDataMu.Unlock()
 	return err
@@ -109,7 +109,7 @@ func (s *Service) writeBeforeLock() error {
 func (s *Service) aliasWriteBeforeLock() error {
 	n := s.node
 	// ruleid: barrier-write-lock
-	err := n.DeleteAsset(ctx, code, force, caller)
+	err := n.DeleteAsset(ctx, mutationKey, code, force, caller)
 	s.marketDataMu.Lock()
 	defer s.marketDataMu.Unlock()
 	return err
@@ -120,12 +120,12 @@ func (s *Service) aliasBeforeLock() error {
 	s.marketDataMu.Lock()
 	defer s.marketDataMu.Unlock()
 	// ok: barrier-write-lock
-	return n.DeleteAsset(ctx, code, force, caller)
+	return n.DeleteAsset(ctx, mutationKey, code, force, caller)
 }
 
 func (s *Service) namedResultsBeforeLock() (result T, resultErr error) {
 	// ruleid: barrier-write-lock
-	result, resultErr = s.node.UpdateAccount(ctx, code, account, caller)
+	result, resultErr = s.node.UpdateAccount(ctx, mutationKey, code, account, caller)
 	s.marketDataMu.Lock()
 	defer s.marketDataMu.Unlock()
 	return
@@ -135,24 +135,24 @@ func (s *Service) namedResultsAfterLock() (result T, resultErr error) {
 	s.marketDataMu.Lock()
 	defer s.marketDataMu.Unlock()
 	// ok: barrier-write-lock
-	return s.node.UpdateAccount(ctx, code, account, caller)
+	return s.node.UpdateAccount(ctx, mutationKey, code, account, caller)
 }
 
 func (s *Service) readsAndUnrelatedWrites() {
 	// ok: barrier-write-lock
 	s.node.ListLimits(ctx, account)
 	// ok: barrier-write-lock
-	s.node.DeleteAssetClass(ctx, code, force, caller)
+	s.node.DeleteAssetClass(ctx, mutationKey, code, force, caller)
 	// ok: barrier-write-lock
 	other.PutRateLimit(ctx, limit, write, missing, caller)
 }
 
 func (s *OtherService) anotherType() {
 	// ok: barrier-write-lock
-	s.node.DeleteAccount(ctx, code, force, caller)
+	s.node.DeleteAccount(ctx, mutationKey, code, force, caller)
 }
 
 func freeWriter(s *Service) {
 	// ok: barrier-write-lock
-	s.node.DeleteLimit(ctx, target, caller)
+	s.node.DeleteLimit(ctx, mutationKey, target, caller)
 }

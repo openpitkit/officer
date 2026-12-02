@@ -158,7 +158,7 @@ func (n *localNode) runExecutionReportChain(
 // Engine settlement writes report events, an optional trade, per-asset
 // balances, engine-block UPDATEs, and reflected status/leaves atomically.
 func (n *localNode) ApplyExecutionReport(
-	ctx context.Context, in domain.ExecutionReportInput, caller domain.Caller,
+	ctx context.Context, _ MutationKey, in domain.ExecutionReportInput, caller domain.Caller,
 ) (ExecutionReportOutcome, error) {
 	var recorded *domain.OrderEvent
 	attest, err := n.storedAttestor(ctx, OrderOperation{
@@ -644,7 +644,7 @@ func (n *localNode) requireExecutionReportIDAvailable(
 // retry never clobbers it. The event is already durable, so this mutation only
 // adds the envelope; it never touches money or status.
 func (n *localNode) PersistEventAttestation(
-	ctx context.Context, eventID domain.ExternalID, att domain.EventAttestation,
+	ctx context.Context, _ MutationKey, eventID domain.ExternalID, att domain.EventAttestation,
 ) error {
 	if err := n.beginMutation(); err != nil {
 		return err

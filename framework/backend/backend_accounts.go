@@ -135,7 +135,7 @@ func (s *Service) CreateAccount(
 	if err := validateOptionalCurrency(account.Currency); err != nil {
 		return domain.Account{}, err
 	}
-	return s.node.CreateAccount(ctx, account, caller)
+	return s.node.CreateAccount(ctx, node.NewMutationKey(), account, caller)
 }
 
 // UpdateAccount validates the old and new account metadata and updates the
@@ -166,7 +166,7 @@ func (s *Service) UpdateAccount(
 	s.marketDataMu.Lock()
 	defer s.marketDataMu.Unlock()
 	return s.node.UpdateAccount(
-		ctx,
+		ctx, node.NewMutationKey(),
 		oldID,
 		account,
 		caller,
@@ -218,7 +218,7 @@ func (s *Service) DeleteAccount(
 	}
 	s.marketDataMu.Lock()
 	defer s.marketDataMu.Unlock()
-	return s.node.DeleteAccount(ctx, id, force, caller)
+	return s.node.DeleteAccount(ctx, node.NewMutationKey(), id, force, caller)
 }
 
 func (s *Service) setAccountBlocked(
@@ -247,7 +247,7 @@ func (s *Service) setAccountBlocked(
 		return err
 	}
 	return s.node.SetAccountBlocked(
-		ctx, scopedAccount, blocked, reason, scopedMissing, caller,
+		ctx, node.NewMutationKey(), scopedAccount, blocked, reason, scopedMissing, caller,
 	)
 }
 
@@ -300,7 +300,7 @@ func (s *Service) SetAccountGroup(
 		}
 	}
 	return s.node.SetAccountGroup(
-		ctx, id, groupCode, missing, caller,
+		ctx, node.NewMutationKey(), id, groupCode, missing, caller,
 	)
 }
 
@@ -322,7 +322,7 @@ func (s *Service) SetAccountCurrency(
 	if err := validateOptionalCurrency(currency); err != nil {
 		return err
 	}
-	return s.node.SetAccountCurrency(ctx, scopedAccount, currency, caller)
+	return s.node.SetAccountCurrency(ctx, node.NewMutationKey(), scopedAccount, currency, caller)
 }
 
 // SetAccountNotes validates the account id and notes and replaces the
@@ -344,5 +344,5 @@ func (s *Service) SetAccountNotes(
 	if err := domain.ValidateNotes(notes); err != nil {
 		return err
 	}
-	return s.node.SetAccountNotes(ctx, scopedAccount, notes, caller)
+	return s.node.SetAccountNotes(ctx, node.NewMutationKey(), scopedAccount, notes, caller)
 }

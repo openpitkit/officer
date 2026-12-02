@@ -200,11 +200,11 @@ func TestAlpacaRuntimeEndToEnd(t *testing.T) {
 	must(err)
 	service, err := backend.New(n, nil, signer, engine.LockSettlementPrice)
 	must(err)
-	_, err = n.CreateAccount(ctx, domain.Account{Code: "desk", Currency: "USD"}, caller)
+	_, err = n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk", Currency: "USD"}, caller)
 	must(err)
 	fundingID, err := domain.NewExternalID()
 	must(err)
-	funding, err := n.ApplyAdjustment(ctx, "desk", fundingID, domain.AdjustmentRequest{
+	funding, err := n.ApplyAdjustment(ctx, node.NewMutationKey(), "desk", fundingID, domain.AdjustmentRequest{
 		Type:  domain.AdjustmentTypeDeposit,
 		Asset: "USD", AverageEntryPrice: "1", RealizedPnl: "0",
 		Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "1000"},
@@ -213,7 +213,7 @@ func TestAlpacaRuntimeEndToEnd(t *testing.T) {
 	if funding.Accepted == nil {
 		t.Fatalf("funding rejected: %+v", funding)
 	}
-	_, err = n.CreateAsset(ctx, domain.Asset{Code: "AAPL"}, caller)
+	_, err = n.CreateAsset(ctx, node.NewMutationKey(), domain.Asset{Code: "AAPL"}, caller)
 	must(err)
 	connection, err := realm.CreateTradingConnection(ctx, domain.TradingConnection{
 		Provider: domain.TradingProviderAlpaca, Label: "paper", Mode: domain.TradingModePaper, VenueIdentity: "paper-account",
@@ -237,7 +237,7 @@ func TestAlpacaRuntimeEndToEnd(t *testing.T) {
 				return fmt.Errorf("unexpected fee before restart")
 			},
 			func(ctx context.Context, connection domain.ExternalID, feeID, reason string) error {
-				return n.RecordVenueFeeSkipped(ctx, connection, feeID, reason, auth.SystemCaller())
+				return n.RecordVenueFeeSkipped(ctx, node.NewMutationKey(), connection, feeID, reason, auth.SystemCaller())
 			}, slog.Default())
 		must(err)
 		t.Cleanup(runtime.Stop)

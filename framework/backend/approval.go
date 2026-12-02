@@ -424,9 +424,9 @@ func (s *Service) submitOrder(
 	var outcome node.OrderOutcome
 	switch mode {
 	case SubmitModeHold:
-		outcome, err = n.SubmitOrder(ctx, o, missing, caller, destination)
+		outcome, err = n.SubmitOrder(ctx, node.NewMutationKey(), o, missing, caller, destination)
 	case SubmitModeImmediate:
-		outcome, _, err = n.SubmitImmediate(ctx, o, missing, caller, destination)
+		outcome, _, err = n.SubmitImmediate(ctx, node.NewMutationKey(), o, missing, caller, destination)
 	}
 	if err != nil {
 		if auditErr := s.auditApproval(ctx, n, o.Account, domain.AuditActionApprovalFailed,
@@ -517,7 +517,7 @@ func (s *Service) SubmitDropCopyOrder(
 
 	// A drop-copy submit must never be signed. Its pre-trade decision was not
 	// enforced, so a submit attestation would falsely claim risk approval.
-	outcome, err := n.SubmitOrder(ctx, o, domain.MissingAccountCreate, caller, nil)
+	outcome, err := n.SubmitOrder(ctx, node.NewMutationKey(), o, domain.MissingAccountCreate, caller, nil)
 	return outcome.Order, err
 }
 
@@ -569,7 +569,7 @@ func (s *Service) ConfirmExecution(
 		return domain.Order{}, Attestation{}, err
 	}
 
-	outcome, err := n.ConfirmOrder(ctx, order, caller)
+	outcome, err := n.ConfirmOrder(ctx, node.NewMutationKey(), order, caller)
 	if err != nil {
 		return domain.Order{}, Attestation{}, err
 	}
@@ -635,7 +635,7 @@ func (s *Service) CancelOrder(
 		return domain.Order{}, Attestation{}, err
 	}
 
-	outcome, _, err := n.CancelOrder(ctx, order, leavesQuantity, reason, caller)
+	outcome, _, err := n.CancelOrder(ctx, node.NewMutationKey(), order, leavesQuantity, reason, caller)
 	if err != nil {
 		return domain.Order{}, Attestation{}, err
 	}
@@ -1242,7 +1242,7 @@ func (s *Service) auditSigning(
 		return err
 	}
 	if err := s.node.AppendAudit(
-		ctx, store.AuditEntry{Action: action, Detail: detail}, caller,
+		ctx, node.NewMutationKey(), store.AuditEntry{Action: action, Detail: detail}, caller,
 	); err != nil {
 		return fmt.Errorf("backend: audit %s: %w", action, err)
 	}
@@ -1262,7 +1262,7 @@ func (s *Service) auditApproval(
 	if err != nil {
 		return err
 	}
-	if err := n.AppendAudit(ctx, store.AuditEntry{
+	if err := n.AppendAudit(ctx, node.NewMutationKey(), store.AuditEntry{
 		Action:  action,
 		Account: account,
 		Detail:  detail,

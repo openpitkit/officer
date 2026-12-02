@@ -97,7 +97,7 @@ func TestLocalNode_ExecutionReportAwaitingReview(t *testing.T) {
 				_, realm, eng, n := newRealServiceRouterWithEngine(t)
 				ctx := context.Background()
 				before := newReviewGateOrder(t, realm, true)
-				_, err := n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+				_, err := n.ApplyExecutionReport(ctx, node.NewMutationKey(), domain.ExecutionReportInput{
 					ExternalID:  "waiting-report",
 					Order:       before.Order.ExternalID,
 					OrderStatus: status,
@@ -131,7 +131,7 @@ func TestLocalNode_ExecutionReportRejectsAwaitingReviewTarget(t *testing.T) {
 			if withEnginePayload {
 				in.Commission = &domain.Commission{Amount: "1", Currency: "USD"}
 			}
-			_, err := n.ApplyExecutionReport(ctx, in,
+			_, err := n.ApplyExecutionReport(ctx, node.NewMutationKey(), in,
 				domain.Caller{Source: domain.SourceAPI, Principal: domain.PrincipalOperator})
 			if !errors.Is(err, domain.ErrInvalid) ||
 				!strings.Contains(err.Error(), "execution reports cannot target awaiting_review") {
@@ -467,7 +467,7 @@ func TestSubmitOrder_RealStoreRequiresRegisteredCallerPrincipal(t *testing.T) {
 		AmountValue: "1",
 		Price:       "150",
 	}
-	submitted, err := service.SubmitOrder(ctx, order, domain.MissingAccountReject, domain.Caller{
+	submitted, err := service.SubmitOrder(ctx, node.NewMutationKey(), order, domain.MissingAccountReject, domain.Caller{
 		Source:    domain.SourceMCP,
 		Principal: domain.PrincipalOperator,
 	}, nil)
@@ -488,7 +488,7 @@ func TestSubmitOrder_RealStoreRequiresRegisteredCallerPrincipal(t *testing.T) {
 
 	const missingPrincipal = "principal-not-in-dictionary"
 	order.ExternalID = "missing-principal-order"
-	_, err = service.SubmitOrder(ctx, order, domain.MissingAccountReject, domain.Caller{
+	_, err = service.SubmitOrder(ctx, node.NewMutationKey(), order, domain.MissingAccountReject, domain.Caller{
 		Source:    domain.SourceMCP,
 		Principal: missingPrincipal,
 	}, nil)

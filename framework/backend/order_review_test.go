@@ -242,7 +242,10 @@ func (n *paperSendTestNode) reviewAttestor(ctx context.Context, id domain.Extern
 	}, nil
 }
 
-func (n *paperSendTestNode) ConfirmOrderReview(ctx context.Context, id domain.ExternalID, caller domain.Caller) (node.OrderOutcome, engine.OrderResult, error) {
+func (n *paperSendTestNode) ConfirmOrderReview(
+	ctx context.Context, _ node.MutationKey,
+	id domain.ExternalID, caller domain.Caller,
+) (node.OrderOutcome, engine.OrderResult, error) {
 	var outcome node.OrderOutcome
 	factory, err := n.reviewAttestor(ctx, id, caller, domain.AttestationRequestReviewConfirm, &outcome)
 	if err != nil {
@@ -267,7 +270,10 @@ func (n *paperSendTestNode) confirmOrderReviewWithAttestor(
 	return n.decideReview(ctx, id, attestFor, false)
 }
 
-func (n *paperSendTestNode) ForceOrderReview(ctx context.Context, id domain.ExternalID, caller domain.Caller) (node.OrderOutcome, engine.OrderResult, error) {
+func (n *paperSendTestNode) ForceOrderReview(
+	ctx context.Context, _ node.MutationKey,
+	id domain.ExternalID, caller domain.Caller,
+) (node.OrderOutcome, engine.OrderResult, error) {
 	var outcome node.OrderOutcome
 	factory, err := n.reviewAttestor(ctx, id, caller, domain.AttestationRequestReviewForce, &outcome)
 	if err != nil {
@@ -372,7 +378,10 @@ func newTradingReviewTest(t *testing.T, held ...bool) (*Service, *paperSendTestN
 	return s, n, rt, signer, destination
 }
 
-func (n *paperSendTestNode) CancelOrderReview(ctx context.Context, id domain.ExternalID, caller domain.Caller) (node.OrderOutcome, error) {
+func (n *paperSendTestNode) CancelOrderReview(
+	ctx context.Context, _ node.MutationKey,
+	id domain.ExternalID, caller domain.Caller,
+) (node.OrderOutcome, error) {
 	var outcome node.OrderOutcome
 	factory, err := n.reviewAttestor(ctx, id, caller, domain.AttestationRequestReviewCancel, &outcome)
 	if err != nil {

@@ -273,7 +273,7 @@ type submitImmediateChainState struct {
 // an order for an account Officer does not know yet registers that account or
 // is rejected.
 func (n *localNode) SubmitOrder(
-	ctx context.Context, o domain.Order, missing domain.MissingAccountPolicy,
+	ctx context.Context, _ MutationKey, o domain.Order, missing domain.MissingAccountPolicy,
 	caller domain.Caller, destination *domain.TradingDestination,
 ) (OrderOutcome, error) {
 	var factory OrderAttestor
@@ -840,7 +840,7 @@ var errImmediateHeldReviewCompleted = errors.New("immediate held review complete
 // without a hold.
 // missing is handled as in SubmitOrder. The backend audits the issued approval.
 func (n *localNode) SubmitImmediate(
-	ctx context.Context, o domain.Order, missing domain.MissingAccountPolicy,
+	ctx context.Context, _ MutationKey, o domain.Order, missing domain.MissingAccountPolicy,
 	caller domain.Caller, destination *domain.TradingDestination,
 ) (OrderOutcome, engine.ImmediateResult, error) {
 	var factory OrderAttestor
@@ -1295,7 +1295,7 @@ func chainRootCause(err error) error {
 // ConfirmOrder records a history-only confirmation for an untouched workflow
 // order. It never calls the engine or changes the order, lock, or balances.
 func (n *localNode) ConfirmOrder(
-	ctx context.Context, order domain.ExternalID, caller domain.Caller,
+	ctx context.Context, _ MutationKey, order domain.ExternalID, caller domain.Caller,
 ) (OrderOutcome, error) {
 	var recorded *domain.OrderEvent
 	attest, err := n.storedAttestor(ctx, OrderOperation{
@@ -1476,7 +1476,7 @@ func (n *localNode) confirmOrder(
 // order's own recorded reservation remainder. The stored engine lock is
 // restored.
 func (n *localNode) CancelOrder(
-	ctx context.Context,
+	ctx context.Context, _ MutationKey,
 	order domain.ExternalID,
 	leavesQuantity, reason string,
 	caller domain.Caller,

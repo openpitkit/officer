@@ -349,7 +349,7 @@ func (b *Builder) Build(
 			return err
 		},
 		func(ctx context.Context, connection domain.ExternalID, feeID, reason string) error {
-			return localNode.RecordVenueFeeSkipped(ctx, connection, feeID, reason, auth.SystemCaller())
+			return localNode.RecordVenueFeeSkipped(ctx, node.NewMutationKey(), connection, feeID, reason, auth.SystemCaller())
 		}, logger)
 	if err != nil {
 		manager.Stop()
@@ -530,7 +530,7 @@ func (a *App) RecordServiceLifecycle(
 	if err != nil {
 		return fmt.Errorf("app: service lifecycle request: %w", err)
 	}
-	return a.node.AppendAudit(ctx, store.AuditEntry{
+	return a.node.AppendAudit(ctx, node.NewMutationKey(), store.AuditEntry{
 		Action: action,
 		Detail: detail,
 	}, caller)

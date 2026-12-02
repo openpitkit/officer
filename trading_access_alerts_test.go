@@ -306,7 +306,7 @@ func TestMixedAlertAutomaticGrantsCompleteOutsideBackendLocks(t *testing.T) {
 			caller := domain.Caller{Source: domain.SourcePanel, Principal: domain.PrincipalOperator}
 			ctx := auth.ContextWithCaller(t.Context(), caller)
 			paper, live := seedMixedAlertConnections(t, realm)
-			if err := local.PutTradingAccess(ctx, domain.TradingAccess{Account: "default", Connection: paper}, false, caller); err != nil {
+			if err := local.PutTradingAccess(ctx, node.NewMutationKey(), domain.TradingAccess{Account: "default", Connection: paper}, false, caller); err != nil {
 				t.Fatal(err)
 			}
 			if operation == "enable regrant" {
@@ -479,7 +479,7 @@ func TestMixedAlertInstalledAccountScopeAcrossRESTAndMCP(t *testing.T) {
 			caller := domain.Caller{Source: domain.SourcePanel, Principal: domain.PrincipalOperator}
 			ctx := auth.ContextWithCaller(t.Context(), caller)
 			paper, live := seedMixedAlertConnections(t, realm)
-			if err := local.PutTradingAccess(ctx, domain.TradingAccess{Account: "hidden", Connection: paper}, false, caller); err != nil {
+			if err := local.PutTradingAccess(ctx, node.NewMutationKey(), domain.TradingAccess{Account: "hidden", Connection: paper}, false, caller); err != nil {
 				t.Fatal(err)
 			}
 			archive, err := realm.ExportBackup(ctx, backup.Scope{Sections: []backup.Section{backup.SectionTrading}})
@@ -736,7 +736,7 @@ func TestRegisteredMixedTradingAccessAlertAndAcknowledgement(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := local.PutTradingAccess(ctx, domain.TradingAccess{Account: "desk", Connection: connection.ExternalID}, false, caller); err != nil {
+		if err := local.PutTradingAccess(ctx, node.NewMutationKey(), domain.TradingAccess{Account: "desk", Connection: connection.ExternalID}, false, caller); err != nil {
 			t.Fatal(err)
 		}
 	}

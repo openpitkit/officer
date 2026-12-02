@@ -227,7 +227,7 @@ func backendReviewAlertPaperDestination(
 		if connection.Mode != domain.TradingModePaper {
 			continue
 		}
-		if err := n.PutTradingAccess(ctx, domain.TradingAccess{
+		if err := n.PutTradingAccess(ctx, node.NewMutationKey(), domain.TradingAccess{
 			Account: account, Connection: connection.ExternalID, VenueAccount: "review-venue-account",
 		}, false, auth.SystemCaller()); err != nil {
 			t.Fatal(err)

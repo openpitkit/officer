@@ -965,7 +965,7 @@ func TestSingleAccountLimitWriteAnswersStoredAccount(t *testing.T) {
 			n := newTestNode(t)
 			createAccounts(t, n, desk)
 			if err := n.SetAccountCurrency(
-				clientContext(), desk, "USD", clientCaller,
+				clientContext(), node.NewMutationKey(), desk, "USD", clientCaller,
 			); err != nil {
 				t.Fatalf("SetAccountCurrency: %v", err)
 			}
@@ -1000,7 +1000,7 @@ func createAccounts(t *testing.T, n node.Node, accounts ...domain.AccountID) {
 	t.Helper()
 	for _, account := range accounts {
 		if _, err := n.CreateAccount(
-			context.Background(), domain.Account{Code: account}, clientCaller,
+			context.Background(), node.NewMutationKey(), domain.Account{Code: account}, clientCaller,
 		); err != nil {
 			t.Fatalf("CreateAccount(%s): %v", account, err)
 		}
@@ -1013,7 +1013,7 @@ func storeSettings(t *testing.T, n node.Node, settings ...[2]string) {
 	t.Helper()
 	for _, setting := range settings {
 		if err := n.SetSetting(
-			context.Background(), setting[0], setting[1], auth.SystemCaller(),
+			context.Background(), node.NewMutationKey(), setting[0], setting[1], auth.SystemCaller(),
 		); err != nil {
 			t.Fatalf("SetSetting(%s): %v", setting[0], err)
 		}

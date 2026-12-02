@@ -54,7 +54,7 @@ func TestLocalNode_OrderSizeModeKeyLifecycle(t *testing.T) {
 				second.Mode = domain.RuleModeReviewWithoutHold
 			}
 			put := func(limit domain.LimitOrderSize, write domain.LimitWrite) error {
-				_, err := n.PutOrderSizeLimit(ctx, limit, write, domain.MissingAccountCreate, testCaller)
+				_, err := n.PutOrderSizeLimit(ctx, NewMutationKey(), limit, write, domain.MissingAccountCreate, testCaller)
 				return err
 			}
 			assertStored := func(want ...domain.LimitOrderSize) {
@@ -124,12 +124,12 @@ func TestLocalNode_OrderSizeModeKeyLifecycle(t *testing.T) {
 			if _, err := domain.NewLimitKey(domain.PolicyOrderSizeLimit, "", domain.ScopeBroker, "", "", ""); !errors.Is(err, domain.ErrInvalid) {
 				t.Fatalf("read without mode = %v, want ErrInvalid", err)
 			}
-			if _, err := n.DeleteLimit(ctx, LimitTarget{Policy: domain.PolicyOrderSizeLimit, Scope: domain.ScopeBroker}, testCaller); !errors.Is(err, domain.ErrInvalid) {
+			if _, err := n.DeleteLimit(ctx, NewMutationKey(), LimitTarget{Policy: domain.PolicyOrderSizeLimit, Scope: domain.ScopeBroker}, testCaller); !errors.Is(err, domain.ErrInvalid) {
 				t.Fatalf("delete without mode = %v, want ErrInvalid", err)
 			}
 			assertStored(first, second, extra)
 			for i, limit := range []domain.LimitOrderSize{extra, second, first} {
-				if _, err := n.DeleteLimit(ctx, LimitTarget{Policy: domain.PolicyOrderSizeLimit, Mode: limit.Mode, Scope: limit.Scope, Asset: limit.Asset}, testCaller); err != nil {
+				if _, err := n.DeleteLimit(ctx, NewMutationKey(), LimitTarget{Policy: domain.PolicyOrderSizeLimit, Mode: limit.Mode, Scope: limit.Scope, Asset: limit.Asset}, testCaller); err != nil {
 					t.Fatal(err)
 				}
 				switch i {
@@ -205,7 +205,7 @@ func TestLocalNode_OrderSizeModeRollback(t *testing.T) {
 	assetReject := reject
 	assetReject.Scope, assetReject.Asset = domain.ScopeUnderlyingAsset, "AAPL"
 	put := func(limit domain.LimitOrderSize) error {
-		_, err := n.PutOrderSizeLimit(ctx, limit, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller)
+		_, err := n.PutOrderSizeLimit(ctx, NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller)
 		return err
 	}
 	for _, limit := range []domain.LimitOrderSize{reject, review, assetReject} {
@@ -237,7 +237,7 @@ func TestLocalNode_OrderSizeModeRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	current.configureErr = configureErr
-	_, err = n.DeleteLimit(ctx, LimitTarget{Policy: domain.PolicyOrderSizeLimit, Mode: assetReview.Mode, Scope: assetReview.Scope, Asset: assetReview.Asset}, testCaller)
+	_, err = n.DeleteLimit(ctx, NewMutationKey(), LimitTarget{Policy: domain.PolicyOrderSizeLimit, Mode: assetReview.Mode, Scope: assetReview.Scope, Asset: assetReview.Asset}, testCaller)
 	if !errors.Is(err, configureErr) {
 		t.Fatalf("delete rollback error = %v", err)
 	}
@@ -255,7 +255,7 @@ func TestLocalNode_OrderSizeModeBuildFailureIsAtomic(t *testing.T) {
 	review := reject
 	review.Mode, review.MaxQuantity = domain.RuleModeReviewWithoutHold, "20"
 	put := func(limit domain.LimitOrderSize) error {
-		_, err := n.PutOrderSizeLimit(ctx, limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller)
+		_, err := n.PutOrderSizeLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller)
 		return err
 	}
 	if err := put(reject); err != nil {
@@ -291,7 +291,7 @@ func TestLocalNode_OrderSizeModeBuildFailureIsAtomic(t *testing.T) {
 		}
 		return nil, buildErr
 	}
-	_, err = n.DeleteLimit(ctx, LimitTarget{Policy: domain.PolicyOrderSizeLimit, Mode: review.Mode, Scope: review.Scope}, testCaller)
+	_, err = n.DeleteLimit(ctx, NewMutationKey(), LimitTarget{Policy: domain.PolicyOrderSizeLimit, Mode: review.Mode, Scope: review.Scope}, testCaller)
 	if !errors.Is(err, buildErr) {
 		t.Fatalf("last mode delete failure = %v", err)
 	}
@@ -378,24 +378,24 @@ func TestLocalNode_RateAndOrderSizeCRUDConfigureLive(t *testing.T) {
 	}
 
 	if _, err := n.PutRateLimit(
-		ctx, rateLimit(domain.ScopeBroker, "", "", 100, time.Second), domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller,
+		ctx, NewMutationKey(), rateLimit(domain.ScopeBroker, "", "", 100, time.Second), domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller,
 	); err != nil {
 		t.Fatalf("put first rate: %v", err)
 	}
-	if _, err := n.PutOrderSizeLimit(ctx, domain.LimitOrderSize{
+	if _, err := n.PutOrderSizeLimit(ctx, NewMutationKey(), domain.LimitOrderSize{
 		Mode:  domain.RuleModeReject,
 		Scope: domain.ScopeBroker, MaxQuantity: "100",
 	}, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller); err != nil {
 		t.Fatalf("put first order size: %v", err)
 	}
-	if _, err := n.DeleteLimit(ctx, LimitTarget{
+	if _, err := n.DeleteLimit(ctx, NewMutationKey(), LimitTarget{
 		Policy: domain.PolicyOrderSizeLimit,
 		Mode:   domain.RuleModeReject,
 		Scope:  domain.ScopeBroker,
 	}, testCaller); err != nil {
 		t.Fatalf("delete last order size: %v", err)
 	}
-	if _, err := n.DeleteLimit(ctx, LimitTarget{Mode: domain.RuleModeReject,
+	if _, err := n.DeleteLimit(ctx, NewMutationKey(), LimitTarget{Mode: domain.RuleModeReject,
 		Policy: domain.PolicyRateLimit,
 		Scope:  domain.ScopeBroker,
 	}, testCaller); err != nil {
@@ -425,7 +425,7 @@ func TestLocalNode_OrderSizeConfigureFailureRevertsWithoutRebuild(t *testing.T) 
 	current, _ := preparePolicyLifecycleBuild(n)
 	ctx := context.Background()
 	initial := domain.LimitOrderSize{Mode: domain.RuleModeReject, Scope: domain.ScopeBroker, MaxQuantity: "50"}
-	if _, err := n.PutOrderSizeLimit(ctx, initial, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller); err != nil {
+	if _, err := n.PutOrderSizeLimit(ctx, NewMutationKey(), initial, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller); err != nil {
 		t.Fatalf("PutOrderSizeLimit initial: %v", err)
 	}
 	current.configureErr = configureErr
@@ -435,7 +435,7 @@ func TestLocalNode_OrderSizeConfigureFailureRevertsWithoutRebuild(t *testing.T) 
 		return newFakeEngine(), nil
 	}
 
-	sink, err := n.PutOrderSizeLimit(ctx, domain.LimitOrderSize{
+	sink, err := n.PutOrderSizeLimit(ctx, NewMutationKey(), domain.LimitOrderSize{
 		Mode:  domain.RuleModeReject,
 		Scope: domain.ScopeBroker, MaxQuantity: "100",
 	}, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller)
@@ -514,7 +514,7 @@ func TestLocalNode_LivePolicyConfigurationQuiescesAccountChains(t *testing.T) {
 	configureDone := make(chan error, 1)
 	go func() {
 		_, err := n.PutRateLimit(
-			context.Background(),
+			context.Background(), NewMutationKey(),
 			rateLimit(domain.ScopeBroker, "", "", 100, time.Second),
 			domain.LimitWriteReplace,
 			domain.MissingAccountCreate, testCaller,
@@ -574,7 +574,7 @@ func TestLocalNode_RateLimitAuditFailureFatalsAfterConfigure(t *testing.T) {
 	}
 
 	sink, err := n.PutRateLimit(
-		ctx,
+		ctx, NewMutationKey(),
 		rateLimit(domain.ScopeBroker, "", "", 100, time.Second),
 		domain.LimitWriteReplace,
 		domain.MissingAccountCreate, testCaller,
@@ -609,7 +609,7 @@ func TestLocalNode_FirstRateLimitBuildFailureIsAtomic(t *testing.T) {
 	}
 
 	sink, err := n.PutRateLimit(
-		ctx, rateLimit(domain.ScopeBroker, "", "", 100, time.Second), domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller,
+		ctx, NewMutationKey(), rateLimit(domain.ScopeBroker, "", "", 100, time.Second), domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller,
 	)
 	if !errors.Is(err, buildErr) {
 		t.Fatalf("PutRateLimit error = %v, want build failure", err)
@@ -650,7 +650,7 @@ func TestLocalNode_FirstRateLimitStoreCommitFailureIsAtomic(t *testing.T) {
 	n.build = fakeBuild(next, new(engine.Snapshot))
 
 	_, err := n.PutRateLimit(
-		ctx, rateLimit(domain.ScopeBroker, "", "", 100, time.Second), domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller,
+		ctx, NewMutationKey(), rateLimit(domain.ScopeBroker, "", "", 100, time.Second), domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller,
 	)
 	if !errors.Is(err, commitErr) {
 		t.Fatalf("PutRateLimit error = %v, want store commit failure", err)
@@ -688,7 +688,7 @@ func TestLocalNode_LastRateLimitStoreCommitFailureIsAtomic(t *testing.T) {
 	current := newFakeEngine()
 	n.build = fakeBuild(current, new(engine.Snapshot))
 	limit := rateLimit(domain.ScopeBroker, "", "", 100, time.Second)
-	if _, err := n.PutRateLimit(ctx, limit, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller); err != nil {
+	if _, err := n.PutRateLimit(ctx, NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller); err != nil {
 		t.Fatalf("PutRateLimit: %v", err)
 	}
 
@@ -696,7 +696,7 @@ func TestLocalNode_LastRateLimitStoreCommitFailureIsAtomic(t *testing.T) {
 	wrapped.deleteRateErr = commitErr
 	next := newFakeEngine()
 	n.build = fakeBuild(next, new(engine.Snapshot))
-	_, err := n.DeleteLimit(ctx, LimitTarget{Mode: domain.RuleModeReject,
+	_, err := n.DeleteLimit(ctx, NewMutationKey(), LimitTarget{Mode: domain.RuleModeReject,
 		Policy: domain.PolicyRateLimit,
 		Scope:  domain.ScopeBroker,
 	}, testCaller)

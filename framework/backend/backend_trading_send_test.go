@@ -59,7 +59,7 @@ type paperSendTestNode struct {
 	audits              []store.AuditEntry
 }
 
-func (n *paperSendTestNode) SubmitOrder(ctx context.Context, o domain.Order, missing domain.MissingAccountPolicy,
+func (n *paperSendTestNode) SubmitOrder(ctx context.Context, _ node.MutationKey, o domain.Order, missing domain.MissingAccountPolicy,
 	caller domain.Caller, destination *domain.TradingDestination) (node.OrderOutcome, error) {
 	var build func(domain.Order, engine.OrderResult) store.EventAttestor
 	if n.attestor != nil && !o.DropCopy {
@@ -154,7 +154,8 @@ func (n *paperSendTestNode) GetOrder(_ context.Context, id domain.ExternalID) (d
 }
 
 func (n *paperSendTestNode) CancelOrder(
-	ctx context.Context, id domain.ExternalID, leaves, reason string, caller domain.Caller,
+	ctx context.Context, _ node.MutationKey,
+	id domain.ExternalID, leaves, reason string, caller domain.Caller,
 ) (node.OrderOutcome, engine.ExecutionReportResult, error) {
 	n.cancels++
 	if ctx.Err() != nil || !reflect.DeepEqual(caller, auth.SystemCaller()) {
@@ -202,7 +203,10 @@ func (n *paperSendTestNode) GetVenueOrder(ctx context.Context, id domain.Externa
 	return *n.venue, true, nil
 }
 
-func (n *paperSendTestNode) AppendAudit(_ context.Context, entry store.AuditEntry, _ domain.Caller) error {
+func (n *paperSendTestNode) AppendAudit(
+	_ context.Context, _ node.MutationKey,
+	entry store.AuditEntry, _ domain.Caller,
+) error {
 	n.audits = append(n.audits, entry)
 	return nil
 }

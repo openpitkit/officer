@@ -95,7 +95,7 @@ func TestLocalNode_RestoreBackupSpotFundsLimitMode(t *testing.T) {
 				}}
 			}
 			summary, sink, err := n.RestoreBackup(
-				ctx, testArchive(test.scope, data),
+				ctx, NewMutationKey(), testArchive(test.scope, data),
 				backup.RestoreOptions{Scope: test.scope, Mode: test.mode}, testCaller,
 			)
 			if err != nil {
@@ -151,7 +151,7 @@ func TestLocalNode_RestoreBackupSpotFundsLimitModeWaitsForActiveLane(t *testing.
 	done := make(chan error, 1)
 	go func() {
 		close(started)
-		_, _, err := n.RestoreBackup(ctx, archive, backup.RestoreOptions{
+		_, _, err := n.RestoreBackup(ctx, NewMutationKey(), archive, backup.RestoreOptions{
 			Scope: scope, Mode: backup.RestoreModeOverwrite,
 		}, testCaller)
 		done <- err
@@ -195,7 +195,7 @@ func TestLocalNode_RestoreBackupSpotFundsLimitModeSerializesAssetClassificationW
 	eng := newFakeEngine()
 	eng.enforceResolver = true
 	n, realm := newTestNode(t, eng)
-	asset, err := n.CreateAsset(ctx, domain.Asset{Code: "GOLD"}, testCaller)
+	asset, err := n.CreateAsset(ctx, NewMutationKey(), domain.Asset{Code: "GOLD"}, testCaller)
 	if err != nil {
 		t.Fatalf("CreateAsset: %v", err)
 	}
@@ -213,7 +213,7 @@ func TestLocalNode_RestoreBackupSpotFundsLimitModeSerializesAssetClassificationW
 	archive := testArchive(scope, backup.Data{Assets: []backup.Asset{{Code: asset.Code}}})
 	restored := make(chan error, 1)
 	go func() {
-		_, _, err := n.RestoreBackup(ctx, archive, backup.RestoreOptions{
+		_, _, err := n.RestoreBackup(ctx, NewMutationKey(), archive, backup.RestoreOptions{
 			Scope: scope, Mode: backup.RestoreModeInsertMissing,
 		}, testCaller)
 		restored <- err
@@ -221,7 +221,7 @@ func TestLocalNode_RestoreBackupSpotFundsLimitModeSerializesAssetClassificationW
 	<-classified // Settings restore reaches asset classification.
 	deleted := make(chan error, 1)
 	go func() {
-		deleted <- n.DeleteAsset(ctx, asset.Code, false, testCaller)
+		deleted <- n.DeleteAsset(ctx, NewMutationKey(), asset.Code, false, testCaller)
 	}()
 	assertLivePolicyBlocked(t, deleted, "DeleteAsset passed the gate during restore asset classification")
 	releaseClassification()
@@ -259,7 +259,7 @@ func TestLocalNode_RestoreBackupSpotFundsLimitModeAssetAdditionReservesRestart(t
 	n.realm = probe
 	scope := backup.Scope{Sections: []backup.Section{backup.SectionGeneralSettings}}
 	_, _, err := n.RestoreBackup(
-		ctx, testArchive(scope, backup.Data{Assets: []backup.Asset{{Code: "GOLD"}}}),
+		ctx, NewMutationKey(), testArchive(scope, backup.Data{Assets: []backup.Asset{{Code: "GOLD"}}}),
 		backup.RestoreOptions{Scope: scope, Mode: backup.RestoreModeInsertMissing}, testCaller,
 	)
 	if err != nil {
@@ -307,7 +307,7 @@ func TestLocalNode_RestoreBackupSpotFundsLimitModeAssetAdditionRejectsReservedRe
 			restored := make(chan error, 1)
 			go func() {
 				_, _, err := n.RestoreBackup(
-					ctx, testArchive(scope, backup.Data{Assets: []backup.Asset{{Code: "GOLD"}}}),
+					ctx, NewMutationKey(), testArchive(scope, backup.Data{Assets: []backup.Asset{{Code: "GOLD"}}}),
 					backup.RestoreOptions{Scope: scope, Mode: backup.RestoreModeInsertMissing}, testCaller,
 				)
 				restored <- err
@@ -352,7 +352,7 @@ func TestLocalNode_RestoreBackupSpotFundsLimitModeRebuild(t *testing.T) {
 			st, realm := newSpotFundsLimitModeStore(t, before, true)
 			old := newFakeEngine()
 			n := newTestNodeWithStore(t, st, old, failOnFatal(t))
-			if _, err := n.CreateAccount(ctx, testAccount("delete-me"), testCaller); err != nil {
+			if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("delete-me"), testCaller); err != nil {
 				t.Fatalf("CreateAccount: %v", err)
 			}
 			next := newFakeEngine()
@@ -364,7 +364,7 @@ func TestLocalNode_RestoreBackupSpotFundsLimitModeRebuild(t *testing.T) {
 			}
 			scope := backup.Scope{All: true}
 			summary, sink, err := n.RestoreBackup(
-				ctx, testArchive(scope, backup.Data{Settings: []backup.SettingEntry{{
+				ctx, NewMutationKey(), testArchive(scope, backup.Data{Settings: []backup.SettingEntry{{
 					Key: domain.SettingKeySpotFundsLimitMode, Value: restored,
 				}}}),
 				backup.RestoreOptions{Scope: scope, Mode: backup.RestoreModeReplaceAll},
@@ -406,7 +406,7 @@ func TestLocalNode_RestoreBackupSpotFundsLimitModeApplyFailure(t *testing.T) {
 			var fatalErr error
 			n.fatal = func(err error) { fatalErr = err }
 			_, _, err := n.RestoreBackup(
-				ctx, testArchive(scope, backup.Data{Settings: []backup.SettingEntry{{
+				ctx, NewMutationKey(), testArchive(scope, backup.Data{Settings: []backup.SettingEntry{{
 					Key: domain.SettingKeySpotFundsLimitMode, Value: "review_without_hold",
 				}}}),
 				backup.RestoreOptions{Scope: scope, Mode: backup.RestoreModeOverwrite}, testCaller,
@@ -486,7 +486,7 @@ func TestLocalNode_RestoreBackupSpotFundsLimitModeReadFailure(t *testing.T) {
 				scope = backup.Scope{All: true}
 			}
 			_, _, err := n.RestoreBackup(
-				ctx, testArchive(scope, backup.Data{Settings: []backup.SettingEntry{{
+				ctx, NewMutationKey(), testArchive(scope, backup.Data{Settings: []backup.SettingEntry{{
 					Key: domain.SettingKeySpotFundsLimitMode, Value: "track_only",
 				}}}),
 				backup.RestoreOptions{Scope: scope, Mode: backup.RestoreModeOverwrite}, testCaller,
@@ -532,7 +532,7 @@ func TestLocalNode_RestoreBackupSpotFundsLimitModeAuditFailure(t *testing.T) {
 			var fatalErr error
 			n.fatal = func(err error) { fatalErr = err }
 			_, _, err := n.RestoreBackup(
-				context.Background(), testArchive(scope, backup.Data{Settings: []backup.SettingEntry{{
+				context.Background(), NewMutationKey(), testArchive(scope, backup.Data{Settings: []backup.SettingEntry{{
 					Key: domain.SettingKeySpotFundsLimitMode, Value: "track_only",
 				}}}),
 				backup.RestoreOptions{Scope: scope, Mode: backup.RestoreModeOverwrite}, testCaller,
@@ -588,7 +588,7 @@ func TestLocalNode_RestoreBackupSpotFundsLimitModeRollbackFailureFatals(t *testi
 	n.fatal = func(err error) { fatalErr = err }
 	scope := backup.Scope{Sections: []backup.Section{backup.SectionGeneralSettings}}
 	_, _, err := n.RestoreBackup(
-		context.Background(), testArchive(scope, backup.Data{Settings: []backup.SettingEntry{{
+		context.Background(), NewMutationKey(), testArchive(scope, backup.Data{Settings: []backup.SettingEntry{{
 			Key: domain.SettingKeySpotFundsLimitMode, Value: "track_only",
 		}}}),
 		backup.RestoreOptions{Scope: scope, Mode: backup.RestoreModeOverwrite}, testCaller,

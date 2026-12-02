@@ -273,7 +273,7 @@ func newFixture(t *testing.T, classes ...bool) *fixture {
 	must(t, st.BindExecutionPolicyProviders(f.registry.SupportsExecutionPolicy))
 	f.fund("desk", "1000")
 	// Register the base asset through the node, keeping its engine registry live.
-	_, err = n.CreateAsset(testCtx, domain.Asset{Code: "AAPL"}, testCaller)
+	_, err = n.CreateAsset(testCtx, node.NewMutationKey(), domain.Asset{Code: "AAPL"}, testCaller)
 	must(t, err)
 	class := false
 	if len(classes) != 0 {
@@ -294,7 +294,7 @@ func newFixture(t *testing.T, classes ...bool) *fixture {
 
 func TestFixturesKeepIndependentStores(t *testing.T) {
 	first := newFixture(t)
-	_, err := first.n.CreateAsset(testCtx, domain.Asset{Code: "ISOLATED"}, testCaller)
+	_, err := first.n.CreateAsset(testCtx, node.NewMutationKey(), domain.Asset{Code: "ISOLATED"}, testCaller)
 	must(t, err)
 	second := newFixture(t)
 	if _, exists, err := second.st.GetAsset(testCtx, "ISOLATED"); err != nil || exists {
@@ -310,11 +310,11 @@ func must(t *testing.T, err error) {
 }
 func (f *fixture) fund(account domain.AccountID, amount string) {
 	f.t.Helper()
-	_, err := f.n.CreateAccount(testCtx, domain.Account{Code: account, Currency: "USD"}, testCaller)
+	_, err := f.n.CreateAccount(testCtx, node.NewMutationKey(), domain.Account{Code: account, Currency: "USD"}, testCaller)
 	must(f.t, err)
 	xid, err := domain.NewExternalID()
 	must(f.t, err)
-	_, err = f.n.ApplyAdjustment(testCtx, account, xid, domain.AdjustmentRequest{
+	_, err = f.n.ApplyAdjustment(testCtx, node.NewMutationKey(), account, xid, domain.AdjustmentRequest{
 		Type:  domain.AdjustmentTypeDeposit,
 		Asset: "USD", AverageEntryPrice: "1", RealizedPnl: "0",
 		Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: amount},
@@ -352,7 +352,7 @@ func (f *fixture) adjustmentSink(ctx context.Context, account domain.AccountID, 
 }
 
 func (f *fixture) feeSkipSink(ctx context.Context, connection domain.ExternalID, feeID, reason string) error {
-	return f.n.RecordVenueFeeSkipped(ctx, connection, feeID, reason, auth.SystemCaller())
+	return f.n.RecordVenueFeeSkipped(ctx, node.NewMutationKey(), connection, feeID, reason, auth.SystemCaller())
 }
 
 func (f *fixture) start() {

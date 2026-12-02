@@ -402,7 +402,7 @@ func (n *fakeNode) ListAccountRows(
 }
 
 func (n *fakeNode) ExportBackup(
-	_ context.Context,
+	_ context.Context, _ node.MutationKey,
 	scope backup.Scope,
 	caller domain.Caller,
 ) (backup.Archive, error) {
@@ -412,7 +412,7 @@ func (n *fakeNode) ExportBackup(
 }
 
 func (n *fakeNode) RestoreBackup(
-	_ context.Context,
+	_ context.Context, _ node.MutationKey,
 	archive backup.Archive,
 	opts backup.RestoreOptions,
 	_ domain.Caller,
@@ -457,7 +457,7 @@ func (n *fakeNode) RestoreBackup(
 }
 
 func (n *fakeNode) ResetDatabase(
-	_ context.Context,
+	_ context.Context, _ node.MutationKey,
 	caller domain.Caller,
 ) (marketdata.Sink, error) {
 	n.resetCaller = caller
@@ -479,7 +479,7 @@ func (n *fakeNode) ListAssetRows(
 }
 
 func (n *fakeNode) CreateAsset(
-	_ context.Context, asset domain.Asset, _ domain.Caller,
+	_ context.Context, _ node.MutationKey, asset domain.Asset, _ domain.Caller,
 ) (domain.Asset, error) {
 	n.createAssetCalls = append(n.createAssetCalls, asset)
 	n.assets = append(n.assets, asset)
@@ -487,7 +487,7 @@ func (n *fakeNode) CreateAsset(
 }
 
 func (n *fakeNode) UpdateAsset(
-	_ context.Context, oldCode string, asset domain.Asset, _ domain.Caller,
+	_ context.Context, _ node.MutationKey, oldCode string, asset domain.Asset, _ domain.Caller,
 ) (domain.Asset, error) {
 	for i, a := range n.assets {
 		if a.Code == oldCode {
@@ -513,7 +513,7 @@ func (n *fakeNode) ListAssetClassRows(
 }
 
 func (n *fakeNode) CreateAssetClass(
-	_ context.Context, class domain.AssetClass, _ domain.Caller,
+	_ context.Context, _ node.MutationKey, class domain.AssetClass, _ domain.Caller,
 ) (domain.AssetClass, error) {
 	n.createAssetClassCalls = append(n.createAssetClassCalls, class)
 	n.assetClasses = append(n.assetClasses, class)
@@ -521,7 +521,7 @@ func (n *fakeNode) CreateAssetClass(
 }
 
 func (n *fakeNode) UpdateAssetClass(
-	_ context.Context, oldCode string, class domain.AssetClass, _ domain.Caller,
+	_ context.Context, _ node.MutationKey, oldCode string, class domain.AssetClass, _ domain.Caller,
 ) (domain.AssetClass, error) {
 	for i, c := range n.assetClasses {
 		if c.Code == oldCode {
@@ -533,7 +533,7 @@ func (n *fakeNode) UpdateAssetClass(
 }
 
 func (n *fakeNode) DeleteAssetClass(
-	_ context.Context, code string, _ bool, _ domain.Caller,
+	_ context.Context, _ node.MutationKey, code string, _ bool, _ domain.Caller,
 ) error {
 	for i, c := range n.assetClasses {
 		if c.Code == code {
@@ -545,7 +545,7 @@ func (n *fakeNode) DeleteAssetClass(
 }
 
 func (n *fakeNode) DeleteAsset(
-	_ context.Context, code string, _ bool, _ domain.Caller,
+	_ context.Context, _ node.MutationKey, code string, _ bool, _ domain.Caller,
 ) error {
 	for i, a := range n.assets {
 		if a.Code == code {
@@ -557,7 +557,7 @@ func (n *fakeNode) DeleteAsset(
 }
 
 func (n *fakeNode) CreateAccount(
-	_ context.Context, account domain.Account, _ domain.Caller,
+	_ context.Context, _ node.MutationKey, account domain.Account, _ domain.Caller,
 ) (domain.Account, error) {
 	n.recordCall("CreateAccount", account.Code)
 	n.createCalls = append(n.createCalls, account)
@@ -567,7 +567,7 @@ func (n *fakeNode) CreateAccount(
 }
 
 func (n *fakeNode) SetAccountBlocked(
-	_ context.Context, account domain.AccountID, blocked bool, reason string,
+	_ context.Context, _ node.MutationKey, account domain.AccountID, blocked bool, reason string,
 	missing domain.MissingAccountPolicy, _ domain.Caller,
 ) error {
 	n.recordCall("SetAccountBlocked", account, missing)
@@ -601,7 +601,7 @@ func (n *fakeNode) ListPolicyRows(
 }
 
 func (n *fakeNode) PutRateLimit(
-	_ context.Context, limit domain.LimitRate, write domain.LimitWrite,
+	_ context.Context, _ node.MutationKey, limit domain.LimitRate, write domain.LimitWrite,
 	missing domain.MissingAccountPolicy, _ domain.Caller,
 ) (marketdata.Sink, error) {
 	n.recordCall("PutRateLimit", limit.Account, missing)
@@ -616,7 +616,7 @@ func (n *fakeNode) PutRateLimit(
 }
 
 func (n *fakeNode) PutPositionLimit(
-	_ context.Context, limit domain.LimitPosition, write domain.LimitWrite,
+	_ context.Context, _ node.MutationKey, limit domain.LimitPosition, write domain.LimitWrite,
 	missing domain.MissingAccountPolicy, _ domain.Caller,
 ) (marketdata.Sink, error) {
 	n.recordCall("PutPositionLimit", limit.Account, missing)
@@ -628,7 +628,7 @@ func (n *fakeNode) PutPositionLimit(
 }
 
 func (n *fakeNode) PutOrderSizeLimit(
-	_ context.Context, limit domain.LimitOrderSize, write domain.LimitWrite,
+	_ context.Context, _ node.MutationKey, limit domain.LimitOrderSize, write domain.LimitWrite,
 	missing domain.MissingAccountPolicy, _ domain.Caller,
 ) (marketdata.Sink, error) {
 	n.recordCall("PutOrderSizeLimit", limit.Account, missing)
@@ -643,7 +643,7 @@ func (n *fakeNode) PutOrderSizeLimit(
 }
 
 func (n *fakeNode) PutSpotFundsPnlBoundsLimit(
-	_ context.Context, limit domain.LimitSpotFundsPnlBounds, write domain.LimitWrite,
+	_ context.Context, _ node.MutationKey, limit domain.LimitSpotFundsPnlBounds, write domain.LimitWrite,
 	missing domain.MissingAccountPolicy, _ domain.Caller,
 ) (marketdata.Sink, error) {
 	n.recordCall(
@@ -692,7 +692,7 @@ func putFakeLimit[Limit domain.KeyedLimit](rows []Limit, limit Limit, write doma
 }
 
 func (n *fakeNode) DeleteLimit(
-	_ context.Context, target node.LimitTarget, _ domain.Caller,
+	_ context.Context, _ node.MutationKey, target node.LimitTarget, _ domain.Caller,
 ) (marketdata.Sink, error) {
 	n.recordCall("DeleteLimit", target.Account, target.AccountGroup)
 	n.deleteLimitCalls = append(n.deleteLimitCalls, target)
@@ -700,7 +700,7 @@ func (n *fakeNode) DeleteLimit(
 }
 
 func (n *fakeNode) SetAccountGroup(
-	_ context.Context, account domain.AccountID, group string,
+	_ context.Context, _ node.MutationKey, account domain.AccountID, group string,
 	missing domain.MissingAccountPolicy, _ domain.Caller,
 ) error {
 	n.recordCall("SetAccountGroup", account, group, missing)
@@ -709,21 +709,21 @@ func (n *fakeNode) SetAccountGroup(
 }
 
 func (n *fakeNode) SetAccountCurrency(
-	_ context.Context, account domain.AccountID, _ string, _ domain.Caller,
+	_ context.Context, _ node.MutationKey, account domain.AccountID, _ string, _ domain.Caller,
 ) error {
 	n.recordCall("SetAccountCurrency", account)
 	return nil
 }
 
 func (n *fakeNode) SetAccountNotes(
-	_ context.Context, account domain.AccountID, _ string, _ domain.Caller,
+	_ context.Context, _ node.MutationKey, account domain.AccountID, _ string, _ domain.Caller,
 ) error {
 	n.recordCall("SetAccountNotes", account)
 	return nil
 }
 
 func (n *fakeNode) UpdateAccount(
-	_ context.Context,
+	_ context.Context, _ node.MutationKey,
 	oldID domain.AccountID,
 	account domain.Account,
 	_ domain.Caller,
@@ -733,14 +733,14 @@ func (n *fakeNode) UpdateAccount(
 }
 
 func (n *fakeNode) DeleteAccount(
-	_ context.Context, account domain.AccountID, _ bool, _ domain.Caller,
+	_ context.Context, _ node.MutationKey, account domain.AccountID, _ bool, _ domain.Caller,
 ) error {
 	n.recordCall("DeleteAccount", account)
 	return nil
 }
 
 func (n *fakeNode) CreateGroup(
-	_ context.Context, group domain.AccountGroup, _ domain.Caller,
+	_ context.Context, _ node.MutationKey, group domain.AccountGroup, _ domain.Caller,
 ) (domain.AccountGroup, error) {
 	n.recordCall("CreateGroup", group.Code)
 	group.EngineGroupID = 1
@@ -770,28 +770,28 @@ func (n *fakeNode) GetGroup(
 }
 
 func (n *fakeNode) SetGroupNotes(
-	_ context.Context, code string, _ string, _ domain.Caller,
+	_ context.Context, _ node.MutationKey, code string, _ string, _ domain.Caller,
 ) error {
 	n.recordCall("SetGroupNotes", code)
 	return nil
 }
 
 func (n *fakeNode) SetGroupCurrency(
-	_ context.Context, code string, _ string, _ domain.Caller,
+	_ context.Context, _ node.MutationKey, code string, _ string, _ domain.Caller,
 ) error {
 	n.recordCall("SetGroupCurrency", code)
 	return nil
 }
 
 func (n *fakeNode) SetDefaultGroupCurrency(
-	context.Context, string, domain.Caller,
+	context.Context, node.MutationKey, string, domain.Caller,
 ) error {
 	n.recordCall("SetDefaultGroupCurrency")
 	return nil
 }
 
 func (n *fakeNode) UpdateGroup(
-	_ context.Context,
+	_ context.Context, _ node.MutationKey,
 	oldCode string,
 	group domain.AccountGroup,
 	_ domain.Caller,
@@ -801,21 +801,21 @@ func (n *fakeNode) UpdateGroup(
 }
 
 func (n *fakeNode) SetGroupBlocked(
-	_ context.Context, code string, _ bool, _ string, _ domain.Caller,
+	_ context.Context, _ node.MutationKey, code string, _ bool, _ string, _ domain.Caller,
 ) error {
 	n.recordCall("SetGroupBlocked", code)
 	return nil
 }
 
 func (n *fakeNode) DeleteGroup(
-	_ context.Context, code string, _ bool, _ domain.Caller,
+	_ context.Context, _ node.MutationKey, code string, _ bool, _ domain.Caller,
 ) error {
 	n.recordCall("DeleteGroup", code)
 	return nil
 }
 
 func (n *fakeNode) ApplyAdjustment(
-	_ context.Context, account domain.AccountID, externalID domain.ExternalID,
+	_ context.Context, _ node.MutationKey, account domain.AccountID, externalID domain.ExternalID,
 	req domain.AdjustmentRequest, missing domain.MissingAccountPolicy,
 	caller domain.Caller,
 ) (domain.AccountAdjustmentRecord, error) {
@@ -841,7 +841,7 @@ func (n *fakeNode) ApplyAdjustment(
 }
 
 func (n *fakeNode) SetBalanceRealizedPnl(
-	_ context.Context, account domain.AccountID, asset string, realizedPnl string,
+	_ context.Context, _ node.MutationKey, account domain.AccountID, asset string, realizedPnl string,
 	missing domain.MissingAccountPolicy, _ domain.Caller,
 ) (domain.Balance, error) {
 	n.recordCall("SetBalanceRealizedPnl", account, missing)
@@ -978,7 +978,7 @@ func (n *fakeNode) submitOrder(
 	return order, nil
 }
 
-func (n *fakeNode) SubmitOrder(ctx context.Context, o domain.Order, missing domain.MissingAccountPolicy,
+func (n *fakeNode) SubmitOrder(ctx context.Context, _ node.MutationKey, o domain.Order, missing domain.MissingAccountPolicy,
 	caller domain.Caller, destination *domain.TradingDestination) (node.OrderOutcome, error) {
 	var build func(domain.Order, fwengine.OrderResult) store.EventAttestor
 	if n.attestor != nil && !o.DropCopy {
@@ -1158,7 +1158,7 @@ func completeFakeImmediateResult(
 	return result
 }
 
-func (n *fakeNode) SubmitImmediate(ctx context.Context, o domain.Order, missing domain.MissingAccountPolicy,
+func (n *fakeNode) SubmitImmediate(ctx context.Context, _ node.MutationKey, o domain.Order, missing domain.MissingAccountPolicy,
 	caller domain.Caller, destination *domain.TradingDestination) (node.OrderOutcome, fwengine.ImmediateResult, error) {
 	var build func(domain.Order, fwengine.ImmediateResult) store.EventAttestor
 	if n.attestor != nil && !o.DropCopy {
@@ -1246,7 +1246,10 @@ func (n *fakeNode) reviewOrder(orderID domain.ExternalID) (domain.Order, domain.
 	return order, review, nil
 }
 
-func (n *fakeNode) ForceOrderReview(ctx context.Context, id domain.ExternalID, caller domain.Caller) (node.OrderOutcome, fwengine.OrderResult, error) {
+func (n *fakeNode) ForceOrderReview(
+	ctx context.Context, _ node.MutationKey,
+	id domain.ExternalID, caller domain.Caller,
+) (node.OrderOutcome, fwengine.OrderResult, error) {
 	var outcome node.OrderOutcome
 	factory, err := n.reviewAttestor(ctx, id, caller, domain.AttestationRequestReviewForce, &outcome)
 	if err != nil {
@@ -1272,7 +1275,10 @@ func (n *fakeNode) forceOrderReviewWithAttestor(
 	return n.decideOrderReview(ctx, orderID, attestFor, true)
 }
 
-func (n *fakeNode) ForceImmediateReview(ctx context.Context, id domain.ExternalID, caller domain.Caller) (node.OrderOutcome, fwengine.ImmediateResult, error) {
+func (n *fakeNode) ForceImmediateReview(
+	ctx context.Context, _ node.MutationKey,
+	id domain.ExternalID, caller domain.Caller,
+) (node.OrderOutcome, fwengine.ImmediateResult, error) {
 	var outcome node.OrderOutcome
 	factory, err := n.reviewAttestor(ctx, id, caller, domain.AttestationRequestReviewForce, &outcome)
 	if err != nil {
@@ -1322,7 +1328,10 @@ func (n *fakeNode) reviewAttestor(ctx context.Context, id domain.ExternalID, cal
 	}, nil
 }
 
-func (n *fakeNode) ConfirmOrderReview(ctx context.Context, id domain.ExternalID, caller domain.Caller) (node.OrderOutcome, fwengine.OrderResult, error) {
+func (n *fakeNode) ConfirmOrderReview(
+	ctx context.Context, _ node.MutationKey,
+	id domain.ExternalID, caller domain.Caller,
+) (node.OrderOutcome, fwengine.OrderResult, error) {
 	var outcome node.OrderOutcome
 	factory, err := n.reviewAttestor(ctx, id, caller, domain.AttestationRequestReviewConfirm, &outcome)
 	if err != nil {
@@ -1405,7 +1414,10 @@ func (n *fakeNode) decideOrderReview(
 	return order, result, nil
 }
 
-func (n *fakeNode) ConfirmImmediateReview(ctx context.Context, id domain.ExternalID, caller domain.Caller) (node.OrderOutcome, fwengine.ImmediateResult, error) {
+func (n *fakeNode) ConfirmImmediateReview(
+	ctx context.Context, _ node.MutationKey,
+	id domain.ExternalID, caller domain.Caller,
+) (node.OrderOutcome, fwengine.ImmediateResult, error) {
 	var outcome node.OrderOutcome
 	factory, err := n.reviewAttestor(ctx, id, caller, domain.AttestationRequestReviewConfirm, &outcome)
 	if err != nil {
@@ -1487,7 +1499,10 @@ func (n *fakeNode) decideImmediateReview(
 	return order, result, nil
 }
 
-func (n *fakeNode) CancelOrderReview(ctx context.Context, id domain.ExternalID, caller domain.Caller) (node.OrderOutcome, error) {
+func (n *fakeNode) CancelOrderReview(
+	ctx context.Context, _ node.MutationKey,
+	id domain.ExternalID, caller domain.Caller,
+) (node.OrderOutcome, error) {
 	var outcome node.OrderOutcome
 	factory, err := n.reviewAttestor(ctx, id, caller, domain.AttestationRequestReviewCancel, &outcome)
 	if err != nil {
@@ -1547,7 +1562,7 @@ func (n *fakeNode) confirmOrder(
 }
 
 func (n *fakeNode) ConfirmOrder(
-	ctx context.Context,
+	ctx context.Context, _ node.MutationKey,
 	orderID domain.ExternalID,
 	caller domain.Caller,
 ) (node.OrderOutcome, error) {
@@ -1656,7 +1671,7 @@ func (n *fakeNode) cancelOrder(
 }
 
 func (n *fakeNode) CancelOrder(
-	ctx context.Context,
+	ctx context.Context, _ node.MutationKey,
 	orderID domain.ExternalID,
 	leavesQuantity, reason string,
 	caller domain.Caller,
@@ -1789,7 +1804,7 @@ func (n *fakeNode) applyExecutionReport(
 }
 
 func (n *fakeNode) ApplyExecutionReport(
-	ctx context.Context,
+	ctx context.Context, _ node.MutationKey,
 	in domain.ExecutionReportInput,
 	caller domain.Caller,
 ) (node.ExecutionReportOutcome, error) {
@@ -1872,7 +1887,7 @@ func (n *fakeNode) readOrder(id domain.ExternalID) (domain.OrderDetail, error) {
 }
 
 func (n *fakeNode) PersistEventAttestation(
-	_ context.Context, eventID domain.ExternalID, att domain.EventAttestation,
+	_ context.Context, _ node.MutationKey, eventID domain.ExternalID, att domain.EventAttestation,
 ) error {
 	n.persistAttestationCalls = append(n.persistAttestationCalls, eventID)
 	if n.persistAttestationErr != nil {
@@ -2008,7 +2023,7 @@ func (n *fakeNode) ListAuditFiltered(
 }
 
 func (n *fakeNode) AppendAudit(
-	_ context.Context, entry store.AuditEntry, _ domain.Caller,
+	_ context.Context, _ node.MutationKey, entry store.AuditEntry, _ domain.Caller,
 ) error {
 	n.auditCalls = append(n.auditCalls, entry)
 	if n.auditErr != nil {
@@ -2030,7 +2045,7 @@ func (n *fakeNode) ListMcpAccess(context.Context) (map[string]bool, error) {
 }
 
 func (n *fakeNode) SetMcpAccess(
-	_ context.Context, command string, enabled bool, _ domain.Caller,
+	_ context.Context, _ node.MutationKey, command string, enabled bool, _ domain.Caller,
 ) error {
 	n.setMcpAccessCall = append(n.setMcpAccessCall,
 		setMcpAccessCall{command: command, enabled: enabled})
@@ -2051,7 +2066,7 @@ func (n *fakeNode) SpotFundsLimitMode(_ context.Context) (domain.SpotFundsLimitM
 }
 
 func (n *fakeNode) SetSpotFundsLimitMode(
-	_ context.Context, mode domain.SpotFundsLimitMode, caller domain.Caller,
+	_ context.Context, _ node.MutationKey, mode domain.SpotFundsLimitMode, caller domain.Caller,
 ) error {
 	n.setSpotFundsLimitModeCalls = append(n.setSpotFundsLimitModeCalls,
 		setSpotFundsLimitModeCall{mode: mode, caller: caller})
@@ -2064,7 +2079,7 @@ func (n *fakeNode) SetSpotFundsLimitMode(
 }
 
 func (n *fakeNode) SetSetting(
-	_ context.Context, key, value string, caller domain.Caller,
+	_ context.Context, _ node.MutationKey, key, value string, caller domain.Caller,
 ) error {
 	n.setSettingCalls = append(n.setSettingCalls,
 		setSettingCall{key: key, value: value, caller: caller})
@@ -2093,7 +2108,7 @@ func (n *fakeNode) GetMarketDataInstance(
 }
 
 func (n *fakeNode) CreateMarketDataInstance(
-	_ context.Context, instance domain.MarketDataInstance, _ domain.Caller,
+	_ context.Context, _ node.MutationKey, instance domain.MarketDataInstance, _ domain.Caller,
 ) (domain.MarketDataInstance, error) {
 	if instance.ExternalID.IsZero() {
 		instance.ExternalID = n.newOrderExternalID()
@@ -2103,7 +2118,7 @@ func (n *fakeNode) CreateMarketDataInstance(
 }
 
 func (n *fakeNode) SetMarketDataInstanceEnabled(
-	_ context.Context, id domain.ExternalID, enabled bool, _ domain.Caller,
+	_ context.Context, _ node.MutationKey, id domain.ExternalID, enabled bool, _ domain.Caller,
 ) error {
 	for i := range n.mdInstances {
 		if n.mdInstances[i].ExternalID == id {
@@ -2115,7 +2130,7 @@ func (n *fakeNode) SetMarketDataInstanceEnabled(
 }
 
 func (n *fakeNode) UpdateMarketDataInstanceSettings(
-	_ context.Context, id domain.ExternalID, label, credentials string, _ domain.Caller,
+	_ context.Context, _ node.MutationKey, id domain.ExternalID, label, credentials string, _ domain.Caller,
 ) error {
 	for i := range n.mdInstances {
 		if n.mdInstances[i].ExternalID == id {
@@ -2128,7 +2143,7 @@ func (n *fakeNode) UpdateMarketDataInstanceSettings(
 }
 
 func (n *fakeNode) DeleteMarketDataInstance(
-	_ context.Context, id domain.ExternalID, _ domain.Caller,
+	_ context.Context, _ node.MutationKey, id domain.ExternalID, _ domain.Caller,
 ) error {
 	for i := range n.mdInstances {
 		if n.mdInstances[i].ExternalID == id {
@@ -2157,7 +2172,7 @@ func (n *fakeNode) ListMarketDataInstruments(
 }
 
 func (n *fakeNode) UpsertMarketDataInstrument(
-	_ context.Context, instrument domain.MarketDataInstrument, _ domain.Caller,
+	_ context.Context, _ node.MutationKey, instrument domain.MarketDataInstrument, _ domain.Caller,
 ) error {
 	if n.mdInstruments == nil {
 		n.mdInstruments = make(map[string][]domain.MarketDataInstrument)
@@ -2174,7 +2189,8 @@ func (n *fakeNode) UpsertMarketDataInstrument(
 }
 
 func (n *fakeNode) SetMarketDataInstrumentEnabled(
-	_ context.Context, instance domain.ExternalID, externalSymbol string, enabled bool, _ domain.Caller,
+	_ context.Context, _ node.MutationKey,
+	instance domain.ExternalID, externalSymbol string, enabled bool, _ domain.Caller,
 ) error {
 	key := instance.String()
 	for i := range n.mdInstruments[key] {
@@ -2187,7 +2203,8 @@ func (n *fakeNode) SetMarketDataInstrumentEnabled(
 }
 
 func (n *fakeNode) DeleteMarketDataInstrument(
-	_ context.Context, instance domain.ExternalID, externalSymbol string, _ domain.Caller,
+	_ context.Context, _ node.MutationKey,
+	instance domain.ExternalID, externalSymbol string, _ domain.Caller,
 ) error {
 	key := instance.String()
 	instruments := n.mdInstruments[key]
@@ -2206,45 +2223,75 @@ func (n *fakeNode) CredentialsSealed() bool {
 	return true
 }
 
-func (n *fakeNode) CreateTradingConnection(ctx context.Context, connection domain.TradingConnection, caller domain.Caller) (domain.TradingConnection, error) {
+func (n *fakeNode) CreateTradingConnection(
+	ctx context.Context, _ node.MutationKey,
+	connection domain.TradingConnection, caller domain.Caller,
+) (domain.TradingConnection, error) {
 	return domain.TradingConnection{}, domain.ErrNotImplemented
 }
 
-func (n *fakeNode) UpdateTradingConnectionSettings(ctx context.Context, id domain.ExternalID, label, credentials string, caller domain.Caller) error {
+func (n *fakeNode) UpdateTradingConnectionSettings(
+	ctx context.Context, _ node.MutationKey,
+	id domain.ExternalID, label, credentials string, caller domain.Caller,
+) error {
 	return domain.ErrNotImplemented
 }
 
-func (n *fakeNode) SetTradingConnectionEnabled(ctx context.Context, id domain.ExternalID, enabled bool, caller domain.Caller) error {
+func (n *fakeNode) SetTradingConnectionEnabled(
+	ctx context.Context, _ node.MutationKey,
+	id domain.ExternalID, enabled bool, caller domain.Caller,
+) error {
 	return domain.ErrNotImplemented
 }
 
-func (n *fakeNode) UpsertTradingInstrument(ctx context.Context, instrument domain.TradingInstrument, caller domain.Caller) error {
+func (n *fakeNode) UpsertTradingInstrument(
+	ctx context.Context, _ node.MutationKey,
+	instrument domain.TradingInstrument, caller domain.Caller,
+) error {
 	return domain.ErrNotImplemented
 }
 
-func (n *fakeNode) DeleteTradingInstrument(ctx context.Context, connection domain.ExternalID, externalSymbol string, caller domain.Caller) error {
+func (n *fakeNode) DeleteTradingInstrument(
+	ctx context.Context, _ node.MutationKey,
+	connection domain.ExternalID, externalSymbol string, caller domain.Caller,
+) error {
 	return domain.ErrNotImplemented
 }
 
-func (n *fakeNode) DeleteTradingConnection(ctx context.Context, id domain.ExternalID, caller domain.Caller) error {
+func (n *fakeNode) DeleteTradingConnection(
+	ctx context.Context, _ node.MutationKey,
+	id domain.ExternalID, caller domain.Caller,
+) error {
 	return domain.ErrNotImplemented
 }
 
-func (n *fakeNode) PutTradingAccess(ctx context.Context, access domain.TradingAccess, requireFeeAccount bool, caller domain.Caller) error {
+func (n *fakeNode) PutTradingAccess(
+	ctx context.Context, _ node.MutationKey,
+	access domain.TradingAccess, requireFeeAccount bool, caller domain.Caller,
+) error {
 	n.recordCall("PutTradingAccess", access.Account, access.AccountGroup)
 	return nil
 }
 
-func (n *fakeNode) SetTradingConnectionFeeAccount(ctx context.Context, connection domain.ExternalID, account domain.AccountID, caller domain.Caller) error {
+func (n *fakeNode) SetTradingConnectionFeeAccount(
+	ctx context.Context, _ node.MutationKey,
+	connection domain.ExternalID, account domain.AccountID, caller domain.Caller,
+) error {
 	n.recordCall("SetTradingConnectionFeeAccount", account)
 	return nil
 }
 
-func (n *fakeNode) RecordVenueFeeSkipped(ctx context.Context, connection domain.ExternalID, feeID, reason string, caller domain.Caller) error {
+func (n *fakeNode) RecordVenueFeeSkipped(
+	ctx context.Context, _ node.MutationKey,
+	connection domain.ExternalID, feeID, reason string, caller domain.Caller,
+) error {
 	return domain.ErrNotImplemented
 }
 
-func (n *fakeNode) RemoveTradingAccess(ctx context.Context, connection domain.ExternalID, account domain.AccountID, accountGroup string, requireFeeAccount bool, caller domain.Caller) error {
+func (n *fakeNode) RemoveTradingAccess(
+	ctx context.Context, _ node.MutationKey,
+	connection domain.ExternalID, account domain.AccountID, accountGroup string, requireFeeAccount bool, caller domain.Caller,
+) error {
 	n.recordCall("RemoveTradingAccess", account, accountGroup)
 	return nil
 }

@@ -47,7 +47,10 @@ func (n *venueTestNode) GetVenueOrder(context.Context, domain.ExternalID) (domai
 	}
 	return *n.venue, true, n.venueErr
 }
-func (n *venueTestNode) ApplyExecutionReport(_ context.Context, in domain.ExecutionReportInput, caller domain.Caller) (node.ExecutionReportOutcome, error) {
+func (n *venueTestNode) ApplyExecutionReport(
+	_ context.Context, _ node.MutationKey,
+	in domain.ExecutionReportInput, caller domain.Caller,
+) (node.ExecutionReportOutcome, error) {
 	if caller.Source != domain.SourceSystem && n.venue != nil {
 		return node.ExecutionReportOutcome{}, domain.ErrVenueOrderManaged
 	}

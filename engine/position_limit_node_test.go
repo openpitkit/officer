@@ -30,11 +30,11 @@ func seedPositionLimitNode(t *testing.T, n node.Node, caller domain.Caller) doma
 	t.Helper()
 	ctx := context.Background()
 	limit := positionLimit("position-acc", "BTC", "100")
-	if _, err := n.PutPositionLimit(ctx, limit, domain.LimitWriteReplace, domain.MissingAccountCreate, caller); err != nil {
+	if _, err := n.PutPositionLimit(ctx, node.NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountCreate, caller); err != nil {
 		t.Fatal(err)
 	}
 	fundMissingAccount(t, n, caller, limit.Account)
-	if _, err := n.ApplyAdjustment(ctx, limit.Account, "", domain.AdjustmentRequest{
+	if _, err := n.ApplyAdjustment(ctx, node.NewMutationKey(), limit.Account, "", domain.AdjustmentRequest{
 		Type: domain.AdjustmentTypeDeposit, Asset: "BTC",
 		Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "90"},
 	}, domain.MissingAccountReject, caller); err != nil {
@@ -72,18 +72,18 @@ func TestPositionLimitNodeBoundaryOpenOrderChangeAndClear(t *testing.T) {
 	checkNodePositionLimit(t, n, "10.00000001", false)
 	checkNodePositionLimit(t, n, "20", false)
 	checkNodePositionLimit(t, n, "10", true)
-	if order, err := n.SubmitOrder(context.Background(), missingAccountOrder(limit.Account, "5"), domain.MissingAccountReject, caller, nil); err != nil || order.Status != domain.OrderStatusCommitted {
+	if order, err := n.SubmitOrder(context.Background(), node.NewMutationKey(), missingAccountOrder(limit.Account, "5"), domain.MissingAccountReject, caller, nil); err != nil || order.Status != domain.OrderStatusCommitted {
 		t.Fatalf("commit buy of 5 = %+v, %v", order, err)
 	}
 	checkNodePositionLimit(t, n, "5.00000001", false)
 	checkNodePositionLimit(t, n, "5", true)
 	limit.MaxPosition = "120"
-	if _, err := n.PutPositionLimit(context.Background(), limit, domain.LimitWriteReplace, domain.MissingAccountReject, caller); err != nil {
+	if _, err := n.PutPositionLimit(context.Background(), node.NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountReject, caller); err != nil {
 		t.Fatal(err)
 	}
 	checkNodePositionLimit(t, n, "25", true)
 	checkNodePositionLimit(t, n, "25.00000001", false)
-	if _, err := n.DeleteLimit(context.Background(), node.LimitTarget{Mode: domain.RuleModeReject,
+	if _, err := n.DeleteLimit(context.Background(), node.NewMutationKey(), node.LimitTarget{Mode: domain.RuleModeReject,
 		Policy: domain.PolicyPositionLimit, Scope: limit.Scope, Account: limit.Account, Asset: limit.Asset,
 	}, caller); err != nil {
 		t.Fatal(err)
@@ -107,17 +107,17 @@ func TestPositionLimitNodeBackupRestore(t *testing.T) {
 	ctx := context.Background()
 	n, caller := newMissingAccountNode(t)
 	limit := seedPositionLimitNode(t, n, caller)
-	archive, err := n.ExportBackup(ctx, backup.Scope{All: true}, caller)
+	archive, err := n.ExportBackup(ctx, node.NewMutationKey(), backup.Scope{All: true}, caller)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := n.DeleteLimit(ctx, node.LimitTarget{Mode: domain.RuleModeReject,
+	if _, err := n.DeleteLimit(ctx, node.NewMutationKey(), node.LimitTarget{Mode: domain.RuleModeReject,
 		Policy: domain.PolicyPositionLimit, Scope: limit.Scope, Account: limit.Account, Asset: limit.Asset,
 	}, caller); err != nil {
 		t.Fatal(err)
 	}
 	checkNodePositionLimit(t, n, "20", true)
-	if summary, _, err := n.RestoreBackup(ctx, archive, backup.RestoreOptions{
+	if summary, _, err := n.RestoreBackup(ctx, node.NewMutationKey(), archive, backup.RestoreOptions{
 		Scope: backup.Scope{All: true}, Mode: backup.RestoreModeOverwrite,
 	}, caller); err != nil || summary.RestartRequired {
 		t.Fatalf("RestoreBackup = %+v, %v, want online restore", summary, err)

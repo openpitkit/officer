@@ -36,7 +36,10 @@ func (n *localNode) GetTestExecutionPolicy(ctx context.Context, connection domai
 	return state, nil
 }
 
-func (n *localNode) ReplaceTestExecutionPolicy(ctx context.Context, connection domain.ExternalID, policy domain.TestExecutionPolicy, caller domain.Caller) (domain.TestExecutionPolicyState, error) {
+func (n *localNode) ReplaceTestExecutionPolicy(
+	ctx context.Context, _ MutationKey,
+	connection domain.ExternalID, policy domain.TestExecutionPolicy, caller domain.Caller,
+) (domain.TestExecutionPolicyState, error) {
 	if err := n.beginMutation(); err != nil {
 		return domain.TestExecutionPolicyState{}, err
 	}
