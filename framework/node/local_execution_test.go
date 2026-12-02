@@ -98,6 +98,17 @@ func testOrder(t *testing.T, st store.RealmStore, id domain.AccountID) domain.Or
 	return order
 }
 
+type failExecutionReportExistsRealm struct {
+	store.RealmStore
+	err error
+}
+
+func (s *failExecutionReportExistsRealm) ExecutionReportExists(
+	context.Context, domain.ExternalID,
+) (bool, error) {
+	return false, s.err
+}
+
 type panicOrderSettlementRealm struct {
 	store.RealmStore
 	err error
@@ -435,6 +446,63 @@ func TestLocalNode_ApplyExecutionReportChainFailurePhases(t *testing.T) {
 			}
 			if detail.Order.Status != test.wantStatus {
 				t.Fatalf("order status = %q, want %q", detail.Order.Status, test.wantStatus)
+			}
+		})
+	}
+}
+
+func TestLocalNode_ApplyExecutionReportTerminalReplay(t *testing.T) {
+	t.Parallel()
+	for _, status := range []domain.OrderStatus{
+		domain.OrderStatusFilled, domain.OrderStatusAccepted,
+	} {
+		t.Run(string(status), func(t *testing.T) {
+			t.Parallel()
+			eng := newFakeEngine()
+			n, realm := newTestNode(t, eng)
+			ConfigureLocalOrderAttestor(n, func(context.Context, Node, OrderOperation) (OrderAttestor, error) {
+				return nil, nil
+			})
+			ctx := t.Context()
+			order := testOrder(t, realm, "acc-1")
+			input := domain.ExecutionReportInput{
+				ExternalID: "terminal-report", Order: order.ExternalID,
+				FillQuantity: "2", FillPrice: "400", LeavesQuantity: "0",
+				LockPrice: "400", OrderStatus: domain.OrderStatusFilled,
+			}
+			if _, err := n.ApplyExecutionReport(ctx, NewMutationKey(), input, testCaller); err != nil {
+				t.Fatalf("first ApplyExecutionReport: %v", err)
+			}
+			before, err := realm.GetOrder(ctx, order.ExternalID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if before.Order.Status != domain.OrderStatusFilled {
+				t.Fatalf("order status = %s, want filled", before.Order.Status)
+			}
+			if status != domain.OrderStatusFilled {
+				input.OrderStatus = status
+				input.FillQuantity, input.FillPrice, input.LockPrice = "", "", ""
+			}
+			if _, err := n.ApplyExecutionReport(ctx, NewMutationKey(), input, testCaller); !errors.Is(err, domain.ErrAlreadyExists) {
+				t.Fatalf("terminal replay = %v, want ErrAlreadyExists", err)
+			}
+			input.ExternalID = "new-terminal-report"
+			if _, err := n.ApplyExecutionReport(ctx, NewMutationKey(), input, testCaller); !errors.Is(err, domain.ErrTerminalOrder) {
+				t.Fatalf("new report on terminal order = %v, want ErrTerminalOrder", err)
+			}
+			storeErr := errors.New("execution report lookup failed")
+			n.realm = &failExecutionReportExistsRealm{RealmStore: realm, err: storeErr}
+			_, err = n.ApplyExecutionReport(ctx, NewMutationKey(), input, testCaller)
+			if !errors.Is(err, storeErr) || errors.Is(err, domain.ErrTerminalOrder) {
+				t.Fatalf("terminal report lookup = %v, want storage error %v and no ErrTerminalOrder", err, storeErr)
+			}
+			after, err := realm.GetOrder(ctx, order.ExternalID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(before, after) || len(eng.execReportCalls) != 1 {
+				t.Fatalf("replay changed order or reached engine: calls=%d", len(eng.execReportCalls))
 			}
 		})
 	}

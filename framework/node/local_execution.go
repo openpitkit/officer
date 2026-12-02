@@ -170,6 +170,11 @@ func (n *localNode) ApplyExecutionReport(
 		Order: in.Order, ReportStatus: in.OrderStatus, Force: in.Force,
 	}, &recorded)
 	if err != nil {
+		if errors.Is(err, domain.ErrTerminalOrder) {
+			if duplicateErr := n.requireExecutionReportIDAvailable(ctx, in.ExternalID); duplicateErr != nil {
+				err = duplicateErr
+			}
+		}
 		return ExecutionReportOutcome{}, err
 	}
 	result, err := n.applyExecutionReport(ctx, in, caller, requiresEngine, attest)
