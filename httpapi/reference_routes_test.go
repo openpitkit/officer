@@ -18,11 +18,37 @@
 package httpapi
 
 import (
+	"net/http"
 	"slices"
 	"testing"
 
 	httpx "go.openpit.dev/officer/framework/web/httpapi"
 )
+
+func TestPublicSigningKeyRoutesExposeOnlyTwoReads(t *testing.T) {
+	registry := &httpx.RouteRegistry{}
+	RegisterPublicSigningKeyRoutes(registry, nil)
+	var paths []string
+	for _, route := range registry.Routes() {
+		if route.Method != http.MethodGet {
+			t.Fatalf("public key route %q uses %s", route.ID, route.Method)
+		}
+		paths = append(paths, route.Pattern)
+	}
+	if !slices.Equal(paths, []string{"/signing/keys/active/public", "/signing/keys/{keyId}/public"}) {
+		t.Fatalf("public key routes = %v", paths)
+	}
+}
+
+func TestApprovalSubmitRegistrarExposesOnlySubmission(t *testing.T) {
+	registry := &httpx.RouteRegistry{}
+	RegisterApprovalSubmitRoute(registry, nil)
+	routes := registry.Routes()
+	if len(routes) != 1 || routes[0].Pattern != "/orders/submit" ||
+		routes[0].Method != http.MethodPost || routes[0].ID != "orders.submit.post" {
+		t.Fatal("expected the single order submission route")
+	}
+}
 
 func TestReferenceRoutesExcludeRuntimeAndListSurfaces(t *testing.T) {
 	registry := &httpx.RouteRegistry{}
