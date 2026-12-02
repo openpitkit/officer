@@ -38,7 +38,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"slices"
 	"time"
 
 	"go.openpit.dev/officer/framework/backup"
@@ -357,137 +356,19 @@ func (r *realmStore) exportData(ctx context.Context) (backup.Data, error) {
 func (r *realmStore) RestoreBackup(
 	ctx context.Context, archive backup.Archive, opts backup.RestoreOptions,
 ) (summary backup.RestoreSummary, err error) {
-	if err := archive.Upgrade(); err != nil {
-		return backup.RestoreSummary{}, err
-	}
-	if err := domain.ValidateRealmID(
-		domain.RealmID(archive.Manifest.Realm.Code),
-	); err != nil {
-		return backup.RestoreSummary{}, fmt.Errorf(
-			"backup manifest.realm.code invalid: %w", err,
-		)
-	}
-	if err := backup.ValidateCredentialForm(archive.CredentialForm); err != nil {
-		return backup.RestoreSummary{}, fmt.Errorf(
-			"backup credential form %q unsupported: %w",
-			archive.CredentialForm, err,
-		)
-	}
-	mode, err := validateRestoreMode(opts.Mode)
+	plan, err := backup.PrepareRestore(archive, opts)
 	if err != nil {
 		return backup.RestoreSummary{}, err
 	}
-	scope := opts.Scope.Normalize()
-	if err := backup.ValidatePnlResetScope(archive.Data, scope); err != nil {
-		return backup.RestoreSummary{}, err
-	}
-	if scope.Included(backup.SectionActivityHistory) {
-		archivedOrders := make(map[domain.ExternalID]bool, len(archive.Data.Orders))
-		for _, rec := range archive.Data.Orders {
-			archivedOrders[rec.Order.ExternalID] = true
-		}
-		for _, review := range archive.Data.OrderReviews {
-			if review.Held == nil {
-				return backup.RestoreSummary{}, fmt.Errorf("store: restore %s order review %q missing held: %w", backup.SectionActivityHistory, review.Order, domain.ErrInvalid)
-			}
-			if !archivedOrders[review.Order] {
-				return backup.RestoreSummary{}, fmt.Errorf("store: restore %s order review references missing order %q: %w", backup.SectionActivityHistory, review.Order, domain.ErrInvalid)
-			}
-		}
-	}
-	// Re-narrow the archive to the restore scope so a caller may restore a subset
-	// of a full archive; the archive already filtered to its own scope at export.
-	data := backup.FilterData(archive.Data, scope)
-	archiveAccounts := make(map[domain.AccountID]bool, len(data.Accounts))
-	for _, account := range data.Accounts {
-		archiveAccounts[domain.AccountID(account.Code)] = true
-	}
-	for _, receipt := range data.AccountPnlResetReceipts {
-		if !archiveAccounts[receipt.Account] {
-			return backup.RestoreSummary{}, fmt.Errorf("reset receipt requires accounts_groups account %q in archive: %w", receipt.Account, domain.ErrInvalid)
-		}
-	}
-	if accountSelectorNarrowed(scope) && archiveCarriesTrading(data) {
-		return backup.RestoreSummary{}, fmt.Errorf(
-			"store: backup restore with an account selector cannot apply an "+
-				"archive carrying trading rows; restore all accounts or remove "+
-				"the account selector: %w",
-			domain.ErrInvalid,
-		)
-	}
-	if err := backup.ValidateAccountBlocks(data.Accounts); err != nil {
-		return backup.RestoreSummary{}, fmt.Errorf("backup account block invalid: %w", err)
-	}
-
 	db, err := r.db()
 	if err != nil {
 		return backup.RestoreSummary{}, err
-	}
-	if accountSelectorNarrowed(scope) {
-		exists, err := databaseHasVenueOrders(ctx, db)
-		if err != nil {
-			return backup.RestoreSummary{}, err
-		}
-		if exists {
-			return backup.RestoreSummary{}, fmt.Errorf(
-				"store: backup restore with an account selector would narrow "+
-					"existing venue-order links; restore all accounts or remove "+
-					"the account selector: %w",
-				domain.ErrInvalid,
-			)
-		}
-	}
-	archiveHasTradingSection := slices.Contains(
-		archive.Manifest.Sections, backup.SectionTrading,
-	)
-	narrowedTradingReplaceAll := mode == backup.RestoreModeReplaceAll &&
-		accountSelectorNarrowed(scope) && scope.Included(backup.SectionTrading)
-	if mode == backup.RestoreModeReplaceAll &&
-		scope.Included(backup.SectionTrading) &&
-		(!archiveHasTradingSection || narrowedTradingReplaceAll) {
-		exists, err := databaseHasTradingConnections(ctx, db)
-		if err != nil {
-			return backup.RestoreSummary{}, err
-		}
-		if exists && !archiveHasTradingSection {
-			return backup.RestoreSummary{}, fmt.Errorf(
-				"store: the archive carries no trading section; restoring would "+
-					"remove this realm's trading connections: %w",
-				domain.ErrInvalid,
-			)
-		}
-		if exists && narrowedTradingReplaceAll {
-			return backup.RestoreSummary{}, fmt.Errorf(
-				"store: narrowed replace-all restore cannot include the %q "+
-					"section while the target holds trading connections; restore "+
-					"all accounts or remove the account selector: %w",
-				backup.SectionTrading, domain.ErrInvalid,
-			)
-		}
-	}
-	if mode == backup.RestoreModeReplaceAll &&
-		(scope.Included(backup.SectionAccountsGroups) ||
-			scope.Included(backup.SectionActivityHistory)) &&
-		!scope.Included(backup.SectionTrading) {
-		exists, err := databaseHasTradingConnections(ctx, db)
-		if err != nil {
-			return backup.RestoreSummary{}, err
-		}
-		if exists {
-			return backup.RestoreSummary{}, fmt.Errorf(
-				"store: replace-all restore of accounts or activity would "+
-					"invalidate trading state; include the %q section in the "+
-					"same restore scope: %w",
-				backup.SectionTrading,
-				domain.ErrInvalid,
-			)
-		}
 	}
 	dictionaries, err := r.dictionaries()
 	if err != nil {
 		return backup.RestoreSummary{}, err
 	}
-	if scope.Included(backup.SectionActivityHistory) {
+	if plan.Scope.Included(backup.SectionActivityHistory) {
 		r.store.alertResolutionMu.Lock()
 		defer r.store.alertResolutionMu.Unlock()
 	}
@@ -496,6 +377,13 @@ func (r *realmStore) RestoreBackup(
 		return backup.RestoreSummary{}, fmt.Errorf("store: begin restore: %w", err)
 	}
 	defer rollbackTransaction(ctx, &err, tx)
+	var venueOrders, tradingConnections bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM venue_order), EXISTS(SELECT 1 FROM trading_connection)`).Scan(&venueOrders, &tradingConnections); err != nil {
+		return backup.RestoreSummary{}, fmt.Errorf("store: inspect restore target: %w", err)
+	}
+	if err := plan.CheckTarget(venueOrders, tradingConnections); err != nil {
+		return backup.RestoreSummary{}, err
+	}
 	if err := refuseRunningSchedulerJobs(ctx, tx); err != nil {
 		return backup.RestoreSummary{}, err
 	}
@@ -504,9 +392,9 @@ func (r *realmStore) RestoreBackup(
 		store:                             r.store,
 		tx:                                tx,
 		dictionaries:                      dictionaries,
-		mode:                              mode,
-		sourceRealm:                       archive.Manifest.Realm.Code,
-		credentialForm:                    archive.CredentialForm,
+		mode:                              plan.Mode,
+		sourceRealm:                       plan.SourceRealm,
+		credentialForm:                    plan.CredentialForm,
 		validateMarketDataInstance:        opts.ValidateMarketDataInstance,
 		tradingProviderRequiresFeeAccount: opts.TradingProviderRequiresFeeAccount,
 		disableTradingConnections:         opts.DisableTradingConnections,
@@ -515,7 +403,7 @@ func (r *realmStore) RestoreBackup(
 		restoredOrders:                    make(map[domain.ExternalID]bool),
 	}
 
-	if err := rt.run(ctx, scope, data); err != nil {
+	if err := rt.run(ctx, plan.Scope, plan.Data); err != nil {
 		return backup.RestoreSummary{}, err
 	}
 	accounts := make([]domain.AccountID, 0, len(rt.isolationAccounts))
@@ -530,18 +418,6 @@ func (r *realmStore) RestoreBackup(
 	}
 
 	return summary, nil
-}
-
-// validateRestoreMode rejects an empty or unknown restore mode with ErrInvalid.
-func validateRestoreMode(mode backup.RestoreMode) (backup.RestoreMode, error) {
-	switch mode {
-	case backup.RestoreModeReplaceAll,
-		backup.RestoreModeOverwrite,
-		backup.RestoreModeInsertMissing:
-		return mode, nil
-	default:
-		return "", fmt.Errorf("store: unknown restore mode %q: %w", mode, domain.ErrInvalid)
-	}
 }
 
 // restoreTx carries the in-flight restore transaction, the mode and the running
@@ -665,30 +541,12 @@ func accountSelectorNarrowed(scope backup.Scope) bool {
 		(len(scope.Accounts.Accounts) > 0 || len(scope.Accounts.Groups) > 0)
 }
 
-func archiveCarriesTrading(data backup.Data) bool {
-	return len(data.TradingConnections) > 0 ||
-		len(data.TradingInstruments) > 0 ||
-		len(data.TradingAccess) > 0 ||
-		len(data.TestExecutionPolicies) > 0 ||
-		len(data.VenueOrders) > 0
-}
-
 func databaseHasTradingConnections(ctx context.Context, q sqlQueryer) (bool, error) {
 	var exists bool
 	if err := q.QueryRowContext(
 		ctx, `SELECT EXISTS(SELECT 1 FROM trading_connection)`,
 	).Scan(&exists); err != nil {
 		return false, fmt.Errorf("store: inspect trading connections: %w", err)
-	}
-	return exists, nil
-}
-
-func databaseHasVenueOrders(ctx context.Context, q sqlQueryer) (bool, error) {
-	var exists bool
-	if err := q.QueryRowContext(
-		ctx, `SELECT EXISTS(SELECT 1 FROM venue_order)`,
-	).Scan(&exists); err != nil {
-		return false, fmt.Errorf("store: inspect venue-order links: %w", err)
 	}
 	return exists, nil
 }
