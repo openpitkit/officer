@@ -1457,7 +1457,7 @@ func TestLocalNode_OrderReviewPostCommitPanic(t *testing.T) {
 				before := reviewTestDetail(t, n, waiting.ExternalID)
 				original := n.realm
 				ctx := context.Background()
-				signer, err := signing.New(original)
+				signer, err := signing.New(ctx, original)
 				if err != nil {
 					t.Fatal(err)
 				}

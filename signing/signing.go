@@ -86,12 +86,12 @@ var _ fwsigning.Service = (*Service)(nil)
 
 // New constructs a Service backed by st and loads the active key (if any) into
 // the in-memory cache.
-func New(st Store) (*Service, error) {
+func New(ctx context.Context, st Store) (*Service, error) {
 	if st == nil {
 		return nil, fmt.Errorf("signing: nil store")
 	}
 	s := &Service{store: st}
-	if err := s.reloadActive(context.Background()); err != nil {
+	if err := s.reloadActive(ctx); err != nil {
 		return nil, err
 	}
 	return s, nil

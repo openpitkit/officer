@@ -37,7 +37,7 @@ func reportFillChain(t *testing.T) (*backend.Service, frameworkmcp.Source, strin
 	t.Helper()
 	ctx := systemCtx()
 	target, realm := newLocalNode(t)
-	signer, err := appsigning.New(realm)
+	signer, err := appsigning.New(ctx, realm)
 	if err != nil {
 		t.Fatalf("signing.New: %v", err)
 	}

@@ -123,7 +123,7 @@ func newCoinbaseRuntimeTest(t *testing.T) *coinbaseRuntimeTest {
 	h.must(h.realm.UpsertTradingInstrument(ctx, domain.TradingInstrument{Connection: connection.ExternalID, ExternalSymbol: "BTC-USD", BaseAsset: "BTC", QuoteAsset: "USD", Enabled: true}))
 	h.must(h.realm.PutTradingAccess(ctx, domain.TradingAccess{Account: "desk", Connection: connection.ExternalID}))
 	h.dest = domain.TradingDestination{Connection: connection.ExternalID, Route: `{"timeInForce":"GTC"}`}
-	signer, err := signing.New(h.realm)
+	signer, err := signing.New(h.ctx, h.realm)
 	h.must(err)
 	h.service, err = backend.New(h.n, nil, signer, engine.LockSettlementPrice)
 	h.must(err)

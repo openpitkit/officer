@@ -55,7 +55,7 @@ func newBackendReviewTest(t *testing.T, mode string, off bool, held ...bool) (*b
 	if err != nil {
 		t.Fatal(err)
 	}
-	signer, err := signing.New(realm)
+	signer, err := signing.New(ctx, realm)
 	if err != nil {
 		t.Fatal(err)
 	}

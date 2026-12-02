@@ -158,7 +158,7 @@ func (h *etoroRuntimeTest) open() {
 }
 
 func (h *etoroRuntimeTest) start() {
-	signer, err := signing.New(h.realm)
+	signer, err := signing.New(h.ctx, h.realm)
 	h.must(err)
 	service, err := backend.New(h.n, nil, signer, engine.LockSettlementPrice)
 	h.must(err)

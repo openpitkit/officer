@@ -547,7 +547,7 @@ func TestSubmitReview_RealStore(t *testing.T) {
 			})
 			seedRealAccountAndAssets(t, realm, "acc-1")
 			eng.reviews = []domain.ReviewMark{{OrderReject: domain.OrderReject{Code: "order_size_limit", Scope: "account", Policy: "order-size", Reason: "large order"}, Mode: domain.RuleModeReviewWithoutHold}}
-			signer, err := appsigning.New(realm)
+			signer, err := appsigning.New(ctx, realm)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -831,7 +831,7 @@ func newRealServiceWithEngine(
 		t.Fatalf("NewLocalNode: %v", err)
 	}
 	t.Cleanup(func() { _ = n.Close() })
-	signer, err := appsigning.New(realm)
+	signer, err := appsigning.New(ctx, realm)
 	if err != nil {
 		t.Fatalf("signing.New: %v", err)
 	}

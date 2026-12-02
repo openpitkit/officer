@@ -196,7 +196,7 @@ func TestAlpacaRuntimeEndToEnd(t *testing.T) {
 	t.Cleanup(func() { must(closeNode()) })
 	realm, err := st.ForRealm(ctx, domain.DefaultRealm)
 	must(err)
-	signer, err := signing.New(realm)
+	signer, err := signing.New(ctx, realm)
 	must(err)
 	service, err := backend.New(n, nil, signer, engine.LockSettlementPrice)
 	must(err)
@@ -386,7 +386,7 @@ func TestAlpacaRuntimeEndToEnd(t *testing.T) {
 			n, eng, err = node.NewLocalNode(ctx, domain.DefaultRealm, st, engine.NewOpenPitEngineBuildFunc(), fatal, options...)
 			return n, eng, err
 		})
-		builder.SetSigningFactory(func(st store.RealmStore) (fwsigning.Service, error) { return signing.New(st) })
+		builder.SetSigningFactory(func(st store.RealmStore) (fwsigning.Service, error) { return signing.New(context.Background(), st) })
 		builder.SetServiceFactory(func(_ context.Context, n node.Node, md backend.MarketDataRuntime, rt backend.TradingRuntime, signer fwsigning.Service,
 			_ *marketdata.Registry, _ *frameworkmcp.ToolRegistry) (backend.ControlPlane, error) {
 			return backend.New(n, md, signer, engine.LockSettlementPrice, backend.WithTradingRuntime(rt))

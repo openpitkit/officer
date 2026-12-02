@@ -205,7 +205,7 @@ func reproURL(id domain.ExternalID) string {
 func TestOrderReproduction_ByteExactSignedToken(t *testing.T) {
 	ctx := context.Background()
 	st := newReproSigningStore()
-	signer, err := appsigning.New(st)
+	signer, err := appsigning.New(ctx, st)
 	if err != nil {
 		t.Fatalf("new signer: %v", err)
 	}
@@ -343,7 +343,7 @@ func TestOrderReproduction_PreservesOrderedRejectsAndDetails(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	st := newReproSigningStore()
-	signer, err := appsigning.New(st)
+	signer, err := appsigning.New(ctx, st)
 	if err != nil {
 		t.Fatalf("new signer: %v", err)
 	}
@@ -451,7 +451,7 @@ func assertReproducedRejects(
 func TestOrderReproduction_RotatedKeyResolvesNonActive(t *testing.T) {
 	ctx := context.Background()
 	st := newReproSigningStore()
-	signer, err := appsigning.New(st)
+	signer, err := appsigning.New(ctx, st)
 	if err != nil {
 		t.Fatalf("new signer: %v", err)
 	}
@@ -580,7 +580,7 @@ func TestOrderReproduction_ESignOff(t *testing.T) {
 func TestOrderReproduction_SignedResultFields(t *testing.T) {
 	ctx := context.Background()
 	st := newReproSigningStore()
-	signer, err := appsigning.New(st)
+	signer, err := appsigning.New(ctx, st)
 	if err != nil {
 		t.Fatalf("new signer: %v", err)
 	}
@@ -1162,7 +1162,7 @@ func TestOrderReproduction_ReviewRealService(t *testing.T) {
 func TestOrderReproduction_ConfirmOrderShape(t *testing.T) {
 	ctx := context.Background()
 	st := newReproSigningStore()
-	signer, err := appsigning.New(st)
+	signer, err := appsigning.New(ctx, st)
 	if err != nil {
 		t.Fatalf("new signer: %v", err)
 	}
@@ -1257,7 +1257,7 @@ func TestOrderReproduction_ConfirmOrderShape(t *testing.T) {
 // stays unsigned when a later event of the order is signed.
 func TestOrderReproduction_ConfirmSignedAsAnswered(t *testing.T) {
 	ctx := context.Background()
-	signer, err := appsigning.New(newReproSigningStore())
+	signer, err := appsigning.New(ctx, newReproSigningStore())
 	if err != nil {
 		t.Fatalf("new signer: %v", err)
 	}

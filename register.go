@@ -268,7 +268,7 @@ func Register(b *frameworkapp.Builder, cfg Config) error {
 		return nil
 	})
 	b.SetSigningFactory(func(st store.RealmStore) (fwsigning.Service, error) {
-		return signing.New(st)
+		return signing.New(context.Background(), st)
 	})
 	b.SetAuthorizer(accessAuthorizer(func(ctx context.Context, caller domain.Caller, identifier string) error {
 		return accessService.Authorize(ctx, caller, identifier)

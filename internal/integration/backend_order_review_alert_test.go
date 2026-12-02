@@ -76,7 +76,7 @@ func newBackendReviewAlertTest(
 	t.Helper()
 	n, realm, _, _, _ := newIsolationNode(t)
 	order := seedHeldReviewNode(t, n, false)
-	signer, err := signing.New(realm)
+	signer, err := signing.New(t.Context(), realm)
 	if err != nil {
 		t.Fatal(err)
 	}

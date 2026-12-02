@@ -55,7 +55,10 @@ func (f *fakeStore) UpsertSigningKey(_ context.Context, key domain.SigningKey) e
 	return nil
 }
 
-func (f *fakeStore) GetActiveSigningKey(_ context.Context) (domain.SigningKey, bool, error) {
+func (f *fakeStore) GetActiveSigningKey(ctx context.Context) (domain.SigningKey, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.SigningKey{}, false, err
+	}
 	for _, k := range f.keys {
 		if k.Active {
 			return k, true, nil
@@ -145,7 +148,7 @@ func expectFor(p domain.ApprovalPayload) fwsigning.VerifyParams {
 func newServiceWithKey(t *testing.T) (*Service, *fakeStore) {
 	t.Helper()
 	st := newFakeStore()
-	svc, err := New(st)
+	svc, err := New(t.Context(), st)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -161,13 +164,13 @@ func TestStoredSigningKeyMaterialFailureIsInternal(t *testing.T) {
 		KeyID: "corrupt-key", Alg: fwsigning.AlgEd25519, Active: true,
 		PrivateKey: make([]byte, ed25519.SeedSize-1),
 	}
-	if _, err := New(st); !internalFailureAnswer(err) {
+	if _, err := New(t.Context(), st); !internalFailureAnswer(err) {
 		t.Fatalf("stored private key = %v, want internal error", err)
 	}
 }
 
 func TestNewRejectsNilStore(t *testing.T) {
-	if _, err := New(nil); !internalFailureAnswer(err) {
+	if _, err := New(t.Context(), nil); !internalFailureAnswer(err) {
 		t.Fatalf("New with nil store = %v, want internal error", err)
 	}
 }
@@ -184,6 +187,14 @@ func TestSigningOperationsHonorCallerCancellation(t *testing.T) {
 	}
 	if _, err := svc.SignNone(ctx, samplePayload()); !errors.Is(err, context.Canceled) {
 		t.Fatalf("SignNone error = %v", err)
+	}
+}
+
+func TestNewHonorsCallerCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := New(ctx, newFakeStore()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("New with canceled context = %v, want context.Canceled", err)
 	}
 }
 
@@ -320,7 +331,7 @@ func TestVerifyWrongKeyFails(t *testing.T) {
 func TestPublicKeyByID_ResolvesRotatedKey(t *testing.T) {
 	ctx := context.Background()
 	st := newFakeStore()
-	svc, err := New(st)
+	svc, err := New(t.Context(), st)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -743,7 +754,7 @@ func TestImportOpenSSH(t *testing.T) {
 func assertImportSignsVerifies(t *testing.T, material, format string, priv ed25519.PrivateKey) {
 	t.Helper()
 	st := newFakeStore()
-	svc, err := New(st)
+	svc, err := New(t.Context(), st)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -770,7 +781,7 @@ func assertImportSignsVerifies(t *testing.T, material, format string, priv ed255
 
 func TestImportUnsupportedFormat(t *testing.T) {
 	st := newFakeStore()
-	svc, _ := New(st)
+	svc, _ := New(t.Context(), st)
 	if _, err := svc.ImportKey(context.Background(), "x", "bogus"); !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("expected ErrInvalid for unsupported format, got %v", err)
 	}
@@ -778,7 +789,7 @@ func TestImportUnsupportedFormat(t *testing.T) {
 
 func TestImportRawBase64BadLength(t *testing.T) {
 	st := newFakeStore()
-	svc, _ := New(st)
+	svc, _ := New(t.Context(), st)
 	short := base64.StdEncoding.EncodeToString([]byte("too short"))
 	if _, err := svc.ImportKey(context.Background(), short, FormatRawBase64); !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("expected ErrInvalid for bad seed length, got %v", err)
@@ -840,7 +851,7 @@ func TestActivePublicKeyExportRoundTrips(t *testing.T) {
 
 func TestActivePublicKeyNoKey(t *testing.T) {
 	st := newFakeStore()
-	svc, _ := New(st)
+	svc, _ := New(t.Context(), st)
 	if _, err := svc.ActivePublicKey(t.Context(), FormatPEMPKCS8); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("expected ErrNotFound with no active key, got %v", err)
 	}
@@ -848,7 +859,7 @@ func TestActivePublicKeyNoKey(t *testing.T) {
 
 func TestSignNoActiveKey(t *testing.T) {
 	st := newFakeStore()
-	svc, _ := New(st)
+	svc, _ := New(t.Context(), st)
 	if _, err := svc.Sign(t.Context(), samplePayload()); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("expected ErrNotFound signing without a key, got %v", err)
 	}
@@ -856,7 +867,7 @@ func TestSignNoActiveKey(t *testing.T) {
 
 func TestReloadDropsActiveKeyRemovedOutsideService(t *testing.T) {
 	st := newFakeStore()
-	svc, err := New(st)
+	svc, err := New(t.Context(), st)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -878,7 +889,7 @@ func TestVerifyOnlyActiveKeyFailsToLoad(t *testing.T) {
 	}
 	st := newFakeStore()
 	st.keys[key.KeyID] = key
-	if _, err := New(st); !errors.Is(err, ErrNoPrivateMaterial) {
+	if _, err := New(t.Context(), st); !errors.Is(err, ErrNoPrivateMaterial) {
 		t.Fatalf("New with active verify-only key = %v, want ErrNoPrivateMaterial", err)
 	}
 }

@@ -264,7 +264,7 @@ func newFixture(t *testing.T, classes ...bool) *fixture {
 	t.Cleanup(func() { must(t, n.Close()) })
 	realm, err := st.ForRealm(testCtx, domain.DefaultRealm)
 	must(t, err)
-	signer, err := signing.New(realm)
+	signer, err := signing.New(testCtx, realm)
 	must(t, err)
 	svc, err := backend.New(n, nil, signer, engine.LockSettlementPrice)
 	must(t, err)
