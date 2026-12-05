@@ -66,7 +66,7 @@
   },
   "agent": {
     "title": "Conecte su agente de IA",
-    "lead": "Su agente se comunica con Officer mediante MCP. De forma predeterminada lee y comprueba órdenes y no cambia nada; puede permitir más en Acceso MCP.",
+    "lead": "Su agente se comunica con Officer mediante MCP. De forma predeterminada lee, comprueba órdenes y envía órdenes simuladas; puede permitir más en Acceso MCP.",
     "warning": "Entregue al agente solo este token - nunca el token de API ni la contraseña del panel: con ellos eludiría sus límites de MCP.",
     "later": "Conectar más tarde"
   },

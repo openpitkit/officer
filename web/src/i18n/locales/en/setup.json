@@ -66,7 +66,7 @@
   },
   "agent": {
     "title": "Connect your AI agent",
-    "lead": "Your agent talks to Officer over MCP. By default it reads and checks orders and changes nothing; allow more on MCP access.",
+    "lead": "Your agent talks to Officer over MCP. By default it reads, checks orders and sends paper orders; allow more on MCP access.",
     "warning": "Give the agent this token only - never the API token or the panel password: with those it steps around its MCP limits.",
     "later": "Connect later"
   },

@@ -310,9 +310,10 @@ records, per tool, what it does, whether it mutates state, and whether it is
 implemented - a catalogued name that is not implemented is listed but not
 callable.
 
-Non-mutating tools are enabled by default. Every tool that changes state ships
-disabled, stays disabled until an operator enables it by name, and refuses the
-call while it is off.
+Non-mutating tools are enabled by default, and so is `send_paper_order`. Every
+other tool that changes state ships disabled, stays disabled until an operator
+enables it by name, and refuses the call while it is off. An operator can
+disable any tool by name.
 
 An error Officer reports for a tool call answers a text of the form
 `<code>: <message>`, with the same code and message the REST API answers for
@@ -633,7 +634,8 @@ sends the confirmation.
 
 A venue-linked order is managed by its venue connection. Manual execution
 reports, confirm and cancel refuse it with `venue_order_managed`. Trading MCP
-tools follow the catalog rule above: mutating tools ship disabled.
+tools follow the catalog rule above: `send_paper_order` ships enabled and
+every other mutating tool ships disabled.
 
 Access to a connection is granted to an Officer account or an account group:
 `PUT` and `DELETE /trading/connections/{id}/access` take `account` or

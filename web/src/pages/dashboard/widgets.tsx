@@ -159,10 +159,15 @@ function SlashCount({
   );
 }
 
-function mcpChipVariant(cmd: McpCommand): "danger" | "warn" | "neutral" {
-  if (cmd.protective) return "danger";
-  if (cmd.mutating) return "warn";
-  return "neutral";
+// A protective command is red, a mutating one that is not protective takes the
+// main text colour so it reads apart from the muted read-only chips.
+function mcpChipProps(cmd: McpCommand): {
+  variant: "danger" | "neutral";
+  className?: string;
+} {
+  if (cmd.protective) return { variant: "danger" };
+  if (cmd.mutating) return { variant: "neutral", className: "text-text" };
+  return { variant: "neutral" };
 }
 
 export function McpAccessCard() {
@@ -177,7 +182,7 @@ export function McpAccessCard() {
           <DashboardNote>{t("mcp.none")}</DashboardNote>
         ) : (
           enabled.map((cmd) => (
-            <Badge key={cmd.name} variant={mcpChipVariant(cmd)}>
+            <Badge key={cmd.name} {...mcpChipProps(cmd)}>
               {cmd.name}
             </Badge>
           ))

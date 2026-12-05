@@ -807,7 +807,7 @@ func TestTradingMCPEndToEnd(t *testing.T) {
 		t.Fatal("disabled mutating tool reached the venue")
 	}
 	// An agent may not create, map or grant, so the operator does it over REST.
-	id := f.setupSend("REST")
+	id := f.setupSend()
 	f.rest(http.MethodPut, "/mcp-access/check_trading_connection", map[string]any{"enabled": true}, http.StatusOK)
 	tradingE2EAssertStorage(t, tradingE2EStructured[map[string]bool](t, f.mcp("get_credential_storage", map[string]any{}, false)), true)
 	check := tradingE2EStructured[struct {
@@ -1031,18 +1031,15 @@ func (f *tradingE2E) sendVenue(surface string, mode domain.TradingMode, input ma
 }
 
 // setupSend has the operator create a connection, map AAPL and grant desk over
-// REST, and returns the connection id. For the MCP surface it also enables
-// send_paper_order, the call the agent then makes.
-func (f *tradingE2E) setupSend(surface string) string {
+// REST, and returns the connection id. It does not touch MCP access:
+// send_paper_order, the call the agent then makes, is enabled by default.
+func (f *tradingE2E) setupSend() string {
 	f.t.Helper()
 	id := f.createREST()
 	path := "/trading/connections/" + id
 	f.rest(http.MethodPut, path+"/instruments", map[string]any{"externalSymbol": "AAPL",
 		"baseAsset": "AAPL", "quoteAsset": "USD", "enabled": true}, http.StatusOK)
 	f.rest(http.MethodPut, path+"/access", map[string]any{"account": "desk"}, http.StatusOK)
-	if surface == "MCP" {
-		f.rest(http.MethodPut, "/mcp-access/send_paper_order", map[string]any{"enabled": true}, http.StatusOK)
-	}
 	return id
 }
 
@@ -1057,7 +1054,7 @@ func TestTradingSendPaperEndToEnd(t *testing.T) {
 	for _, surface := range []string{"REST", "MCP"} {
 		t.Run(surface, func(t *testing.T) {
 			f := newTradingE2E(t, true)
-			id := f.setupSend(surface)
+			id := f.setupSend()
 			for _, account := range []string{"desk", "fees"} {
 				f.rest(http.MethodPost, "/accounts/"+account+"/adjustments?missingAccount=reject",
 					map[string]any{"type": "deposit", "asset": "USD", "averageEntryPrice": "1", "realizedPnl": "0",
@@ -2169,7 +2166,7 @@ func TestTradingSendLiveEndToEnd(t *testing.T) {
 
 func TestTradingSendPaperAlpacaGoodTillCancelledMCP(t *testing.T) {
 	f := newTradingE2E(t, true)
-	id := f.setupSend("MCP")
+	id := f.setupSend()
 	f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject",
 		map[string]any{"type": "deposit", "asset": "USD", "averageEntryPrice": "1", "realizedPnl": "0",
 			"balance": map[string]any{"mode": "absolute", "value": "1000"}}, http.StatusCreated)
@@ -2223,17 +2220,18 @@ func TestTradingSendPaperRefusalsEndToEnd(t *testing.T) {
 		t.Run(surface, func(t *testing.T) {
 			f := newTradingE2E(t, true)
 			if surface == "MCP" {
+				f.rest(http.MethodPut, "/mcp-access/send_paper_order", map[string]any{"enabled": false}, http.StatusOK)
 				result := f.mcp("send_paper_order", tradingE2ESendInput(""), true)
 				text, ok := result.Content[0].(*sdkmcp.TextContent)
 				if !ok || !strings.Contains(text.Text, `Command "send_paper_order" is disabled in the Pit Officer panel`) {
-					t.Fatal("paper send must default to disabled and refuse with the panel notice")
+					t.Fatal("an operator-disabled paper send must refuse with the panel notice")
 				}
 				f.rest(http.MethodPut, "/mcp-access/send_paper_order", map[string]any{"enabled": true}, http.StatusOK)
 			}
 			missing := tradingE2ESendInput("")
 			missing["id"] = "no-destination"
 			f.sendPaper(surface, missing, http.StatusConflict, "no_destination")
-			id := f.setupSend(surface)
+			id := f.setupSend()
 			for _, price := range []string{"1e2147483647", "1e-2147483648"} {
 				input := tradingE2ESendInput(id)
 				input["id"], input["price"] = "bad-price", price
@@ -2689,7 +2687,7 @@ func TestTradingAgentTightenOnlyEndToEnd(t *testing.T) {
 		f := newTradingE2E(t, false)
 		f.group("team")
 		f.rest(http.MethodPost, "/assets", map[string]any{"code": "MSFT"}, http.StatusCreated)
-		id := f.setupSend("REST")
+		id := f.setupSend()
 		f.rest(http.MethodPut, "/trading/connections/"+id+"/fee-account", map[string]any{"account": "fees"}, http.StatusOK)
 		for _, name := range tools {
 			f.rest(http.MethodPut, "/mcp-access/"+name, map[string]any{"enabled": true}, http.StatusOK)
@@ -2748,7 +2746,7 @@ func TestTradingAgentTightenOnlyEndToEnd(t *testing.T) {
 	// that account's grant: the fees would then be skipped.
 	t.Run("last sender revoke", func(t *testing.T) {
 		f := newTradingE2E(t, false)
-		id := f.setupSend("REST")
+		id := f.setupSend()
 		f.rest(http.MethodPut, "/mcp-access/revoke_trading_access", map[string]any{"enabled": true}, http.StatusOK)
 		before, _ := f.agentState(id)
 		f.mcpLoosening("revoke_trading_access", map[string]any{"connection": id, "account": "desk"})
@@ -2963,7 +2961,7 @@ func TestTradingStreamFailureEndToEnd(t *testing.T) {
 			f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject",
 				map[string]any{"type": "deposit", "asset": "USD", "averageEntryPrice": "1", "realizedPnl": "0",
 					"balance": map[string]any{"mode": "absolute", "value": "1000"}}, http.StatusCreated)
-			id := f.setupSend("REST")
+			id := f.setupSend()
 			polltest.Until(func() bool {
 				return f.health().State == "degraded"
 			}) // degraded connection
