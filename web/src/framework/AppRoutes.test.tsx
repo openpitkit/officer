@@ -44,6 +44,7 @@ describe("AppRoutes", () => {
           user={null}
           visibility={allowAllAuth.visibility}
           hasPermission={(right) => rights.includes(right)}
+          can={allowAllAuth.can}
         >
           <AppRoutes />
           <LocationProbe />

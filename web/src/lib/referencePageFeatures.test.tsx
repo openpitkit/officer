@@ -46,6 +46,7 @@ function Wrapper({ children }: { children: ReactNode }) {
     <AuthProvider
       user={null}
       hasPermission={(right) => rights.includes(right)}
+      can={allowAllAuth.can}
       visibility={limitedAccountVisibility}
     >
       <ReferencePageContext.Provider value={rules}>
