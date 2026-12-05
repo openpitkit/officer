@@ -22,7 +22,7 @@ import { useOverview } from "@/api/useOverview";
 import { Page } from "@/components/Page";
 import { ErrorState, StaleState, TableSkeleton } from "@/components/PageStates";
 import { Button } from "@/components/ui/button";
-import { DashboardWidgets } from "@/framework";
+import { DashboardWidgets, useCan } from "@/framework";
 import { usePermittedWidgets } from "@/framework/registries/widgets";
 import type { DashboardReadyWidgetProps } from "@/pages/dashboard/widgets";
 
@@ -38,7 +38,9 @@ const AUDIT_WIDGET_IDS = ["audit-strip"];
 export function Dashboard() {
   const { t } = useTranslation("dashboard");
   const { t: tc } = useTranslation();
-  const overviewEnabled = usePermittedWidgets(OVERVIEW_WIDGET_IDS).length > 0;
+  const canOverview = useCan()("overview.get");
+  const permittedOverviewWidgets = usePermittedWidgets(OVERVIEW_WIDGET_IDS);
+  const overviewEnabled = canOverview && permittedOverviewWidgets.length > 0;
   const { load, reload } = useOverview(overviewEnabled);
   const refreshing = load.state === "loading";
 

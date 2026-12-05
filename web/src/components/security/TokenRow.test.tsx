@@ -15,13 +15,14 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-import { render, screen, within } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import type { AccessTokenKind } from "@/api/access";
 import { TokenRow } from "@/components/security/TokenRow";
 import { ApiError } from "@/framework";
+import { renderWithApi } from "@/test/apiClient";
 
 const AGENT_TOKEN =
   "pit_officer_mcp_Q2x7bWv9R1t4YzK8pN3sJd6HfL0aEu5cXg2iTo7Vr4w";
@@ -33,7 +34,9 @@ function renderRow(
   token: string,
   onRegenerate = vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
 ) {
-  render(<TokenRow kind={kind} token={token} onRegenerate={onRegenerate} />);
+  renderWithApi(
+    <TokenRow kind={kind} token={token} onRegenerate={onRegenerate} />,
+  );
   return { onRegenerate };
 }
 

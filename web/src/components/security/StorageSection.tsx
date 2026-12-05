@@ -36,9 +36,11 @@ import {
   encryptionValue,
   signingValue,
 } from "@/components/security/storageValues";
+import { canReadSigningKeys } from "@/components/signingKeysRights";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { useCan } from "@/framework";
 import { accountScope } from "@/lib/accountScope";
 
 /**
@@ -146,8 +148,11 @@ function AccountModeRow() {
  */
 export function StorageSection() {
   const { t } = useTranslation("service");
-  const { load: storage } = useCredentialStorage();
-  const { load: signing } = useSigningKeys();
+  const can = useCan();
+  const canStorage = can("credential-storage.get");
+  const canSigning = canReadSigningKeys(can);
+  const { load: storage } = useCredentialStorage(canStorage);
+  const { load: signing } = useSigningKeys(canSigning);
   return (
     <Card>
       <CardHeader>
@@ -158,8 +163,8 @@ export function StorageSection() {
           <ExposedSecretsNotice count={storage.data.resealedSecrets} />
         )}
         <div>
-          <EncryptionRow storage={storage} />
-          <SigningRow signing={signing} />
+          {canStorage && <EncryptionRow storage={storage} />}
+          {canSigning && <SigningRow signing={signing} />}
           <AccountModeRow />
         </div>
       </CardContent>

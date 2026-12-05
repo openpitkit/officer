@@ -39,12 +39,14 @@ export function storesPlaintextKeys(
   );
 }
 
-/** Poll GET /credential-storage. */
-export function useCredentialStorage(): PollingResult<CredentialStorage> {
+/** Poll GET /credential-storage; not requested while `enabled` is false. */
+export function useCredentialStorage(
+  enabled = true,
+): PollingResult<CredentialStorage> {
   const client = useApiClient();
   const fetcher = useCallback(
     (signal: AbortSignal) => fetchCredentialStorage(client, signal),
     [client],
   );
-  return usePolling(fetcher);
+  return usePolling(fetcher, undefined, undefined, enabled);
 }

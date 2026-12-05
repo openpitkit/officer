@@ -49,7 +49,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { ApiError, ColumnHeader, useOfficerApi } from "@/framework";
+import { ApiError, ColumnHeader, useCan, useOfficerApi } from "@/framework";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -131,9 +131,13 @@ function ProtectiveEnableDialog({
 
 function CommandsTable({
   commands,
+  canToggle,
   onToggle,
 }: {
   commands: McpCommand[];
+  /** Whether the host allows `mcp-access.set.put`; the toggle column is
+   *  absent without it. */
+  canToggle: boolean;
   onToggle: (cmd: McpCommand, next: boolean) => void;
 }) {
   const { t } = useTranslation("mcp");
@@ -141,11 +145,13 @@ function CommandsTable({
     <Table>
       <TableHeader>
         <TableRow className="hover:bg-transparent">
-          <TableHead className="w-8">
-            <ColumnHeader description={t("table.columnDescriptions.on")}>
-              {t("table.on")}
-            </ColumnHeader>
-          </TableHead>
+          {canToggle && (
+            <TableHead className="w-8">
+              <ColumnHeader description={t("table.columnDescriptions.on")}>
+                {t("table.on")}
+              </ColumnHeader>
+            </TableHead>
+          )}
           <TableHead>
             <ColumnHeader description={t("table.columnDescriptions.command")}>
               {t("table.command")}
@@ -168,15 +174,17 @@ function CommandsTable({
       <TableBody>
         {commands.map((cmd) => (
           <TableRow key={cmd.name}>
-            <TableCell>
-              <input
-                type="checkbox"
-                checked={cmd.enabled}
-                onChange={(e) => onToggle(cmd, e.target.checked)}
-                className="accent-[var(--accent)] h-4 w-4 cursor-pointer"
-                aria-label={t("table.enableAriaLabel", { name: cmd.name })}
-              />
-            </TableCell>
+            {canToggle && (
+              <TableCell>
+                <input
+                  type="checkbox"
+                  checked={cmd.enabled}
+                  onChange={(e) => onToggle(cmd, e.target.checked)}
+                  className="accent-[var(--accent)] h-4 w-4 cursor-pointer"
+                  aria-label={t("table.enableAriaLabel", { name: cmd.name })}
+                />
+              </TableCell>
+            )}
 
             <TableCell>
               <div className="flex flex-col gap-y-0.5">
@@ -231,7 +239,10 @@ function CommandsTable({
 // ---------------------------------------------------------------------------
 
 export function McpAccess() {
-  const { load, reload } = useMcpAccess();
+  const can = useCan();
+  const canList = can("mcp-access.list.get");
+  const canToggle = can("mcp-access.set.put");
+  const { load, reload } = useMcpAccess(canList);
   const { setMcpCommand } = useOfficerApi();
 
   // Local snapshot so toggling reflects immediately while the PUT is in flight.
@@ -282,13 +293,15 @@ export function McpAccess() {
     <Page
       title={t("access.title")}
       actions={
-        <RefreshButton
-          onClick={() => {
-            setLocalCommands(null);
-            reload();
-          }}
-          busy={isLoading}
-        />
+        canList && (
+          <RefreshButton
+            onClick={() => {
+              setLocalCommands(null);
+              reload();
+            }}
+            busy={isLoading}
+          />
+        )
       }
     >
       <ConnectAgent />
@@ -306,21 +319,29 @@ export function McpAccess() {
         <ErrorBanner message={error} onDismiss={() => setError(null)} />
       )}
 
-      {isLoading && commands === null && <TableSkeleton cols={4} />}
+      {canList && (
+        <>
+          {isLoading && commands === null && <TableSkeleton cols={4} />}
 
-      <StaleState load={load} reload={reload} />
-      {load.state === "error" && commands === null && (
-        <ErrorState
-          message={load.error}
-          onRetry={() => {
-            setLocalCommands(null);
-            reload();
-          }}
-        />
-      )}
+          <StaleState load={load} reload={reload} />
+          {load.state === "error" && commands === null && (
+            <ErrorState
+              message={load.error}
+              onRetry={() => {
+                setLocalCommands(null);
+                reload();
+              }}
+            />
+          )}
 
-      {commands !== null && (
-        <CommandsTable commands={commands} onToggle={handleToggle} />
+          {commands !== null && (
+            <CommandsTable
+              commands={commands}
+              canToggle={canToggle}
+              onToggle={handleToggle}
+            />
+          )}
+        </>
       )}
 
       <ProtectiveEnableDialog

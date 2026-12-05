@@ -30,6 +30,7 @@ import { hiddenPermission } from "./ids";
 const hostAuth: AuthContextValue = {
   user: null,
   hasPermission: (permission) => permission !== hiddenPermission,
+  can: () => true,
   visibility: { all: true, accounts: [], accountGroups: [] },
 };
 

@@ -18,7 +18,7 @@
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CircleAlert } from "lucide-react";
-import { ActionButton, useApiClient } from "@/framework";
+import { ActionButton, useApiClient, useCan } from "@/framework";
 import { cn } from "@/lib/utils";
 import {
   fetchResetSchedule,
@@ -72,6 +72,7 @@ export function AccountRealizedPnl({
   onReset?: () => void;
 }) {
   const { t } = useTranslation("accounts");
+  const can = useCan();
   const haltText = pnlHaltText(t, account.pnlHaltReason);
   return (
     <span
@@ -93,7 +94,7 @@ export function AccountRealizedPnl({
       ) : (
         pnlText(account.pnl)
       )}
-      {onReset && (
+      {onReset && can("accounts.realized-pnl.reset.post") && (
         <ActionButton
           icon="reset-pnl"
           title={t("pnlReset.action", { account: account.code })}
@@ -154,11 +155,13 @@ export function ResetAccountPnlConfirm({
 export function AccountPnlResetSchedule() {
   const { t } = useTranslation("accounts");
   const client = useApiClient();
+  const canRead = useCan()("account-pnl-reset-schedule.get");
   const fetcher = useCallback(
     (signal: AbortSignal) => fetchResetSchedule(client, signal),
     [client],
   );
-  const { load, reload } = usePolling(fetcher);
+  const { load, reload } = usePolling(fetcher, 5000, undefined, canRead);
+  if (!canRead) return null;
   return (
     <section className="flex flex-col gap-y-4 border-t border-border pt-6">
       <h2 className="text-sm font-medium">{t("pnlReset.schedule")}</h2>
@@ -197,6 +200,9 @@ function ScheduleEditor({
 }) {
   const { t } = useTranslation("accounts");
   const client = useApiClient();
+  const can = useCan();
+  const canSave = can("account-pnl-reset-schedule.put");
+  const canRecover = can("account-pnl-reset-schedule.recover.post");
   const load = { state: "ready", data: state, error: loadError } as const;
   const [editing, setEditing] = useState(state);
   const [time, setTime] = useState(state.job?.spec.schedule.time ?? "");
@@ -352,7 +358,7 @@ function ScheduleEditor({
               <ErrorBanner message={job.error || job.last?.error || ""} />
             )}
           </div>
-          {editing && !recovery ? (
+          {editing && !recovery && canSave ? (
             <div className="flex max-w-xl flex-col gap-y-4">
               <label className="flex items-center gap-2 text-sm">
                 <Input
@@ -460,32 +466,34 @@ function ScheduleEditor({
       {error && <ErrorBanner message={error} />}
       <div className="flex gap-2">
         {load.state === "ready" &&
-          (recovery ? (
-            <>
-              <Button
-                variant="outline"
-                disabled={busy}
-                onClick={() => void recover("skip")}
-              >
-                {t("pnlReset.skip")}
-              </Button>
-              <Button disabled={busy} onClick={() => void recover("retry")}>
-                {t("pnlReset.retry")}
-              </Button>
-            </>
-          ) : (
-            <Button
-              disabled={
-                busy ||
-                !editing ||
-                job?.state === "running" ||
-                !!load.data.runtimeError
-              }
-              onClick={() => void save()}
-            >
-              {t("common:actions.save")}
-            </Button>
-          ))}
+          (recovery
+            ? canRecover && (
+                <>
+                  <Button
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => void recover("skip")}
+                  >
+                    {t("pnlReset.skip")}
+                  </Button>
+                  <Button disabled={busy} onClick={() => void recover("retry")}>
+                    {t("pnlReset.retry")}
+                  </Button>
+                </>
+              )
+            : canSave && (
+                <Button
+                  disabled={
+                    busy ||
+                    !editing ||
+                    job?.state === "running" ||
+                    !!load.data.runtimeError
+                  }
+                  onClick={() => void save()}
+                >
+                  {t("common:actions.save")}
+                </Button>
+              ))}
       </div>
     </>
   );

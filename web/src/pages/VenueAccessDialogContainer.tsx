@@ -29,7 +29,7 @@ import {
   VenueAccessDialog,
   type VenueAccessDialogRow,
 } from "@/components/venues";
-import { useOfficerApi } from "@/framework";
+import { useCan, useOfficerApi } from "@/framework";
 
 /** Router path of the page that sets up trading connections, their fee
  *  accounts and venue accounts. */
@@ -218,7 +218,8 @@ function AccountAccessDialog({
   onClose: () => void;
 }) {
   const { t } = useTranslation("accounts");
-  const accountState = useAccountState(code);
+  const canState = useCan()("accounts.get");
+  const accountState = useAccountState(code, canState);
   const { load } = accountState;
   return (
     <AccessDialog
@@ -232,15 +233,15 @@ function AccountAccessDialog({
       trading={trading}
       onClose={onClose}
     >
-      {load.state === "loading" && (
+      {canState && load.state === "loading" && (
         <p className="text-xs text-muted">{t("tradingCheck.checking")}</p>
       )}
-      {load.state === "error" && (
+      {canState && load.state === "error" && (
         <ErrorBanner
           message={t("venueAccessGroupCheckFailed", { error: load.error })}
         />
       )}
-      <StaleState load={load} reload={accountState.reload} />
+      {canState && <StaleState load={load} reload={accountState.reload} />}
     </AccessDialog>
   );
 }

@@ -57,6 +57,7 @@ import {
   SortableHeader,
   TradesButton,
   TradingButton,
+  useCan,
   useOfficerApi,
 } from "@/framework";
 import {
@@ -103,6 +104,8 @@ import { useAssetCodeSuggestions } from "@/lib/useAssetCodeSuggestions";
 import { cn } from "@/lib/utils";
 
 type AssetsTab = "assets" | "classes";
+/** The tabs in the order the first allowed one is the default. */
+const ASSETS_TABS: AssetsTab[] = ["assets", "classes"];
 
 const ASSET_SORT_KEYS = new Set(["assetClass", "code", "title"]);
 const ASSET_CLASS_SORT_KEYS = new Set(["assetCount", "code", "title"]);
@@ -148,7 +151,7 @@ function CreateAssetDialog({
   onCreated: () => void;
 }) {
   const { t } = useTranslation("assets");
-  const features = useReferencePageFeatures();
+  const can = useCan();
   const { createAsset } = useOfficerApi();
   const [open, setOpen] = useState(false);
   const [code, setCode] = useState("");
@@ -234,7 +237,7 @@ function CreateAssetDialog({
               disabled={busy}
             />
           </div>
-          {features.classes && (
+          {can("asset_classes.list.get") && (
             <div className="flex flex-col gap-y-2">
               <Label htmlFor="asset-class">{t("createAsset.classLabel")}</Label>
               <Autocomplete
@@ -425,7 +428,7 @@ function EditAssetDialog({
   onDone: (updated: Asset) => void;
 }) {
   const { t } = useTranslation("assets");
-  const features = useReferencePageFeatures();
+  const can = useCan();
   const { updateAsset } = useOfficerApi();
   const [code, setCode] = useState("");
   const [title, setTitle] = useState("");
@@ -513,7 +516,7 @@ function EditAssetDialog({
               disabled={busy}
             />
           </div>
-          {features.classes && (
+          {can("asset_classes.list.get") && (
             <div className="flex flex-col gap-y-2">
               <Label htmlFor="asset-edit-class">
                 {t("editAsset.classLabel")}
@@ -899,6 +902,7 @@ function AssetsTable({
   onDelete: (asset: Asset) => void;
 }) {
   const features = useReferencePageFeatures();
+  const can = useCan();
   const { t } = useTranslation("assets");
   const { t: tc } = useTranslation("common");
   return (
@@ -998,7 +1002,7 @@ function AssetsTable({
                         onClick={() => onFilterAsset(asset)}
                       />
                     )}
-                    {features.manage && (
+                    {can("assets.update.put") && (
                       <EditButton
                         size={28}
                         onClick={() => onEditAsset(asset)}
@@ -1023,8 +1027,7 @@ function AssetsTable({
                   >
                     {asset.assetClass || t("noClass")}
                   </span>
-                  {features.classes &&
-                    asset.assetClass !== "" &&
+                  {asset.assetClass !== "" &&
                     selectedClass !== asset.assetClass && (
                       <span className="ml-auto flex shrink-0 items-center">
                         <FilterByButton
@@ -1082,7 +1085,7 @@ function AssetsTable({
                       onClick={() => onOpenHistory(asset)}
                     />
                   )}
-                  {features.manage && (
+                  {can("assets.delete.delete") && (
                     <DeleteButton
                       title={tc("rowActions.deleteTitle", {
                         entity: asset.code,
@@ -1128,6 +1131,7 @@ function ClassesPanel({
   onDelete: (assetClass: AssetClass) => void;
 }) {
   const features = useReferencePageFeatures();
+  const can = useCan();
   const { t } = useTranslation("assets");
   const { t: tc } = useTranslation("common");
   return (
@@ -1225,7 +1229,7 @@ function ClassesPanel({
                     )}
                   </span>
                   <span className="ml-auto flex shrink-0 items-center">
-                    {features.manage && (
+                    {can("asset_classes.update.put") && (
                       <EditButton
                         size={28}
                         onClick={() => onEdit(assetClass)}
@@ -1256,7 +1260,7 @@ function ClassesPanel({
 
               <TableCell className="w-[8.5rem] text-right">
                 <RowActions>
-                  {features.assets && (
+                  {can("assets.list.get") && (
                     <FilterByButton
                       title={tc("rowActions.filterByTitle", {
                         field: assetClass.code,
@@ -1267,7 +1271,7 @@ function ClassesPanel({
                       onClick={() => onSelect(assetClass.code)}
                     />
                   )}
-                  {features.assets && (
+                  {can("assets.list.get") && (
                     <ShareLinkButton
                       href={absoluteAppUrl(
                         `/assets?class=${encodeURIComponent(assetClass.code)}`,
@@ -1278,7 +1282,7 @@ function ClassesPanel({
                       copiedTitle={tc("rowActions.copiedLink")}
                     />
                   )}
-                  {features.manage &&
+                  {can("asset_classes.delete.delete") &&
                     (features.forceDelete || assetClass.assetCount === 0) && (
                       <DeleteButton
                         title={tc("rowActions.deleteTitle", {
@@ -1302,22 +1306,28 @@ function ClassesPanel({
 // ---------------------------------------------------------------------------
 
 export function Assets() {
-  const features = useReferencePageFeatures();
+  const can = useCan();
+  const tabAllowed = {
+    assets: can("assets.list.get"),
+    classes: can("asset_classes.list.get"),
+  };
   const { t } = useTranslation("assets");
   const { t: tc } = useTranslation("common");
   const { fetchAssetClasses } = useOfficerApi();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
-  const initialTab: AssetsTab =
-    features.classes &&
-    (!features.assets || searchParams.get("tab") === "classes")
+  const allowedTabs = ASSETS_TABS.filter((tabId) => tabAllowed[tabId]);
+  // With no allowed tab there is none: no list is shown or requested.
+  const initialTab: AssetsTab | null =
+    (searchParams.get("tab") === "classes" && tabAllowed.classes
       ? "classes"
-      : "assets";
+      : allowedTabs[0]) ?? null;
   const seedAssets = initialTab === "assets";
   const seedClasses = initialTab === "classes";
-  const [selectedTab, setTab] = useState<AssetsTab>(initialTab);
-  const tab = features[selectedTab] ? selectedTab : initialTab;
+  const [selectedTab, setTab] = useState<AssetsTab | null>(initialTab);
+  const tab =
+    selectedTab !== null && tabAllowed[selectedTab] ? selectedTab : initialTab;
   const [assetSort, setAssetSort] = useState<{
     sort?: string;
     order?: SortOrder;
@@ -1340,7 +1350,7 @@ export function Assets() {
   // A shared deep link (?class=<code>) seeds the initial exact-class filter,
   // matching the "filter by class" action; the operator owns it thereafter.
   const [selectedClass, setSelectedClass] = useState<string | null>(() =>
-    features.classes && seedAssets ? searchParams.get("class") : null,
+    seedAssets ? searchParams.get("class") : null,
   );
   const [selectedAsset, setSelectedAsset] = useState<string | null>(() =>
     seedAssets ? searchParams.get("asset") : null,
@@ -1352,7 +1362,7 @@ export function Assets() {
   const [classSearch, setClassSearch] = useState(
     seedClasses
       ? (searchParams.get("code") ?? "")
-      : features.classes
+      : tabAllowed.classes
         ? (searchParams.get("classSearch") ?? "")
         : "",
   );
@@ -1421,10 +1431,10 @@ export function Assets() {
       debouncedClassSearch,
     ],
   );
-  const { load, reload } = useAssets(assetListFilters, features.assets);
+  const { load, reload } = useAssets(assetListFilters, tabAllowed.assets);
   const { load: classesLoad, reload: reloadClasses } = useAssetClasses(
     assetClassListFilters,
-    features.classes,
+    tabAllowed.classes,
   );
 
   const assetPageData = load.state === "ready" ? load.data : null;
@@ -1443,7 +1453,7 @@ export function Assets() {
 
   useEffect(() => {
     const query = (selectedClass ?? debouncedClassSearch).trim();
-    if (!features.classes || query === "") {
+    if (!tabAllowed.classes || query === "") {
       return;
     }
     const controller = new AbortController();
@@ -1468,7 +1478,7 @@ export function Assets() {
       });
     return () => controller.abort();
   }, [
-    features.classes,
+    tabAllowed.classes,
     debouncedClassSearch,
     fetchAssetClasses,
     selectedClass,
@@ -1586,48 +1596,49 @@ export function Assets() {
     <Page
       title={t("page.title")}
       actions={
-        <>
-          <PageSizeSelect
-            value={tab === "assets" ? assetSize : classSize}
-            onChange={(value) => {
-              if (tab === "assets") {
-                setAssetSize(value);
-                setAssetPage(0);
-              } else {
-                setClassSize(value);
-                setClassPage(0);
+        tab === null ? undefined : (
+          <>
+            <PageSizeSelect
+              value={tab === "assets" ? assetSize : classSize}
+              onChange={(value) => {
+                if (tab === "assets") {
+                  setAssetSize(value);
+                  setAssetPage(0);
+                } else {
+                  setClassSize(value);
+                  setClassPage(0);
+                }
+              }}
+              ariaLabel={t("pagination.pageSize.ariaLabel")}
+              rowCountLabel={(count) =>
+                t("pagination.pageSize.rowCount", { count })
               }
-            }}
-            ariaLabel={t("pagination.pageSize.ariaLabel")}
-            rowCountLabel={(count) =>
-              t("pagination.pageSize.rowCount", { count })
-            }
-          />
-          <RefreshButton
-            onClick={reloadAll}
-            busy={
-              (features.assets && load.state === "loading") ||
-              (features.classes && classesLoad.state === "loading")
-            }
-          />
-          {features.manage && features.classes && (
-            <CreateClassDialog onCreated={reloadClasses} />
-          )}
-          {features.manage && features.assets && (
-            <CreateAssetDialog
-              classSuggestions={classSuggestions}
-              onCreated={reloadAll}
             />
-          )}
-        </>
+            <RefreshButton
+              onClick={reloadAll}
+              busy={
+                (tabAllowed.assets && load.state === "loading") ||
+                (tabAllowed.classes && classesLoad.state === "loading")
+              }
+            />
+            {can("asset_classes.create.post") && tabAllowed.classes && (
+              <CreateClassDialog onCreated={reloadClasses} />
+            )}
+            {can("assets.create.post") && tabAllowed.assets && (
+              <CreateAssetDialog
+                classSuggestions={classSuggestions}
+                onCreated={reloadAll}
+              />
+            )}
+          </>
+        )
       }
     >
       <p className="text-xs text-muted-lt">{t("page.description")}</p>
 
-      <div className="flex w-fit gap-1 rounded-card border border-border bg-surface-2 p-1">
-        {(["assets", "classes"] as AssetsTab[])
-          .filter((tabId) => features[tabId])
-          .map((tabId) => (
+      {allowedTabs.length > 0 && (
+        <div className="flex w-fit gap-1 rounded-card border border-border bg-surface-2 p-1">
+          {allowedTabs.map((tabId) => (
             <button
               key={tabId}
               type="button"
@@ -1642,7 +1653,8 @@ export function Assets() {
               {t(`tabs.${tabId}`)}
             </button>
           ))}
-      </div>
+        </div>
+      )}
 
       {/* Assets panel */}
       {tab === "assets" && (
@@ -1667,7 +1679,7 @@ export function Assets() {
               </div>
             }
           >
-            {features.classes && (
+            {tabAllowed.classes && (
               <AutocompleteFilterField
                 label={t("filters.classLabel")}
                 value={classFilterValue}
@@ -1721,7 +1733,7 @@ export function Assets() {
               title={t("empty.title")}
               hint={isFiltered ? t("empty.hintFiltered") : t("empty.hintEmpty")}
               action={
-                !features.manage || isFiltered ? undefined : (
+                !can("assets.create.post") || isFiltered ? undefined : (
                   <CreateAssetDialog
                     classSuggestions={classSuggestions}
                     onCreated={reloadAll}
@@ -1832,7 +1844,8 @@ export function Assets() {
                   : t("classes.empty.hintEmpty")
               }
               action={
-                !features.manage || isClassFiltered ? undefined : (
+                !can("asset_classes.create.post") ||
+                isClassFiltered ? undefined : (
                   <CreateClassDialog onCreated={reloadClasses} />
                 )
               }

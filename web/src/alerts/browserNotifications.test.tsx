@@ -315,12 +315,17 @@ const notifiedAlert: ActionableAlert = {
 };
 
 async function mountLauncher() {
-  const [{ AlertsLauncher }, { SidebarProvider }, { ApiClientProvider }] =
-    await Promise.all([
-      import("./AlertsLauncher"),
-      import("@/components/SidebarContext"),
-      import("@/framework/api/ApiClientProvider"),
-    ]);
+  const [
+    { AlertsLauncher },
+    { SidebarProvider },
+    { ApiClientProvider },
+    { AuthProvider, allowAllAuth },
+  ] = await Promise.all([
+    import("./AlertsLauncher"),
+    import("@/components/SidebarContext"),
+    import("@/framework/api/ApiClientProvider"),
+    import("@/framework"),
+  ]);
   const focus = vi.spyOn(window, "focus").mockImplementation(() => {});
   vi.useFakeTimers();
 
@@ -362,9 +367,11 @@ async function mountLauncher() {
           translate: (key, params) => i18n.t(key, params),
         }}
       >
-        <SidebarProvider>
-          <AlertsLauncher />
-        </SidebarProvider>
+        <AuthProvider value={allowAllAuth}>
+          <SidebarProvider>
+            <AlertsLauncher />
+          </SidebarProvider>
+        </AuthProvider>
       </ApiClientProvider>,
     );
   });

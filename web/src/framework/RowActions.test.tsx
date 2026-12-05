@@ -42,6 +42,7 @@ it("requires a matching anyPermission right for a row action", () => {
       user={null}
       visibility={allowAllAuth.visibility}
       hasPermission={(right) => rights.includes(right)}
+      can={allowAllAuth.can}
     >
       <RowActions kind="test-order" row={{}} ctx={{}} />
     </AuthProvider>

@@ -39,6 +39,7 @@ import {
   OnlineFilterField,
   ShareLinkButton,
   TimeRangeFilter,
+  useCan,
   type AuditFilter,
 } from "@/framework";
 import { PageSizeSelect, TablePagination } from "@/components/TableControls";
@@ -389,6 +390,9 @@ export function Audit() {
   const [params] = useSearchParams();
   const globalAccountFilter = useGlobalAccountFilter();
   const { showsAccounts } = accountScope();
+  const can = useCan();
+  const canList = can("audit.list.get");
+  const canCatalogue = can("audit.actions.get");
 
   // Seed filter state from URL so dashboard activity links and per-account
   // quick-links land here pre-filtered. While accounts are hidden the account
@@ -460,8 +464,9 @@ export function Audit() {
   }, [globalAccountFilter.account]);
 
   // Load the action catalogue from the server; the type filter is built
-  // entirely from it.
-  const catalogue = useAuditActions();
+  // entirely from it. It only feeds that filter, so a denied catalogue hides
+  // the filter and the list goes on with the server-side category.
+  const catalogue = useAuditActions(canCatalogue);
   const actionGroups =
     catalogue.load.state === "ready"
       ? catalogue.load.data
@@ -505,6 +510,8 @@ export function Audit() {
     }
     return { category: undefined, actions: Array.from(selectedActions) };
   }, [allActions, controlActions, defaultActionCategory, selectedActions]);
+  const catalogueLoading = canCatalogue && catalogue.load.state === "loading";
+  const catalogueReady = !canCatalogue || catalogue.load.state === "ready";
   const actionFilterActive =
     allActions.length > 0 &&
     !allActions.every((action) => effectiveSelectedActions.has(action));
@@ -594,7 +601,7 @@ export function Audit() {
       source,
     ],
   );
-  const { load, reload } = useAuditPage(auditFilter);
+  const { load, reload } = useAuditPage(auditFilter, canList);
   const auditPage = load.state === "ready" ? load.data : null;
   const pagedEntries = auditPage?.items ?? [];
   useEffect(() => {
@@ -676,238 +683,257 @@ export function Audit() {
     <Page
       title={t("title")}
       actions={
-        <>
-          <PageSizeSelect
-            value={size}
-            onChange={(value) => {
-              setSize(value);
-              resetPage();
-            }}
-            ariaLabel={t("actions.pageSize.ariaLabel")}
-            rowCountLabel={(count) => t("actions.pageSize.rowCount", { count })}
-          />
-          <RefreshButton onClick={reload} busy={load.state === "loading"} />
-        </>
+        canList && (
+          <>
+            <PageSizeSelect
+              value={size}
+              onChange={(value) => {
+                setSize(value);
+                resetPage();
+              }}
+              ariaLabel={t("actions.pageSize.ariaLabel")}
+              rowCountLabel={(count) =>
+                t("actions.pageSize.rowCount", { count })
+              }
+            />
+            <RefreshButton onClick={reload} busy={load.state === "loading"} />
+          </>
+        )
       }
     >
       <p className="text-xs text-muted-lt">{t("description")}</p>
 
-      <FilterBar
-        active={isFiltered}
-        activeLabel={tc("filters.active")}
-        onClearActive={clearFilters}
-        clearActiveLabel={tc("filters.clearAll")}
-        trailing={
-          <div className="flex items-end">
-            <ShareLinkButton
-              href={shareHref}
-              title={tc("rowActions.shareFilters")}
-              copiedTitle={tc("rowActions.copiedLink")}
-              size={32}
-            />
-          </div>
-        }
-        bottom={
-          <>
-            {showsAccounts && (
-              <OnlineFilterField
-                label={tc("fields.account")}
-                value={account}
-                onChange={(value) => {
-                  if (accountGlobalLocked && value.trim() === "") {
-                    globalAccountFilter.clear();
-                  }
-                  setAccount(value);
-                  resetPage();
-                }}
-                onClear={() => {
-                  if (accountGlobalLocked) {
-                    globalAccountFilter.clear();
-                  }
-                  setAccount("");
-                  resetPage();
-                }}
-                clearLabel={tc("filters.clearField")}
-                placeholder={t("filter.account.placeholder")}
-                loading={load.state === "loading" && account.trim() !== ""}
-                searchingLabel={tc("filters.onlineLoading", {
-                  field: tc("fields.account"),
-                })}
-                globalToggle={accountGlobalToggle}
-              />
+      {canList && (
+        <>
+          <FilterBar
+            active={isFiltered}
+            activeLabel={tc("filters.active")}
+            onClearActive={clearFilters}
+            clearActiveLabel={tc("filters.clearAll")}
+            trailing={
+              <div className="flex items-end">
+                <ShareLinkButton
+                  href={shareHref}
+                  title={tc("rowActions.shareFilters")}
+                  copiedTitle={tc("rowActions.copiedLink")}
+                  size={32}
+                />
+              </div>
+            }
+            bottom={
+              <>
+                {showsAccounts && (
+                  <OnlineFilterField
+                    label={tc("fields.account")}
+                    value={account}
+                    onChange={(value) => {
+                      if (accountGlobalLocked && value.trim() === "") {
+                        globalAccountFilter.clear();
+                      }
+                      setAccount(value);
+                      resetPage();
+                    }}
+                    onClear={() => {
+                      if (accountGlobalLocked) {
+                        globalAccountFilter.clear();
+                      }
+                      setAccount("");
+                      resetPage();
+                    }}
+                    clearLabel={tc("filters.clearField")}
+                    placeholder={t("filter.account.placeholder")}
+                    loading={load.state === "loading" && account.trim() !== ""}
+                    searchingLabel={tc("filters.onlineLoading", {
+                      field: tc("fields.account"),
+                    })}
+                    globalToggle={accountGlobalToggle}
+                  />
+                )}
+                <OnlineFilterField
+                  label={tc("fields.asset")}
+                  value={asset}
+                  onChange={(value) => {
+                    setAsset(value);
+                    resetPage();
+                  }}
+                  onClear={() => {
+                    setAsset("");
+                    resetPage();
+                  }}
+                  clearLabel={tc("filters.clearField")}
+                  placeholder={t("filter.asset.placeholder")}
+                  loading={load.state === "loading" && asset.trim() !== ""}
+                  searchingLabel={tc("filters.onlineLoading", {
+                    field: tc("fields.asset"),
+                  })}
+                />
+                {showsAccounts && (
+                  <OnlineFilterField
+                    label={tc("fields.group")}
+                    value={group}
+                    onChange={(value) => {
+                      setGroup(value);
+                      resetPage();
+                    }}
+                    onClear={() => {
+                      setGroup("");
+                      resetPage();
+                    }}
+                    clearLabel={tc("filters.clearField")}
+                    placeholder={t("filter.group.placeholder")}
+                    loading={load.state === "loading" && group.trim() !== ""}
+                    searchingLabel={tc("filters.onlineLoading", {
+                      field: tc("fields.group"),
+                    })}
+                  />
+                )}
+                <OnlineFilterField
+                  label={t("table.actor")}
+                  value={actor}
+                  onChange={(value) => {
+                    setActor(value);
+                    resetPage();
+                  }}
+                  onClear={() => {
+                    setActor("");
+                    resetPage();
+                  }}
+                  clearLabel={tc("filters.clearField")}
+                  placeholder={t("table.actor")}
+                  loading={load.state === "loading" && actor.trim() !== ""}
+                  searchingLabel={tc("filters.onlineLoading", {
+                    field: t("table.actor"),
+                  })}
+                />
+                <div className="grid gap-1.5">
+                  <FieldLabel>{tc("fields.source")}</FieldLabel>
+                  <Select
+                    value={source || "_all"}
+                    onValueChange={(v) => {
+                      setSource(v === "_all" ? "" : v);
+                      resetPage();
+                    }}
+                  >
+                    <SelectTrigger
+                      className="h-8 w-32 text-xs"
+                      aria-label={t("filter.source.ariaLabel")}
+                    >
+                      <SelectValue placeholder={t("filter.source.all")} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="_all">
+                        {t("filter.source.all")}
+                      </SelectItem>
+                      {SOURCES.map((s) => (
+                        <SelectItem key={s} value={s}>
+                          {sourceLabel(s)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="grid gap-1.5">
+                  <FieldLabel>{tc("fields.time")}</FieldLabel>
+                  <TimeRangeFilter
+                    operator={atMode}
+                    operators={operatorOptions(tc, "time")}
+                    operatorAriaLabel={tc("fields.time")}
+                    from={atMode === "before" ? atMax : atMin}
+                    to={atMax}
+                    onOperatorChange={(value) => {
+                      setAtMode(value);
+                      resetPage();
+                    }}
+                    onFromChange={(value) => {
+                      if (atMode === "before") {
+                        setAtMax(value);
+                      } else {
+                        setAtMin(value);
+                      }
+                      resetPage();
+                    }}
+                    onToChange={(value) => {
+                      setAtMax(value);
+                      resetPage();
+                    }}
+                    clearLabel={tc("filters.clearField")}
+                    showPresets={false}
+                  />
+                </div>
+                <ExactIdField
+                  label={tc("exactLookup.label")}
+                  value={externalId}
+                  placeholder={tc("exactLookup.placeholder", {
+                    entity: tc("entities.auditEntry"),
+                  })}
+                  openLabel={tc("exactLookup.open")}
+                  onChange={setExternalId}
+                  onOpen={(value) => {
+                    setAppliedExternalId(value.trim());
+                    resetPage();
+                  }}
+                  style={{ width: "100%" }}
+                  width={360}
+                />
+              </>
+            }
+          >
+            {canCatalogue && (
+              <div className="grid gap-1.5">
+                <ActionTypeFilter
+                  selected={effectiveSelectedActions}
+                  onChange={(next) => {
+                    setSelectedActions(next);
+                    resetPage();
+                  }}
+                  groups={actionGroups}
+                  allActions={allActions}
+                  controlActions={controlActions}
+                  loading={catalogue.load.state !== "ready"}
+                />
+              </div>
             )}
-            <OnlineFilterField
-              label={tc("fields.asset")}
-              value={asset}
-              onChange={(value) => {
-                setAsset(value);
-                resetPage();
-              }}
-              onClear={() => {
-                setAsset("");
-                resetPage();
-              }}
-              clearLabel={tc("filters.clearField")}
-              placeholder={t("filter.asset.placeholder")}
-              loading={load.state === "loading" && asset.trim() !== ""}
-              searchingLabel={tc("filters.onlineLoading", {
-                field: tc("fields.asset"),
-              })}
-            />
-            {showsAccounts && (
-              <OnlineFilterField
-                label={tc("fields.group")}
-                value={group}
-                onChange={(value) => {
-                  setGroup(value);
-                  resetPage();
-                }}
-                onClear={() => {
-                  setGroup("");
-                  resetPage();
-                }}
-                clearLabel={tc("filters.clearField")}
-                placeholder={t("filter.group.placeholder")}
-                loading={load.state === "loading" && group.trim() !== ""}
-                searchingLabel={tc("filters.onlineLoading", {
-                  field: tc("fields.group"),
-                })}
-              />
-            )}
-            <OnlineFilterField
-              label={t("table.actor")}
-              value={actor}
-              onChange={(value) => {
-                setActor(value);
-                resetPage();
-              }}
-              onClear={() => {
-                setActor("");
-                resetPage();
-              }}
-              clearLabel={tc("filters.clearField")}
-              placeholder={t("table.actor")}
-              loading={load.state === "loading" && actor.trim() !== ""}
-              searchingLabel={tc("filters.onlineLoading", {
-                field: t("table.actor"),
-              })}
-            />
-            <div className="grid gap-1.5">
-              <FieldLabel>{tc("fields.source")}</FieldLabel>
-              <Select
-                value={source || "_all"}
-                onValueChange={(v) => {
-                  setSource(v === "_all" ? "" : v);
-                  resetPage();
-                }}
-              >
-                <SelectTrigger
-                  className="h-8 w-32 text-xs"
-                  aria-label={t("filter.source.ariaLabel")}
-                >
-                  <SelectValue placeholder={t("filter.source.all")} />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="_all">{t("filter.source.all")}</SelectItem>
-                  {SOURCES.map((s) => (
-                    <SelectItem key={s} value={s}>
-                      {sourceLabel(s)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="grid gap-1.5">
-              <FieldLabel>{tc("fields.time")}</FieldLabel>
-              <TimeRangeFilter
-                operator={atMode}
-                operators={operatorOptions(tc, "time")}
-                operatorAriaLabel={tc("fields.time")}
-                from={atMode === "before" ? atMax : atMin}
-                to={atMax}
-                onOperatorChange={(value) => {
-                  setAtMode(value);
-                  resetPage();
-                }}
-                onFromChange={(value) => {
-                  if (atMode === "before") {
-                    setAtMax(value);
-                  } else {
-                    setAtMin(value);
-                  }
-                  resetPage();
-                }}
-                onToChange={(value) => {
-                  setAtMax(value);
-                  resetPage();
-                }}
-                clearLabel={tc("filters.clearField")}
-                showPresets={false}
-              />
-            </div>
-            <ExactIdField
-              label={tc("exactLookup.label")}
-              value={externalId}
-              placeholder={tc("exactLookup.placeholder", {
-                entity: tc("entities.auditEntry"),
-              })}
-              openLabel={tc("exactLookup.open")}
-              onChange={setExternalId}
-              onOpen={(value) => {
-                setAppliedExternalId(value.trim());
-                resetPage();
-              }}
-              style={{ width: "100%" }}
-              width={360}
-            />
-          </>
-        }
-      >
-        <div className="grid gap-1.5">
-          <ActionTypeFilter
-            selected={effectiveSelectedActions}
-            onChange={(next) => {
-              setSelectedActions(next);
-              resetPage();
-            }}
-            groups={actionGroups}
-            allActions={allActions}
-            controlActions={controlActions}
-            loading={catalogue.load.state !== "ready"}
-          />
-        </div>
-      </FilterBar>
+          </FilterBar>
 
-      {/* Gate the list on the catalogue so the first audit fetch carries the
-          seeded control default rather than flashing an empty result. */}
-      {(catalogue.load.state === "loading" || load.state === "loading") && (
-        <TableSkeleton cols={showsAccounts ? 7 : 6} />
-      )}
-      <StaleState {...catalogue} />
-      <StaleState load={load} reload={reload} />
-      {catalogue.load.state === "error" && (
-        <ErrorState message={catalogue.load.error} onRetry={catalogue.reload} />
-      )}
-      {catalogue.load.state === "ready" && load.state === "error" && (
-        <ErrorState message={load.error} onRetry={reload} />
-      )}
-      {catalogue.load.state === "ready" &&
-        load.state === "ready" &&
-        (pagedEntries.length === 0 ? (
-          <EmptyState
-            title={t("empty.title")}
-            hint={isFiltered ? t("empty.hint.filtered") : t("empty.hint.blank")}
-          />
-        ) : (
-          <>
-            {pager}
-            <AuditTable
-              entries={pagedEntries}
-              activeExternalId={appliedExternalId}
+          {/* Gate the list on the catalogue so the first audit fetch carries the
+          seeded control default rather than flashing an empty result. A
+          denied catalogue is never waited on: the list goes on with the
+          server-side category. */}
+          {(catalogueLoading || load.state === "loading") && (
+            <TableSkeleton cols={showsAccounts ? 7 : 6} />
+          )}
+          <StaleState {...catalogue} />
+          <StaleState load={load} reload={reload} />
+          {catalogue.load.state === "error" && (
+            <ErrorState
+              message={catalogue.load.error}
+              onRetry={catalogue.reload}
             />
-            {pager}
-          </>
-        ))}
+          )}
+          {catalogueReady && load.state === "error" && (
+            <ErrorState message={load.error} onRetry={reload} />
+          )}
+          {catalogueReady &&
+            load.state === "ready" &&
+            (pagedEntries.length === 0 ? (
+              <EmptyState
+                title={t("empty.title")}
+                hint={
+                  isFiltered ? t("empty.hint.filtered") : t("empty.hint.blank")
+                }
+              />
+            ) : (
+              <>
+                {pager}
+                <AuditTable
+                  entries={pagedEntries}
+                  activeExternalId={appliedExternalId}
+                />
+                {pager}
+              </>
+            ))}
+        </>
+      )}
     </Page>
   );
 }

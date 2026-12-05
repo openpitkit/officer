@@ -24,17 +24,20 @@ import {
 } from "@/api/useCredentialStorage";
 import { MasterKeyLink } from "@/components/MasterKeyLink";
 import { Notice } from "@/components/Notice";
+import { useCan } from "@/framework";
 
 /**
  * Warns on the Service page, where the master key is set, while stored keys of
  * any kind sit in plain text. Elsewhere the sidebar plaque
- * (`SensitiveDataNavEntry`) carries the warning.
+ * (`SensitiveDataNavEntry`) carries the warning. Absent while the host denies
+ * the `credential-storage.get` read the warning comes from.
  */
 export function SensitiveDataBanner() {
   const { t } = useTranslation();
-  const { load } = useCredentialStorage();
+  const canRead = useCan()("credential-storage.get");
+  const { load } = useCredentialStorage(canRead);
 
-  if (!storesPlaintextKeys(load)) return null;
+  if (!canRead || !storesPlaintextKeys(load)) return null;
 
   return (
     <Notice tone="danger" icon={AlertTriangle} title={t("sensitiveData.title")}>

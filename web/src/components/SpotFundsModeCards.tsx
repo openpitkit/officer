@@ -25,6 +25,7 @@ import { useTranslation } from "react-i18next";
 
 import type { SpotFundsLimitMode } from "@/api/types";
 import { ChoiceCards } from "@/components/ChoiceCards";
+import { useCan } from "@/framework";
 import { SPOT_FUNDS_LIMIT_MODES } from "@/framework/registries/vocabulary";
 
 const MODE_ICONS = {
@@ -34,7 +35,8 @@ const MODE_ICONS = {
   track_only: NotebookPen,
 };
 
-/** The Spot Funds mode choice shared by the policy dialog and first-run setup. */
+/** The Spot Funds mode choice shared by the policy dialog and first-run setup;
+ *  not rendered while the host denies `limits.spot-funds-limit-mode.put`. */
 export function SpotFundsModeCards({
   label,
   value,
@@ -49,6 +51,10 @@ export function SpotFundsModeCards({
   disabled?: boolean;
 }) {
   const { t } = useTranslation("policies");
+  const can = useCan();
+  if (!can("limits.spot-funds-limit-mode.put")) {
+    return null;
+  }
   return (
     <ChoiceCards
       label={label}

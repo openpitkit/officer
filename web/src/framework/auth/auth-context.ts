@@ -23,6 +23,12 @@ import { createContext, useContext } from "react";
 /** A permission identifier. This package declares none. */
 export type Permission = string;
 
+/**
+ * An Officer HTTP route id as the server registers it, for example
+ * `orders.cancel.post`. This package declares none.
+ */
+export type RouteId = string;
+
 /** Rights required to display an entry. Both conditions apply when supplied. */
 export interface EntryPermissions {
   permission?: Permission;
@@ -77,8 +83,8 @@ export interface User {
 }
 
 /**
- * Keep `user` and `hasPermission` stable while the caller and rights stay
- * the same. A new object or function identity starts a fresh account filter
+ * Keep `user`, `hasPermission` and `can` stable while the caller and rights
+ * stay the same. A new object or function identity starts a fresh account filter
  * scope and remounts its children.
  */
 export interface AuthContextValue {
@@ -88,6 +94,12 @@ export interface AuthContextValue {
   user: User | null;
   /** Whether the current user may perform the given permission. */
   hasPermission: (permission: Permission) => boolean;
+  /**
+   * Whether the current caller may call the given Officer route. An element
+   * that calls a denied route is not rendered, and a page does not send a
+   * request to a denied route.
+   */
+  can: (routeId: RouteId) => boolean;
 }
 
 export const AuthContext = createContext<AuthContextValue | null>(null);
@@ -109,4 +121,9 @@ export function useUser(): User | null {
 /** Access the current permission predicate. */
 export function useHasPermission(): (permission: Permission) => boolean {
   return useAuth().hasPermission;
+}
+
+/** Access the current route predicate. */
+export function useCan(): (routeId: RouteId) => boolean {
+  return useAuth().can;
 }

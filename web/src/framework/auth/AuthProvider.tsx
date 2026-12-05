@@ -24,34 +24,39 @@ type AuthProviderProps = { children: ReactNode } & (
       value: AuthContextValue;
       user?: never;
       hasPermission?: never;
+      can?: never;
       visibility?: never;
     }
   | (AuthContextValue & { value?: never })
 );
 
-/** Supply a complete auth value or all three auth fields. */
+/** Supply a complete auth value or all four auth fields. */
 export function AuthProvider({
   children,
   value,
   user,
   hasPermission,
+  can,
   visibility,
 }: AuthProviderProps) {
   const contextValue = useMemo<AuthContextValue>(() => {
     const candidate =
-      value === undefined ? { user, hasPermission, visibility } : value;
+      value === undefined ? { user, hasPermission, can, visibility } : value;
     const currentUser = candidate?.user;
     const permission = candidate?.hasPermission;
+    const routeCheck = candidate?.can;
     const accountVisibility = candidate?.visibility;
     const missingUser = currentUser === undefined;
     const invalidPermission = typeof permission !== "function";
+    const invalidCan = typeof routeCheck !== "function";
     const missingVisibility = accountVisibility == null;
 
-    if (missingUser || invalidPermission || missingVisibility) {
+    if (missingUser || invalidPermission || missingVisibility || invalidCan) {
       const invalidFields = [
         missingUser ? "user" : null,
         invalidPermission ? "hasPermission" : null,
         missingVisibility ? "visibility" : null,
+        invalidCan ? "can" : null,
       ].filter(Boolean);
       throw new Error(
         `AuthProvider requires valid fields: ${invalidFields.join(", ")}`,
@@ -62,10 +67,11 @@ export function AuthProvider({
       value ?? {
         user: currentUser,
         hasPermission: permission,
+        can: routeCheck,
         visibility: accountVisibility,
       }
     );
-  }, [hasPermission, user, value, visibility]);
+  }, [can, hasPermission, user, value, visibility]);
 
   return (
     <AuthContext.Provider value={contextValue}>{children}</AuthContext.Provider>

@@ -63,11 +63,13 @@ function view(
   user: User = initialUser,
   persist = false,
   hasPermission: AuthContextValue["hasPermission"] = allowAllAuth.hasPermission,
+  can: AuthContextValue["can"] = allowAllAuth.can,
 ) {
   return (
     <AuthProvider
       user={user}
       hasPermission={hasPermission}
+      can={can}
       visibility={visibility}
     >
       <GlobalAccountFilterProvider persist={persist}>
@@ -104,15 +106,22 @@ describe("GlobalAccountFilterProvider", () => {
       initialUser,
       deny,
     ],
+    [
+      "route predicate identity",
+      limitedAccountVisibility,
+      initialUser,
+      allowAllAuth.hasPermission,
+      deny,
+    ],
   ] as const)(
     "clears the pin and remounts children when %s changes",
-    (_, visibility, user?, hasPermission?) => {
+    (_, visibility, user?, hasPermission?, can?) => {
       const { rerender } = render(view(limitedAccountVisibility));
       fireEvent.click(screen.getByRole("button", { name: "Set filter" }));
       expect(screen.getByLabelText("Pin")).toHaveTextContent("desk-alpha");
       expect(screen.getByLabelText("Draft")).toHaveTextContent("local draft");
 
-      rerender(view(visibility, user, false, hasPermission));
+      rerender(view(visibility, user, false, hasPermission, can));
 
       expect(screen.getByLabelText("Pin")).toBeEmptyDOMElement();
       expect(screen.getByLabelText("Draft")).toBeEmptyDOMElement();

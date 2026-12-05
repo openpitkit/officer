@@ -52,7 +52,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { useApiClient, useOfficerApi } from "@/framework";
+import { useApiClient, useCan, useOfficerApi } from "@/framework";
 import { holdingScopeReload } from "@/lib/accountScope";
 import { useAccountCodeSuggestions } from "@/lib/useAccountCodeSuggestions";
 
@@ -158,6 +158,10 @@ export function AccountModeChoice({
   const { t: tc } = useTranslation();
   const client = useApiClient();
   const { fetchAccounts } = useOfficerApi();
+  const can = useCan();
+  const canChange = can("account-mode.put");
+  const canRestart = can("service.restart.post");
+  const canListAccounts = can("accounts.list.get");
   const pickerId = useId();
   const state = load.data;
   const { features } = state;
@@ -172,7 +176,8 @@ export function AccountModeChoice({
   const [error, setError] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<"saved" | "restarting" | null>(null);
 
-  const listNeeded = choice === "single" && features.accounts;
+  const listNeeded =
+    canChange && canListAccounts && choice === "single" && features.accounts;
   const several =
     listNeeded && accounts.state === "ready" && accounts.data.length > 1;
   const suggestions = useAccountCodeSuggestions(picked, several);
@@ -180,9 +185,13 @@ export function AccountModeChoice({
   const blocked = busy || disabled;
   // A stored choice the running process does not apply yet saves again, so a
   // restart that was refused can be requested once more.
+  // A choice that restarts Officer is not offered when the restart is denied.
+  const restartDenied =
+    request !== null && !canRestart && restarts(request, features, state.live);
   const canSave =
     request !== null &&
     (!isStored(request, state) || state.restartRequired) &&
+    !restartDenied &&
     !blocked;
 
   useEffect(() => {
@@ -251,7 +260,7 @@ export function AccountModeChoice({
       setError(errMessage(err));
     } finally {
       setBusy(false);
-      setConfirming(confirm);
+      setConfirming(confirm && canRestart);
     }
   };
 
@@ -301,27 +310,31 @@ export function AccountModeChoice({
           <span>{t("accountMode.restarting")}</span>
           <CompactStaleState load={load} />
         </div>
-      ) : (
+      ) : canChange ? (
         <div className="flex flex-col gap-y-3">
           <Segmented
             ariaLabel={t("accountMode.title")}
             value={choice ?? undefined}
             options={[
-              { value: "single", label: t("accountMode.modes.single") },
+              ...(features.accounts && !canListAccounts
+                ? []
+                : [{ value: "single", label: t("accountMode.modes.single") }]),
               { value: "multi", label: t("accountMode.modes.multi") },
             ]}
             onChange={choose}
             disabled={blocked}
           />
           {/* Right under the choice, so the mode details never move it. */}
-          <Button
-            type="button"
-            size="sm"
-            onClick={requestSave}
-            disabled={!canSave}
-          >
-            {tc("actions.save")}
-          </Button>
+          {!restartDenied && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={requestSave}
+              disabled={!canSave}
+            >
+              {tc("actions.save")}
+            </Button>
+          )}
           {outcome === "saved" && (
             <p role="status" className="text-xs font-medium text-[var(--ok)]">
               {t("accountMode.saved")}
@@ -389,7 +402,7 @@ export function AccountModeChoice({
             </>
           )}
         </div>
-      )}
+      ) : null}
 
       {error !== null && <ErrorBanner message={error} />}
 

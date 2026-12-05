@@ -34,9 +34,11 @@ export function useBalances(
   return usePolling(fetcher, 5000, JSON.stringify({ account, asset }));
 }
 
-/** Poll GET /balances with server-side total. */
+/** Poll GET /balances with server-side total; not requested while `enabled`
+ *  is false. */
 export function useBalancesPage(
   filters?: BalanceListFilters,
+  enabled = true,
 ): PollingResult<PagedResult<Balance>> {
   const api = useOfficerApi();
   const filterKey = useMemo(() => JSON.stringify(filters ?? {}), [filters]);
@@ -44,5 +46,5 @@ export function useBalancesPage(
     (signal: AbortSignal) => api.fetchBalancesPage(filters, signal),
     [api, filters],
   );
-  return usePolling(fetcher, 5000, filterKey);
+  return usePolling(fetcher, 5000, filterKey, enabled);
 }

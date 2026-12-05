@@ -47,13 +47,17 @@ import type {
 } from "@/api/types";
 import { useAccountsPage } from "@/api/useAccounts";
 import { AccountVenueAccess } from "@/components/AccountVenueAccess";
+import { canOfferVenueAccess } from "@/components/venues";
 import {
   accountPnlClass,
   AccountRealizedPnl,
   ResetAccountPnlConfirm,
 } from "@/components/AccountPnlReset";
 import { useGroupsPage } from "@/api/useGroups";
-import { AccountManagementSettings } from "@/components/AccountManagementSettings";
+import {
+  AccountManagementSettings,
+  hasAccountSettings,
+} from "@/components/AccountManagementSettings";
 import type { PollingResult } from "@/api/usePolling";
 import { useTrading } from "@/api/useTrading";
 import { validateAccountID } from "@/api/validate";
@@ -127,7 +131,9 @@ import {
   VenueFilter,
   VENUE_FILTER_WIDTH,
   normalizeVenueFilterValue,
+  useCan,
   venueFilterValueLabel,
+  type RouteId,
 } from "@/framework";
 import {
   Dialog,
@@ -178,6 +184,8 @@ import { VenueAccessDialogContainer } from "@/pages/VenueAccessDialogContainer";
 import { auditActionLabel } from "@/pages/dashboardActivity";
 
 type AccountsTab = "accounts" | "groups" | "settings";
+/** The tabs in the order the first allowed one is the default. */
+const ACCOUNTS_TABS: AccountsTab[] = ["accounts", "groups", "settings"];
 
 const ACCOUNT_SORT_KEYS = new Set([
   "blockReason",
@@ -1121,7 +1129,7 @@ export function CreateAccountDialog({
 }) {
   const { t } = useTranslation("validation");
   const { t: ta } = useTranslation("accounts");
-  const features = useReferencePageFeatures();
+  const can = useCan();
   const { createAccount, setAccountGroup } = useOfficerApi();
   const [open, setOpen] = useState(false);
   const [code, setCode] = useState("");
@@ -1212,7 +1220,7 @@ export function CreateAccountDialog({
               </p>
             )}
           </div>
-          {features.groups && (
+          {can("accounts.group.put") && (
             <div className="flex flex-col gap-y-2">
               <Label htmlFor="create-account-group">
                 {ta("createAccount.groupLabel")}
@@ -1630,9 +1638,10 @@ function TradingSnapshotState({
   trading: PollingResult<TradingSnapshot>;
 }) {
   const features = useReferencePageFeatures();
+  const canTrading = useCan()("trading.list.get");
   const { t } = useTranslation("accounts");
   const { load } = trading;
-  if (!features.trading) return null;
+  if (!features.trading || !canTrading) return null;
   if (load.state === "loading") {
     return <p className="text-xs text-muted">{t("tradingCheck.checking")}</p>;
   }
@@ -2225,6 +2234,7 @@ export function AssignGroupDialog({
 }) {
   const { t } = useTranslation("accounts");
   const { setAccountGroup, createGroup } = useOfficerApi();
+  const canCreateGroup = useCan()("groups.create.post");
   const [group, setGroup] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -2255,8 +2265,14 @@ export function AssignGroupDialog({
     setError(null);
     try {
       // Assigning to a group the engine doesn't know yet creates it on the fly,
-      // so the operator never has to pre-register a group before using it.
-      if (trimmed.length > 0 && !groupSuggestions.includes(trimmed)) {
+      // so the operator never has to pre-register a group before using it. A
+      // caller who may not create groups assigns to existing ones only: the
+      // server rejects an unknown group and the error is shown below.
+      if (
+        canCreateGroup &&
+        trimmed.length > 0 &&
+        !groupSuggestions.includes(trimmed)
+      ) {
         try {
           await createGroup(trimmed, "", "");
         } catch (err) {
@@ -2579,6 +2595,8 @@ export function BlockedDetailsDialog({
 }) {
   const { t } = useTranslation("accounts");
   const features = useReferencePageFeatures();
+  const can = useCan();
+  const canAudit = can("audit.list.get");
   const { fetchAudit } = useOfficerApi();
   const navigate = useNavigate();
   const [entries, setEntries] = useState<AuditEntry[]>([]);
@@ -2586,7 +2604,7 @@ export function BlockedDetailsDialog({
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (!features.audit || !open || target === null) {
+    if (!canAudit || !open || target === null) {
       return;
     }
 
@@ -2653,7 +2671,7 @@ export function BlockedDetailsDialog({
     return () => {
       cancelled = true;
     };
-  }, [features.audit, fetchAudit, open, target]);
+  }, [canAudit, fetchAudit, open, target]);
 
   const changeOpen = (next: boolean) => {
     if (!next) {
@@ -2725,7 +2743,7 @@ export function BlockedDetailsDialog({
             </p>
           </section>
 
-          {features.audit && (
+          {canAudit && (
             <section className="flex flex-col gap-y-2">
               <p className="text-[0.6875rem] font-bold uppercase tracking-[0.07em] text-muted">
                 {t("blockDetails.audit")}
@@ -2804,17 +2822,23 @@ export function BlockedDetailsDialog({
               {t("blockDetails.openAudit")}
             </Button>
           )}
-          {features.manage && target !== null && unblockableTarget(target) && (
-            <Button
-              size="sm"
-              onClick={() => {
-                onUnblock(target);
-              }}
-            >
-              <CircleCheck className="h-3.5 w-3.5" />
-              {t("blockDetails.unblock")}
-            </Button>
-          )}
+          {target !== null &&
+            unblockableTarget(target) &&
+            can(
+              target.kind === "account"
+                ? "accounts.unblock.post"
+                : "groups.unblock.post",
+            ) && (
+              <Button
+                size="sm"
+                onClick={() => {
+                  onUnblock(target);
+                }}
+              >
+                <CircleCheck className="h-3.5 w-3.5" />
+                {t("blockDetails.unblock")}
+              </Button>
+            )}
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -2895,6 +2919,7 @@ function CurrencyCell({
   originTitle,
   editTitle,
   noneLabel,
+  editRoute,
   onEdit,
 }: {
   currency: string;
@@ -2903,9 +2928,11 @@ function CurrencyCell({
   originTitle?: string;
   editTitle: string;
   noneLabel?: string;
+  /** The route the edit calls; the button shows only when it is allowed. */
+  editRoute: RouteId;
   onEdit: () => void;
 }) {
-  const features = useReferencePageFeatures();
+  const can = useCan();
   return (
     <div className="flex min-w-0 items-center gap-1" title={title}>
       <span
@@ -2922,7 +2949,7 @@ function CurrencyCell({
           <AccountCurrencyOriginIcon origin={origin} />
         </span>
       )}
-      {features.manage && (
+      {can(editRoute) && (
         <EditButton
           size={28}
           style={{ marginLeft: "auto" }}
@@ -2983,6 +3010,7 @@ function GroupsPanel({
   onDelete: (group: Group) => void;
 }) {
   const features = useReferencePageFeatures();
+  const can = useCan();
   const { t } = useTranslation("accounts");
   const { t: tc } = useTranslation("common");
   return (
@@ -3129,7 +3157,7 @@ function GroupsPanel({
                       )}
                     </span>
                     <span className="ml-auto flex shrink-0 items-center">
-                      {features.manage && (
+                      {can("groups.update.put") && (
                         <EditButton
                           size={28}
                           onClick={() => onEdit(row.group)}
@@ -3154,6 +3182,11 @@ function GroupsPanel({
                   currency={row.group.currency ?? ""}
                   title={t("groups.currencyCell.title")}
                   editTitle={t("groups.actions.editCurrencyTitle")}
+                  editRoute={
+                    row.kind === "default"
+                      ? "groups.default.currency.put"
+                      : "groups.currency.put"
+                  }
                   onEdit={() => onEditCurrency(row.group)}
                 />
               </TableCell>
@@ -3194,7 +3227,11 @@ function GroupsPanel({
                           onClick={() => onShowBlockDetails(row.group)}
                         />
                       )}
-                      {features.manage && (
+                      {can(
+                        row.group.blocked
+                          ? "groups.unblock.post"
+                          : "groups.block.post",
+                      ) && (
                         <ActionButton
                           icon={row.group.blocked ? "check" : "block"}
                           size={28}
@@ -3227,7 +3264,7 @@ function GroupsPanel({
                 {row.kind === "real" ? (
                   <div className="flex min-w-0 items-start gap-1">
                     <NotesText text={row.group.notes || "-"} />
-                    {features.manage && (
+                    {can("groups.notes.put") && (
                       <EditButton
                         size={28}
                         style={{ marginLeft: "auto" }}
@@ -3244,7 +3281,7 @@ function GroupsPanel({
               <TableCell className="w-[10.75rem] text-right">
                 {row.kind === "default" ? (
                   <RowActions>
-                    {features.accounts && (
+                    {can("accounts.list.get") && (
                       <FilterByButton
                         title={tc("rowActions.filterByTitle", {
                           field: t("groups.defaultGroup"),
@@ -3253,7 +3290,7 @@ function GroupsPanel({
                         onClick={() => onSelect(DEFAULT_GROUP_CODE)}
                       />
                     )}
-                    {features.accounts && (
+                    {can("accounts.list.get") && (
                       <ShareLinkButton
                         href={absoluteAppUrl("/accounts?group=")}
                         title={tc("rowActions.shareTitle", {
@@ -3265,7 +3302,7 @@ function GroupsPanel({
                   </RowActions>
                 ) : (
                   <RowActions>
-                    {features.accounts && (
+                    {can("accounts.list.get") && (
                       <FilterByButton
                         title={tc("rowActions.filterByTitle", {
                           field: row.group.code,
@@ -3276,7 +3313,7 @@ function GroupsPanel({
                         onClick={() => onSelect(code)}
                       />
                     )}
-                    {features.accounts && (
+                    {can("accounts.list.get") && (
                       <ShareLinkButton
                         href={absoluteAppUrl(
                           `/accounts?group=${encodeURIComponent(row.group.code)}`,
@@ -3287,13 +3324,15 @@ function GroupsPanel({
                         copiedTitle={tc("rowActions.copiedLink")}
                       />
                     )}
-                    {features.trading && (
-                      <VenueAccessButton
-                        title={t("venueAccessTitle")}
-                        onClick={() => onVenueAccess(row.group)}
-                      />
-                    )}
-                    {features.manage && (
+                    {features.trading &&
+                      can("trading.list.get") &&
+                      canOfferVenueAccess("group", can) && (
+                        <VenueAccessButton
+                          title={t("venueAccessTitle")}
+                          onClick={() => onVenueAccess(row.group)}
+                        />
+                      )}
+                    {can("groups.delete") && (
                       <DeleteButton
                         title={tc("rowActions.deleteTitle", {
                           entity: row.group.code,
@@ -3368,6 +3407,8 @@ export function AccountsTable({
 }) {
   const { t } = useTranslation("accounts");
   const features = useReferencePageFeatures();
+  const can = useCan();
+  const showTrading = features.trading && can("trading.list.get");
   const { t: tc } = useTranslation("common");
   const managementUnavailable = !accountScope().showsAccounts;
   const managementTitle = (title: string) =>
@@ -3416,7 +3457,7 @@ export function AccountsTable({
         <col className="w-[7rem]" />
         <col className="w-[6rem]" />
         <col className="w-[5rem]" />
-        {features.trading && <col className={VENUE_ACCESS_COLUMN_CLASS} />}
+        {showTrading && <col className={VENUE_ACCESS_COLUMN_CLASS} />}
         <col className={STATUS_COLUMN_CLASS} />
         <col />
         <col className="w-[10.75rem]" />
@@ -3459,7 +3500,7 @@ export function AccountsTable({
               t("accounts.columnDescriptions.positions"),
             )}
           </TableHead>
-          {features.trading && (
+          {showTrading && (
             <TableHead className={VENUE_ACCESS_COLUMN_CLASS}>
               {header(
                 "venueAccess",
@@ -3528,7 +3569,7 @@ export function AccountsTable({
                     )}
                   </span>
                   <span className="ml-auto flex shrink-0 items-center">
-                    {features.manage && (
+                    {can("accounts.update.put") && (
                       <EditButton
                         size={28}
                         onClick={() => onEditAccount(account)}
@@ -3560,7 +3601,6 @@ export function AccountsTable({
                   </span>
                   <span className="ml-auto flex shrink-0 items-center">
                     {accountScope().showsAccounts &&
-                      features.groups &&
                       account.group &&
                       selectedGroupCode !== account.group && (
                         <FilterByButton
@@ -3574,7 +3614,7 @@ export function AccountsTable({
                           onClick={() => onFilterGroup(account.group)}
                         />
                       )}
-                    {features.manage && features.groups && (
+                    {can("accounts.group.put") && (
                       <EditButton
                         size={28}
                         onClick={() => onAssignGroup(account)}
@@ -3595,6 +3635,7 @@ export function AccountsTable({
                   origin={account.currencyOrigin}
                   originTitle={currencyOriginTitle(account)}
                   editTitle={t("accounts.actions.editCurrencyTitle")}
+                  editRoute="accounts.currency.put"
                   noneLabel={t("accounts.currencyCell.none")}
                   onEdit={() => onEditCurrency(account)}
                 />
@@ -3629,7 +3670,7 @@ export function AccountsTable({
                 </div>
               </TableCell>
 
-              {features.trading && (
+              {showTrading && (
                 <TableCell className={VENUE_ACCESS_COLUMN_CLASS}>
                   <AccountVenueAccess
                     account={account.code}
@@ -3662,7 +3703,11 @@ export function AccountsTable({
                     {/* The tiers are independent, so the action follows
                           the account's own block: an account held down only
                           by its group still needs a Block of its own. */}
-                    {features.manage &&
+                    {can(
+                      account.accountBlocked
+                        ? "accounts.unblock.post"
+                        : "accounts.block.post",
+                    ) &&
                       (account.accountBlocked ? (
                         <ActionButton
                           icon="check"
@@ -3689,7 +3734,7 @@ export function AccountsTable({
               >
                 <div className="flex min-w-0 items-start gap-1">
                   <NotesText text={account.notes || "-"} />
-                  {features.manage && (
+                  {can("accounts.notes.put") && (
                     <EditButton
                       size={28}
                       style={{ marginLeft: "auto" }}
@@ -3729,7 +3774,7 @@ export function AccountsTable({
                       onClick={() => onOpenHistory(account)}
                     />
                   )}
-                  {features.manage && (
+                  {can("accounts.delete") && (
                     <DeleteButton
                       disabled={managementUnavailable}
                       title={managementTitle(
@@ -3756,6 +3801,13 @@ export function AccountsTable({
 
 export function Accounts() {
   const features = useReferencePageFeatures();
+  const can = useCan();
+  const tabAllowed = {
+    accounts: can("accounts.list.get"),
+    groups: can("groups.list.get"),
+    settings: features.settings && hasAccountSettings(can),
+  };
+  const allowedTabs = ACCOUNTS_TABS.filter((tabId) => tabAllowed[tabId]);
   const { t } = useTranslation("accounts");
   const { fetchAccounts, fetchGroups } = useOfficerApi();
   const resetSupported = features.resetPnl && accountScope().accountPnlReset;
@@ -3766,7 +3818,7 @@ export function Accounts() {
   // One trading snapshot for the venue column and filter field, the delete
   // warnings and the access dialog. Both venue controls show only once a
   // trading connection exists.
-  const trading = useTrading(features.trading);
+  const trading = useTrading(features.trading && can("trading.list.get"));
   const { labels: venueLabels, connections: venueConnections } =
     useVenueConnectionLabels(
       trading.load.state === "ready" ? trading.load.data : null,
@@ -3774,17 +3826,17 @@ export function Accounts() {
   const showVenueAccess = venueLabels !== undefined;
   // A shared deep link seeds the initial filter set for the active tab (defaults
   // to accounts); the operator owns it thereafter.
-  const initialTab: AccountsTab =
-    features.groups &&
-    (!features.accounts || searchParams.get("tab") === "groups")
+  // With no allowed tab there is none: no list is shown or requested.
+  const initialTab: AccountsTab | null =
+    (searchParams.get("tab") === "groups" && tabAllowed.groups
       ? "groups"
-      : "accounts";
+      : allowedTabs[0]) ?? null;
   const seedAccounts = initialTab === "accounts";
   const seedGroups = initialTab === "groups";
   // The legacy `?group=<code>` link seeds the exact-group filter on the accounts
   // tab, matching the "filter by group" action.
   const [selectedGroupCode, setSelectedGroupCode] = useState<string | null>(
-    () => (features.groups && seedAccounts ? searchParams.get("group") : null),
+    () => (seedAccounts ? searchParams.get("group") : null),
   );
   const [accountCode, setAccountCode] = useState(
     seedAccounts
@@ -3871,7 +3923,7 @@ export function Accounts() {
 
   useEffect(() => {
     const query = debouncedAccountCode.trim();
-    if (!features.accounts || query === "") {
+    if (!tabAllowed.accounts || query === "") {
       return;
     }
     const controller = new AbortController();
@@ -3894,11 +3946,11 @@ export function Accounts() {
         }
       });
     return () => controller.abort();
-  }, [features.accounts, debouncedAccountCode, fetchAccounts]);
+  }, [tabAllowed.accounts, debouncedAccountCode, fetchAccounts]);
 
   useEffect(() => {
     const query = debouncedAccountGroupSearch.trim();
-    if (!features.groups || query === "") {
+    if (!tabAllowed.groups || query === "") {
       return;
     }
     const controller = new AbortController();
@@ -3928,11 +3980,11 @@ export function Accounts() {
         }
       });
     return () => controller.abort();
-  }, [features.groups, debouncedAccountGroupSearch, fetchGroups]);
+  }, [tabAllowed.groups, debouncedAccountGroupSearch, fetchGroups]);
 
   useEffect(() => {
     const query = debouncedGroupCode.trim();
-    if (!features.groups || query === "") {
+    if (!tabAllowed.groups || query === "") {
       return;
     }
     const controller = new AbortController();
@@ -3959,7 +4011,7 @@ export function Accounts() {
         }
       });
     return () => controller.abort();
-  }, [features.groups, debouncedGroupCode, fetchGroups]);
+  }, [tabAllowed.groups, debouncedGroupCode, fetchGroups]);
 
   const accountFilters = useMemo<AccountListFilters>(() => {
     const blockReason = trimmedOrUndefined(accountAdvanced.blockReason);
@@ -4100,11 +4152,11 @@ export function Accounts() {
   );
   const { load: accountsLoad, reload: reloadAccounts } = useAccountsPage(
     accountListFilters,
-    features.accounts,
+    tabAllowed.accounts,
   );
   const { load: groupsLoad, reload: reloadGroups } = useGroupsPage(
     groupListFilters,
-    features.groups,
+    tabAllowed.groups,
   );
   const accountFilterKey = useMemo(
     () => JSON.stringify(accountListFilters),
@@ -4239,8 +4291,9 @@ export function Accounts() {
     [];
 
   // Which group row is highlighted; null = show all accounts.
-  const [selectedTab, setTab] = useState<AccountsTab>(initialTab);
-  const tab = features[selectedTab] ? selectedTab : initialTab;
+  const [selectedTab, setTab] = useState<AccountsTab | null>(initialTab);
+  const tab =
+    selectedTab !== null && tabAllowed[selectedTab] ? selectedTab : initialTab;
 
   // Account dialog targets.
   const [editAccountTarget, setEditAccountTarget] = useState<Account | null>(
@@ -4369,8 +4422,8 @@ export function Accounts() {
   const accountCsvFilters =
     selectedGroupCode === null ? undefined : { groupCode: selectedGroupCode };
   const isLoading =
-    (features.accounts && accountsLoad.state === "loading") ||
-    (features.groups && groupsLoad.state === "loading");
+    (tabAllowed.accounts && accountsLoad.state === "loading") ||
+    (tabAllowed.groups && groupsLoad.state === "loading");
   const accountLoadError =
     accountsLoad.state === "error" ? accountsLoad.error : null;
   const groupLoadError = groupsLoad.state === "error" ? groupsLoad.error : null;
@@ -4379,7 +4432,7 @@ export function Accounts() {
     <Page
       title={t("page.title")}
       actions={
-        tab === "settings" ? undefined : (
+        tab === null || tab === "settings" ? undefined : (
           <>
             <PageSizeSelect
               value={tab === "accounts" ? accountSize : groupSize}
@@ -4413,7 +4466,7 @@ export function Accounts() {
                 ]}
               />
             )}
-            {features.manage && features.groups && (
+            {can("groups.create.post") && tabAllowed.groups && (
               <CreateGroupDialog
                 onCreated={() => {
                   setLocalGroups(null);
@@ -4421,7 +4474,7 @@ export function Accounts() {
                 }}
               />
             )}
-            {features.manage && features.accounts && (
+            {can("accounts.create.post") && tabAllowed.accounts && (
               <CreateAccountDialog
                 groupSuggestions={groupSuggestions}
                 onCreated={() => {
@@ -4454,10 +4507,9 @@ export function Accounts() {
         </p>
       )}
 
-      <div className="flex w-fit gap-1 rounded-card border border-border bg-surface-2 p-1">
-        {(["accounts", "groups", "settings"] as AccountsTab[])
-          .filter((tabId) => features[tabId])
-          .map((tabId) => (
+      {allowedTabs.length > 0 && (
+        <div className="flex w-fit gap-1 rounded-card border border-border bg-surface-2 p-1">
+          {allowedTabs.map((tabId) => (
             <button
               key={tabId}
               type="button"
@@ -4472,7 +4524,8 @@ export function Accounts() {
               {t(`tabs.${tabId}`)}
             </button>
           ))}
-      </div>
+        </div>
+      )}
 
       {tab === "settings" && <AccountManagementSettings />}
 
@@ -4576,7 +4629,7 @@ export function Accounts() {
               accountsLoad.state === "loading" && accountCode.trim() !== ""
             }
             groupSearch={
-              !features.groups
+              !tabAllowed.groups
                 ? undefined
                 : selectedGroupCode !== null
                   ? selectedGroupCode
@@ -4653,7 +4706,7 @@ export function Accounts() {
                     : t("accounts.empty.noMatchingHint")
               }
               action={
-                features.manage && accountsUnfiltered ? (
+                can("accounts.create.post") && accountsUnfiltered ? (
                   <CreateAccountDialog
                     groupSuggestions={groupSuggestions}
                     onCreated={() => {

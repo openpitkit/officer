@@ -29,7 +29,11 @@ import { ApiError } from "@/framework";
 import i18n from "@/i18n";
 import { setAccountScope } from "@/lib/accountScope";
 import { Account } from "@/pages/Account";
-import { accountRow, renderWithApi } from "@/test/apiClient";
+import {
+  accountRow,
+  renderWithApi,
+  type RenderWithApiOptions,
+} from "@/test/apiClient";
 import { DisplayPreferencesProvider } from "@/theme/DisplayPreferencesProvider";
 import { ThemeProvider } from "@/theme/ThemeProvider";
 
@@ -84,7 +88,7 @@ function answering(account: AccountRecord) {
   fetchAccountsMock.mockResolvedValue([account]);
 }
 
-function renderAccount() {
+function renderAccount(auth: RenderWithApiOptions["auth"] = {}) {
   renderWithApi(
     <I18nextProvider i18n={i18n}>
       <ThemeProvider storageKey="pit-officer-test-theme" defaultMode="light">
@@ -101,6 +105,7 @@ function renderAccount() {
       </ThemeProvider>
     </I18nextProvider>,
     {
+      auth,
       api: {
         fetchAccounts: fetchAccountsMock,
         setAccountCurrency: setAccountCurrencyMock,
@@ -381,6 +386,36 @@ describe("Account page", () => {
     expect(
       await screen.findByRole("heading", { name: "Account mode" }),
     ).toBeVisible();
+  });
+
+  it("shows the settings tab to a host allowed only the P&L reset schedule", () => {
+    setAccountScope({
+      accounts: false,
+      account: "main",
+      accountPnlReset: true,
+    });
+    answering(mainAccount());
+    renderAccount({ can: (id) => id !== "account-mode.get" });
+
+    expect(
+      screen.getByRole("tab", { name: "Account settings" }),
+    ).toBeInTheDocument();
+  });
+
+  it("hides the settings tab when neither settings section is allowed", () => {
+    setAccountScope({
+      accounts: false,
+      account: "main",
+      accountPnlReset: true,
+    });
+    answering(mainAccount());
+    renderAccount({
+      can: (id) =>
+        id !== "account-mode.get" && id !== "account-pnl-reset-schedule.get",
+    });
+
+    expect(screen.queryByRole("tab", { name: "Account settings" })).toBeNull();
+    expect(screen.getByRole("tab", { name: "Account" })).toBeInTheDocument();
   });
 
   it("says the account is not in the database and the next start follows the saved mode", async () => {

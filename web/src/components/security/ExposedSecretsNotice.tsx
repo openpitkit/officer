@@ -24,6 +24,7 @@ import { ErrorState, LoadingStatus } from "@/components/PageStates";
 import { useAccessTokens } from "@/components/security/AccessSection";
 import { RegenerateTokenButton } from "@/components/security/RegenerateTokenButton";
 import { Button } from "@/components/ui/button";
+import { useCan } from "@/framework";
 import { panelSession } from "@/lib/panelSession";
 
 /**
@@ -43,6 +44,10 @@ export function ExposedSecretsNotice({
   const { t } = useTranslation("service");
   const { t: tc } = useTranslation();
   const { accessMode } = panelSession();
+  const can = useCan();
+  // The tokens are listed here to be regenerated: both routes are needed.
+  const canRegenerateTokens =
+    can("access.tokens.get") && can("access.tokens.regenerate.post");
   const { tokens, reload, regenerate } = useAccessTokens();
   return (
     <Notice
@@ -66,7 +71,7 @@ export function ExposedSecretsNotice({
           <Link to="/signing-keys">{tc("nav.signingKeys")}</Link>
         </Button>
       </div>
-      {accessMode === "token" && (
+      {accessMode === "token" && canRegenerateTokens && (
         <>
           <p>{t("security.exposed.tokens")}</p>
           {showTokenStatus && tokens.state === "loading" && <LoadingStatus />}

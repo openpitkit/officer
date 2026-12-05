@@ -60,7 +60,8 @@ const unblock: McpCommand = {
   enabled: false,
 };
 
-function renderPage() {
+/** Renders the page under a host that allows every route except `denied`. */
+function renderPage(denied: string[] = []) {
   render(
     <I18nextProvider i18n={i18n}>
       <ThemeProvider storageKey="pit-test-theme" defaultMode="light">
@@ -76,7 +77,10 @@ function renderPage() {
         </DisplayPreferencesProvider>
       </ThemeProvider>
     </I18nextProvider>,
-    { api: { setMcpCommand: setMcpCommandMock } },
+    {
+      api: { setMcpCommand: setMcpCommandMock },
+      auth: { can: (routeId) => !denied.includes(routeId) },
+    },
   );
 }
 
@@ -107,6 +111,20 @@ describe("McpAccess protective command confirmation", () => {
       within(dialog).getByRole("button", { name: "Cancel" }),
     );
     expect(setMcpCommandMock).not.toHaveBeenCalled();
+  });
+
+  it("lists the commands without a toggle while the host denies mcp-access.set.put", () => {
+    renderPage(["mcp-access.set.put"]);
+
+    expect(screen.getByText("unblock_account")).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  });
+
+  it("does not request the list while the host denies mcp-access.list.get", () => {
+    renderPage(["mcp-access.list.get"]);
+
+    expect(useMcpAccessMock).toHaveBeenCalledWith(false);
+    expect(screen.queryByText("unblock_account")).not.toBeInTheDocument();
   });
 
   it("puts no guide on the page itself", () => {

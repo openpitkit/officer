@@ -32,6 +32,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { useCan } from "@/framework";
 import { useApiClient } from "@/framework/api/ApiClientProvider";
 import { formatDateTime, formatNumber } from "@/i18n/format";
 import { cn } from "@/lib/utils";
@@ -41,9 +42,19 @@ import { useBrowserNotifications } from "./browserNotifications";
 import { NotificationPermissionNotice } from "./NotificationPermissionNotice";
 import { alertSummary, getAlertRenderer } from "./registry";
 
+/** The drawer launcher, absent while the host denies the `alerts.list` read it
+ *  is built from; nothing of it runs then. */
 export function AlertsLauncher() {
+  const canList = useCan()("alerts.list");
+  return canList ? <AlertsDrawer /> : null;
+}
+
+function AlertsDrawer() {
   const { t } = useTranslation();
   const client = useApiClient();
+  const can = useCan();
+  const canRead = can("alerts.read.put");
+  const canResolve = can("alerts.action.post");
   const { close, collapsed, setIndicator, menuButtonRef } = useSidebar();
   const { load, reload } = usePolling((signal) => listAlerts(client, signal));
   const [open, setOpen] = useState(false);
@@ -115,7 +126,9 @@ export function AlertsLauncher() {
     const alert = load.data.alerts.find((alert) => alert.id === id);
     if (!alert) return;
     setExpanded(id);
-    if (!alert.read) void mutate(() => setAlertRead(client, id, true));
+    if (!alert.read && canRead) {
+      void mutate(() => setAlertRead(client, id, true));
+    }
   }
 
   useEffect(() => {
@@ -211,6 +224,11 @@ export function AlertsLauncher() {
                 const renderer = getAlertRenderer(alert.type);
                 const selected = expanded === alert.id;
                 const Detail = renderer?.Detail;
+                // A renderer builds its decisions from `actions`, so it is
+                // handed only what the host lets this caller resolve.
+                const detailAlert = canResolve
+                  ? alert
+                  : { ...alert, actions: [] };
                 return (
                   <section
                     key={alert.id}
@@ -266,10 +284,10 @@ export function AlertsLauncher() {
                         )}
                         {Detail && (
                           <Detail
-                            alert={alert}
+                            alert={detailAlert}
                             pending={pending}
                             resolve={async (action, input) => {
-                              if (!alert.actions.includes(action)) {
+                              if (!detailAlert.actions.includes(action)) {
                                 setError(t("alerts:unsupportedAction"));
                                 return;
                               }
@@ -284,22 +302,24 @@ export function AlertsLauncher() {
                             }}
                           />
                         )}
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={pending}
-                          onClick={() =>
-                            void mutate(() =>
-                              setAlertRead(client, alert.id, !alert.read),
-                            )
-                          }
-                        >
-                          {t(
-                            alert.read
-                              ? "alerts:markUnread"
-                              : "alerts:markRead",
-                          )}
-                        </Button>
+                        {canRead && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={pending}
+                            onClick={() =>
+                              void mutate(() =>
+                                setAlertRead(client, alert.id, !alert.read),
+                              )
+                            }
+                          >
+                            {t(
+                              alert.read
+                                ? "alerts:markUnread"
+                                : "alerts:markRead",
+                            )}
+                          </Button>
+                        )}
                       </div>
                     )}
                   </section>

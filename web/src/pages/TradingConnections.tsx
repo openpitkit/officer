@@ -135,6 +135,7 @@ import { Label } from "@/components/ui/label";
 import {
   ApiError,
   AUTOCOMPLETE_SUGGESTION_LIMIT,
+  useCan,
   useOfficerApi,
 } from "@/framework";
 import { accountScope } from "@/lib/accountScope";
@@ -1595,6 +1596,8 @@ function ConnectionAccessSection({
   feeBlock,
   focusFeeAccount,
   focusVenueAccount,
+  canGrant,
+  canSetFee,
   grantAccess,
   onRevoke,
 }: {
@@ -1614,6 +1617,11 @@ function ConnectionAccessSection({
   feeBlock: AccessGrantBlock | null;
   focusFeeAccount: () => void;
   focusVenueAccount: () => void;
+  /** The host allows `trading.access.put`: the grant form is absent without it. */
+  canGrant: boolean;
+  /** The host allows `trading.fee-account.put`: the fee-account hint then
+   *  links to its field. */
+  canSetFee: boolean;
   grantAccess: () => Promise<void>;
   onRevoke: (subject: TradingAccessSubject) => void;
 }) {
@@ -1646,73 +1654,82 @@ function ConnectionAccessSection({
         busy={busy}
         onRevoke={onRevoke}
       />
-      <form
-        aria-label={tv("actions.grantAccess")}
-        className="flex flex-col gap-y-3"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void grantAccess();
-        }}
-      >
-        <h5 className="text-xs font-medium">{tv("actions.grantAccess")}</h5>
-        <fieldset className="flex flex-col gap-y-2" disabled={busy}>
-          <Label asChild>
-            <legend>{t("access.grantTo")}</legend>
-          </Label>
-          <Segmented
-            value={subjectKind}
-            options={[
-              { value: "account", label: tc("fields.account") },
-              { value: "group", label: tc("fields.group") },
-            ]}
-            onChange={(value) => setSubjectKind(value as AccessSubjectKind)}
-          />
-        </fieldset>
-        <div className="flex flex-col gap-y-2">
-          <Label htmlFor={`${id}-subject`}>
-            {tc(subjectKind === "account" ? "fields.account" : "fields.group")}
-          </Label>
-          <Autocomplete
-            id={`${id}-subject`}
-            value={subjectInput}
-            suggestions={suggestions.codes}
-            disabled={busy}
-            onChange={setSubjectInput}
-            onClear={() => setSubjectInput("")}
-            clearLabel={tc("filters.clearField")}
-          />
-          <CodeSuggestionFailure
-            failed={suggestions.failed}
-            kind={subjectKind}
-          />
-        </div>
-        {provider.venueAccounts && (
-          <VenueAccountField
-            id={id}
-            busy={busy}
-            venueAccount={venueAccount}
-            setVenueAccount={setVenueAccount}
-            inputRef={venueAccountInput}
-          />
-        )}
-        {feeBlock !== null && (
-          <AccessBlockedHint
-            reason={feeBlock}
-            providerTitle={provider.title}
-            onSetFeeAccount={
-              feeBlock === "needsVenueAccount"
-                ? focusVenueAccount
-                : focusFeeAccount
-            }
-          />
-        )}
-        <Button
-          type="submit"
-          disabled={busy || subjectCode === "" || feeBlock !== null}
+      {canGrant && (
+        <form
+          aria-label={tv("actions.grantAccess")}
+          className="flex flex-col gap-y-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void grantAccess();
+          }}
         >
-          {tv("actions.grantAccess")}
-        </Button>
-      </form>
+          <h5 className="text-xs font-medium">{tv("actions.grantAccess")}</h5>
+          <fieldset className="flex flex-col gap-y-2" disabled={busy}>
+            <Label asChild>
+              <legend>{t("access.grantTo")}</legend>
+            </Label>
+            <Segmented
+              value={subjectKind}
+              options={[
+                { value: "account", label: tc("fields.account") },
+                { value: "group", label: tc("fields.group") },
+              ]}
+              onChange={(value) => setSubjectKind(value as AccessSubjectKind)}
+            />
+          </fieldset>
+          <div className="flex flex-col gap-y-2">
+            <Label htmlFor={`${id}-subject`}>
+              {tc(
+                subjectKind === "account" ? "fields.account" : "fields.group",
+              )}
+            </Label>
+            <Autocomplete
+              id={`${id}-subject`}
+              value={subjectInput}
+              suggestions={suggestions.codes}
+              disabled={busy}
+              onChange={setSubjectInput}
+              onClear={() => setSubjectInput("")}
+              clearLabel={tc("filters.clearField")}
+            />
+            <CodeSuggestionFailure
+              failed={suggestions.failed}
+              kind={subjectKind}
+            />
+          </div>
+          {provider.venueAccounts && (
+            <VenueAccountField
+              id={id}
+              busy={busy}
+              venueAccount={venueAccount}
+              setVenueAccount={setVenueAccount}
+              inputRef={venueAccountInput}
+            />
+          )}
+          {feeBlock !== null &&
+            (feeBlock === "needsVenueAccount" || canSetFee ? (
+              <AccessBlockedHint
+                reason={feeBlock}
+                providerTitle={provider.title}
+                onSetFeeAccount={
+                  feeBlock === "needsVenueAccount"
+                    ? focusVenueAccount
+                    : focusFeeAccount
+                }
+              />
+            ) : (
+              <p className="text-xs text-muted">
+                {tv(`accessBlocked.${feeBlock}`, { provider: provider.title })}
+              </p>
+            ))}
+          <Button
+            type="submit"
+            disabled={busy || subjectCode === "" || feeBlock !== null}
+          >
+            {tv("actions.grantAccess")}
+          </Button>
+        </form>
+      )}
     </section>
   );
 }
@@ -1737,6 +1754,7 @@ function DefaultVenueAccountSection({
   accessSection,
   id,
   busy,
+  canGrant,
   grant,
   venueAccount,
   setVenueAccount,
@@ -1746,6 +1764,9 @@ function DefaultVenueAccountSection({
   accessSection: Ref<HTMLElement>;
   id: string;
   busy: boolean;
+  /** The host allows `trading.access.put`: saving the venue account writes
+   *  the default account's grant, so the form is absent without it. */
+  canGrant: boolean;
   grant: TradingAccessGrant | undefined;
   venueAccount: string;
   setVenueAccount: (value: string) => void;
@@ -1776,25 +1797,27 @@ function DefaultVenueAccountSection({
       {inherited ? (
         <p className="text-xs text-muted">{t("access.inherited")}</p>
       ) : (
-        <form
-          aria-label={tv("venueAccount")}
-          className="flex flex-col gap-y-3"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void saveVenueAccount();
-          }}
-        >
-          <VenueAccountField
-            id={id}
-            busy={busy}
-            venueAccount={venueAccount}
-            setVenueAccount={setVenueAccount}
-            inputRef={venueAccountInput}
-          />
-          <Button type="submit" disabled={busy || venueAccount.trim() === ""}>
-            {tc("actions.save")}
-          </Button>
-        </form>
+        canGrant && (
+          <form
+            aria-label={tv("venueAccount")}
+            className="flex flex-col gap-y-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void saveVenueAccount();
+            }}
+          >
+            <VenueAccountField
+              id={id}
+              busy={busy}
+              venueAccount={venueAccount}
+              setVenueAccount={setVenueAccount}
+              inputRef={venueAccountInput}
+            />
+            <Button type="submit" disabled={busy || venueAccount.trim() === ""}>
+              {tc("actions.save")}
+            </Button>
+          </form>
+        )
       )}
     </section>
   );
@@ -1811,6 +1834,9 @@ function ConnectionFeeAccountSection({
   feeAccountSuggestions,
   feeLookup,
   feeInput,
+  canSet,
+  canCreateAccount,
+  canClear,
   saveFeeAccount,
   onClearFeeAccount,
 }: {
@@ -1827,6 +1853,14 @@ function ConnectionFeeAccountSection({
     | { code: string; error: string }
     | null;
   feeInput: Ref<HTMLInputElement>;
+  /** The host allows `trading.fee-account.put`: the account field and Save
+   *  are absent without it. */
+  canSet: boolean;
+  /** The host allows making a missing account and then setting it
+   *  (`accounts.create.post`, `accounts.get`, `trading.fee-account.put`). */
+  canCreateAccount: boolean;
+  /** The host allows `trading.fee-account.delete`. */
+  canClear: boolean;
   saveFeeAccount: (create: boolean) => Promise<void>;
   onClearFeeAccount: () => void;
 }) {
@@ -1846,64 +1880,71 @@ function ConnectionFeeAccountSection({
       <p className="text-xs">
         {connection.feeAccount === "" ? t("fee.notSet") : connection.feeAccount}
       </p>
-      <form
-        aria-label={t("fee.title")}
-        className="flex flex-col gap-y-3"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void saveFeeAccount(false);
-        }}
-      >
-        <div className="flex flex-col gap-y-2">
-          <Label htmlFor={`${id}-fee-account`}>{t("fee.title")}</Label>
-          <Autocomplete
-            ref={feeInput}
-            id={`${id}-fee-account`}
-            value={feeCode}
-            suggestions={
-              feeAccountSuggestions?.code === feeAccountCode
-                ? feeAccountSuggestions.suggestions
-                : []
-            }
-            disabled={busy}
-            onChange={setFeeCode}
-            onClear={() => setFeeCode("")}
-            clearLabel={tc("filters.clearField")}
-          />
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button type="submit" disabled={busy || feeAccountCode === ""}>
-            {tc("actions.save")}
-          </Button>
-          {feeAccountCode !== "" &&
-            feeLookup?.code === feeAccountCode &&
-            "exists" in feeLookup &&
-            !feeLookup.exists && (
+      {(canSet || (canClear && connection.feeAccount !== "")) && (
+        <form
+          aria-label={t("fee.title")}
+          className="flex flex-col gap-y-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void saveFeeAccount(false);
+          }}
+        >
+          {canSet && (
+            <div className="flex flex-col gap-y-2">
+              <Label htmlFor={`${id}-fee-account`}>{t("fee.title")}</Label>
+              <Autocomplete
+                ref={feeInput}
+                id={`${id}-fee-account`}
+                value={feeCode}
+                suggestions={
+                  feeAccountSuggestions?.code === feeAccountCode
+                    ? feeAccountSuggestions.suggestions
+                    : []
+                }
+                disabled={busy}
+                onChange={setFeeCode}
+                onClear={() => setFeeCode("")}
+                clearLabel={tc("filters.clearField")}
+              />
+            </div>
+          )}
+          <div className="flex flex-wrap gap-2">
+            {canSet && (
+              <Button type="submit" disabled={busy || feeAccountCode === ""}>
+                {tc("actions.save")}
+              </Button>
+            )}
+            {canCreateAccount &&
+              feeAccountCode !== "" &&
+              feeLookup?.code === feeAccountCode &&
+              "exists" in feeLookup &&
+              !feeLookup.exists && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => {
+                    void saveFeeAccount(true);
+                  }}
+                >
+                  {t("fee.createAndUse", { code: feeAccountCode })}
+                </Button>
+              )}
+            {canClear && connection.feeAccount !== "" && (
               <Button
                 type="button"
                 variant="outline"
                 disabled={busy}
                 onClick={() => {
-                  void saveFeeAccount(true);
+                  onClearFeeAccount();
                 }}
               >
-                {t("fee.createAndUse", { code: feeAccountCode })}
+                {tc("actions.clear")}
               </Button>
             )}
-          {connection.feeAccount !== "" && (
-            <Button
-              type="button"
-              variant="outline"
-              disabled={busy}
-              onClick={() => {
-                onClearFeeAccount();
-              }}
-            >
-              {tc("actions.clear")}
-            </Button>
-          )}
-        </div>
-      </form>
+          </div>
+        </form>
+      )}
     </section>
   );
 }
@@ -1942,6 +1983,14 @@ function ConnectionInstrumentsSection({
 }) {
   const { t } = useTranslation("trading");
   const api = useOfficerApi();
+  const can = useCan();
+  const canUpsert = can("trading.instruments.upsert.put");
+  const canDelete = can("trading.instruments.delete");
+  const canVerify =
+    provider.verifiesSymbols && can("trading.verify-symbol.post");
+  // A picked match only fills the add row, so searching needs the add row.
+  const canSearch =
+    provider.searchesSymbols && canUpsert && can("trading.search-symbols.post");
   const [verifying, setVerifying] = useState(false);
   const [searchError, setSearchError] = useState("");
   const [verifyError, setVerifyError] = useState<{
@@ -2034,7 +2083,7 @@ function ConnectionInstrumentsSection({
       <h4 id={`${id}-instruments`} className="text-sm font-medium">
         {t("instruments.title")}
       </h4>
-      {provider.searchesSymbols && (
+      {canSearch && (
         <>
           <SymbolSearchPanel
             {...symbolSearch}
@@ -2083,45 +2132,47 @@ function ConnectionInstrumentsSection({
           {searchError && <ErrorBanner message={searchError} />}
         </>
       )}
-      <InstrumentDraftRow
-        draft={draft}
-        onDraftChange={(patch) => {
-          setDraft((previous) => ({ ...previous, ...patch }));
-          if ("externalSymbol" in patch) {
-            setVerification(null);
-            setVerifyError(null);
-          }
-        }}
-        busy={busy}
-        valid={draftComplete}
-        onSubmit={() => {
-          void saveInstrument();
-        }}
-        verify={
-          provider.verifiesSymbols
-            ? { verifying, onVerify: verifySymbol }
-            : undefined
-        }
-        enabled={{
-          value: draft.enabled,
-          onToggle: () =>
-            setDraft((previous) => ({
-              ...previous,
-              enabled: !previous.enabled,
-            })),
-        }}
-        baseSuggestions={baseSuggestions.codes}
-        quoteSuggestions={quoteSuggestions.codes}
-        baseSuggestionsFailed={baseSuggestions.failed}
-        quoteSuggestionsFailed={quoteSuggestions.failed}
-      />
-      <div role={verdict === null ? undefined : "status"}>
-        <VerifyResult
-          result={verdict}
-          unsupportedLabel={t("verify.unavailable")}
-        />
-      </div>
-      {currentVerifyError && <ErrorBanner message={currentVerifyError} />}
+      {canUpsert && (
+        <>
+          <InstrumentDraftRow
+            draft={draft}
+            onDraftChange={(patch) => {
+              setDraft((previous) => ({ ...previous, ...patch }));
+              if ("externalSymbol" in patch) {
+                setVerification(null);
+                setVerifyError(null);
+              }
+            }}
+            busy={busy}
+            valid={draftComplete}
+            onSubmit={() => {
+              void saveInstrument();
+            }}
+            verify={
+              canVerify ? { verifying, onVerify: verifySymbol } : undefined
+            }
+            enabled={{
+              value: draft.enabled,
+              onToggle: () =>
+                setDraft((previous) => ({
+                  ...previous,
+                  enabled: !previous.enabled,
+                })),
+            }}
+            baseSuggestions={baseSuggestions.codes}
+            quoteSuggestions={quoteSuggestions.codes}
+            baseSuggestionsFailed={baseSuggestions.failed}
+            quoteSuggestionsFailed={quoteSuggestions.failed}
+          />
+          <div role={verdict === null ? undefined : "status"}>
+            <VerifyResult
+              result={verdict}
+              unsupportedLabel={t("verify.unavailable")}
+            />
+          </div>
+          {currentVerifyError && <ErrorBanner message={currentVerifyError} />}
+        </>
+      )}
       {connection.instruments.map(({ externalSymbol }) => {
         const outcome = Object.hasOwn(rowVerify, externalSymbol)
           ? rowVerify[externalSymbol]
@@ -2142,16 +2193,20 @@ function ConnectionInstrumentsSection({
         busy={busy}
         parentEnabled={connection.enabled}
         parentDisabledLabel={t("instruments.connectionDisabled")}
-        onToggle={(instrument) => {
-          void run(() =>
-            api.upsertTradingInstrument(connection.id, {
-              ...instrument,
-              enabled: !instrument.enabled,
-            }),
-          );
-        }}
+        onToggle={
+          canUpsert
+            ? (instrument) => {
+                void run(() =>
+                  api.upsertTradingInstrument(connection.id, {
+                    ...instrument,
+                    enabled: !instrument.enabled,
+                  }),
+                );
+              }
+            : undefined
+        }
         onVerify={
-          provider.verifiesSymbols
+          canVerify
             ? (instrument) => {
                 void verifyRow(instrument.externalSymbol);
               }
@@ -2168,10 +2223,14 @@ function ConnectionInstrumentsSection({
             }
           />
         )}
-        onDelete={(instrument) => {
-          setError("");
-          setDeleteSymbol(instrument.externalSymbol);
-        }}
+        onDelete={
+          canDelete
+            ? (instrument) => {
+                setError("");
+                setDeleteSymbol(instrument.externalSymbol);
+              }
+            : undefined
+        }
       />
       <DeleteInstrumentDialog
         open={deleteSymbol !== null}
@@ -2250,6 +2309,51 @@ function validExecutionDelay(seconds: string): boolean {
   return /^[1-9][0-9]*$/.test(seconds) && Number(seconds) <= 9223372036;
 }
 
+/** One saved rule as plain text, for a host that may read the policy but not
+ *  change it: the same facts the editor shows, without its controls. */
+function TestRuleSummary({
+  number,
+  rule,
+}: {
+  number: number;
+  rule: TestRuleDraft;
+}) {
+  const { t } = useTranslation("trading");
+  const details: string[] = [];
+  if (rule.mode === "split" && rule.fills !== undefined)
+    details.push(`${t("testPolicy.fills")}: ${rule.fills}`);
+  if (rule.mode === "rest" && rule.waitKind === "infinite")
+    details.push(
+      `${t("testPolicy.wait")}: ${t("testPolicy.withoutExecution")}`,
+    );
+  if (rule.mode === "rest" && rule.waitKind === "finite")
+    details.push(`${t("testPolicy.seconds")}: ${rule.seconds}`);
+  if (
+    !(rule.mode === "rest" && rule.waitKind === "infinite") &&
+    rule.priceVariant !== undefined
+  )
+    details.push(
+      `${t("testPolicy.priceVariant")}: ${t(`testPolicy.prices.${rule.priceVariant}`)}`,
+    );
+  return (
+    <div
+      role="group"
+      aria-label={t("testPolicy.rule", { number })}
+      className="flex flex-col gap-1 rounded-card border border-border p-4"
+    >
+      <p className="text-sm font-medium">
+        {rule.mask.baseAsset}/{rule.mask.quoteAsset} -{" "}
+        {t(`testPolicy.modes.${rule.mode}`)}
+      </p>
+      {details.map((detail) => (
+        <p key={detail} className="text-xs text-muted">
+          {detail}
+        </p>
+      ))}
+    </div>
+  );
+}
+
 function ConnectionTestPolicySection({
   connectionId,
 }: {
@@ -2259,6 +2363,7 @@ function ConnectionTestPolicySection({
   const { t: tc } = useTranslation();
   const { fetchTestExecutionPolicy, updateTestExecutionPolicy } =
     useOfficerApi();
+  const canSave = useCan()("trading.test-policy.put");
   const id = useId();
   const nextRuleKey = useRef(0);
   const [state, setState] = useState<TestExecutionPolicyState | null>(null);
@@ -2479,392 +2584,423 @@ function ConnectionTestPolicySection({
               {t("testPolicy.emptyDescription")}
             </Notice>
           )}
-          <ol
-            className="flex flex-col gap-4"
-            aria-label={t("testPolicy.rules")}
-          >
-            {rules.map((rule, index) => (
-              <li
-                key={rule.key}
-                ref={(element) => {
-                  ruleRows.current[index] = element;
-                }}
-                tabIndex={-1}
+          {!canSave ? (
+            <ol
+              className="flex flex-col gap-4"
+              aria-label={t("testPolicy.rules")}
+            >
+              {rules.map((rule, index) => (
+                <li key={rule.key}>
+                  <TestRuleSummary number={index + 1} rule={rule} />
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <>
+              <ol
+                className="flex flex-col gap-4"
+                aria-label={t("testPolicy.rules")}
               >
-                <fieldset
-                  disabled={busy || needsRead}
-                  aria-label={t("testPolicy.rule", { number: index + 1 })}
-                  className="flex flex-col gap-4 rounded-card border border-border p-4"
-                >
-                  <legend className="px-1 text-sm font-medium">
-                    {rule.mask.baseAsset}/{rule.mask.quoteAsset} -{" "}
-                    {t(`testPolicy.modes.${rule.mode}`)}
-                  </legend>
-                  <div className="flex gap-2">
-                    {rule.saved && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        aria-expanded={rule.expanded}
-                        aria-controls={`${id}-${rule.key}-body`}
-                        onClick={() =>
-                          editRule(index, { expanded: !rule.expanded })
+                {rules.map((rule, index) => (
+                  <li
+                    key={rule.key}
+                    ref={(element) => {
+                      ruleRows.current[index] = element;
+                    }}
+                    tabIndex={-1}
+                  >
+                    <fieldset
+                      disabled={busy || needsRead}
+                      aria-label={t("testPolicy.rule", { number: index + 1 })}
+                      className="flex flex-col gap-4 rounded-card border border-border p-4"
+                    >
+                      <legend className="px-1 text-sm font-medium">
+                        {rule.mask.baseAsset}/{rule.mask.quoteAsset} -{" "}
+                        {t(`testPolicy.modes.${rule.mode}`)}
+                      </legend>
+                      <div className="flex gap-2">
+                        {rule.saved && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            aria-expanded={rule.expanded}
+                            aria-controls={`${id}-${rule.key}-body`}
+                            onClick={() =>
+                              editRule(index, { expanded: !rule.expanded })
+                            }
+                          >
+                            {rule.expanded ? <ChevronUp /> : <ChevronDown />}
+                            {tc(
+                              rule.expanded
+                                ? "actions.collapse"
+                                : "actions.expand",
+                            )}
+                          </Button>
+                        )}
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={busy || needsRead || index === 0}
+                          aria-label={t("testPolicy.moveUp", {
+                            number: index + 1,
+                          })}
+                          onClick={() => moveRule(index, -1)}
+                        >
+                          <ArrowUp />
+                          {t("testPolicy.higherPriority")}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={
+                            busy || needsRead || index === rules.length - 1
+                          }
+                          aria-label={t("testPolicy.moveDown", {
+                            number: index + 1,
+                          })}
+                          onClick={() => moveRule(index, 1)}
+                        >
+                          <ArrowDown />
+                          {t("testPolicy.lowerPriority")}
+                        </Button>
+                      </div>
+                      <div
+                        id={`${id}-${rule.key}-body`}
+                        hidden={rule.saved && !rule.expanded}
+                        className={
+                          rule.saved && !rule.expanded
+                            ? "hidden"
+                            : "flex flex-col gap-4"
                         }
                       >
-                        {rule.expanded ? <ChevronUp /> : <ChevronDown />}
-                        {tc(
-                          rule.expanded ? "actions.collapse" : "actions.expand",
-                        )}
-                      </Button>
-                    )}
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={busy || needsRead || index === 0}
-                      aria-label={t("testPolicy.moveUp", { number: index + 1 })}
-                      onClick={() => moveRule(index, -1)}
-                    >
-                      <ArrowUp />
-                      {t("testPolicy.higherPriority")}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={busy || needsRead || index === rules.length - 1}
-                      aria-label={t("testPolicy.moveDown", {
-                        number: index + 1,
-                      })}
-                      onClick={() => moveRule(index, 1)}
-                    >
-                      <ArrowDown />
-                      {t("testPolicy.lowerPriority")}
-                    </Button>
-                  </div>
-                  <div
-                    id={`${id}-${rule.key}-body`}
-                    hidden={rule.saved && !rule.expanded}
-                    className={
-                      rule.saved && !rule.expanded
-                        ? "hidden"
-                        : "flex flex-col gap-4"
-                    }
-                  >
-                    {errorDetails?.map((detail) => {
-                      const prefix = `/rules/${index}/`;
-                      if (!detail.pointer.startsWith(prefix)) return null;
-                      const fields: Record<string, string> = {
-                        "mask/baseAsset": "baseAsset",
-                        "mask/quoteAsset": "quoteAsset",
-                        mode: "mode",
-                        priceVariant: "priceVariant",
-                        fills: "fills",
-                        wait: "wait",
-                        "wait/kind": "wait",
-                        "wait/seconds": "seconds",
-                      };
-                      const member = detail.pointer.slice(prefix.length);
-                      if (!Object.hasOwn(fields, member)) return null;
-                      const field = fields[member];
-                      return (
-                        <p
-                          key={detail.pointer}
-                          className="text-xs text-[var(--danger)]"
-                        >
-                          {t(`testPolicy.${field}`)}: {error}
+                        {errorDetails?.map((detail) => {
+                          const prefix = `/rules/${index}/`;
+                          if (!detail.pointer.startsWith(prefix)) return null;
+                          const fields: Record<string, string> = {
+                            "mask/baseAsset": "baseAsset",
+                            "mask/quoteAsset": "quoteAsset",
+                            mode: "mode",
+                            priceVariant: "priceVariant",
+                            fills: "fills",
+                            wait: "wait",
+                            "wait/kind": "wait",
+                            "wait/seconds": "seconds",
+                          };
+                          const member = detail.pointer.slice(prefix.length);
+                          if (!Object.hasOwn(fields, member)) return null;
+                          const field = fields[member];
+                          return (
+                            <p
+                              key={detail.pointer}
+                              className="text-xs text-[var(--danger)]"
+                            >
+                              {t(`testPolicy.${field}`)}: {error}
+                            </p>
+                          );
+                        })}
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <AssetCodeField
+                            id={`${id}-${index}-base`}
+                            label={t("testPolicy.baseAsset")}
+                            disabled={busy}
+                            value={rule.mask.baseAsset}
+                            onChange={(baseAsset) =>
+                              editRule(index, {
+                                mask: { ...rule.mask, baseAsset },
+                              })
+                            }
+                          />
+                          <AssetCodeField
+                            id={`${id}-${index}-quote`}
+                            label={t("testPolicy.quoteAsset")}
+                            disabled={busy}
+                            value={rule.mask.quoteAsset}
+                            onChange={(quoteAsset) =>
+                              editRule(index, {
+                                mask: { ...rule.mask, quoteAsset },
+                              })
+                            }
+                          />
+                        </div>
+                        <p className="text-xs text-muted">
+                          {t("testPolicy.maskHint")}
                         </p>
-                      );
-                    })}
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <AssetCodeField
-                        id={`${id}-${index}-base`}
-                        label={t("testPolicy.baseAsset")}
-                        disabled={busy}
-                        value={rule.mask.baseAsset}
-                        onChange={(baseAsset) =>
-                          editRule(index, { mask: { ...rule.mask, baseAsset } })
-                        }
-                      />
-                      <AssetCodeField
-                        id={`${id}-${index}-quote`}
-                        label={t("testPolicy.quoteAsset")}
-                        disabled={busy}
-                        value={rule.mask.quoteAsset}
-                        onChange={(quoteAsset) =>
-                          editRule(index, {
-                            mask: { ...rule.mask, quoteAsset },
-                          })
-                        }
-                      />
-                    </div>
-                    <p className="text-xs text-muted">
-                      {t("testPolicy.maskHint")}
-                    </p>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={busy}
-                      onClick={() =>
-                        editRule(index, {
-                          mask: { baseAsset: "*", quoteAsset: "*" },
-                        })
-                      }
-                    >
-                      {t("testPolicy.allInstruments")}
-                    </Button>
-                    <div className="flex flex-col gap-2">
-                      <p className="text-xs font-medium">
-                        {t("testPolicy.mode")}
-                      </p>
-                      <ChoiceCards<TestExecutionMode>
-                        label={t("testPolicy.mode")}
-                        value={rule.mode}
-                        disabled={busy}
-                        onChange={(mode) => editRule(index, { mode })}
-                        options={[
-                          {
-                            value: "execute",
-                            title: t("testPolicy.modes.execute"),
-                            description: t("testPolicy.modeDetails.execute"),
-                            icon: Check,
-                          },
-                          {
-                            value: "split",
-                            title: t("testPolicy.modes.split"),
-                            description: t("testPolicy.modeDetails.split"),
-                            icon: Split,
-                          },
-                          {
-                            value: "reject_even",
-                            title: t("testPolicy.modes.reject_even"),
-                            description: t(
-                              "testPolicy.modeDetails.reject_even",
-                            ),
-                            icon: X,
-                          },
-                          {
-                            value: "rest",
-                            title: t("testPolicy.modes.rest"),
-                            description: t("testPolicy.modeDetails.rest"),
-                            icon: Clock,
-                          },
-                        ]}
-                      />
-                    </div>
-                    {rule.mode === "split" && (
-                      <div className="flex flex-col gap-2">
-                        <p className="text-xs font-medium">
-                          {t("testPolicy.fills")}
-                        </p>
-                        <Segmented
-                          ariaLabel={t("testPolicy.fills")}
-                          value={
-                            rule.fills === undefined
-                              ? undefined
-                              : String(rule.fills)
-                          }
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
                           disabled={busy}
-                          options={[
-                            { value: "2", label: "2" },
-                            { value: "3", label: "3" },
-                          ]}
-                          onChange={(value) =>
-                            editRule(index, { fills: Number(value) })
+                          onClick={() =>
+                            editRule(index, {
+                              mask: { baseAsset: "*", quoteAsset: "*" },
+                            })
                           }
-                        />
-                      </div>
-                    )}
-                    {rule.mode === "rest" && (
-                      <>
+                        >
+                          {t("testPolicy.allInstruments")}
+                        </Button>
                         <div className="flex flex-col gap-2">
                           <p className="text-xs font-medium">
-                            {t("testPolicy.wait")}
+                            {t("testPolicy.mode")}
                           </p>
-                          <ChoiceCards<"finite" | "infinite">
-                            label={t("testPolicy.wait")}
-                            value={rule.waitKind}
+                          <ChoiceCards<TestExecutionMode>
+                            label={t("testPolicy.mode")}
+                            value={rule.mode}
                             disabled={busy}
-                            onChange={(waitKind) =>
-                              editRule(index, { waitKind })
-                            }
+                            onChange={(mode) => editRule(index, { mode })}
                             options={[
                               {
-                                value: "finite",
-                                title: t("testPolicy.afterSeconds"),
-                                description: t("testPolicy.finiteDescription"),
-                                icon: Clock,
+                                value: "execute",
+                                title: t("testPolicy.modes.execute"),
+                                description: t(
+                                  "testPolicy.modeDetails.execute",
+                                ),
+                                icon: Check,
                               },
                               {
-                                value: "infinite",
-                                title: t("testPolicy.withoutExecution"),
+                                value: "split",
+                                title: t("testPolicy.modes.split"),
+                                description: t("testPolicy.modeDetails.split"),
+                                icon: Split,
+                              },
+                              {
+                                value: "reject_even",
+                                title: t("testPolicy.modes.reject_even"),
                                 description: t(
-                                  "testPolicy.infiniteDescription",
+                                  "testPolicy.modeDetails.reject_even",
                                 ),
                                 icon: X,
+                              },
+                              {
+                                value: "rest",
+                                title: t("testPolicy.modes.rest"),
+                                description: t("testPolicy.modeDetails.rest"),
+                                icon: Clock,
                               },
                             ]}
                           />
                         </div>
-                        {rule.waitKind === "finite" && (
-                          <div className="flex flex-col gap-y-2">
-                            <Label htmlFor={`${id}-${index}-seconds`}>
-                              {t("testPolicy.seconds")}
-                            </Label>
-                            <NumberStepper
-                              id={`${id}-${index}-seconds`}
-                              integerOnly
-                              min="1"
-                              disabled={busy}
-                              value={rule.seconds}
-                              onChange={(seconds) =>
-                                editRule(index, { seconds })
+                        {rule.mode === "split" && (
+                          <div className="flex flex-col gap-2">
+                            <p className="text-xs font-medium">
+                              {t("testPolicy.fills")}
+                            </p>
+                            <Segmented
+                              ariaLabel={t("testPolicy.fills")}
+                              value={
+                                rule.fills === undefined
+                                  ? undefined
+                                  : String(rule.fills)
                               }
-                              onClear={() => editRule(index, { seconds: "" })}
-                              clearLabel={t("common:filters.clearField")}
-                              customValidity={
-                                rule.seconds === "" ||
-                                validExecutionDelay(rule.seconds)
-                                  ? ""
-                                  : t("testPolicy.completeField", {
-                                      number: index + 1,
-                                      field: t("testPolicy.seconds"),
-                                    })
+                              disabled={busy}
+                              options={[
+                                { value: "2", label: "2" },
+                                { value: "3", label: "3" },
+                              ]}
+                              onChange={(value) =>
+                                editRule(index, { fills: Number(value) })
                               }
                             />
                           </div>
                         )}
-                      </>
-                    )}
-                    {!(
-                      rule.mode === "rest" && rule.waitKind === "infinite"
-                    ) && (
-                      <div className="flex flex-col gap-2">
-                        <p className="text-xs font-medium">
-                          {t("testPolicy.priceVariant")}
-                        </p>
-                        <Segmented
-                          ariaLabel={t("testPolicy.priceVariant")}
-                          value={rule.priceVariant}
+                        {rule.mode === "rest" && (
+                          <>
+                            <div className="flex flex-col gap-2">
+                              <p className="text-xs font-medium">
+                                {t("testPolicy.wait")}
+                              </p>
+                              <ChoiceCards<"finite" | "infinite">
+                                label={t("testPolicy.wait")}
+                                value={rule.waitKind}
+                                disabled={busy}
+                                onChange={(waitKind) =>
+                                  editRule(index, { waitKind })
+                                }
+                                options={[
+                                  {
+                                    value: "finite",
+                                    title: t("testPolicy.afterSeconds"),
+                                    description: t(
+                                      "testPolicy.finiteDescription",
+                                    ),
+                                    icon: Clock,
+                                  },
+                                  {
+                                    value: "infinite",
+                                    title: t("testPolicy.withoutExecution"),
+                                    description: t(
+                                      "testPolicy.infiniteDescription",
+                                    ),
+                                    icon: X,
+                                  },
+                                ]}
+                              />
+                            </div>
+                            {rule.waitKind === "finite" && (
+                              <div className="flex flex-col gap-y-2">
+                                <Label htmlFor={`${id}-${index}-seconds`}>
+                                  {t("testPolicy.seconds")}
+                                </Label>
+                                <NumberStepper
+                                  id={`${id}-${index}-seconds`}
+                                  integerOnly
+                                  min="1"
+                                  disabled={busy}
+                                  value={rule.seconds}
+                                  onChange={(seconds) =>
+                                    editRule(index, { seconds })
+                                  }
+                                  onClear={() =>
+                                    editRule(index, { seconds: "" })
+                                  }
+                                  clearLabel={t("common:filters.clearField")}
+                                  customValidity={
+                                    rule.seconds === "" ||
+                                    validExecutionDelay(rule.seconds)
+                                      ? ""
+                                      : t("testPolicy.completeField", {
+                                          number: index + 1,
+                                          field: t("testPolicy.seconds"),
+                                        })
+                                  }
+                                />
+                              </div>
+                            )}
+                          </>
+                        )}
+                        {!(
+                          rule.mode === "rest" && rule.waitKind === "infinite"
+                        ) && (
+                          <div className="flex flex-col gap-2">
+                            <p className="text-xs font-medium">
+                              {t("testPolicy.priceVariant")}
+                            </p>
+                            <Segmented
+                              ariaLabel={t("testPolicy.priceVariant")}
+                              value={rule.priceVariant}
+                              disabled={busy}
+                              options={(
+                                ["normal", "best", "worst"] as const
+                              ).map((value) => ({
+                                value,
+                                label: t(`testPolicy.prices.${value}`),
+                              }))}
+                              onChange={(value) =>
+                                editRule(index, {
+                                  priceVariant: value as TestPriceVariant,
+                                })
+                              }
+                            />
+                            <p className="text-xs text-muted">
+                              {t("testPolicy.priceExplanation")}
+                            </p>
+                          </div>
+                        )}
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
                           disabled={busy}
-                          options={(["normal", "best", "worst"] as const).map(
-                            (value) => ({
-                              value,
-                              label: t(`testPolicy.prices.${value}`),
-                            }),
-                          )}
-                          onChange={(value) =>
-                            editRule(index, {
-                              priceVariant: value as TestPriceVariant,
-                            })
-                          }
-                        />
-                        <p className="text-xs text-muted">
-                          {t("testPolicy.priceExplanation")}
-                        </p>
+                          aria-label={t("testPolicy.removeRule", {
+                            number: index + 1,
+                          })}
+                          onClick={() => {
+                            setError("");
+                            setErrorDetails(undefined);
+                            setRules((current) =>
+                              current.filter(
+                                (_, position) => position !== index,
+                              ),
+                            );
+                          }}
+                        >
+                          {tc("actions.delete")}
+                        </Button>
                       </div>
-                    )}
+                    </fieldset>
+                  </li>
+                ))}
+              </ol>
+              {error !== "" && (
+                <div ref={errorBanner}>
+                  <ErrorBanner message={error} />
+                  {invalidRule !== null && (
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
-                      disabled={busy}
-                      aria-label={t("testPolicy.removeRule", {
-                        number: index + 1,
-                      })}
                       onClick={() => {
-                        setError("");
-                        setErrorDetails(undefined);
-                        setRules((current) =>
-                          current.filter((_, position) => position !== index),
-                        );
+                        const row = ruleRows.current[invalidRule];
+                        row?.scrollIntoView({ block: "center" });
+                        row?.focus({ preventScroll: true });
                       }}
                     >
-                      {tc("actions.delete")}
+                      {t("testPolicy.goToRule", { number: invalidRule + 1 })}
                     </Button>
-                  </div>
-                </fieldset>
-              </li>
-            ))}
-          </ol>
-          {error !== "" && (
-            <div ref={errorBanner}>
-              <ErrorBanner message={error} />
-              {invalidRule !== null && (
+                  )}
+                  {errorDetails?.map((detail) => (
+                    <p
+                      key={detail.pointer}
+                      className="mt-1 text-xs text-[var(--danger)]"
+                    >
+                      {detail.pointer}
+                      {detail.constraint === undefined
+                        ? ""
+                        : ` (${detail.constraint})`}
+                    </p>
+                  ))}
+                  {readError !== "" && <ErrorBanner message={readError} />}
+                </div>
+              )}
+              <div className="flex flex-wrap gap-2">
+                {needsRead && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => void reconcilePolicy()}
+                  >
+                    {tc("actions.retry")}
+                  </Button>
+                )}
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
+                  disabled={busy || needsRead}
                   onClick={() => {
-                    const row = ruleRows.current[invalidRule];
-                    row?.scrollIntoView({ block: "center" });
-                    row?.focus({ preventScroll: true });
+                    setError("");
+                    setErrorDetails(undefined);
+                    setRules((current) => [
+                      ...current,
+                      {
+                        key: String(nextRuleKey.current++),
+                        saved: false,
+                        expanded: true,
+                        mask: { baseAsset: "", quoteAsset: "" },
+                        mode: "execute",
+                        waitKind: null,
+                        seconds: "",
+                      },
+                    ]);
                   }}
                 >
-                  {t("testPolicy.goToRule", { number: invalidRule + 1 })}
+                  {t("testPolicy.addRule")}
                 </Button>
-              )}
-              {errorDetails?.map((detail) => (
-                <p
-                  key={detail.pointer}
-                  className="mt-1 text-xs text-[var(--danger)]"
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={busy || needsRead}
+                  onClick={() => void save()}
                 >
-                  {detail.pointer}
-                  {detail.constraint === undefined
-                    ? ""
-                    : ` (${detail.constraint})`}
-                </p>
-              ))}
-              {readError !== "" && <ErrorBanner message={readError} />}
-            </div>
+                  {tc("actions.save")}
+                </Button>
+              </div>
+            </>
           )}
-          <div className="flex flex-wrap gap-2">
-            {needsRead && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={busy}
-                onClick={() => void reconcilePolicy()}
-              >
-                {tc("actions.retry")}
-              </Button>
-            )}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={busy || needsRead}
-              onClick={() => {
-                setError("");
-                setErrorDetails(undefined);
-                setRules((current) => [
-                  ...current,
-                  {
-                    key: String(nextRuleKey.current++),
-                    saved: false,
-                    expanded: true,
-                    mask: { baseAsset: "", quoteAsset: "" },
-                    mode: "execute",
-                    waitKind: null,
-                    seconds: "",
-                  },
-                ]);
-              }}
-            >
-              {t("testPolicy.addRule")}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              disabled={busy || needsRead}
-              onClick={() => void save()}
-            >
-              {tc("actions.save")}
-            </Button>
-          </div>
         </>
       )}
     </section>
@@ -2892,6 +3028,20 @@ function ConnectionCard({
   const { t: tc } = useTranslation();
   const { t: tv } = useTranslation("venues");
   const api = useOfficerApi();
+  const can = useCan();
+  const canEnable = can("trading.connections.enabled.put");
+  const canEditSettings = can("trading.connections.settings.put");
+  const canDelete = can("trading.connections.delete");
+  const canCheck = can("trading.connections.check.post");
+  const canGrant = can("trading.access.put");
+  const canSetFee = can("trading.fee-account.put");
+  const canClearFee = can("trading.fee-account.delete");
+  const canReadPolicy = can("trading.test-policy.get");
+  const canListAccounts = can("accounts.list.get");
+  // "Create and use" makes the fee account (accounts.create.post) after
+  // `accounts.get` showed it missing, then sets it (trading.fee-account.put).
+  const canCreateFeeAccount =
+    canSetFee && can("accounts.create.post") && can("accounts.get");
   const id = useId();
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -2935,7 +3085,7 @@ function ConnectionCard({
   }, [focusOnMount]);
 
   useEffect(() => {
-    if (feeQuery === "") return;
+    if (feeQuery === "" || !canSetFee || !canListAccounts) return;
     const controller = new AbortController();
     void fetchAccounts(
       {
@@ -2966,10 +3116,10 @@ function ConnectionCard({
         }
       });
     return () => controller.abort();
-  }, [feeQuery, fetchAccounts]);
+  }, [feeQuery, canSetFee, canListAccounts, fetchAccounts]);
 
   useEffect(() => {
-    if (feeQuery === "") return;
+    if (feeQuery === "" || !canCreateFeeAccount) return;
     const controller = new AbortController();
     void fetchAccountState(feeQuery, controller.signal)
       .then(() => {
@@ -2989,7 +3139,7 @@ function ConnectionCard({
         }
       });
     return () => controller.abort();
-  }, [feeQuery, fetchAccountState]);
+  }, [feeQuery, canCreateFeeAccount, fetchAccountState]);
 
   // handled answers a failure the caller presents itself instead of the banner.
   const run = async (
@@ -3061,12 +3211,16 @@ function ConnectionCard({
             venueAccount,
           });
   const steps = [
-    {
-      key: "check",
-      label: t("actions.check"),
-      done: check !== null,
-      target: checkSection,
-    },
+    ...(canCheck
+      ? [
+          {
+            key: "check",
+            label: t("actions.check"),
+            done: check !== null,
+            target: checkSection,
+          },
+        ]
+      : []),
     ...(connection.executionPolicy === true
       ? []
       : [
@@ -3094,12 +3248,16 @@ function ConnectionCard({
           },
         ]
       : []),
-    {
-      key: "enable",
-      label: tv("actions.enable"),
-      done: connection.enabled,
-      target: enableButton,
-    },
+    ...(canEnable
+      ? [
+          {
+            key: "enable",
+            label: tv("actions.enable"),
+            done: connection.enabled,
+            target: enableButton,
+          },
+        ]
+      : []),
   ];
 
   const checkConnection = () => {
@@ -3191,58 +3349,64 @@ function ConnectionCard({
         links={tradingConnectionLinks(connection.provider, connection.mode)}
         actions={
           <>
-            <Button
-              ref={enableButton}
-              variant="outline"
-              size="sm"
-              disabled={busy}
-              onClick={() => {
-                void run(
-                  () =>
-                    api.setTradingConnectionEnabled(
-                      connection.id,
-                      !connection.enabled,
-                    ),
-                  (err) => {
-                    if (
-                      !connection.enabled &&
-                      err instanceof ApiError &&
-                      err.code === "non_release_confirmation_required"
-                    ) {
-                      setConfirmingNonRelease(true);
-                      return true;
-                    }
-                    return false;
-                  },
-                );
-              }}
-            >
-              {tv(connection.enabled ? "actions.disable" : "actions.enable")}
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              disabled={busy}
-              aria-label={tc("actions.editSettings")}
-              title={tc("actions.editSettings")}
-              onClick={() => setSettingsOpen(true)}
-            >
-              <Settings />
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              disabled={busy}
-              aria-label={t("actions.deleteConnection")}
-              onClick={() => {
-                setDeleteError("");
-                setDeleting(true);
-              }}
-            >
-              <Trash2 />
-            </Button>
+            {canEnable && (
+              <Button
+                ref={enableButton}
+                variant="outline"
+                size="sm"
+                disabled={busy}
+                onClick={() => {
+                  void run(
+                    () =>
+                      api.setTradingConnectionEnabled(
+                        connection.id,
+                        !connection.enabled,
+                      ),
+                    (err) => {
+                      if (
+                        !connection.enabled &&
+                        err instanceof ApiError &&
+                        err.code === "non_release_confirmation_required"
+                      ) {
+                        setConfirmingNonRelease(true);
+                        return true;
+                      }
+                      return false;
+                    },
+                  );
+                }}
+              >
+                {tv(connection.enabled ? "actions.disable" : "actions.enable")}
+              </Button>
+            )}
+            {canEditSettings && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                disabled={busy}
+                aria-label={tc("actions.editSettings")}
+                title={tc("actions.editSettings")}
+                onClick={() => setSettingsOpen(true)}
+              >
+                <Settings />
+              </Button>
+            )}
+            {canDelete && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                disabled={busy}
+                aria-label={t("actions.deleteConnection")}
+                onClick={() => {
+                  setDeleteError("");
+                  setDeleting(true);
+                }}
+              >
+                <Trash2 />
+              </Button>
+            )}
           </>
         }
       />
@@ -3339,7 +3503,7 @@ function ConnectionCard({
         {error && deleteSymbol === null && revokeSubject === null && (
           <div className="flex flex-col gap-y-2">
             <ErrorBanner message={error} />
-            {feeRequired && showsFeeAccount && (
+            {feeRequired && showsFeeAccount && canSetFee && (
               <LinkButton onClick={focusFeeAccount}>
                 {tv("actions.setFeeAccount")}
               </LinkButton>
@@ -3353,21 +3517,23 @@ function ConnectionCard({
         {feeLookup?.code === feeAccountCode && "error" in feeLookup && (
           <ErrorBanner message={feeLookup.error} />
         )}
-        {connection.executionPolicy === true && (
+        {connection.executionPolicy === true && canReadPolicy && (
           <ConnectionTestPolicySection
             key={connection.id}
             connectionId={connection.id}
           />
         )}
-        <ConnectionCheckSection
-          executionPolicy={connection.executionPolicy}
-          checkSection={checkSection}
-          busy={busy}
-          checking={checking}
-          checkConnection={checkConnection}
-          check={check}
-          checkError={checkError}
-        />
+        {canCheck && (
+          <ConnectionCheckSection
+            executionPolicy={connection.executionPolicy}
+            checkSection={checkSection}
+            busy={busy}
+            checking={checking}
+            checkConnection={checkConnection}
+            check={check}
+            checkError={checkError}
+          />
+        )}
         {connection.executionPolicy !== true && (
           <ConnectionInstrumentsSection
             connection={connection}
@@ -3401,6 +3567,8 @@ function ConnectionCard({
             feeBlock={feeBlock}
             focusFeeAccount={focusFeeAccount}
             focusVenueAccount={focusVenueAccount}
+            canGrant={canGrant}
+            canSetFee={canSetFee}
             grantAccess={grantAccess}
             onRevoke={openRevoke}
           />
@@ -3409,6 +3577,7 @@ function ConnectionCard({
             accessSection={accessSection}
             id={id}
             busy={busy}
+            canGrant={canGrant}
             grant={defaultAccountGrant(connection)}
             venueAccount={venueAccount}
             setVenueAccount={setVenueAccount}
@@ -3441,6 +3610,9 @@ function ConnectionCard({
             feeAccountSuggestions={feeAccountSuggestions}
             feeLookup={feeLookup}
             feeInput={feeInput}
+            canSet={canSetFee}
+            canCreateAccount={canCreateFeeAccount}
+            canClear={canClearFee}
             saveFeeAccount={saveFeeAccount}
             onClearFeeAccount={() => {
               void run(() => api.clearTradingFeeAccount(connection.id));
@@ -3533,8 +3705,13 @@ export function TradingConnections() {
   const { t } = useTranslation("trading");
   const { t: tc } = useTranslation();
   const { t: tv } = useTranslation("venues");
-  const { load, reload } = useTrading();
-  const { load: credentialStorage } = useCredentialStorage();
+  const can = useCan();
+  const canList = can("trading.list.get");
+  const canCreate = can("trading.connections.create.post");
+  const { load, reload } = useTrading(canList);
+  const { load: credentialStorage } = useCredentialStorage(
+    can("credential-storage.get"),
+  );
   const [addOpen, setAddOpen] = useState(false);
   const [selectedProvider, setSelectedProvider] =
     useState<TradingProvider | null>(null);
@@ -3549,24 +3726,32 @@ export function TradingConnections() {
     <Page
       title={tc("nav.tradingConnections")}
       actions={
-        <Button type="button" variant="ghost" size="sm" onClick={reload}>
-          <RefreshCw />
-          {tc("actions.refresh")}
-        </Button>
+        canList && (
+          <Button type="button" variant="ghost" size="sm" onClick={reload}>
+            <RefreshCw />
+            {tc("actions.refresh")}
+          </Button>
+        )
       }
     >
-      {load.state === "loading" && <TableSkeleton rows={3} cols={5} />}
+      {canList && load.state === "loading" && (
+        <TableSkeleton rows={3} cols={5} />
+      )}
       <StaleState load={load} reload={reload} />
       {load.state === "error" && (
         <ErrorState message={load.error} onRetry={reload} />
       )}
       {load.state === "ready" && (
         <div className="flex flex-col gap-y-4">
-          <AddProviderButton
-            label={t("actions.addConnection")}
-            providerTypes={load.data.providers.map((provider) => provider.type)}
-            onClick={() => setAddOpen(true)}
-          />
+          {canCreate && (
+            <AddProviderButton
+              label={t("actions.addConnection")}
+              providerTypes={load.data.providers.map(
+                (provider) => provider.type,
+              )}
+              onClick={() => setAddOpen(true)}
+            />
+          )}
           {load.error === null && load.data.connections.length === 0 && (
             <VideoGuideNotice
               videos={[
@@ -3619,7 +3804,7 @@ export function TradingConnections() {
           })}
         </div>
       )}
-      {snapshot && (
+      {snapshot && canCreate && (
         <ProviderGuideDialog
           open={addOpen}
           title={t("actions.addConnection")}

@@ -52,7 +52,7 @@ import { TokenRow } from "@/components/security/TokenRow";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { ApiError, useApiClient } from "@/framework";
+import { ApiError, useApiClient, useCan } from "@/framework";
 import { formatDate } from "@/i18n/format";
 import { checkSession, panelSession } from "@/lib/panelSession";
 import { usePasswordAttempt } from "@/lib/usePasswordAttempt";
@@ -194,13 +194,14 @@ export function AccessTokensProvider({
   children: ReactNode;
 }) {
   const client = useApiClient();
+  const canRead = useCan()("access.tokens.get");
   const [allowed, setAllowed] = useState(initiallyAllowed);
   const [tokens, setTokens] =
     useState<LoadState<Record<AccessTokenKind, string>>>(LOADING);
   const [tokenLoads, setTokenLoads] = useState(0);
 
   useEffect(() => {
-    if (!allowed) {
+    if (!allowed || !canRead) {
       return undefined;
     }
     const controller = new AbortController();
@@ -225,7 +226,7 @@ export function AccessTokensProvider({
       },
     );
     return () => controller.abort();
-  }, [client, allowed, tokenLoads]);
+  }, [client, allowed, canRead, tokenLoads]);
 
   const allow = useCallback(() => setAllowed(true), []);
   const reload = useCallback(() => {
@@ -282,6 +283,12 @@ export function useAccessTokens(): AccessTokens {
 function TokenAccess() {
   const { t } = useTranslation("service");
   const client = useApiClient();
+  const can = useCan();
+  const canReadAccess = can("access.get");
+  const canSwitchMode = can("access.mode.put");
+  const canChangePassword = can("access.password.put");
+  const canEndSessions = can("sessions.delete");
+  const canReadTokens = can("access.tokens.get");
   const [access, setAccess] = useState<LoadState<TokenAccessInfo>>(LOADING);
   // Bumped by Retry and by a password change, which moves the date and ends
   // the other sessions.
@@ -299,6 +306,9 @@ function TokenAccess() {
   const [logOutError, setLogOutError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!canReadAccess) {
+      return undefined;
+    }
     const controller = new AbortController();
     fetchAccess(client, controller.signal).then(
       (state) => {
@@ -324,7 +334,7 @@ function TokenAccess() {
       },
     );
     return () => controller.abort();
-  }, [client, accessLoads, allowTokens]);
+  }, [client, canReadAccess, accessLoads, allowTokens]);
 
   // Drops the access info on screen at once: after a password change its date
   // and session count are no longer true.
@@ -352,14 +362,16 @@ function TokenAccess() {
       <SecurityRow
         label={t("security.access.mode")}
         actions={
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setSwitchingToOpen(true)}
-          >
-            {t("security.access.switchToOpen")}
-          </Button>
+          canSwitchMode ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setSwitchingToOpen(true)}
+            >
+              {t("security.access.switchToOpen")}
+            </Button>
+          ) : undefined
         }
       >
         <Badge variant="ok">
@@ -367,7 +379,7 @@ function TokenAccess() {
           {t("security.access.token")}
         </Badge>
       </SecurityRow>
-      {access.state === "loading" && (
+      {canReadAccess && access.state === "loading" && (
         <div className="py-3">
           <LoadingStatus />
         </div>
@@ -380,17 +392,19 @@ function TokenAccess() {
           <SecurityRow
             label={t("security.access.password")}
             actions={
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  setPasswordChanged(false);
-                  setChangingPassword(true);
-                }}
-              >
-                {t("security.access.change")}
-              </Button>
+              canChangePassword ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setPasswordChanged(false);
+                    setChangingPassword(true);
+                  }}
+                >
+                  {t("security.access.change")}
+                </Button>
+              ) : undefined
             }
           >
             <p>
@@ -402,18 +416,20 @@ function TokenAccess() {
           <SecurityRow
             label={t("security.access.sessions")}
             actions={
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={loggingOut}
-                onClick={() => {
-                  void logOutEverywhere();
-                }}
-              >
-                <LogOut aria-hidden="true" />
-                {t("security.access.logOutEverywhere")}
-              </Button>
+              canEndSessions ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={loggingOut}
+                  onClick={() => {
+                    void logOutEverywhere();
+                  }}
+                >
+                  <LogOut aria-hidden="true" />
+                  {t("security.access.logOutEverywhere")}
+                </Button>
+              ) : undefined
             }
           >
             <p>
@@ -432,7 +448,7 @@ function TokenAccess() {
           {t("security.access.passwordChanged")}
         </p>
       )}
-      {tokensAllowed && tokens.state === "loading" && (
+      {canReadTokens && tokensAllowed && tokens.state === "loading" && (
         <div className="py-3">
           <LoadingStatus />
         </div>
@@ -482,6 +498,12 @@ function TokenAccess() {
 export function AccessSection() {
   const { t } = useTranslation("service");
   const { accessMode } = panelSession();
+  const canSwitchMode = useCan()("access.mode.put");
+  // In `open` the section is the mode choice that turns token access on, and
+  // that is the one thing it offers.
+  if (accessMode === "open" && !canSwitchMode) {
+    return null;
+  }
   return (
     <Card>
       <CardHeader>

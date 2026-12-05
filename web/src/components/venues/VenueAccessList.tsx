@@ -37,6 +37,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { useCan } from "@/framework";
 import { knownPageCount, slicePage } from "@/lib/tablePagination";
 import { usePersistentPageSize } from "@/lib/tablePageSize";
 
@@ -56,7 +57,8 @@ function isOfKind(grant: TradingAccessGrant, kind: GranteeKind): boolean {
 }
 
 /** Grants of one connection plus the revoke request; the caller confirms and
- *  performs the revoke. */
+ *  performs the revoke. The revoke action is absent while the host denies
+ *  `trading.access.delete`. */
 export interface VenueAccessListProps {
   /** Every grant of the connection, in the order the server sends them. */
   grants: TradingAccessGrant[];
@@ -77,6 +79,7 @@ export function VenueAccessList({
 }: VenueAccessListProps) {
   const { t } = useTranslation("venues");
   const { t: tc } = useTranslation();
+  const canRevoke = useCan()("trading.access.delete");
   const [kind, setKind] = useState<GranteeKind>("all");
   const [code, setCode] = useState("");
   const [page, setPage] = useState(0);
@@ -182,7 +185,9 @@ export function VenueAccessList({
             <TableHead>{t("access.columns.subject")}</TableHead>
             <TableHead>{t("access.columns.group")}</TableHead>
             {showVenueAccount && <TableHead>{t("venueAccount")}</TableHead>}
-            <TableHead className="text-right">{t("table.actions")}</TableHead>
+            {canRevoke && (
+              <TableHead className="text-right">{t("table.actions")}</TableHead>
+            )}
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -190,7 +195,7 @@ export function VenueAccessList({
             <TableRow>
               <TableCell
                 className="py-5 text-center text-muted"
-                colSpan={showVenueAccount ? 4 : 3}
+                colSpan={2 + (showVenueAccount ? 1 : 0) + (canRevoke ? 1 : 0)}
               >
                 {t(grants.length === 0 ? "access.empty" : "access.noMatches")}
               </TableCell>
@@ -217,26 +222,28 @@ export function VenueAccessList({
                 {showVenueAccount && (
                   <TableCell>{grant.venueAccount}</TableCell>
                 )}
-                <TableCell className="text-right">
-                  <RowActions>
-                    <DeleteButton
-                      disabled={busy}
-                      title={t(
-                        isGroup
-                          ? "actions.revokeGroupAccessFor"
-                          : "actions.revokeAccountAccessFor",
-                        { code: subjectCode },
-                      )}
-                      onClick={() =>
-                        onRevoke(
+                {canRevoke && (
+                  <TableCell className="text-right">
+                    <RowActions>
+                      <DeleteButton
+                        disabled={busy}
+                        title={t(
                           isGroup
-                            ? { accountGroup: subjectCode }
-                            : { account: subjectCode },
-                        )
-                      }
-                    />
-                  </RowActions>
-                </TableCell>
+                            ? "actions.revokeGroupAccessFor"
+                            : "actions.revokeAccountAccessFor",
+                          { code: subjectCode },
+                        )}
+                        onClick={() =>
+                          onRevoke(
+                            isGroup
+                              ? { accountGroup: subjectCode }
+                              : { account: subjectCode },
+                          )
+                        }
+                      />
+                    </RowActions>
+                  </TableCell>
+                )}
               </TableRow>
             );
           })}

@@ -1281,6 +1281,45 @@ function limitSpotFundsMode(limit: Limit): SpotFundsLimitMode {
   return mode;
 }
 
+/** The path segment under /limits that serves a policy, shared by the request
+ *  path and the route id so the two cannot diverge; undefined for a policy no
+ *  route serves. */
+function limitPathSegment(policy: string): string | undefined {
+  if (isSpotFundsPnlPolicy(policy)) {
+    return SPOT_FUNDS_PNL_POLICIES[policy].path;
+  }
+  switch (policy) {
+    case "spot_funds_limit_mode":
+      return "spot-funds-limit-mode";
+    case "rate_limit":
+      return "rate";
+    case "order_size_limit":
+      return "order-size";
+    case "position_limit":
+      return "position";
+    default:
+      return undefined;
+  }
+}
+
+/** The route id of the limit write a policy is saved through: the id of
+ *  POST (add) or PUT (put) /limits/{segment}. Undefined where no route exists:
+ *  the Spot Funds limit mode has no add route (addLimit rejects it) and a
+ *  policy this client does not know has none either. */
+export function limitRouteId(
+  policy: string,
+  method: "post" | "put",
+): string | undefined {
+  const segment = limitPathSegment(policy);
+  if (
+    segment === undefined ||
+    (policy === "spot_funds_limit_mode" && method === "post")
+  ) {
+    return undefined;
+  }
+  return `limits.${segment}.${method}`;
+}
+
 function limitEndpointBody(
   client: ApiClient,
   limit: Limit,
@@ -1300,9 +1339,13 @@ function limitEndpointBody(
     limit.account.trim() !== ""
       ? `?${missingAccountQuery(missingAccount)}`
       : "";
+  const segment = limitPathSegment(limit.policy);
+  if (segment === undefined) {
+    throw new ApiError(`unknown policy ${limit.policy}`, "validation", 400);
+  }
   if (isSpotFundsPnlPolicy(limit.policy)) {
     return {
-      path: `${client.baseUrl}/limits/${SPOT_FUNDS_PNL_POLICIES[limit.policy].path}${query}`,
+      path: `${client.baseUrl}/limits/${segment}${query}`,
       body: {
         scope: limit.scope,
         account: limit.account,
@@ -1319,12 +1362,12 @@ function limitEndpointBody(
       // A global Officer policy: no account axis, so never a missingAccount
       // query, whatever the caller passed.
       return {
-        path: `${client.baseUrl}/limits/spot-funds-limit-mode`,
+        path: `${client.baseUrl}/limits/${segment}`,
         body: { scope: limit.scope, mode: limitSpotFundsMode(limit) },
       };
     case "rate_limit":
       return {
-        path: `${client.baseUrl}/limits/rate${query}`,
+        path: `${client.baseUrl}/limits/${segment}${query}`,
         body: {
           scope: limit.scope,
           account: limit.account,
@@ -1336,7 +1379,7 @@ function limitEndpointBody(
       };
     case "order_size_limit":
       return {
-        path: `${client.baseUrl}/limits/order-size${query}`,
+        path: `${client.baseUrl}/limits/${segment}${query}`,
         body: {
           scope: limit.scope,
           account: limit.account,
@@ -1348,7 +1391,7 @@ function limitEndpointBody(
       };
     case "position_limit":
       return {
-        path: `${client.baseUrl}/limits/position${query}`,
+        path: `${client.baseUrl}/limits/${segment}${query}`,
         body: {
           scope: limit.scope,
           account: limit.account,

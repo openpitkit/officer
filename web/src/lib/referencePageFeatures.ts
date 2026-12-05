@@ -27,45 +27,36 @@ import {
 } from "@/framework/auth/auth-context";
 import { getRoutes } from "@/framework/registries/routes";
 
-/** A catalog or control used by the built-in reference pages. */
+/** A feature of the built-in reference pages that a host may not offer at all.
+ *  Reads and actions are not listed here: each checks the route it calls
+ *  through `useCan`. */
 export type ReferencePageFeature =
-  | "accounts"
-  | "groups"
-  | "assets"
-  | "classes"
-  | "manage"
   | "forceDelete"
   | "trading"
   | "csv"
   | "settings"
   | "maintenanceNotices"
-  | "resetPnl"
-  | "audit";
+  | "resetPnl";
 
 /** Permissions and optional desk-wide visibility required by a control. */
 export type ReferencePageFeatureRule = EntryPermissions & {
   accountScope?: EntryAccountScope;
 };
 
-/** Rules for every reference feature. Use `false` for controls the host omits. */
+/** Rules for every reference feature. Use `false` for features the host
+ *  omits. */
 export type ReferencePageFeatures = Readonly<
   Record<ReferencePageFeature, ReferencePageFeatureRule | false>
 >;
 
 /** The standalone panel offers all reference features without extra rules. */
 export const openReferencePageFeatures: ReferencePageFeatures = {
-  accounts: {},
-  groups: {},
-  assets: {},
-  classes: {},
-  manage: {},
   forceDelete: {},
   trading: {},
   csv: {},
   settings: {},
   maintenanceNotices: {},
   resetPnl: {},
-  audit: {},
 };
 
 /** Host declarations for the built-in reference pages. */

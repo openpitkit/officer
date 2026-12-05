@@ -20,6 +20,7 @@ import userEvent from "@testing-library/user-event";
 import { I18nextProvider } from "react-i18next";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { TradingConnection, TradingSnapshot } from "@/api/types";
+import { allowAllAuth, AuthProvider } from "@/framework";
 import i18n from "@/i18n";
 import {
   AccountVenueAccess,
@@ -69,14 +70,16 @@ beforeEach(async () => {
 it("deduplicates own plus inherited access and warns for disabled mixed venues", async () => {
   const onOpen = vi.fn();
   render(
-    <I18nextProvider i18n={i18n}>
-      <AccountVenueAccess
-        account="desk"
-        group="group"
-        snapshot={snapshot}
-        onOpen={onOpen}
-      />
-    </I18nextProvider>,
+    <AuthProvider value={allowAllAuth}>
+      <I18nextProvider i18n={i18n}>
+        <AccountVenueAccess
+          account="desk"
+          group="group"
+          snapshot={snapshot}
+          onOpen={onOpen}
+        />
+      </I18nextProvider>
+    </AuthProvider>,
   );
   expect(screen.getByText("2")).toBeVisible();
   const warning = screen.getByRole("note");
@@ -94,20 +97,61 @@ it("deduplicates own plus inherited access and warns for disabled mixed venues",
 
 it("keeps unknown access explicit and its dialog action reachable", () => {
   render(
-    <I18nextProvider i18n={i18n}>
-      <AccountVenueAccess
-        account="desk"
-        group="group"
-        snapshot={null}
-        onOpen={vi.fn()}
-      />
-    </I18nextProvider>,
+    <AuthProvider value={allowAllAuth}>
+      <I18nextProvider i18n={i18n}>
+        <AccountVenueAccess
+          account="desk"
+          group="group"
+          snapshot={null}
+          onOpen={vi.fn()}
+        />
+      </I18nextProvider>
+    </AuthProvider>,
   );
   expect(screen.getByText("-")).toBeVisible();
   expect(screen.queryByRole("note")).not.toBeInTheDocument();
   expect(
     screen.getByRole("button", { name: "Trading connection access" }),
   ).toBeEnabled();
+});
+
+function renderDenying(denied: string[]) {
+  render(
+    <AuthProvider
+      value={{ ...allowAllAuth, can: (id) => !denied.includes(id) }}
+    >
+      <I18nextProvider i18n={i18n}>
+        <AccountVenueAccess
+          account="desk"
+          group="group"
+          snapshot={snapshot}
+          onOpen={vi.fn()}
+        />
+      </I18nextProvider>
+    </AuthProvider>,
+  );
+}
+
+it("drops the opener, keeping the count, when neither grant nor revoke is allowed", () => {
+  renderDenying(["trading.access.put", "trading.access.delete"]);
+  expect(screen.getByText("2")).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: "Trading connection access" }),
+  ).not.toBeInTheDocument();
+});
+
+it("drops the opener when the grant waits for accounts.get and revoking is denied", () => {
+  renderDenying(["accounts.get", "trading.access.delete"]);
+  expect(
+    screen.queryByRole("button", { name: "Trading connection access" }),
+  ).not.toBeInTheDocument();
+});
+
+it("keeps the opener while revoking is allowed", () => {
+  renderDenying(["trading.access.put"]);
+  expect(
+    screen.getByRole("button", { name: "Trading connection access" }),
+  ).toBeVisible();
 });
 
 it("does not classify an account dialog until group membership is known", () => {

@@ -28,7 +28,7 @@ afterEach(() => {
   delete document.documentElement.dataset.tradeStyle;
 });
 
-it("renders the built asset page with the public display provider", async () => {
+async function mountAssets(auth) {
   vi.stubGlobal("matchMedia", () => ({
     matches: false,
     addEventListener() {},
@@ -71,7 +71,7 @@ it("renders the built asset page with the public display provider", async () => 
               { config: { baseUrl: "/host/api", fetch } },
               React.createElement(
                 officer.AuthProvider,
-                { value: officer.allowAllAuth },
+                { value: auth },
                 React.createElement(
                   officer.ReferencePageContext.Provider,
                   { value: officer.openReferencePageFeatures },
@@ -84,10 +84,31 @@ it("renders the built asset page with the public display provider", async () => 
       ),
     ),
   );
+  return { view, fetch };
+}
+
+it("renders the built asset page with the public display provider", async () => {
+  const { view, fetch } = await mountAssets(officer.allowAllAuth);
 
   expect(await view.findByRole("heading", { name: "Assets" })).toBeTruthy();
   expect(document.documentElement.dataset.density).toBe("terminal");
   expect(document.documentElement.dataset.tradeStyle).toBe("ladder");
   await view.findAllByText("The requested operation is not implemented.");
   expect(fetch).toHaveBeenCalled();
+});
+
+it("omits the assets tab and never requests assets when the host denies assets.list.get", async () => {
+  const { view, fetch } = await mountAssets({
+    ...officer.allowAllAuth,
+    can: (id) => id !== "assets.list.get",
+  });
+
+  expect(await view.findByRole("button", { name: "Classes" })).toBeTruthy();
+  expect(view.queryByRole("button", { name: "Assets" })).toBeNull();
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+  const paths = fetch.mock.calls.map(
+    ([url]) => new URL(url, "http://host").pathname,
+  );
+  expect(paths).toContain("/host/api/asset-classes");
+  expect(paths).not.toContain("/host/api/assets");
 });

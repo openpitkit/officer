@@ -219,11 +219,16 @@ route with insufficient permission displays an access-denied message.
 Authorization is supplied by `AuthProvider`. It is required above every
 component or hook that reads authorization (`Sidebar`, `AppRoutes`,
 `DashboardWidgets`, `RegistryRowActions`, `AssetCodeField`, `useAuth`,
-`useUser`, `useHasPermission`) and above the built-in panel pages. Supply a
-complete `AuthContextValue` as `value` or supply all three convenience props
-`user`, `hasPermission` and `visibility`. The standalone panel explicitly
-supplies `allowAllAuth`, which grants every permission and gives
-unrestricted visibility to an anonymous user.
+`useUser`, `useHasPermission`, `useCan`) and above the built-in panel pages.
+Supply a complete `AuthContextValue` as `value` or supply all four convenience
+props `user`, `hasPermission`, `can` and `visibility`. The standalone panel
+explicitly supplies `allowAllAuth`, which grants every permission, allows
+every route and gives unrestricted visibility to an anonymous user.
+
+`AuthContextValue.can(routeId)` reports whether the caller may call an Officer
+HTTP route. Route ids are the ids the Officer server registers, for example
+`orders.cancel.post`. Built-in pages hide an element whose route is denied and
+do not send a page's own request to a denied route.
 
 `AuthContextValue.visibility` is required and has the shape
 `{ all, accounts, accountGroups }`. The framework reads `all` for its
@@ -237,13 +242,18 @@ Routes, navigation entries, page overrides, widgets and row actions can
 declare `permission` to require one right and `anyPermission` to require at
 least one listed right. Both checks apply if both fields are supplied.
 
-Supply a complete set of rules through `ReferencePageContext.Provider` above
-the built-in reference pages, any composition that renders `Page` (which reads
-`maintenanceNotices`), and `AssetCodeField`. Each control accepts `permission`,
-`anyPermission` and `accountScope`, or `false` to omit the control. The
-standalone panel explicitly supplies `openReferencePageFeatures`, an empty
-rule for every control. Links to other pages follow the registered routes
-and their permissions.
+Supply a complete set of host switches through `ReferencePageContext.Provider`
+above the built-in reference pages and any composition that renders `Page`
+(which reads `maintenanceNotices`). The switches are `forceDelete`, `trading`,
+`csv`, `settings`, `maintenanceNotices` and `resetPnl`. Each accepts
+`permission`, `anyPermission` and `accountScope`, or `false` to omit the
+feature. The standalone panel explicitly supplies `openReferencePageFeatures`,
+an empty rule for every switch. Every read and action on these pages checks
+the route it calls through `can`, so a switch never replaces a route right:
+`trading`, `csv`, `settings` and `resetPnl` apply together with the route
+rights of the elements they show. `AssetCodeField` needs `AuthProvider` but no
+`ReferencePageContext`. Links to other pages follow the registered routes and
+their permissions.
 
 Mount `GlobalAccountFilterProvider` inside `AuthProvider` above the built-in
 panel routes that use the global account filter. Its optional `persist` prop
@@ -252,10 +262,10 @@ visibility is unrestricted, as in the standalone panel. Limited scopes
 never persist because a saved code cannot be checked against their
 server-scoped account list. With limited visibility, a draft can be pinned
 only if it is the current pin or a server-listed suggestion. Local filter
-text is free-form. A change to the identity of `user` or `hasPermission`, or
-to the content of `visibility`, clears the pin and remounts the provider's
-children. Keep the user and predicate references stable while the caller
-and rights stay the same.
+text is free-form. A change to the identity of `user`, `hasPermission` or
+`can`, or to the content of `visibility`, clears the pin and remounts the
+provider's children. Keep the user and predicate references stable while the
+caller and rights stay the same.
 
 The reference composition under `src/examples/customhost` imports only
 `@openpit/officer-web` for registry and auth surfaces. It adds a private page,
