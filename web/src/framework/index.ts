@@ -83,6 +83,10 @@ export {
 export { Notice, type NoticeProps } from "../components/Notice";
 export { PageFrame, type PageFrameProps } from "../components/PageFrame";
 export { ErrorBanner } from "../components/PageStates";
+export {
+  DependentsDeleteDialog,
+  type DependentsDeleteDialogProps,
+} from "../components/DependentsDeleteDialog";
 export { AuthScreen } from "../components/AuthScreen";
 export { StandaloneTopBar } from "../components/StandaloneTopBar";
 export { TextField } from "../components/TextField";

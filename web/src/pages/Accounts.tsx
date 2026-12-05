@@ -34,7 +34,6 @@ import {
 import type {
   Account,
   AccountListFilters,
-  ApiErrorDependent,
   AuditEntry,
   Group,
   GroupListFilters,
@@ -67,6 +66,7 @@ import {
 import { AccountStatusBadge } from "@/components/AccountState";
 import { Autocomplete } from "@/components/Autocomplete";
 import { CodeSuggestionFailure } from "@/components/CodeSuggestionFailure";
+import { DependentsDeleteDialog } from "@/components/DependentsDeleteDialog";
 import {
   EmptyState,
   ErrorBanner,
@@ -1747,48 +1747,23 @@ export function DeleteAccountConfirm({
   const { t } = useTranslation("accounts");
   const features = useReferencePageFeatures();
   const { deleteAccount } = useOfficerApi();
-  const [error, setError] = useState<string | null>(null);
-  const [dependents, setDependents] = useState<ApiErrorDependent[]>([]);
-  const [busy, setBusy] = useState(false);
-
-  const changeOpen = (next: boolean) => {
-    if (!next) {
-      setError(null);
-      setDependents([]);
-    }
-    onOpenChange(next);
-  };
-
-  const submit = async (force: boolean) => {
-    if (!account) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await deleteAccount(account.code, force);
-      changeOpen(false);
-      onDone();
-    } catch (err) {
-      if (err instanceof ApiError && err.code === "has_dependents") {
-        setDependents(err.dependents ?? []);
-        setError(null);
-      } else {
-        setError(errMessage(err));
-      }
-    } finally {
-      setBusy(false);
-    }
-  };
+  if (account === null) return null;
 
   return (
-    <AlertDialog open={open} onOpenChange={changeOpen}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{t("deleteAccount.title")}</AlertDialogTitle>
-          <AlertDialogDescription>
-            {t("deleteAccount.descriptionPrefix")}{" "}
-            <span className="nums text-accent">{account?.code}</span>{" "}
-            {t("deleteAccount.descriptionSuffix")}
-          </AlertDialogDescription>
+    <DependentsDeleteDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      onDone={onDone}
+      title={t("deleteAccount.title")}
+      description={
+        <>
+          {t("deleteAccount.descriptionPrefix")}{" "}
+          <span className="nums text-accent">{account.code}</span>{" "}
+          {t("deleteAccount.descriptionSuffix")}
+        </>
+      }
+      header={
+        <>
           <TradingSnapshotState trading={trading} />
           {trading.load.state === "ready" &&
             trading.load.data.connections.length > 0 && (
@@ -1796,52 +1771,18 @@ export function DeleteAccountConfirm({
                 {t("deleteAccount.tradingWarning")}
               </p>
             )}
-        </AlertDialogHeader>
-        {dependents.length > 0 && (
-          <div className="rounded-card border border-[var(--danger)] bg-[var(--danger-dim)] p-3 text-xs">
-            <p className="font-medium text-[var(--danger)]">
-              {t("deleteAccount.dependentsTitle")}
-            </p>
-            <ul className="mt-2 flex flex-col gap-y-1">
-              {dependents.map((dep) => (
-                <li key={dep.kind} className="flex justify-between gap-4">
-                  <span>
-                    {codeLabel(
-                      `accounts:deleteAccount.dependentKinds.${dep.kind}`,
-                      dep.kind,
-                    )}
-                  </span>
-                  <span className="nums">{dep.count}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-        {error && (
-          <ErrorBanner message={error} onDismiss={() => setError(null)} />
-        )}
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={busy}>
-            {t("deleteAccount.cancel")}
-          </AlertDialogCancel>
-          {(dependents.length === 0 || features.forceDelete) && (
-            <AlertDialogAction
-              onClick={(e) => {
-                e.preventDefault();
-                void submit(dependents.length > 0);
-              }}
-              disabled={busy}
-              className="border-[var(--danger)] bg-[var(--danger)] text-bg hover:border-[var(--danger)] hover:bg-[var(--danger)]"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              {dependents.length > 0
-                ? t("deleteAccount.forceSubmit")
-                : t("deleteAccount.submit")}
-            </AlertDialogAction>
-          )}
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+        </>
+      }
+      cancelLabel={t("deleteAccount.cancel")}
+      submitLabel={t("deleteAccount.submit")}
+      forceSubmitLabel={t("deleteAccount.forceSubmit")}
+      dependentsTitle={t("deleteAccount.dependentsTitle")}
+      dependentLabel={(kind) =>
+        codeLabel(`accounts:deleteAccount.dependentKinds.${kind}`, kind)
+      }
+      allowForce={features.forceDelete}
+      onDelete={(force) => deleteAccount(account.code, force)}
+    />
   );
 }
 
