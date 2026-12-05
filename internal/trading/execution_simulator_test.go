@@ -706,6 +706,163 @@ func testExecutionOrder() fwtrading.Order {
 		AmountKind: domain.OrderAmountKindQuantity, Quantity: "2", Route: "{}"}
 }
 
+func requireExecutionName(t *testing.T, field, value string) {
+	t.Helper()
+	lower := strings.ToLower(value)
+	if !strings.Contains(lower, "execution") || strings.Contains(lower, "test") || strings.Contains(lower, "simulator") {
+		t.Errorf("%s = %q, want execution naming without test or simulator", field, value)
+	}
+}
+
+func TestExecutionProviderModesAndIDs(t *testing.T) {
+	for _, mode := range []domain.TradingMode{domain.TradingModePaper, domain.TradingModeLive} {
+		t.Run(string(mode), func(t *testing.T) {
+			build := testBuildContext(t)
+			build.Connection.Provider, build.Connection.Mode = "execution", mode
+			c, err := ExecutionProvider().Build(build)
+			if err != nil {
+				t.Fatalf("building execution in %s mode: %v", mode, err)
+			}
+			t.Cleanup(c.Close)
+			ctx := context.Background()
+			account, err := c.(fwtrading.AccountChecker).CheckAccount(ctx)
+			tradingE2EMust(t, err)
+			name, suffix, found := strings.Cut(account.Identity, ":")
+			requireExecutionName(t, "venue identity provider", name)
+			if name != "execution" || !found || len(suffix) != domain.ExternalIDStringLen {
+				t.Errorf("venue identity = %q, want execution:<id>", account.Identity)
+			}
+			order := testExecutionOrder()
+			order.LimitPrice = "100"
+			ack, err := c.Send(ctx, order)
+			tradingE2EMust(t, err)
+			requireExecutionName(t, "venue order ID", ack.VenueOrderID)
+			if want := "execution:connection:client"; ack.VenueOrderID != want {
+				t.Errorf("venue order ID = %q, want %q", ack.VenueOrderID, want)
+			}
+		})
+	}
+}
+
+func TestExecutionProviderRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		name, suffix, message string
+	}{
+		{"missing asset", "quote_invalid", "Execution asset identity is missing: MISSING"},
+		{"no rule", "policy_no_match", "Unknown execution symbol: AAPL/USD"},
+		{"invalid quantity", "quantity_invalid", "Execution quantity is invalid: "},
+		{"deadline overflow", "deadline_overflow", "Execution rest deadline overflow"},
+		{"ordinal overflow", "policy_ordinal_overflow", "Execution policy order counter overflow"},
+		{"even order", "policy_even_rejected", "Execution policy rejected every second order"},
+		{"split", "split_unrepresentable", "Execution split is unrepresentable: "},
+		{"missing quote", "quote_missing", "Execution quote is missing"},
+		{"ambiguous quotes", "quote_ambiguous", "Execution quote is ambiguous: feed/symbol, feed/second"},
+		{"zero timestamp", "quote_invalid", "Execution quote has no source timestamp"},
+		{"stale quote", "quote_stale", "Execution quote is stale"},
+		{"invalid inverse", "quote_invalid", "Execution inverse quote is invalid"},
+		{"missing ask", "quote_side_missing", "Execution quote for AAPL/USD has no ask: feed/symbol"},
+		{"invalid price", "quote_invalid", "Execution price is invalid: "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			build := testBuildContext(t)
+			build.Connection.Provider, build.Connection.Mode = "execution", domain.TradingModeLive
+			store := build.Store.(*testPolicyStore)
+			clock := newTestRestClock()
+			order := testExecutionOrder()
+			quote := directTestQuote()
+			quotes := []marketdata.QuoteSnapshot{quote}
+			switch tc.name {
+			case "missing asset":
+				order.BaseAsset = "MISSING"
+				mask, err := domain.ParseInstrumentMask("MISSING", "USD")
+				tradingE2EMust(t, err)
+				store.state.Policy.Rules[0].Mask = mask
+			case "no rule":
+				store.state.Policy.Rules = nil
+			case "invalid quantity":
+				order.Quantity = "invalid"
+			case "deadline overflow":
+				store.state = restPolicy(t, false)
+				clock.set(time.Unix(math.MaxInt64-62135596800, 0))
+			case "ordinal overflow", "even order":
+				store.state.Policy.Rules[0].Mode = "reject_even"
+			case "split":
+				fills := 3
+				store.state.Policy.Rules[0].Mode = "split"
+				store.state.Policy.Rules[0].Fills = &fills
+			case "missing quote":
+				quotes = nil
+			case "ambiguous quotes":
+				quote.ExternalSymbol = "second"
+				quotes = append(quotes, quote)
+			case "zero timestamp":
+				quotes[0].AsOf = time.Time{}
+			case "stale quote":
+				quotes[0].AsOf = testNow.Add(-marketdata.FreshnessTTL)
+			case "invalid inverse":
+				quotes[0].BaseAssetID, quotes[0].QuoteAssetID = 2, 1
+				quotes[0].Bid, quotes[0].Ask = "", "invalid"
+			case "missing ask":
+				quotes[0].Ask = ""
+			case "invalid price":
+				order.LimitPrice = "invalid"
+			}
+			build.Quotes.(*testQuotes).snapshots = quotes
+			c, _, _ := buildRestConnector(t, build, clock)
+			ctx := context.Background()
+			if tc.name == "ordinal overflow" || tc.name == "even order" {
+				first := order
+				first.ClientOrderID = "first"
+				_, err := c.Send(ctx, first)
+				tradingE2EMust(t, err)
+				if tc.name == "ordinal overflow" {
+					c.ordinal = math.MaxUint64
+				}
+			}
+			_, err := c.Send(ctx, order)
+			var refusal *fwtrading.TestExecutionRefusal
+			if !errors.As(err, &refusal) {
+				t.Fatalf("send error = %v, want execution_%s refusal", err, tc.suffix)
+			}
+			requireExecutionName(t, "refusal code", refusal.Code)
+			requireExecutionName(t, "refusal message", refusal.Message)
+			if want := "execution_" + tc.suffix; refusal.Code != want {
+				t.Errorf("refusal code = %q, want %q", refusal.Code, want)
+			}
+			if !strings.HasPrefix(refusal.Message, tc.message) {
+				t.Errorf("refusal message = %q, want prefix %q", refusal.Message, tc.message)
+			}
+		})
+	}
+}
+
+func TestExecutionProviderDiagnostic(t *testing.T) {
+	build := testBuildContext(t)
+	build.Connection.Provider, build.Connection.Mode = "execution", domain.TradingModeLive
+	build.Store.(*testPolicyStore).state = restPolicy(t, false)
+	clock := newTestRestClock()
+	c, events, _ := buildRestConnector(t, build, clock)
+	diagnostics := make(chan health.Diagnostic, 1)
+	c.SetDiagnosticReporter(func(d health.Diagnostic) { diagnostics <- d })
+	_, err := c.Send(context.Background(), testExecutionOrder())
+	tradingE2EMust(t, err)
+	timer := clock.next(t)
+	clock.set(testNow.Add(10 * time.Second))
+	timer.ticks <- clock.now()
+	nextEvent(t, events)
+	select {
+	case d := <-diagnostics:
+		requireExecutionName(t, "diagnostic title", d.Title)
+		requireExecutionName(t, "diagnostic code", d.Code)
+		requireExecutionName(t, "diagnostic detail", d.Detail)
+		if d.Title != "Execution order cancelled" || d.Code != "execution_quote_missing" || d.Detail != "Execution quote is missing" {
+			t.Errorf("missing quote diagnostic = %+v", d)
+		}
+	default:
+		t.Fatal("delayed execution diagnostic missing")
+	}
+}
+
 func directTestQuote() marketdata.QuoteSnapshot {
 	return marketdata.QuoteSnapshot{BaseAssetID: 1, QuoteAssetID: 2,
 		MarketDataQuote: domain.MarketDataQuote{Instance: "feed", ExternalSymbol: "symbol",

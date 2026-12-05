@@ -27,7 +27,7 @@ import (
 func FirstPartyProviders() []fwtrading.Provider {
 	return []fwtrading.Provider{
 		AlpacaProvider(), BinanceProvider(), CoinbaseProvider(), IBProvider(),
-		EtoroProvider(), BybitProvider(), OKXProvider(), OpenAlgoProvider(), TestProvider(),
+		EtoroProvider(), BybitProvider(), OKXProvider(), OpenAlgoProvider(), TestProvider(), ExecutionProvider(),
 	}
 }
 

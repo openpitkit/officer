@@ -6982,6 +6982,51 @@ describe("Trading provider credential fields", () => {
     });
   });
 
+  it("creates an execution connection with a choice of paper or live mode", async () => {
+    const user = userEvent.setup();
+    snapshot = {
+      providers: [
+        {
+          ...provider,
+          type: "execution",
+          title: "Execution",
+          executionPolicy: true,
+        },
+      ],
+      connections: [],
+    };
+    api.createTradingConnection.mockResolvedValue(
+      connection({
+        id: "execution-new",
+        provider: "execution",
+        executionPolicy: true,
+        label: "Execution",
+        mode: "live",
+        secrets: {},
+      }),
+    );
+    renderTrading();
+    const dialog = await openProviderCreate(user, "Execution");
+    const mode = within(dialog.getByRole("group", { name: "Mode" }));
+    expect(mode.getByRole("button", { name: "Paper" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    const preparation = dialog.getByRole("listitem").textContent;
+    const live = mode.getByRole("button", { name: "Live" });
+    await user.click(live);
+    expect(live).toHaveAttribute("aria-pressed", "true");
+    expect(dialog.getByRole("listitem").textContent).toBe(preparation);
+    await user.click(dialog.getByRole("button", { name: "Create" }));
+    expect(api.createTradingConnection).toHaveBeenCalledExactlyOnceWith({
+      provider: "execution",
+      label: "Execution",
+      mode: "live",
+      credentials: {},
+      enabled: false,
+    });
+  });
+
   it("keeps the unsealed-keys warning and Live option for a venue provider", async () => {
     const user = userEvent.setup();
     credentialStorage = storage(false);

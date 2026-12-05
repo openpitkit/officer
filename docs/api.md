@@ -741,6 +741,11 @@ warning alert. Repeated writes while already mixed do not repeat it; removing
 the mixed access and later restoring it publishes another alert. The panel
 shows a current warning beside its effective venue count and in its access dialog.
 
+Execution (provider `execution`) uses the same simulator, credentials,
+order route and execution policy in paper or live mode. The send operation
+must match the connection mode. Venue identities, venue order IDs and refusal
+codes use `execution` in place of `test`.
+
 Account `venueAccess` sorting orders by the effective number of distinct
 connections, combining direct and inherited grants, including disabled
 connections and deduplicating overlap. The row's `venueAccess` flag and the

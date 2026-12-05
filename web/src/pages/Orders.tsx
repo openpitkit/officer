@@ -238,6 +238,11 @@ const ROUTE_FIELDS: Record<
   },
 };
 
+const EXECUTION_ORDER_OPTIONS = {
+  routeKey: "timeInForce" as const,
+  options: { limit: [], market: [] },
+};
+
 const VENUE_ORDER_OPTIONS: Record<
   string,
   {
@@ -246,10 +251,8 @@ const VENUE_ORDER_OPTIONS: Record<
     docsUrl?: string;
   }
 > = {
-  test: {
-    routeKey: "timeInForce",
-    options: { limit: [], market: [] },
-  },
+  test: EXECUTION_ORDER_OPTIONS,
+  execution: EXECUTION_ORDER_OPTIONS,
   alpaca: {
     routeKey: "timeInForce",
     options: {

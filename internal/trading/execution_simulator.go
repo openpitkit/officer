@@ -38,9 +38,23 @@ import (
 
 // TestProvider executes paper orders locally through the normal report sink.
 func TestProvider() fwtrading.Provider {
+	const name = "test"
 	return fwtrading.Provider{
-		Type: "test", Title: "Execution Simulator", ExecutionPolicy: true,
+		Type: name, Title: "Execution Simulator", ExecutionPolicy: true,
 		Build: func(ctx fwtrading.BuildContext) (fwtrading.Connector, error) {
+			ctx.Connection.Provider = name
+			return newTestConnector(ctx, time.Now)
+		},
+	}
+}
+
+// ExecutionProvider executes paper and live orders locally through the report sink.
+func ExecutionProvider() fwtrading.Provider {
+	const name = "execution"
+	return fwtrading.Provider{
+		Type: name, Title: "Execution", ExecutionPolicy: true, LiveOnly: false,
+		Build: func(ctx fwtrading.BuildContext) (fwtrading.Connector, error) {
+			ctx.Connection.Provider = name
 			return newTestConnector(ctx, time.Now)
 		},
 	}
@@ -83,24 +97,33 @@ type testConnector struct {
 }
 
 func newTestConnector(ctx fwtrading.BuildContext, now func() time.Time) (fwtrading.Connector, error) {
-	if ctx.Quotes == nil || ctx.Store == nil {
-		return nil, fmt.Errorf("test: Quotes and Store are required")
+	name := ctx.Connection.Provider
+	if name == "" {
+		return nil, fmt.Errorf("trading provider name is required")
 	}
-	if ctx.Connection.Mode != domain.TradingModePaper {
-		return nil, domain.NewValidationError("/mode", "enum", "test requires paper mode")
+	if ctx.Quotes == nil || ctx.Store == nil {
+		return nil, fmt.Errorf("%s: Quotes and Store are required", name)
+	}
+	if name == "test" && ctx.Connection.Mode != domain.TradingModePaper {
+		return nil, domain.NewValidationError("/mode", "enum", name+" requires paper mode")
 	}
 	var credentials map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(ctx.Connection.Credentials), &credentials); err != nil || credentials == nil {
-		return nil, domain.NewValidationError("/credentials", "type", "test credentials must be an empty object")
+		return nil, domain.NewValidationError("/credentials", "type", name+" credentials must be an empty object")
 	}
 	for key := range credentials {
 		key = strings.ReplaceAll(strings.ReplaceAll(key, "~", "~0"), "/", "~1")
-		return nil, domain.NewValidationError("/credentials/"+key, "forbidden", "test credentials must be empty")
+		return nil, domain.NewValidationError("/credentials/"+key, "forbidden", name+" credentials must be empty")
 	}
 	return &testConnector{
 		connection: ctx.Connection, quotes: ctx.Quotes, store: ctx.Store,
 		now: now, schedule: ctx.Schedule, book: make(map[string]*testEntry), wake: make(chan struct{}, 1),
 	}, nil
+}
+
+func (c *testConnector) providerTitle() string {
+	name := c.connection.Provider
+	return strings.ToUpper(name[:1]) + name[1:]
 }
 
 func (c *testConnector) CheckAccount(ctx context.Context) (fwtrading.AccountInfo, error) {
@@ -111,36 +134,38 @@ func (c *testConnector) CheckAccount(ctx context.Context) (fwtrading.AccountInfo
 	if err != nil {
 		return fwtrading.AccountInfo{}, err
 	}
-	return fwtrading.AccountInfo{Identity: "test:" + id.String()}, nil
+	return fwtrading.AccountInfo{Identity: c.connection.Provider + ":" + id.String()}, nil
 }
 
 func (c *testConnector) PreCheck(ctx context.Context, order fwtrading.Order) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	name := c.connection.Provider
 	if order.AmountKind != domain.OrderAmountKindQuantity {
 		return fmt.Errorf("%w: %w", fwtrading.ErrUnsupported,
-			domain.NewValidationError("/amountKind", "enum", "test requires quantity orders"))
+			domain.NewValidationError("/amountKind", "enum", name+" requires quantity orders"))
 	}
 	var route map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(order.Route), &route); err != nil || route == nil {
-		return domain.NewValidationError("/destination/route", "type", "test route must be an empty object")
+		return domain.NewValidationError("/destination/route", "type", name+" route must be an empty object")
 	}
 	if len(route) != 0 {
-		return domain.NewValidationError("/destination/route", "forbidden", "test route must be empty")
+		return domain.NewValidationError("/destination/route", "forbidden", name+" route must be empty")
 	}
 	return nil
 }
 
 func (c *testConnector) Send(ctx context.Context, order fwtrading.Order) (fwtrading.Ack, error) {
+	name, title := c.connection.Provider, c.providerTitle()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
-		return fwtrading.Ack{}, fmt.Errorf("test: connector closed: %w", domain.ErrConflict)
+		return fwtrading.Ack{}, fmt.Errorf("%s: connector closed: %w", name, domain.ErrConflict)
 	}
 	if entry, ok := c.book[order.ClientOrderID]; ok {
 		if entry.order != order {
-			return fwtrading.Ack{}, fmt.Errorf("test: client order id has different content: %w", domain.ErrConflict)
+			return fwtrading.Ack{}, fmt.Errorf("%s: client order id has different content: %w", name, domain.ErrConflict)
 		}
 		return testEntryResult(entry)
 	}
@@ -148,7 +173,7 @@ func (c *testConnector) Send(ctx context.Context, order fwtrading.Order) (fwtrad
 		return fwtrading.Ack{}, err
 	}
 	if order.ClientOrderID == "" {
-		return fwtrading.Ack{}, fmt.Errorf("test: client order id required")
+		return fwtrading.Ack{}, fmt.Errorf("%s: client order id required", name)
 	}
 	policy, err := c.store.GetTestExecutionPolicy(ctx, c.connection.ExternalID)
 	if err != nil {
@@ -174,7 +199,7 @@ func (c *testConnector) Send(ctx context.Context, order fwtrading.Order) (fwtrad
 		}
 	}
 	entry := &testEntry{order: order, policy: policy, state: "open", snapshot: fwtrading.Snapshot{
-		VenueOrderID: "test:" + c.connection.ExternalID.String() + ":" + order.ClientOrderID,
+		VenueOrderID: name + ":" + c.connection.ExternalID.String() + ":" + order.ClientOrderID,
 		Status:       fwtrading.VenueStatusOpen, FilledQuantity: "0",
 	}}
 	refuse := func(code, message string) {
@@ -194,17 +219,17 @@ func (c *testConnector) Send(ctx context.Context, order fwtrading.Order) (fwtrad
 			return fwtrading.Ack{}, err
 		}
 		if !found || value.EngineAssetID == 0 {
-			refuse("test_quote_invalid", "Test asset identity is missing: "+asset.code)
+			refuse(name+"_quote_invalid", title+" asset identity is missing: "+asset.code)
 		} else {
 			*asset.id = value.EngineAssetID
 		}
 	}
 	if len(indexes) == 0 {
-		refuse("test_policy_no_match", "Unknown test symbol: "+order.BaseAsset+"/"+order.QuoteAsset)
+		refuse(name+"_policy_no_match", "Unknown "+name+" symbol: "+order.BaseAsset+"/"+order.QuoteAsset)
 	}
 	quantity, err := param.NewQuantityFromString(order.Quantity)
 	if err != nil && entry.refusal == nil {
-		refuse("test_quantity_invalid", "Test quantity is invalid: "+err.Error())
+		refuse(name+"_quantity_invalid", title+" quantity is invalid: "+err.Error())
 	}
 	counted := entry.refusal == nil && len(indexes) == 1 && policy.Policy.Rules[indexes[0]].Mode == "reject_even"
 	if len(indexes) == 1 {
@@ -215,12 +240,12 @@ func (c *testConnector) Send(ctx context.Context, order fwtrading.Order) (fwtrad
 		rule := policy.Policy.Rules[entry.ruleIndex]
 		if rule.Mode == "rest" && rule.Wait.Kind == "finite" {
 			if c.ctx == nil || c.schedule == nil {
-				return fwtrading.Ack{}, fmt.Errorf("test: finite rest requires Subscribe and the host scheduler: %w", domain.ErrConflict)
+				return fwtrading.Ack{}, fmt.Errorf("%s: finite rest requires Subscribe and the host scheduler: %w", name, domain.ErrConflict)
 			}
 			duration := time.Duration(*rule.Wait.Seconds) * time.Second
 			entry.deadline = entry.acceptedAt.Add(duration)
 			if !entry.deadline.After(entry.acceptedAt) || entry.deadline.Sub(entry.acceptedAt) != duration {
-				refuse("test_deadline_overflow", "Test rest deadline overflow")
+				refuse(name+"_deadline_overflow", title+" rest deadline overflow")
 			}
 		}
 	}
@@ -228,7 +253,7 @@ func (c *testConnector) Send(ctx context.Context, order fwtrading.Order) (fwtrad
 		if c.currentRevision == policy.Revision {
 			if c.ordinal == math.MaxUint64 {
 				counted = false
-				refuse("test_policy_ordinal_overflow", "Test policy order counter overflow")
+				refuse(name+"_policy_ordinal_overflow", title+" policy order counter overflow")
 			} else {
 				entry.ordinal = c.ordinal + 1
 			}
@@ -236,7 +261,7 @@ func (c *testConnector) Send(ctx context.Context, order fwtrading.Order) (fwtrad
 			entry.ordinal = 1
 		}
 		if counted && entry.ordinal%2 == 0 {
-			refuse("test_policy_even_rejected", "Test policy rejected every second order")
+			refuse(name+"_policy_even_rejected", title+" policy rejected every second order")
 		}
 	}
 	// This check and acceptance share the book mutex with Lookup and Close.
@@ -257,7 +282,7 @@ func (c *testConnector) Send(ctx context.Context, order fwtrading.Order) (fwtrad
 			if rule.Wait.Kind == "finite" {
 				if err := c.armRest(entry); err != nil {
 					delete(c.book, order.ClientOrderID)
-					return fwtrading.Ack{}, fmt.Errorf("test: schedule execution: %w: %w", err, fwtrading.ErrRejected)
+					return fwtrading.Ack{}, fmt.Errorf("%s: schedule execution: %w: %w", name, err, fwtrading.ErrRejected)
 				}
 			}
 			return testEntryResult(entry)
@@ -272,7 +297,7 @@ func (c *testConnector) Send(ctx context.Context, order fwtrading.Order) (fwtrad
 			if rule.Mode == "split" {
 				fills, err = testSplit(order.Quantity, quantity, *rule.Fills)
 				if err != nil {
-					refuse("test_split_unrepresentable", "Test split is unrepresentable: "+err.Error())
+					refuse(name+"_split_unrepresentable", title+" split is unrepresentable: "+err.Error())
 				}
 			}
 			if entry.refusal == nil {
@@ -405,7 +430,7 @@ func (c *testConnector) armRest(entry *testEntry) error {
 		c.mu.Unlock()
 		if code != "" && report != nil {
 			report(health.Diagnostic{At: now.UTC(), Level: health.DiagWarn, Kind: health.DiagKindProvider,
-				Code: code, Title: "Test order cancelled", Detail: message,
+				Code: code, Title: c.providerTitle() + " order cancelled", Detail: message,
 				Instrument: entry.order.BaseAsset + "/" + entry.order.QuoteAsset})
 		}
 		c.mu.Lock()
@@ -431,6 +456,7 @@ func (c *testConnector) stopRest(entry *testEntry) {
 }
 
 func (c *testConnector) price(entry *testEntry, variant domain.TestPriceVariant) (string, string, string) {
+	name, title := c.connection.Provider, c.providerTitle()
 	price := entry.order.LimitPrice
 	if price == "" {
 		snapshots := c.quotes.QuoteSnapshots()
@@ -450,29 +476,29 @@ func (c *testConnector) price(entry *testEntry, variant domain.TestPriceVariant)
 			}
 		}
 		if len(candidates) == 0 {
-			return "", "test_quote_missing", "Test quote is missing"
+			return "", name + "_quote_missing", title + " quote is missing"
 		}
 		if len(candidates) > 1 {
 			sources := make([]string, 0, len(candidates))
 			for _, candidate := range candidates {
 				sources = append(sources, candidate.Instance.String()+"/"+candidate.ExternalSymbol)
 			}
-			return "", "test_quote_ambiguous", "Test quote is ambiguous: " + strings.Join(sources, ", ")
+			return "", name + "_quote_ambiguous", title + " quote is ambiguous: " + strings.Join(sources, ", ")
 		}
 		selected := candidates[0]
 		quote := selected.MarketDataQuote
 		if quote.AsOf.IsZero() {
-			return "", "test_quote_invalid", "Test quote has no source timestamp"
+			return "", name + "_quote_invalid", title + " quote has no source timestamp"
 		}
 		if marketdata.QuoteStale(quote.AsOf, c.now()) {
-			return "", "test_quote_stale", "Test quote is stale"
+			return "", name + "_quote_stale", title + " quote is stale"
 		}
 		if inverse {
 			var ok bool
 			quote, ok = marketdata.InverseQuote(quote, domain.MarketDataInstrument{
 				BaseAssetID: selected.BaseAssetID, QuoteAssetID: selected.QuoteAssetID})
 			if !ok {
-				return "", "test_quote_invalid", "Test inverse quote is invalid"
+				return "", name + "_quote_invalid", title + " inverse quote is invalid"
 			}
 		}
 		bid := entry.order.Side == domain.OrderSideSell
@@ -485,12 +511,12 @@ func (c *testConnector) price(entry *testEntry, variant domain.TestPriceVariant)
 			side, price = "bid", quote.Bid
 		}
 		if price == "" {
-			return "", "test_quote_side_missing", fmt.Sprintf("Test quote for %s/%s has no %s: %s/%s",
-				entry.order.BaseAsset, entry.order.QuoteAsset, side, quote.Instance, quote.ExternalSymbol)
+			return "", name + "_quote_side_missing", fmt.Sprintf("%s quote for %s/%s has no %s: %s/%s",
+				title, entry.order.BaseAsset, entry.order.QuoteAsset, side, quote.Instance, quote.ExternalSymbol)
 		}
 	}
 	if _, err := param.NewPriceFromString(price); err != nil {
-		return "", "test_quote_invalid", "Test price is invalid: " + err.Error()
+		return "", name + "_quote_invalid", title + " price is invalid: " + err.Error()
 	}
 	return price, "", ""
 }
@@ -536,7 +562,7 @@ func (c *testConnector) Subscribe(ctx context.Context) (<-chan fwtrading.Event, 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed || c.cancel != nil {
-		return nil, fmt.Errorf("test: connector cannot subscribe: %w", domain.ErrConflict)
+		return nil, fmt.Errorf("%s: connector cannot subscribe: %w", c.connection.Provider, domain.ErrConflict)
 	}
 	ctx, c.cancel = context.WithCancel(ctx)
 	c.ctx = ctx

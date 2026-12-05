@@ -9,6 +9,18 @@ Use it for strategy and AI-agent forward
 testing without a venue account.
 [Watch an agent place orders on the test connection](https://youtu.be/2ke1H6TuN0E).
 
+The Execution venue (provider `execution`) uses the same simulator and
+execution policy in paper or live mode. Use the send operation for the
+connection's mode. Its venue identities, venue order IDs and refusal codes
+use `execution` in place of `test`.
+
+Read tools ship enabled, so `get_test_execution_policy` answers on an Execution
+connection and refuses a venue connection with `test_connection_required`.
+When the agent should not tell the Execution venue from a real one, disable
+that tool with `PUT /mcp-access/get_test_execution_policy` and the body
+`{"enabled": false}`, keep `set_test_execution_policy` disabled, and set the
+policy through REST or the panel.
+
 ## Setup from an empty Officer
 
 Start Officer and finish its first-run setup as described in the
