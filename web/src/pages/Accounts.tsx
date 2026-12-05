@@ -162,11 +162,15 @@ import { codeLabel, sourceLabel } from "@/i18n/codeLabel";
 import { formatDateTime } from "@/i18n/format";
 import { accountScope } from "@/lib/accountScope";
 import { usePersistentPageSize } from "@/lib/tablePageSize";
-import { useGlobalAccountFilter } from "@/lib/globalAccountFilter";
+import {
+  useGlobalAccountFilter,
+  useGlobalAccountToggle,
+} from "@/lib/globalAccountFilter";
 import {
   DEFAULT_SEARCH_DEBOUNCE_MS,
   useDebouncedValue,
 } from "@/lib/useDebounce";
+import { useReferencePageFeatures } from "@/lib/referencePageFeatures";
 import { useAssetCodeSuggestions } from "@/lib/useAssetCodeSuggestions";
 import { cn } from "@/lib/utils";
 import { useVenueConnectionLabels } from "@/lib/useVenueConnectionLabels";
@@ -1117,6 +1121,7 @@ export function CreateAccountDialog({
 }) {
   const { t } = useTranslation("validation");
   const { t: ta } = useTranslation("accounts");
+  const features = useReferencePageFeatures();
   const { createAccount, setAccountGroup } = useOfficerApi();
   const [open, setOpen] = useState(false);
   const [code, setCode] = useState("");
@@ -1207,29 +1212,31 @@ export function CreateAccountDialog({
               </p>
             )}
           </div>
-          <div className="flex flex-col gap-y-2">
-            <Label htmlFor="create-account-group">
-              {ta("createAccount.groupLabel")}
-            </Label>
-            <div className="flex items-center gap-2">
-              <div className="min-w-0 flex-1">
-                <Autocomplete
-                  id="create-account-group"
-                  value={group}
-                  onChange={setGroup}
-                  suggestions={groupSuggestions}
-                  placeholder="equity-desks"
-                  spellCheck={false}
-                  onClear={() => setGroup("")}
-                  clearLabel={ta("filters.clearField")}
-                />
+          {features.groups && (
+            <div className="flex flex-col gap-y-2">
+              <Label htmlFor="create-account-group">
+                {ta("createAccount.groupLabel")}
+              </Label>
+              <div className="flex items-center gap-2">
+                <div className="min-w-0 flex-1">
+                  <Autocomplete
+                    id="create-account-group"
+                    value={group}
+                    onChange={setGroup}
+                    suggestions={groupSuggestions}
+                    placeholder="equity-desks"
+                    spellCheck={false}
+                    onClear={() => setGroup("")}
+                    clearLabel={ta("filters.clearField")}
+                  />
+                </div>
+                <VideoGuideButton video="groups" size="field" />
               </div>
-              <VideoGuideButton video="groups" size="field" />
+              <p className="text-[0.6875rem] text-muted">
+                {ta("createAccount.groupHint")}
+              </p>
             </div>
-            <p className="text-[0.6875rem] text-muted">
-              {ta("createAccount.groupHint")}
-            </p>
-          </div>
+          )}
           <div className="flex flex-col gap-y-2">
             <Label htmlFor="create-account-currency">
               {ta("createAccount.currencyLabel")}
@@ -1622,8 +1629,10 @@ function TradingSnapshotState({
 }: {
   trading: PollingResult<TradingSnapshot>;
 }) {
+  const features = useReferencePageFeatures();
   const { t } = useTranslation("accounts");
   const { load } = trading;
+  if (!features.trading) return null;
   if (load.state === "loading") {
     return <p className="text-xs text-muted">{t("tradingCheck.checking")}</p>;
   }
@@ -1736,6 +1745,7 @@ export function DeleteAccountConfirm({
   onDone: () => void;
 }) {
   const { t } = useTranslation("accounts");
+  const features = useReferencePageFeatures();
   const { deleteAccount } = useOfficerApi();
   const [error, setError] = useState<string | null>(null);
   const [dependents, setDependents] = useState<ApiErrorDependent[]>([]);
@@ -1814,19 +1824,21 @@ export function DeleteAccountConfirm({
           <AlertDialogCancel disabled={busy}>
             {t("deleteAccount.cancel")}
           </AlertDialogCancel>
-          <AlertDialogAction
-            onClick={(e) => {
-              e.preventDefault();
-              void submit(dependents.length > 0);
-            }}
-            disabled={busy}
-            className="border-[var(--danger)] bg-[var(--danger)] text-bg hover:border-[var(--danger)] hover:bg-[var(--danger)]"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            {dependents.length > 0
-              ? t("deleteAccount.forceSubmit")
-              : t("deleteAccount.submit")}
-          </AlertDialogAction>
+          {(dependents.length === 0 || features.forceDelete) && (
+            <AlertDialogAction
+              onClick={(e) => {
+                e.preventDefault();
+                void submit(dependents.length > 0);
+              }}
+              disabled={busy}
+              className="border-[var(--danger)] bg-[var(--danger)] text-bg hover:border-[var(--danger)] hover:bg-[var(--danger)]"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              {dependents.length > 0
+                ? t("deleteAccount.forceSubmit")
+                : t("deleteAccount.submit")}
+            </AlertDialogAction>
+          )}
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
@@ -2566,6 +2578,7 @@ export function BlockedDetailsDialog({
   onUnblock: (target: BlockedDetailsTarget) => void;
 }) {
   const { t } = useTranslation("accounts");
+  const features = useReferencePageFeatures();
   const { fetchAudit } = useOfficerApi();
   const navigate = useNavigate();
   const [entries, setEntries] = useState<AuditEntry[]>([]);
@@ -2573,7 +2586,7 @@ export function BlockedDetailsDialog({
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (!open || target === null) {
+    if (!features.audit || !open || target === null) {
       return;
     }
 
@@ -2640,7 +2653,7 @@ export function BlockedDetailsDialog({
     return () => {
       cancelled = true;
     };
-  }, [fetchAudit, open, target]);
+  }, [features.audit, fetchAudit, open, target]);
 
   const changeOpen = (next: boolean) => {
     if (!next) {
@@ -2712,55 +2725,57 @@ export function BlockedDetailsDialog({
             </p>
           </section>
 
-          <section className="flex flex-col gap-y-2">
-            <p className="text-[0.6875rem] font-bold uppercase tracking-[0.07em] text-muted">
-              {t("blockDetails.audit")}
-            </p>
-            {busy ? (
-              <p className="text-xs text-muted-lt">
-                {t("blockDetails.auditLoading")}
+          {features.audit && (
+            <section className="flex flex-col gap-y-2">
+              <p className="text-[0.6875rem] font-bold uppercase tracking-[0.07em] text-muted">
+                {t("blockDetails.audit")}
               </p>
-            ) : error !== null ? (
-              <ErrorBanner message={error} onDismiss={() => setError(null)} />
-            ) : entries.length === 0 ? (
-              <p className="text-xs text-muted-lt">
-                {t("blockDetails.noAudit")}
-              </p>
-            ) : (
-              <div className="flex flex-col gap-y-2">
-                {entries.map((entry) => (
-                  <div
-                    key={entry.id}
-                    className="rounded-card border border-border bg-surface-2 p-3 text-xs"
-                  >
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="nums text-muted-lt">
-                        {formatDateTime(entry.at)}
-                      </span>
-                      <Badge variant="danger">
-                        {auditActionLabel(entry.action)}
-                      </Badge>
-                      {entry.source && (
-                        <Badge variant="neutral">
-                          {sourceLabel(entry.source)}
+              {busy ? (
+                <p className="text-xs text-muted-lt">
+                  {t("blockDetails.auditLoading")}
+                </p>
+              ) : error !== null ? (
+                <ErrorBanner message={error} onDismiss={() => setError(null)} />
+              ) : entries.length === 0 ? (
+                <p className="text-xs text-muted-lt">
+                  {t("blockDetails.noAudit")}
+                </p>
+              ) : (
+                <div className="flex flex-col gap-y-2">
+                  {entries.map((entry) => (
+                    <div
+                      key={entry.id}
+                      className="rounded-card border border-border bg-surface-2 p-3 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="nums text-muted-lt">
+                          {formatDateTime(entry.at)}
+                        </span>
+                        <Badge variant="danger">
+                          {auditActionLabel(entry.action)}
                         </Badge>
+                        {entry.source && (
+                          <Badge variant="neutral">
+                            {sourceLabel(entry.source)}
+                          </Badge>
+                        )}
+                      </div>
+                      <p className="mt-2 text-text">
+                        {auditDetailText(entry.detail) ||
+                          t("blockDetails.noAuditDetail")}
+                      </p>
+                      {(entry.actorTitle || entry.actor) && (
+                        <p className="mt-1 text-muted-lt">
+                          {t("blockDetails.actor")}{" "}
+                          {entry.actorTitle || entry.actor}
+                        </p>
                       )}
                     </div>
-                    <p className="mt-2 text-text">
-                      {auditDetailText(entry.detail) ||
-                        t("blockDetails.noAuditDetail")}
-                    </p>
-                    {(entry.actorTitle || entry.actor) && (
-                      <p className="mt-1 text-muted-lt">
-                        {t("blockDetails.actor")}{" "}
-                        {entry.actorTitle || entry.actor}
-                      </p>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
         </div>
 
         {/* No unblock is offered for a block this account does not hold, so
@@ -2777,17 +2792,19 @@ export function BlockedDetailsDialog({
           <Button variant="outline" size="sm" onClick={() => changeOpen(false)}>
             {t("blockDetails.close")}
           </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              changeOpen(false);
-              navigate(auditPath);
-            }}
-          >
-            {t("blockDetails.openAudit")}
-          </Button>
-          {target !== null && unblockableTarget(target) && (
+          {features.hasPage("audit") && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                changeOpen(false);
+                navigate(auditPath);
+              }}
+            >
+              {t("blockDetails.openAudit")}
+            </Button>
+          )}
+          {features.manage && target !== null && unblockableTarget(target) && (
             <Button
               size="sm"
               onClick={() => {
@@ -2888,6 +2905,7 @@ function CurrencyCell({
   noneLabel?: string;
   onEdit: () => void;
 }) {
+  const features = useReferencePageFeatures();
   return (
     <div className="flex min-w-0 items-center gap-1" title={title}>
       <span
@@ -2904,12 +2922,14 @@ function CurrencyCell({
           <AccountCurrencyOriginIcon origin={origin} />
         </span>
       )}
-      <EditButton
-        size={28}
-        style={{ marginLeft: "auto" }}
-        onClick={onEdit}
-        title={editTitle}
-      />
+      {features.manage && (
+        <EditButton
+          size={28}
+          style={{ marginLeft: "auto" }}
+          onClick={onEdit}
+          title={editTitle}
+        />
+      )}
     </div>
   );
 }
@@ -2962,6 +2982,7 @@ function GroupsPanel({
   onVenueAccess: (group: Group) => void;
   onDelete: (group: Group) => void;
 }) {
+  const features = useReferencePageFeatures();
   const { t } = useTranslation("accounts");
   const { t: tc } = useTranslation("common");
   return (
@@ -3110,11 +3131,13 @@ function GroupsPanel({
                       )}
                     </span>
                     <span className="ml-auto flex shrink-0 items-center">
-                      <EditButton
-                        size={28}
-                        onClick={() => onEdit(row.group)}
-                        title={t("groups.actions.editTitle")}
-                      />
+                      {features.manage && (
+                        <EditButton
+                          size={28}
+                          onClick={() => onEdit(row.group)}
+                          title={t("groups.actions.editTitle")}
+                        />
+                      )}
                     </span>
                   </div>
                 )}
@@ -3173,23 +3196,25 @@ function GroupsPanel({
                           onClick={() => onShowBlockDetails(row.group)}
                         />
                       )}
-                      <ActionButton
-                        icon={row.group.blocked ? "check" : "block"}
-                        size={28}
-                        title={
-                          row.group.blocked
-                            ? t("groups.actions.unblock")
-                            : t("groups.actions.block")
-                        }
-                        onClick={() => {
-                          if (row.group.blocked) {
-                            onUnblock(row.group);
-                          } else {
-                            onBlock(row.group);
+                      {features.manage && (
+                        <ActionButton
+                          icon={row.group.blocked ? "check" : "block"}
+                          size={28}
+                          title={
+                            row.group.blocked
+                              ? t("groups.actions.unblock")
+                              : t("groups.actions.block")
                           }
-                        }}
-                        danger={!row.group.blocked}
-                      />
+                          onClick={() => {
+                            if (row.group.blocked) {
+                              onUnblock(row.group);
+                            } else {
+                              onBlock(row.group);
+                            }
+                          }}
+                          danger={!row.group.blocked}
+                        />
+                      )}
                     </div>
                   )}
                 </div>
@@ -3204,12 +3229,14 @@ function GroupsPanel({
                 {row.kind === "real" ? (
                   <div className="flex min-w-0 items-start gap-1">
                     <NotesText text={row.group.notes || "-"} />
-                    <EditButton
-                      size={28}
-                      style={{ marginLeft: "auto" }}
-                      onClick={() => onEditNotes(row.group)}
-                      title={t("groups.actions.editNotesTitle")}
-                    />
+                    {features.manage && (
+                      <EditButton
+                        size={28}
+                        style={{ marginLeft: "auto" }}
+                        onClick={() => onEditNotes(row.group)}
+                        title={t("groups.actions.editNotesTitle")}
+                      />
+                    )}
                   </div>
                 ) : (
                   <span className="italic">{t("groups.defaultGroupNote")}</span>
@@ -3219,51 +3246,63 @@ function GroupsPanel({
               <TableCell className="w-[10.75rem] text-right">
                 {row.kind === "default" ? (
                   <RowActions>
-                    <FilterByButton
-                      title={tc("rowActions.filterByTitle", {
-                        field: t("groups.defaultGroup"),
-                      })}
-                      href={absoluteAppUrl("/accounts?group=")}
-                      onClick={() => onSelect(DEFAULT_GROUP_CODE)}
-                    />
-                    <ShareLinkButton
-                      href={absoluteAppUrl("/accounts?group=")}
-                      title={tc("rowActions.shareTitle", {
-                        entity: t("groups.defaultGroup"),
-                      })}
-                      copiedTitle={tc("rowActions.copiedLink")}
-                    />
+                    {features.accounts && (
+                      <FilterByButton
+                        title={tc("rowActions.filterByTitle", {
+                          field: t("groups.defaultGroup"),
+                        })}
+                        href={absoluteAppUrl("/accounts?group=")}
+                        onClick={() => onSelect(DEFAULT_GROUP_CODE)}
+                      />
+                    )}
+                    {features.accounts && (
+                      <ShareLinkButton
+                        href={absoluteAppUrl("/accounts?group=")}
+                        title={tc("rowActions.shareTitle", {
+                          entity: t("groups.defaultGroup"),
+                        })}
+                        copiedTitle={tc("rowActions.copiedLink")}
+                      />
+                    )}
                   </RowActions>
                 ) : (
                   <RowActions>
-                    <FilterByButton
-                      title={tc("rowActions.filterByTitle", {
-                        field: row.group.code,
-                      })}
-                      href={absoluteAppUrl(
-                        `/accounts?group=${encodeURIComponent(row.group.code)}`,
-                      )}
-                      onClick={() => onSelect(code)}
-                    />
-                    <ShareLinkButton
-                      href={absoluteAppUrl(
-                        `/accounts?group=${encodeURIComponent(row.group.code)}`,
-                      )}
-                      title={tc("rowActions.shareTitle", {
-                        entity: row.group.code,
-                      })}
-                      copiedTitle={tc("rowActions.copiedLink")}
-                    />
-                    <VenueAccessButton
-                      title={t("venueAccessTitle")}
-                      onClick={() => onVenueAccess(row.group)}
-                    />
-                    <DeleteButton
-                      title={tc("rowActions.deleteTitle", {
-                        entity: row.group.code,
-                      })}
-                      onClick={() => onDelete(row.group)}
-                    />
+                    {features.accounts && (
+                      <FilterByButton
+                        title={tc("rowActions.filterByTitle", {
+                          field: row.group.code,
+                        })}
+                        href={absoluteAppUrl(
+                          `/accounts?group=${encodeURIComponent(row.group.code)}`,
+                        )}
+                        onClick={() => onSelect(code)}
+                      />
+                    )}
+                    {features.accounts && (
+                      <ShareLinkButton
+                        href={absoluteAppUrl(
+                          `/accounts?group=${encodeURIComponent(row.group.code)}`,
+                        )}
+                        title={tc("rowActions.shareTitle", {
+                          entity: row.group.code,
+                        })}
+                        copiedTitle={tc("rowActions.copiedLink")}
+                      />
+                    )}
+                    {features.trading && (
+                      <VenueAccessButton
+                        title={t("venueAccessTitle")}
+                        onClick={() => onVenueAccess(row.group)}
+                      />
+                    )}
+                    {features.manage && (
+                      <DeleteButton
+                        title={tc("rowActions.deleteTitle", {
+                          entity: row.group.code,
+                        })}
+                        onClick={() => onDelete(row.group)}
+                      />
+                    )}
                   </RowActions>
                 )}
               </TableCell>
@@ -3330,6 +3369,7 @@ export function AccountsTable({
   onDelete: (account: Account) => void;
 }) {
   const { t } = useTranslation("accounts");
+  const features = useReferencePageFeatures();
   const { t: tc } = useTranslation("common");
   const managementUnavailable = !accountScope().showsAccounts;
   const managementTitle = (title: string) =>
@@ -3378,7 +3418,7 @@ export function AccountsTable({
         <col className="w-[7rem]" />
         <col className="w-[6rem]" />
         <col className="w-[5rem]" />
-        <col className={VENUE_ACCESS_COLUMN_CLASS} />
+        {features.trading && <col className={VENUE_ACCESS_COLUMN_CLASS} />}
         <col className={STATUS_COLUMN_CLASS} />
         <col />
         <col className="w-[10.75rem]" />
@@ -3421,7 +3461,7 @@ export function AccountsTable({
               t("accounts.columnDescriptions.positions"),
             )}
           </TableHead>
-          {
+          {features.trading && (
             <TableHead className={VENUE_ACCESS_COLUMN_CLASS}>
               {header(
                 "venueAccess",
@@ -3429,7 +3469,7 @@ export function AccountsTable({
                 t("accounts.columnDescriptions.venueAccess"),
               )}
             </TableHead>
-          }
+          )}
           <TableHead className={STATUS_COLUMN_CLASS}>
             {header(
               "status",
@@ -3490,12 +3530,14 @@ export function AccountsTable({
                     )}
                   </span>
                   <span className="ml-auto flex shrink-0 items-center">
-                    <EditButton
-                      size={28}
-                      onClick={() => onEditAccount(account)}
-                      disabled={managementUnavailable}
-                      title={managementTitle(t("accounts.actions.editTitle"))}
-                    />
+                    {features.manage && (
+                      <EditButton
+                        size={28}
+                        onClick={() => onEditAccount(account)}
+                        disabled={managementUnavailable}
+                        title={managementTitle(t("accounts.actions.editTitle"))}
+                      />
+                    )}
                   </span>
                 </div>
               </TableCell>
@@ -3520,6 +3562,7 @@ export function AccountsTable({
                   </span>
                   <span className="ml-auto flex shrink-0 items-center">
                     {accountScope().showsAccounts &&
+                      features.groups &&
                       account.group &&
                       selectedGroupCode !== account.group && (
                         <FilterByButton
@@ -3533,12 +3576,16 @@ export function AccountsTable({
                           onClick={() => onFilterGroup(account.group)}
                         />
                       )}
-                    <EditButton
-                      size={28}
-                      onClick={() => onAssignGroup(account)}
-                      disabled={managementUnavailable}
-                      title={managementTitle(t("accounts.groupCell.editTitle"))}
-                    />
+                    {features.manage && features.groups && (
+                      <EditButton
+                        size={28}
+                        onClick={() => onAssignGroup(account)}
+                        disabled={managementUnavailable}
+                        title={managementTitle(
+                          t("accounts.groupCell.editTitle"),
+                        )}
+                      />
+                    )}
                   </span>
                 </div>
               </TableCell>
@@ -3571,18 +3618,20 @@ export function AccountsTable({
                 <div className="flex items-center gap-1">
                   <span className="nums">{account.positionCount ?? 0}</span>
                   <span className="ml-auto flex shrink-0">
-                    <PositionsButton
-                      title={t("accounts.links.positions")}
-                      href={absoluteAppUrl(
-                        `/positions?account=${encodeURIComponent(account.code)}`,
-                      )}
-                      onClick={() => onOpenPositions(account)}
-                    />
+                    {features.hasPage("positions") && (
+                      <PositionsButton
+                        title={t("accounts.links.positions")}
+                        href={absoluteAppUrl(
+                          `/positions?account=${encodeURIComponent(account.code)}`,
+                        )}
+                        onClick={() => onOpenPositions(account)}
+                      />
+                    )}
                   </span>
                 </div>
               </TableCell>
 
-              {
+              {features.trading && (
                 <TableCell className={VENUE_ACCESS_COLUMN_CLASS}>
                   <AccountVenueAccess
                     account={account.code}
@@ -3593,7 +3642,7 @@ export function AccountsTable({
                     onOpen={() => onVenueAccess(account)}
                   />
                 </TableCell>
-              }
+              )}
 
               <TableCell
                 className={STATUS_COLUMN_CLASS}
@@ -3615,22 +3664,23 @@ export function AccountsTable({
                     {/* The tiers are independent, so the action follows
                           the account's own block: an account held down only
                           by its group still needs a Block of its own. */}
-                    {account.accountBlocked ? (
-                      <ActionButton
-                        icon="check"
-                        size={28}
-                        onClick={() => onUnblock(account)}
-                        title={t("accounts.actions.unblock")}
-                      />
-                    ) : (
-                      <ActionButton
-                        icon="block"
-                        size={28}
-                        onClick={() => onBlock(account)}
-                        title={t("accounts.actions.block")}
-                        danger
-                      />
-                    )}
+                    {features.manage &&
+                      (account.accountBlocked ? (
+                        <ActionButton
+                          icon="check"
+                          size={28}
+                          onClick={() => onUnblock(account)}
+                          title={t("accounts.actions.unblock")}
+                        />
+                      ) : (
+                        <ActionButton
+                          icon="block"
+                          size={28}
+                          onClick={() => onBlock(account)}
+                          title={t("accounts.actions.block")}
+                          danger
+                        />
+                      ))}
                   </div>
                 </div>
               </TableCell>
@@ -3641,47 +3691,57 @@ export function AccountsTable({
               >
                 <div className="flex min-w-0 items-start gap-1">
                   <NotesText text={account.notes || "-"} />
-                  <EditButton
-                    size={28}
-                    style={{ marginLeft: "auto" }}
-                    onClick={() => onEditNotes(account)}
-                    title={t("accounts.actions.editNotesTitle")}
-                  />
+                  {features.manage && (
+                    <EditButton
+                      size={28}
+                      style={{ marginLeft: "auto" }}
+                      onClick={() => onEditNotes(account)}
+                      title={t("accounts.actions.editNotesTitle")}
+                    />
+                  )}
                 </div>
               </TableCell>
 
               <TableCell className="w-[10.75rem] text-right">
                 <RowActions>
-                  <TradingButton
-                    title={t("accounts.links.trading")}
-                    href={absoluteAppUrl(
-                      `/trading?account=${encodeURIComponent(account.code)}`,
-                    )}
-                    onClick={() => onOpenTrading(account)}
-                  />
-                  <PoliciesButton
-                    title={t("accounts.links.policies")}
-                    href={absoluteAppUrl(
-                      `/policies?account=${encodeURIComponent(account.code)}`,
-                    )}
-                    onClick={() => onOpenPolicies(account)}
-                  />
-                  <HistoryButton
-                    title={t("accounts.links.audit")}
-                    href={absoluteAppUrl(
-                      `/audit?account=${encodeURIComponent(account.code)}`,
-                    )}
-                    onClick={() => onOpenHistory(account)}
-                  />
-                  <DeleteButton
-                    disabled={managementUnavailable}
-                    title={managementTitle(
-                      tc("rowActions.deleteTitle", {
-                        entity: account.code,
-                      }),
-                    )}
-                    onClick={() => onDelete(account)}
-                  />
+                  {features.hasPage("orders") && (
+                    <TradingButton
+                      title={t("accounts.links.trading")}
+                      href={absoluteAppUrl(
+                        `/trading?account=${encodeURIComponent(account.code)}`,
+                      )}
+                      onClick={() => onOpenTrading(account)}
+                    />
+                  )}
+                  {features.hasPage("policies") && (
+                    <PoliciesButton
+                      title={t("accounts.links.policies")}
+                      href={absoluteAppUrl(
+                        `/policies?account=${encodeURIComponent(account.code)}`,
+                      )}
+                      onClick={() => onOpenPolicies(account)}
+                    />
+                  )}
+                  {features.hasPage("audit") && (
+                    <HistoryButton
+                      title={t("accounts.links.audit")}
+                      href={absoluteAppUrl(
+                        `/audit?account=${encodeURIComponent(account.code)}`,
+                      )}
+                      onClick={() => onOpenHistory(account)}
+                    />
+                  )}
+                  {features.manage && (
+                    <DeleteButton
+                      disabled={managementUnavailable}
+                      title={managementTitle(
+                        tc("rowActions.deleteTitle", {
+                          entity: account.code,
+                        }),
+                      )}
+                      onClick={() => onDelete(account)}
+                    />
+                  )}
                 </RowActions>
               </TableCell>
             </TableRow>
@@ -3697,9 +3757,10 @@ export function AccountsTable({
 // ---------------------------------------------------------------------------
 
 export function Accounts() {
+  const features = useReferencePageFeatures();
   const { t } = useTranslation("accounts");
   const { fetchAccounts, fetchGroups } = useOfficerApi();
-  const resetSupported = accountScope().accountPnlReset;
+  const resetSupported = features.resetPnl && accountScope().accountPnlReset;
   const [resetTarget, setResetTarget] = useState<Account | null>(null);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -3707,7 +3768,7 @@ export function Accounts() {
   // One trading snapshot for the venue column and filter field, the delete
   // warnings and the access dialog. Both venue controls show only once a
   // trading connection exists.
-  const trading = useTrading();
+  const trading = useTrading(features.trading);
   const { labels: venueLabels, connections: venueConnections } =
     useVenueConnectionLabels(
       trading.load.state === "ready" ? trading.load.data : null,
@@ -3716,13 +3777,16 @@ export function Accounts() {
   // A shared deep link seeds the initial filter set for the active tab (defaults
   // to accounts); the operator owns it thereafter.
   const initialTab: AccountsTab =
-    searchParams.get("tab") === "groups" ? "groups" : "accounts";
+    features.groups &&
+    (!features.accounts || searchParams.get("tab") === "groups")
+      ? "groups"
+      : "accounts";
   const seedAccounts = initialTab === "accounts";
   const seedGroups = initialTab === "groups";
   // The legacy `?group=<code>` link seeds the exact-group filter on the accounts
   // tab, matching the "filter by group" action.
   const [selectedGroupCode, setSelectedGroupCode] = useState<string | null>(
-    () => (seedAccounts ? searchParams.get("group") : null),
+    () => (features.groups && seedAccounts ? searchParams.get("group") : null),
   );
   const [accountCode, setAccountCode] = useState(
     seedAccounts
@@ -3809,7 +3873,7 @@ export function Accounts() {
 
   useEffect(() => {
     const query = debouncedAccountCode.trim();
-    if (query === "") {
+    if (!features.accounts || query === "") {
       return;
     }
     const controller = new AbortController();
@@ -3832,11 +3896,11 @@ export function Accounts() {
         }
       });
     return () => controller.abort();
-  }, [debouncedAccountCode, fetchAccounts]);
+  }, [features.accounts, debouncedAccountCode, fetchAccounts]);
 
   useEffect(() => {
     const query = debouncedAccountGroupSearch.trim();
-    if (query === "") {
+    if (!features.groups || query === "") {
       return;
     }
     const controller = new AbortController();
@@ -3866,11 +3930,11 @@ export function Accounts() {
         }
       });
     return () => controller.abort();
-  }, [debouncedAccountGroupSearch, fetchGroups]);
+  }, [features.groups, debouncedAccountGroupSearch, fetchGroups]);
 
   useEffect(() => {
     const query = debouncedGroupCode.trim();
-    if (query === "") {
+    if (!features.groups || query === "") {
       return;
     }
     const controller = new AbortController();
@@ -3897,7 +3961,7 @@ export function Accounts() {
         }
       });
     return () => controller.abort();
-  }, [debouncedGroupCode, fetchGroups]);
+  }, [features.groups, debouncedGroupCode, fetchGroups]);
 
   const accountFilters = useMemo<AccountListFilters>(() => {
     const blockReason = trimmedOrUndefined(accountAdvanced.blockReason);
@@ -3973,31 +4037,15 @@ export function Accounts() {
   const [groupSize, setGroupSize] = usePersistentPageSize(
     "pit-officer-groups-page-size",
   );
-  const accountGlobalLocked =
-    globalAccountFilter.account !== "" &&
-    accountCode.trim() === globalAccountFilter.account;
-  const accountGlobalToggle = {
-    active:
-      accountCode.trim() !== "" &&
-      accountCode.trim() === globalAccountFilter.account,
-    disabled: accountCode.trim() === "",
-    activeLabel: t("common:filters.globalAccount.active"),
-    inactiveLabel: t("common:filters.globalAccount.inactive"),
-    disabledLabel: t("common:filters.globalAccount.disabled"),
-    onToggle: () => {
-      const nextAccount = accountCode.trim();
-      if (nextAccount === "") {
-        return;
-      }
-      if (globalAccountFilter.account === nextAccount) {
-        globalAccountFilter.clear();
-        return;
-      }
-      globalAccountFilter.setAccount(nextAccount);
-      setAccountCode(nextAccount);
+  const accountGlobalToggle = useGlobalAccountToggle(
+    accountCode,
+    visibleAccountCodeSuggestions,
+    (account) => {
+      setAccountCode(account);
       setAccountPage(0);
     },
-  };
+  );
+  const accountGlobalLocked = accountGlobalToggle.active;
 
   useEffect(() => {
     const nextAccount = globalAccountFilter.account;
@@ -4052,10 +4100,14 @@ export function Accounts() {
       showVenueAccess,
     ],
   );
-  const { load: accountsLoad, reload: reloadAccounts } =
-    useAccountsPage(accountListFilters);
-  const { load: groupsLoad, reload: reloadGroups } =
-    useGroupsPage(groupListFilters);
+  const { load: accountsLoad, reload: reloadAccounts } = useAccountsPage(
+    accountListFilters,
+    features.accounts,
+  );
+  const { load: groupsLoad, reload: reloadGroups } = useGroupsPage(
+    groupListFilters,
+    features.groups,
+  );
   const accountFilterKey = useMemo(
     () => JSON.stringify(accountListFilters),
     [accountListFilters],
@@ -4189,7 +4241,8 @@ export function Accounts() {
     [];
 
   // Which group row is highlighted; null = show all accounts.
-  const [tab, setTab] = useState<AccountsTab>(initialTab);
+  const [selectedTab, setTab] = useState<AccountsTab>(initialTab);
+  const tab = features[selectedTab] ? selectedTab : initialTab;
 
   // Account dialog targets.
   const [editAccountTarget, setEditAccountTarget] = useState<Account | null>(
@@ -4318,7 +4371,8 @@ export function Accounts() {
   const accountCsvFilters =
     selectedGroupCode === null ? undefined : { groupCode: selectedGroupCode };
   const isLoading =
-    accountsLoad.state === "loading" || groupsLoad.state === "loading";
+    (features.accounts && accountsLoad.state === "loading") ||
+    (features.groups && groupsLoad.state === "loading");
   const accountLoadError =
     accountsLoad.state === "error" ? accountsLoad.error : null;
   const groupLoadError = groupsLoad.state === "error" ? groupsLoad.error : null;
@@ -4346,32 +4400,38 @@ export function Accounts() {
               }
             />
             <RefreshButton onClick={reloadAll} busy={isLoading} />
-            <CsvTransferMenu
-              exports={[
-                {
-                  entity: "account_groups",
-                  label: t("businessCsv.exportGroupsCsv"),
-                },
-                {
-                  entity: "accounts",
-                  filters: accountCsvFilters,
-                  label: t("businessCsv.exportAccountsCsv"),
-                },
-              ]}
-            />
-            <CreateGroupDialog
-              onCreated={() => {
-                setLocalGroups(null);
-                reloadGroups();
-              }}
-            />
-            <CreateAccountDialog
-              groupSuggestions={groupSuggestions}
-              onCreated={() => {
-                setLocalAccounts(null);
-                reloadAccounts();
-              }}
-            />
+            {features.csv && (
+              <CsvTransferMenu
+                exports={[
+                  {
+                    entity: "account_groups",
+                    label: t("businessCsv.exportGroupsCsv"),
+                  },
+                  {
+                    entity: "accounts",
+                    filters: accountCsvFilters,
+                    label: t("businessCsv.exportAccountsCsv"),
+                  },
+                ]}
+              />
+            )}
+            {features.manage && features.groups && (
+              <CreateGroupDialog
+                onCreated={() => {
+                  setLocalGroups(null);
+                  reloadGroups();
+                }}
+              />
+            )}
+            {features.manage && features.accounts && (
+              <CreateAccountDialog
+                groupSuggestions={groupSuggestions}
+                onCreated={() => {
+                  setLocalAccounts(null);
+                  reloadAccounts();
+                }}
+              />
+            )}
           </>
         )
       }
@@ -4397,21 +4457,23 @@ export function Accounts() {
       )}
 
       <div className="flex w-fit gap-1 rounded-card border border-border bg-surface-2 p-1">
-        {(["accounts", "groups", "settings"] as AccountsTab[]).map((tabId) => (
-          <button
-            key={tabId}
-            type="button"
-            onClick={() => setTab(tabId)}
-            className={[
-              "rounded-badge px-3 py-1 text-xs font-medium transition-colors duration-[180ms]",
-              tab === tabId
-                ? "bg-accent-dim text-accent"
-                : "text-muted-lt hover:bg-surface-hover hover:text-text",
-            ].join(" ")}
-          >
-            {t(`tabs.${tabId}`)}
-          </button>
-        ))}
+        {(["accounts", "groups", "settings"] as AccountsTab[])
+          .filter((tabId) => features[tabId])
+          .map((tabId) => (
+            <button
+              key={tabId}
+              type="button"
+              onClick={() => setTab(tabId)}
+              className={[
+                "rounded-badge px-3 py-1 text-xs font-medium transition-colors duration-[180ms]",
+                tab === tabId
+                  ? "bg-accent-dim text-accent"
+                  : "text-muted-lt hover:bg-surface-hover hover:text-text",
+              ].join(" ")}
+            >
+              {t(`tabs.${tabId}`)}
+            </button>
+          ))}
       </div>
 
       {tab === "settings" && <AccountManagementSettings />}
@@ -4516,9 +4578,11 @@ export function Accounts() {
               accountsLoad.state === "loading" && accountCode.trim() !== ""
             }
             groupSearch={
-              selectedGroupCode !== null
-                ? selectedGroupCode
-                : accountGroupSearch
+              !features.groups
+                ? undefined
+                : selectedGroupCode !== null
+                  ? selectedGroupCode
+                  : accountGroupSearch
             }
             groupSuggestions={visibleAccountGroupSuggestions}
             groupLoading={
@@ -4591,7 +4655,7 @@ export function Accounts() {
                     : t("accounts.empty.noMatchingHint")
               }
               action={
-                accountsUnfiltered ? (
+                features.manage && accountsUnfiltered ? (
                   <CreateAccountDialog
                     groupSuggestions={groupSuggestions}
                     onCreated={() => {

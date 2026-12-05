@@ -29,22 +29,22 @@ export interface PollingResult<T> {
   reload: () => void;
 }
 
+const waitingForData = { state: "loading", data: null, error: null } as const;
+
 /**
  * Fetch `fetcher` on mount and then on a fixed interval, exposing
  * loading / ready / error states. The fetcher must accept an AbortSignal so an
  * unmount or re-fetch cancels the in-flight request. Re-fetches keep the last
  * good data visible, so mounted children do not lose local draft state.
+ * Disabling the poll aborts its request and hides any previously loaded data.
  */
 export function usePolling<T>(
   fetcher: (signal: AbortSignal) => Promise<T>,
   intervalMs = 5000,
   refreshKey: unknown = undefined,
+  enabled = true,
 ): PollingResult<T> {
-  const [load, setLoad] = useState<LoadState<T>>({
-    state: "loading",
-    data: null,
-    error: null,
-  });
+  const [load, setLoad] = useState<LoadState<T>>(waitingForData);
   const [nonce, setNonce] = useState(0);
 
   // Hold the latest fetcher so the polling effect does not restart when an
@@ -62,6 +62,7 @@ export function usePolling<T>(
   const reloadRequestedRef = useRef(false);
 
   const reload = useCallback(() => {
+    if (!enabled) return;
     reloadRequestedRef.current = true;
     setLoad((prev) =>
       prev.state === "ready"
@@ -69,9 +70,10 @@ export function usePolling<T>(
         : { state: "loading", data: null, error: null },
     );
     setNonce((n) => n + 1);
-  }, []);
+  }, [enabled]);
 
   useEffect(() => {
+    if (!enabled) return;
     let active = true;
     // Latest controller, for the next run's pre-abort and for cleanup.
     let current: AbortController | null = null;
@@ -119,7 +121,7 @@ export function usePolling<T>(
       current?.abort();
       window.clearInterval(timer);
     };
-  }, [nonce, intervalMs, refreshKey]);
+  }, [nonce, intervalMs, refreshKey, enabled]);
 
-  return { load, reload };
+  return { load: enabled ? load : waitingForData, reload };
 }

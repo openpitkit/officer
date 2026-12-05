@@ -17,7 +17,11 @@
 
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { renderWithApi as render } from "@/test/apiClient";
+import {
+  limitedAccountVisibility,
+  renderWithApi as render,
+  type RenderWithApiOptions,
+} from "@/test/apiClient";
 import {
   filterSetShare,
   shareLinkParams,
@@ -117,7 +121,10 @@ function lastAuditFilter(): AuditFilter | undefined {
   return calls[calls.length - 1]?.[0];
 }
 
-function renderAudit(initialEntry = "/audit") {
+function renderAudit(
+  initialEntry = "/audit",
+  options: RenderWithApiOptions = {},
+) {
   render(
     <I18nextProvider i18n={i18n}>
       <ThemeProvider storageKey="pit-test-theme" defaultMode="light">
@@ -133,6 +140,7 @@ function renderAudit(initialEntry = "/audit") {
         </DisplayPreferencesProvider>
       </ThemeProvider>
     </I18nextProvider>,
+    options,
   );
 }
 
@@ -375,6 +383,41 @@ function loadingSkeletonColumns(): number {
 }
 
 describe("Audit with accounts shown", () => {
+  it("keeps an unlisted account local and accepts a server-listed account", async () => {
+    const fetchAccounts = vi.fn().mockResolvedValue([{ code: "desk-alpha" }]);
+    renderAudit("/audit", {
+      auth: { visibility: limitedAccountVisibility },
+      api: { fetchAccounts },
+    });
+
+    const input = screen.getByPlaceholderText("Filter by account…");
+    const pin = screen.getByRole("button", { name: /global account filter/i });
+    fireEvent.change(input, { target: { value: "desk-a" } });
+
+    await waitFor(() => expect(lastAuditFilter()?.account).toBe("desk-a"));
+    expect(fetchAccounts).toHaveBeenCalledWith(
+      expect.objectContaining({ code: "desk-a" }),
+      expect.any(AbortSignal),
+    );
+    expect(pin).toBeDisabled();
+
+    fireEvent.change(input, { target: { value: "desk-alpha" } });
+    expect(pin).toBeEnabled();
+    fireEvent.click(pin);
+    expect(pin).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("does not fetch account suggestions for an unrestricted draft", async () => {
+    const fetchAccounts = vi.fn().mockResolvedValue([]);
+    renderAudit("/audit", { api: { fetchAccounts } });
+    fireEvent.change(screen.getByPlaceholderText("Filter by account…"), {
+      target: { value: "desk-a" },
+    });
+
+    await waitFor(() => expect(lastAuditFilter()?.account).toBe("desk-a"));
+    expect(fetchAccounts).not.toHaveBeenCalled();
+  });
+
   it("shows the account column, account and group filters and global toggle", async () => {
     renderAudit();
 

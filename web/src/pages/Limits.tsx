@@ -114,7 +114,10 @@ import { absoluteAppUrl } from "@/lib/shareLink";
 import { sortDirection } from "@/lib/sortDirection";
 import { knownPageCount } from "@/lib/tablePagination";
 import { usePersistentPageSize } from "@/lib/tablePageSize";
-import { useGlobalAccountFilter } from "@/lib/globalAccountFilter";
+import {
+  useGlobalAccountFilter,
+  useGlobalAccountToggle,
+} from "@/lib/globalAccountFilter";
 import { useAssetCodeSuggestions } from "@/lib/useAssetCodeSuggestions";
 import { LimitDialog } from "@/pages/LimitDialog";
 
@@ -616,30 +619,6 @@ export function Limits() {
     setPolicyFilter(ALL);
     setPage(0);
   };
-  const accountGlobalToggle = {
-    active:
-      accountDraft.trim() !== "" &&
-      accountDraft.trim() === globalAccountFilter.account,
-    disabled: accountDraft.trim() === "",
-    activeLabel: tc("filters.globalAccount.active"),
-    inactiveLabel: tc("filters.globalAccount.inactive"),
-    disabledLabel: tc("filters.globalAccount.disabled"),
-    onToggle: () => {
-      const nextAccount = accountDraft.trim();
-      if (nextAccount === "") {
-        return;
-      }
-      if (globalAccountFilter.account === nextAccount) {
-        globalAccountFilter.clear();
-        return;
-      }
-      globalAccountFilter.setAccount(nextAccount);
-      setAccountDraft(nextAccount);
-      setAccountFilter(nextAccount);
-      setPage(0);
-    },
-  };
-
   useEffect(() => {
     const nextAccount = globalAccountFilter.account;
     if (nextAccount === "") {
@@ -765,6 +744,15 @@ export function Limits() {
     deferredAccountDraft.trim() === ""
       ? []
       : accountSuggestions.map((account) => account.code);
+  const accountGlobalToggle = useGlobalAccountToggle(
+    accountDraft,
+    visibleAccountSuggestions,
+    (account) => {
+      setAccountDraft(account);
+      setAccountFilter(account);
+      setPage(0);
+    },
+  );
   const assetSuggestions = useAssetCodeSuggestions(assetDraft, true);
 
   useEffect(() => {

@@ -149,7 +149,10 @@ import {
 import { useAccountCodeSuggestions } from "@/lib/useAccountCodeSuggestions";
 import { useAssetCodeSuggestions } from "@/lib/useAssetCodeSuggestions";
 import { accountScope } from "@/lib/accountScope";
-import { useGlobalAccountFilter } from "@/lib/globalAccountFilter";
+import {
+  useGlobalAccountFilter,
+  useGlobalAccountToggle,
+} from "@/lib/globalAccountFilter";
 import { operatorOptions } from "@/lib/dataControlLabels";
 import { downloadBlob } from "@/lib/download";
 import { isDecimalRangeValid } from "@/lib/numberStep";
@@ -3806,30 +3809,16 @@ export function Positions() {
   const accountGlobalLocked =
     globalAccountFilter.account !== "" &&
     accountFilter.trim() === globalAccountFilter.account;
-  const accountGlobalToggle = {
-    active:
-      accountDraft.trim() !== "" &&
-      accountDraft.trim() === globalAccountFilter.account,
-    disabled: accountDraft.trim() === "",
-    activeLabel: tc("filters.globalAccount.active"),
-    inactiveLabel: tc("filters.globalAccount.inactive"),
-    disabledLabel: tc("filters.globalAccount.disabled"),
-    onToggle: () => {
-      const nextAccount = accountDraft.trim();
-      if (nextAccount === "") {
-        return;
-      }
-      if (globalAccountFilter.account === nextAccount) {
-        globalAccountFilter.clear();
-        return;
-      }
-      globalAccountFilter.setAccount(nextAccount);
-      setAccountDraft(nextAccount);
-      setAccountFilter(nextAccount);
+  const accountGlobalToggle = useGlobalAccountToggle(
+    accountDraft,
+    visibleAccountSuggestions,
+    (account) => {
+      setAccountDraft(account);
+      setAccountFilter(account);
       setBalancePage(0);
       resetHistoryPage();
     },
-  };
+  );
   const applyIdentityFilters = () => {
     const nextAccount = accountDraft.trim();
     const nextGroup = groupDraft.trim();

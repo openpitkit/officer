@@ -77,7 +77,11 @@ import {
   DEFAULT_SEARCH_DEBOUNCE_MS,
   useDebouncedValue,
 } from "@/lib/useDebounce";
-import { useGlobalAccountFilter } from "@/lib/globalAccountFilter";
+import {
+  useGlobalAccountFilter,
+  useGlobalAccountToggle,
+} from "@/lib/globalAccountFilter";
+import { useAccountCodeSuggestions } from "@/lib/useAccountCodeSuggestions";
 import { accountScope } from "@/lib/accountScope";
 import { auditActionLabel } from "@/pages/dashboardActivity";
 
@@ -548,27 +552,15 @@ export function Audit() {
     setDefaultActionCategory("all");
     resetPage();
   };
-  const accountGlobalLocked =
-    globalAccountFilter.account !== "" &&
-    account.trim() === globalAccountFilter.account;
-  const accountGlobalToggle = {
-    active: accountGlobalLocked,
-    disabled: account.trim() === "",
-    activeLabel: tc("filters.globalAccount.active"),
-    inactiveLabel: tc("filters.globalAccount.inactive"),
-    disabledLabel: tc("filters.globalAccount.disabled"),
-    onToggle: () => {
-      const nextAccount = account.trim();
-      if (nextAccount === "") {
-        return;
-      }
-      if (accountGlobalLocked) {
-        globalAccountFilter.clear();
-        return;
-      }
-      globalAccountFilter.setAccount(nextAccount);
-    },
-  };
+  const { codes: accountSuggestions } = useAccountCodeSuggestions(
+    account,
+    globalAccountFilter.requireListedAccount,
+  );
+  const accountGlobalToggle = useGlobalAccountToggle(
+    account,
+    accountSuggestions,
+  );
+  const accountGlobalLocked = accountGlobalToggle.active;
   const requestAtMode =
     atMode === "between"
       ? debouncedAtMin.trim() !== "" && debouncedAtMax.trim() !== ""

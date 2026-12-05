@@ -23,56 +23,66 @@ import { Page } from "@/components/Page";
 import { ErrorState, StaleState, TableSkeleton } from "@/components/PageStates";
 import { Button } from "@/components/ui/button";
 import { DashboardWidgets } from "@/framework";
+import { usePermittedWidgets } from "@/framework/registries/widgets";
 import type { DashboardReadyWidgetProps } from "@/pages/dashboard/widgets";
 
-const READY_WIDGET_IDS = [
-  "counts-row",
+const OVERVIEW_WIDGET_IDS = ["counts-row", "activity-columns"];
+const STATUS_WIDGET_IDS = [
   "mcp-access-card",
   "trading-connections-card",
   "market-data-card",
-  "activity-columns",
 ];
+const READY_WIDGET_IDS = [...OVERVIEW_WIDGET_IDS, ...STATUS_WIDGET_IDS];
 const AUDIT_WIDGET_IDS = ["audit-strip"];
 
 export function Dashboard() {
   const { t } = useTranslation("dashboard");
   const { t: tc } = useTranslation();
-  const { load, reload } = useOverview();
+  const overviewEnabled = usePermittedWidgets(OVERVIEW_WIDGET_IDS).length > 0;
+  const { load, reload } = useOverview(overviewEnabled);
   const refreshing = load.state === "loading";
 
   return (
     <Page
       title={t("title")}
       actions={
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={reload}
-          disabled={refreshing}
-          aria-label={t("refreshAriaLabel")}
-        >
-          {refreshing ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : (
-            <RefreshCw className="h-3.5 w-3.5" />
-          )}
-          {tc("actions.refresh")}
-        </Button>
+        overviewEnabled && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={reload}
+            disabled={refreshing}
+            aria-label={t("refreshAriaLabel")}
+          >
+            {refreshing ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <RefreshCw className="h-3.5 w-3.5" />
+            )}
+            {tc("actions.refresh")}
+          </Button>
+        )
       }
     >
-      {load.state === "loading" && <TableSkeleton rows={3} cols={3} />}
-      <StaleState load={load} reload={reload} />
-      {load.state === "error" && (
-        <ErrorState message={load.error} onRetry={reload} />
-      )}
-      {load.state === "ready" && (
-        <DashboardWidgets<DashboardReadyWidgetProps>
-          ids={READY_WIDGET_IDS}
-          props={{
-            counts: load.data.counts,
-            activity: load.data.activity,
-          }}
-        />
+      {overviewEnabled ? (
+        <>
+          {refreshing && <TableSkeleton rows={3} cols={3} />}
+          <StaleState load={load} reload={reload} />
+          {load.state === "error" && (
+            <ErrorState message={load.error} onRetry={reload} />
+          )}
+          {load.state === "ready" && (
+            <DashboardWidgets<DashboardReadyWidgetProps>
+              ids={READY_WIDGET_IDS}
+              props={{
+                counts: load.data.counts,
+                activity: load.data.activity,
+              }}
+            />
+          )}
+        </>
+      ) : (
+        <DashboardWidgets ids={STATUS_WIDGET_IDS} />
       )}
       <DashboardWidgets ids={AUDIT_WIDGET_IDS} />
     </Page>

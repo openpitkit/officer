@@ -42,6 +42,7 @@ export function useAccounts(
 /** Poll GET /accounts with server-side total. */
 export function useAccountsPage(
   filters?: AccountListFilters,
+  enabled = true,
 ): PollingResult<PagedResult<Account>> {
   const api = useOfficerApi();
   const filterKey = useMemo(() => JSON.stringify(filters ?? {}), [filters]);
@@ -49,7 +50,7 @@ export function useAccountsPage(
     (signal: AbortSignal) => api.fetchAccountsPage(filters, signal),
     [api, filters],
   );
-  return usePolling(fetcher, 5000, filterKey);
+  return usePolling(fetcher, 5000, filterKey, enabled);
 }
 
 /** Poll GET /accounts/{code}. The data is null once the API answers that the

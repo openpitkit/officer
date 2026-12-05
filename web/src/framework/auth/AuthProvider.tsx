@@ -17,37 +17,55 @@
 
 import { useMemo, type ReactNode } from "react";
 
-import {
-  AuthContext,
-  type AuthContextValue,
-  type Permission,
-  type User,
-} from "./auth-context";
-import { allowAllAuth } from "./defaultAuth";
+import { AuthContext, type AuthContextValue } from "./auth-context";
 
-interface AuthProviderProps {
-  children: ReactNode;
-  /** A complete value override. When omitted, user/hasPermission apply. */
-  value?: AuthContextValue;
-  /** Convenience overrides used only when value is not given. */
-  user?: User | null;
-  hasPermission?: (permission: Permission) => boolean;
-}
+type AuthProviderProps = { children: ReactNode } & (
+  | {
+      value: AuthContextValue;
+      user?: never;
+      hasPermission?: never;
+      visibility?: never;
+    }
+  | (AuthContextValue & { value?: never })
+);
 
+/** Supply a complete auth value or all three auth fields. */
 export function AuthProvider({
   children,
   value,
   user,
   hasPermission,
+  visibility,
 }: AuthProviderProps) {
-  const contextValue = useMemo<AuthContextValue>(
-    () =>
+  const contextValue = useMemo<AuthContextValue>(() => {
+    const candidate =
+      value === undefined ? { user, hasPermission, visibility } : value;
+    const currentUser = candidate?.user;
+    const permission = candidate?.hasPermission;
+    const accountVisibility = candidate?.visibility;
+    const missingUser = currentUser === undefined;
+    const invalidPermission = typeof permission !== "function";
+    const missingVisibility = accountVisibility == null;
+
+    if (missingUser || invalidPermission || missingVisibility) {
+      const invalidFields = [
+        missingUser ? "user" : null,
+        invalidPermission ? "hasPermission" : null,
+        missingVisibility ? "visibility" : null,
+      ].filter(Boolean);
+      throw new Error(
+        `AuthProvider requires valid fields: ${invalidFields.join(", ")}`,
+      );
+    }
+
+    return (
       value ?? {
-        user: user ?? allowAllAuth.user,
-        hasPermission: hasPermission ?? allowAllAuth.hasPermission,
-      },
-    [hasPermission, user, value],
-  );
+        user: currentUser,
+        hasPermission: permission,
+        visibility: accountVisibility,
+      }
+    );
+  }, [hasPermission, user, value, visibility]);
 
   return (
     <AuthContext.Provider value={contextValue}>{children}</AuthContext.Provider>

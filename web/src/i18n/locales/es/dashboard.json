@@ -105,7 +105,11 @@
       "issueAccessToken": "Emisión de token de acceso",
       "setPanelPassword": "Establecimiento de contraseña del panel",
       "issueRecoveryCode": "Emisión de código de recuperación",
-      "useRecoveryCode": "Uso de código de recuperación"
+      "useRecoveryCode": "Uso de código de recuperación",
+      "saveRole": "Guardado de rol",
+      "setPrincipalAccess": "Establecimiento de acceso del sujeto",
+      "setPrincipalState": "Establecimiento de estado del sujeto",
+      "removePrincipal": "Eliminación de sujeto"
     }
   }
 }

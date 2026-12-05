@@ -26,11 +26,12 @@ const EMPTY_ASSET_FILTERS: AssetListFilters = {};
 /** Poll GET /assets with server-side filtering, sorting, and paging. */
 export function useAssets(
   filters: AssetListFilters = EMPTY_ASSET_FILTERS,
+  enabled = true,
 ): PollingResult<PagedResult<Asset>> {
   const api = useOfficerApi();
   const fetcher = useCallback(
     (signal: AbortSignal) => api.fetchAssetsPage(filters, signal),
     [api, filters],
   );
-  return usePolling(fetcher, 5000, JSON.stringify(filters));
+  return usePolling(fetcher, 5000, JSON.stringify(filters), enabled);
 }

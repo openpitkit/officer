@@ -21,7 +21,13 @@ import { BrowserRouter } from "react-router-dom";
 
 import App from "@/App";
 import { registerAlerts } from "@/alerts/register";
-import { ApiClientProvider, AuthProvider } from "@/framework";
+import {
+  allowAllAuth,
+  ApiClientProvider,
+  AuthProvider,
+  openReferencePageFeatures,
+  ReferencePageContext,
+} from "@/framework";
 import i18n from "@/i18n";
 import { LocaleProvider } from "@/i18n/LocaleProvider";
 import { DisplayPreferencesProvider } from "@/theme/DisplayPreferencesProvider";
@@ -32,6 +38,7 @@ import "@fontsource/jetbrains-mono/700.css";
 import "@/index.css";
 import {
   checkSession,
+  GlobalAccountFilterProvider,
   initOfficerI18n,
   registerOfficerDefaults,
 } from "@openpit/officer-web";
@@ -62,8 +69,14 @@ createRoot(container).render(
           <Suspense fallback={null}>
             <ApiClientProvider config={apiConfig}>
               <BrowserRouter>
-                <AuthProvider>
-                  <App />
+                <AuthProvider value={allowAllAuth}>
+                  <GlobalAccountFilterProvider persist>
+                    <ReferencePageContext.Provider
+                      value={openReferencePageFeatures}
+                    >
+                      <App />
+                    </ReferencePageContext.Provider>
+                  </GlobalAccountFilterProvider>
                 </AuthProvider>
               </BrowserRouter>
             </ApiClientProvider>

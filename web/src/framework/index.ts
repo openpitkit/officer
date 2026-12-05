@@ -34,12 +34,23 @@ export { AuthProvider } from "./auth/AuthProvider";
 export { allowAllAuth } from "./auth/defaultAuth";
 export {
   useAuth,
+  entryPermitted,
+  type AccountVisibility,
+  type EntryAccountScope,
+  type EntryPermissions,
   useHasPermission,
   useUser,
   type AuthContextValue,
   type Permission,
   type User,
 } from "./auth/auth-context";
+export {
+  openReferencePageFeatures,
+  ReferencePageContext,
+  type ReferencePageFeature,
+  type ReferencePageFeatureRule,
+  type ReferencePageFeatures,
+} from "../lib/referencePageFeatures";
 export {
   createOfficerApi,
   normalizeSigningKeysStatus,

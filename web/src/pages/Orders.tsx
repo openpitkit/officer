@@ -117,7 +117,10 @@ import {
   useDebouncedValue,
 } from "@/lib/useDebounce";
 import { accountScope } from "@/lib/accountScope";
-import { useGlobalAccountFilter } from "@/lib/globalAccountFilter";
+import {
+  useGlobalAccountFilter,
+  useGlobalAccountToggle,
+} from "@/lib/globalAccountFilter";
 import {
   isDecimalRangeValid,
   isDecimalString,
@@ -5469,31 +5472,6 @@ export function Orders() {
     resetTradePage();
   }
 
-  function accountGlobalToggle(
-    value: string,
-    applyAccount: (account: string) => void,
-  ) {
-    const nextAccount = value.trim();
-    return {
-      active: nextAccount !== "" && nextAccount === globalAccountFilter.account,
-      disabled: nextAccount === "",
-      activeLabel: tc("filters.globalAccount.active"),
-      inactiveLabel: tc("filters.globalAccount.inactive"),
-      disabledLabel: tc("filters.globalAccount.disabled"),
-      onToggle: () => {
-        if (nextAccount === "") {
-          return;
-        }
-        if (globalAccountFilter.account === nextAccount) {
-          globalAccountFilter.clear();
-          return;
-        }
-        globalAccountFilter.setAccount(nextAccount);
-        applyAccount(nextAccount);
-      },
-    };
-  }
-
   function applyOrderIdentityFiltersOnEnter(
     event: KeyboardEvent<HTMLInputElement>,
   ) {
@@ -5691,6 +5669,25 @@ export function Orders() {
   );
   const visibleAccountSuggestions =
     accountSuggestionQuery.trim() === "" ? [] : allAccountSuggestions;
+  const orderAccountGlobalToggle = useGlobalAccountToggle(
+    orderAccountDraft,
+    visibleAccountSuggestions,
+    (account) => {
+      setOrderAccountDraft(account);
+      setOrderAccount(account);
+      setOrderPage(0);
+    },
+  );
+  const tradeAccountGlobalToggle = useGlobalAccountToggle(
+    tradeAccountDraft,
+    visibleAccountSuggestions,
+    (account) => {
+      setTradeAccountDraft(account);
+      setTradeAccount(account);
+      resetTradePage();
+    },
+  );
+
   useEffect(() => {
     const query = accountSuggestionQuery.trim();
     if (query === "") {
@@ -6660,14 +6657,7 @@ export function Orders() {
                       setOrderPage(0);
                     }}
                     clearLabel={tc("filters.clearField")}
-                    globalToggle={accountGlobalToggle(
-                      orderAccountDraft,
-                      (account) => {
-                        setOrderAccountDraft(account);
-                        setOrderAccount(account);
-                        setOrderPage(0);
-                      },
-                    )}
+                    globalToggle={orderAccountGlobalToggle}
                   />
                 )}
                 <AutocompleteFilterField
@@ -6808,14 +6798,7 @@ export function Orders() {
                       resetTradePage();
                     }}
                     clearLabel={tc("filters.clearField")}
-                    globalToggle={accountGlobalToggle(
-                      tradeAccountDraft,
-                      (account) => {
-                        setTradeAccountDraft(account);
-                        setTradeAccount(account);
-                        resetTradePage();
-                      },
-                    )}
+                    globalToggle={tradeAccountGlobalToggle}
                   />
                 )}
                 <AutocompleteFilterField

@@ -71,8 +71,12 @@ it("renders the built asset page with the public display provider", async () => 
               { config: { baseUrl: "/host/api", fetch } },
               React.createElement(
                 officer.AuthProvider,
-                null,
-                React.createElement(assets.Component),
+                { value: officer.allowAllAuth },
+                React.createElement(
+                  officer.ReferencePageContext.Provider,
+                  { value: officer.openReferencePageFeatures },
+                  React.createElement(assets.Component),
+                ),
               ),
             ),
           ),

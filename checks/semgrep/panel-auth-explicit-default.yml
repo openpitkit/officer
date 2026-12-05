@@ -1,0 +1,84 @@
+# Copyright The Pit Project Owners. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Please see https://officer.openpit.dev and the OWNERS file for details.
+
+rules:
+  - id: panel-open-auth-composition
+    message: Supply explicit host authorization. Use allowAllAuth only at an approved composition boundary.
+    severity: ERROR
+    languages: [typescript]
+    pattern-regex: '\ballowAllAuth\b'
+    paths:
+      include: ["/web/src/**"]
+      exclude:
+        - "/web/src/framework/auth/defaultAuth.ts"
+        - "/web/src/index.ts"
+        - "/web/src/framework/index.ts"
+        - "/web/src/main.tsx"
+        - "/web/src/examples/**"
+        - "/web/src/test/**"
+        - "**/*.test.ts"
+        - "**/*.test.tsx"
+
+  - id: panel-open-reference-composition
+    message: Supply explicit host reference rules. Use openReferencePageFeatures only at an approved composition boundary.
+    severity: ERROR
+    languages: [typescript]
+    pattern-regex: '\bopenReferencePageFeatures\b'
+    paths:
+      include: ["/web/src/**"]
+      exclude:
+        - "/web/src/lib/referencePageFeatures.ts"
+        - "/web/src/index.ts"
+        - "/web/src/framework/index.ts"
+        - "/web/src/main.tsx"
+        - "/web/src/examples/**"
+        - "/web/src/test/**"
+        - "**/*.test.ts"
+        - "**/*.test.tsx"
+
+  - id: panel-auth-context-null-default
+    message: Use a null default so missing panel authorization providers fail closed.
+    severity: ERROR
+    languages: [typescript]
+    patterns:
+      - pattern-either:
+          - pattern: const $CONTEXT = $FACTORY(...);
+          - pattern: const $CONTEXT = $FACTORY<$TYPE>(...);
+      - metavariable-regex:
+          metavariable: $CONTEXT
+          regex: '^(AuthContext|GlobalAccountFilterContext|ReferencePageContext)$'
+      - pattern-not: const $CONTEXT = $FACTORY(null);
+      - pattern-not: const $CONTEXT = $FACTORY<$TYPE>(null);
+    paths:
+      include: ["/web/src/**"]
+      exclude: ["/checks/semgrep/testdata/**"]
+
+  - id: panel-unrestricted-visibility-literal
+    message: Supply explicit host account visibility. Use allowAllAuth at an approved composition boundary for unrestricted access.
+    severity: ERROR
+    languages: [typescript]
+    options:
+      constant_propagation: false
+    pattern: '({..., all: true, accounts: $ACCOUNTS, accountGroups: $GROUPS, ...})'
+    paths:
+      include: ["/web/src/**"]
+      exclude:
+        - "/web/src/framework/auth/defaultAuth.ts"
+        - "/web/src/test/**"
+        - "**/*.test.ts"
+        - "**/*.test.tsx"
+        - "/web/src/examples/**"

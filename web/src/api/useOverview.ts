@@ -22,11 +22,11 @@ import { usePolling, type PollingResult } from "@/api/usePolling";
 import { useOfficerApi } from "@/framework";
 
 /** Poll GET /overview. */
-export function useOverview(): PollingResult<Overview> {
+export function useOverview(enabled: boolean): PollingResult<Overview> {
   const api = useOfficerApi();
   const fetcher = useCallback(
     (signal: AbortSignal) => api.fetchOverview(signal),
     [api],
   );
-  return usePolling(fetcher);
+  return usePolling(fetcher, undefined, undefined, enabled);
 }

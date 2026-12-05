@@ -381,6 +381,7 @@ exports[`officer default registration > preserves the complete default registrat
   "widgets": [
     {
       "Component": [Function],
+      "accountScope": "all",
       "id": "counts-row",
       "order": 10,
     },
@@ -401,11 +402,13 @@ exports[`officer default registration > preserves the complete default registrat
     },
     {
       "Component": [Function],
+      "accountScope": "all",
       "id": "activity-columns",
       "order": 40,
     },
     {
       "Component": [Function],
+      "accountScope": "all",
       "id": "audit-strip",
       "order": 50,
     },

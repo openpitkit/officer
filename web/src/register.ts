@@ -112,7 +112,12 @@ const pageRegistrations: Record<OfficerDefaultPageId, () => void> = {
       order: 10,
       end: true,
     });
-    registerWidget({ id: "counts-row", order: 10, Component: CountsRow });
+    registerWidget({
+      id: "counts-row",
+      order: 10,
+      accountScope: "all",
+      Component: CountsRow,
+    });
     registerWidget({
       id: "mcp-access-card",
       order: 20,
@@ -130,10 +135,16 @@ const pageRegistrations: Record<OfficerDefaultPageId, () => void> = {
     });
     registerWidget({
       id: "activity-columns",
+      accountScope: "all",
       order: 40,
       Component: ActivityColumns,
     });
-    registerWidget({ id: "audit-strip", order: 50, Component: AuditStrip });
+    registerWidget({
+      id: "audit-strip",
+      order: 50,
+      accountScope: "all",
+      Component: AuditStrip,
+    });
   },
   accounts: () => {
     registerRoute({

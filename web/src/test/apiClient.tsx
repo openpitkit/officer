@@ -27,25 +27,50 @@ import type { AccountModeState } from "@/api/accountMode";
 import type { Account } from "@/api/types";
 import i18n from "@/i18n";
 import {
+  allowAllAuth,
   ApiClientProvider,
+  AuthProvider,
   createApiClient,
   createOfficerApi,
+  openReferencePageFeatures,
+  ReferencePageContext,
+  type AccountVisibility,
   type ApiClientConfig,
+  type AuthContextValue,
   type OfficerApi,
+  type ReferencePageFeatures,
 } from "@/framework";
+import { GlobalAccountFilterProvider } from "@/lib/GlobalAccountFilterProvider";
 
-type RenderWithApiOptions = Omit<RenderOptions, "wrapper"> & {
+export const limitedAccountVisibility = {
+  all: false,
+  accounts: ["desk-alpha"],
+  accountGroups: [],
+} satisfies AccountVisibility;
+
+export type RenderWithApiOptions = Omit<RenderOptions, "wrapper"> & {
   api?: Partial<OfficerApi>;
   fetch?: typeof fetch;
   config?: Partial<ApiClientConfig>;
+  auth?: Partial<AuthContextValue>;
+  persistGlobalAccount?: boolean;
+  referencePageFeatures?: ReferencePageFeatures;
 };
 
-/** Render a component under the framework API provider. */
+/** Render a component under the framework panel providers. */
 export function renderWithApi(
   ui: ReactElement,
   options: RenderWithApiOptions = {},
 ): RenderResult {
-  const { api, fetch, config, ...renderOptions } = options;
+  const {
+    api,
+    fetch,
+    config,
+    auth,
+    persistGlobalAccount,
+    referencePageFeatures = openReferencePageFeatures,
+    ...renderOptions
+  } = options;
   const apiConfig: ApiClientConfig = {
     baseUrl: "/app/api/v1",
     fetch,
@@ -54,7 +79,13 @@ export function renderWithApi(
   };
   return render(
     <ApiClientProvider config={apiConfig} api={api as OfficerApi | undefined}>
-      {ui}
+      <AuthProvider value={{ ...allowAllAuth, ...auth }}>
+        <GlobalAccountFilterProvider persist={persistGlobalAccount}>
+          <ReferencePageContext.Provider value={referencePageFeatures}>
+            {ui}
+          </ReferencePageContext.Provider>
+        </GlobalAccountFilterProvider>
+      </AuthProvider>
     </ApiClientProvider>,
     renderOptions,
   );

@@ -196,6 +196,10 @@ const (
 	AuditDetailSetAccessModeToken              AuditDetailCode = "set_access_mode_token"
 	AuditDetailIssueAPIToken                   AuditDetailCode = "issue_api_token"
 	AuditDetailIssueAgentToken                 AuditDetailCode = "issue_agent_token"
+	AuditDetailSaveRole                        AuditDetailCode = "save_role"
+	AuditDetailSetPrincipalAccess              AuditDetailCode = "set_principal_access"
+	AuditDetailSetPrincipalState               AuditDetailCode = "set_principal_state"
+	AuditDetailRemovePrincipal                 AuditDetailCode = "remove_principal"
 	AuditDetailGenerateSigningKey              AuditDetailCode = "generate_signing_key"
 	AuditDetailImportSigningKey                AuditDetailCode = "import_signing_key"
 	AuditDetailEnableESign                     AuditDetailCode = "enable_esign"
@@ -321,6 +325,10 @@ var auditDetailTemplates = map[AuditDetailCode]string{
 	AuditDetailSetAccessModeToken:              "Token and password",
 	AuditDetailIssueAPIToken:                   "API token",
 	AuditDetailIssueAgentToken:                 "Agent token",
+	AuditDetailSaveRole:                        "Role {{role}} saved; permissions: {{permissions}}",
+	AuditDetailSetPrincipalAccess:              "Principal {{principal}} ({{principalTitle}}) access set; roles: {{roles}}; grants: {{grants}}; denies: {{denies}}",
+	AuditDetailSetPrincipalState:               "Principal {{principal}} ({{principalTitle}}) state set to {{state}}",
+	AuditDetailRemovePrincipal:                 "Principal {{principal}} ({{principalTitle}}) removed",
 	AuditDetailGenerateSigningKey:              "Signing key {{key}} generated",
 	AuditDetailImportSigningKey:                "Signing key {{key}} imported, format {{format}}",
 	AuditDetailEnableESign:                     "eSign enabled",

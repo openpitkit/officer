@@ -43,8 +43,10 @@ import type { PollingResult } from "@/api/usePolling";
 import { SidebarProvider } from "@/components/SidebarContext";
 import {
   jsonResponse,
+  limitedAccountVisibility,
   makeApi,
   renderWithApi as render,
+  type RenderWithApiOptions,
 } from "@/test/apiClient";
 import { shareLinkParams, skeletonColumns } from "@/test/pageHelpers";
 import { ApiError, type OfficerApi } from "@/framework";
@@ -237,6 +239,7 @@ function renderLimits(
     includeGroupsApi?: boolean;
     putLimit?: typeof putLimitMock;
     api?: Pick<OfficerApi, "fetchPoliciesPage" | "deleteLimit">;
+    auth?: RenderWithApiOptions["auth"];
   } = {},
 ) {
   render(
@@ -255,6 +258,7 @@ function renderLimits(
       </ThemeProvider>
     </I18nextProvider>,
     {
+      auth: options.auth,
       api: {
         fetchAccounts: fetchAccountsMock,
         fetchAssets: fetchAssetsMock,
@@ -267,6 +271,18 @@ function renderLimits(
     },
   );
 }
+
+it("keeps an unlisted policy account local", async () => {
+  renderLimits("/policies", { auth: { visibility: limitedAccountVisibility } });
+  const input = screen.getByLabelText("Filter by account");
+  fireEvent.change(input, { target: { value: "unlisted-account" } });
+
+  await waitFor(() => expect(fetchAccountsMock).toHaveBeenCalled());
+  expect(input).toHaveValue("unlisted-account");
+  expect(
+    screen.getByRole("button", { name: /global account filter/i }),
+  ).toBeDisabled();
+});
 
 function renderLimitDialog(editing: Limit | null) {
   const onOpenChange = vi.fn();

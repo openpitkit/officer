@@ -18,7 +18,7 @@
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 
-import { useHasPermission } from "./auth/auth-context";
+import { entryPermitted, useHasPermission } from "./auth/auth-context";
 import { getPage } from "./registries/pages";
 import { getRoutes } from "./registries/routes";
 
@@ -27,13 +27,13 @@ export function RedirectPreservingQuery({ to }: { to: string }) {
   return <Navigate to={{ pathname: to, search, hash }} replace />;
 }
 
-function NotFoundRoute() {
+function RouteNotice({ denied = false }: { denied?: boolean }) {
   const { t } = useTranslation("errors");
 
   return (
     <main className="flex min-h-0 flex-1 items-center justify-center p-6">
       <h1 className="text-lg font-semibold text-text-muted">
-        {t("pageNotFound")}
+        {t(denied ? "code.forbidden" : "pageNotFound")}
       </h1>
     </main>
   );
@@ -45,8 +45,14 @@ export function AppRoutes() {
   return (
     <Routes>
       {getRoutes().map((entry) => {
-        if (entry.permission && !hasPermission(entry.permission)) {
-          return null;
+        if (!entryPermitted(entry, hasPermission)) {
+          return (
+            <Route
+              key={entry.id}
+              path={entry.path}
+              element={<RouteNotice denied />}
+            />
+          );
         }
         let element = entry.element;
         if (entry.redirectTo) {
@@ -55,7 +61,7 @@ export function AppRoutes() {
           const override = getPage(entry.id);
           const Component =
             override &&
-            (!override.permission || hasPermission(override.permission)) &&
+            entryPermitted(override, hasPermission) &&
             (override.when?.() ?? true)
               ? override.Component
               : entry.Component;
@@ -63,7 +69,7 @@ export function AppRoutes() {
         }
         return <Route key={entry.id} path={entry.path} element={element} />;
       })}
-      <Route path="*" element={<NotFoundRoute />} />
+      <Route path="*" element={<RouteNotice />} />
     </Routes>
   );
 }

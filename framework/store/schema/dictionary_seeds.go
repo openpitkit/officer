@@ -156,6 +156,10 @@ func EnumDictionarySeeds() []EnumDictionarySeed {
 			{58, string(domain.AuditActionConfirmOrderReview)},
 			{59, string(domain.AuditActionCancelOrderReview)},
 			{60, string(domain.AuditActionForceOrderReview)},
+			{61, string(domain.AuditActionSaveRole)},
+			{62, string(domain.AuditActionSetPrincipalAccess)},
+			{63, string(domain.AuditActionSetPrincipalState)},
+			{64, string(domain.AuditActionRemovePrincipal)},
 		}},
 		{AttestationAlgTable, []EnumCodeSeed{
 			{1, "ed25519"},

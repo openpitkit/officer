@@ -23,3 +23,4 @@ export { setAccountScope } from "./lib/accountScope";
 export { setPanelSession, checkSession } from "./lib/panelSession";
 export type { AccountFeatures } from "./api/accountMode";
 export type { SessionMode } from "./api/access";
+export { GlobalAccountFilterProvider } from "./lib/GlobalAccountFilterProvider";

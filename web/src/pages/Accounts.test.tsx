@@ -23,7 +23,13 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { renderWithApi as render } from "@/test/apiClient";
+import {
+  limitedAccountVisibility,
+  renderWithApi as render,
+  type RenderWithApiOptions,
+} from "@/test/apiClient";
+import { openReferencePageFeatures } from "@/lib/referencePageFeatures";
+import { registerOfficerDefaults } from "@/register";
 import { useState } from "react";
 import { I18nextProvider } from "react-i18next";
 import { MemoryRouter } from "react-router-dom";
@@ -44,7 +50,6 @@ import { useTrading } from "@/api/useTrading";
 import { SidebarProvider } from "@/components/SidebarContext";
 import { ApiError, AUTOCOMPLETE_SUGGESTION_LIMIT } from "@/framework";
 import i18n from "@/i18n";
-import { setGlobalAccountFilter } from "@/lib/globalAccountFilter";
 import { setAccountScope } from "@/lib/accountScope";
 import { Accounts, CreateAccountDialog } from "@/pages/Accounts";
 import { DisplayPreferencesProvider } from "@/theme/DisplayPreferencesProvider";
@@ -284,7 +289,10 @@ function renderDialog(onCreated = vi.fn()) {
   return onCreated;
 }
 
-function renderAccounts(initialEntry = "/accounts") {
+function renderAccounts(
+  initialEntry = "/accounts",
+  options: RenderWithApiOptions = {},
+) {
   render(
     <I18nextProvider i18n={i18n}>
       <ThemeProvider storageKey="pit-test-theme" defaultMode="light">
@@ -301,6 +309,7 @@ function renderAccounts(initialEntry = "/accounts") {
       </ThemeProvider>
     </I18nextProvider>,
     {
+      ...options,
       api: {
         createAccount: createAccountMock,
         exportBusinessCsv: exportBusinessCsvMock,
@@ -321,6 +330,7 @@ function renderAccounts(initialEntry = "/accounts") {
         grantTradingAccess: grantTradingAccessMock,
         revokeTradingAccess: revokeTradingAccessMock,
         fetchAccountState: fetchAccountStateMock,
+        ...options.api,
       },
     },
   );
@@ -328,6 +338,7 @@ function renderAccounts(initialEntry = "/accounts") {
 
 beforeEach(async () => {
   vi.clearAllMocks();
+  registerOfficerDefaults(["orders", "positions", "policies", "audit"]);
   useTradingMock.mockReturnValue(
     ready({ ...tradingSnapshot, connections: [] }),
   );
@@ -586,18 +597,13 @@ describe("Accounts video guides", () => {
 
   it("hides the blocking guide for a mirrored global account filter", async () => {
     useAccountsMock.mockReturnValue(readyPage<Account>([]));
-    try {
-      await act(async () => {
-        renderAccounts();
-        setGlobalAccountFilter("zzz");
-      });
-      await waitFor(() => expect(lastAccountFilters()?.code).toBe("zzz"));
-      expect(
-        screen.queryByRole("link", { name: /^Video:/ }),
-      ).not.toBeInTheDocument();
-    } finally {
-      act(() => setGlobalAccountFilter(""));
-    }
+    localStorage.setItem("pit-officer-global-account-filter", "zzz");
+    renderAccounts("/accounts", { persistGlobalAccount: true });
+
+    await waitFor(() => expect(lastAccountFilters()?.code).toBe("zzz"));
+    expect(
+      screen.queryByRole("link", { name: /^Video:/ }),
+    ).not.toBeInTheDocument();
   });
 
   it("shows the groups guide when only the pinned Default group exists", async () => {
@@ -2076,7 +2082,7 @@ describe("Accounts business CSV", () => {
     );
 
     expect(screen.getByText("Desk alpha")).toBeInTheDocument();
-    expect(useAccountsMock).toHaveBeenLastCalledWith(
+    expect(lastAccountFilters()).toEqual(
       expect.objectContaining({ group: "equity-desks" }),
     );
   });
@@ -2090,7 +2096,7 @@ describe("Accounts business CSV", () => {
     );
 
     await waitFor(() =>
-      expect(useAccountsMock).toHaveBeenLastCalledWith(
+      expect(lastAccountFilters()).toEqual(
         expect.objectContaining({ group: "equity-desks" }),
       ),
     );
@@ -2390,7 +2396,7 @@ describe("Accounts business CSV", () => {
     await user.click(screen.getByRole("button", { name: /sort by status/i }));
 
     await waitFor(() =>
-      expect(useAccountsMock).toHaveBeenLastCalledWith(
+      expect(lastAccountFilters()).toEqual(
         expect.objectContaining({ sort: "status", order: "asc" }),
       ),
     );
@@ -3005,7 +3011,7 @@ describe("Accounts business CSV", () => {
     );
 
     expect(screen.getByText("Desk alpha")).toBeInTheDocument();
-    expect(useAccountsMock).toHaveBeenLastCalledWith(
+    expect(lastAccountFilters()).toEqual(
       expect.objectContaining({ group: "equity-desks" }),
     );
   });
@@ -3049,6 +3055,59 @@ describe("Accounts business CSV", () => {
     });
     expect(accountCodeWasRequested("desk-alpha")).toBe(true);
     expect(document.activeElement).toBe(codeInput);
+  });
+
+  it("keeps typed unlisted accounts local and accepts a previously listed code", async () => {
+    vi.useFakeTimers();
+    fetchAccountsMock.mockResolvedValue([accounts[1]]);
+    renderAccounts("/accounts", {
+      auth: { visibility: limitedAccountVisibility },
+    });
+
+    const input = screen.getByLabelText(/account search/i);
+    fireEvent.change(input, { target: { value: "desk-a" } });
+    await act(async () => vi.advanceTimersByTimeAsync(300));
+
+    expect(lastAccountFilters()?.code).toBe("desk-a");
+    const pin = screen.getByRole("button", { name: /global account filter/i });
+    expect(pin).toBeDisabled();
+
+    fireEvent.change(input, { target: { value: "desk-alpha" } });
+    expect(pin).toBeEnabled();
+    fireEvent.click(pin);
+    expect(pin).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("omits group and mutation controls under reduced reference rules", async () => {
+    const fetchGroupsPage = vi.fn().mockResolvedValue({ items: [], total: 0 });
+    const actual =
+      await vi.importActual<typeof import("@/api/useGroups")>(
+        "@/api/useGroups",
+      );
+    useGroupsMock.mockImplementation(actual.useGroupsPage);
+    renderAccounts("/accounts?tab=groups&group=equity-desks", {
+      auth: {
+        visibility: limitedAccountVisibility,
+        hasPermission: (right) => right === "orders.read",
+      },
+      referencePageFeatures: {
+        ...openReferencePageFeatures,
+        groups: { permission: "groups.read" },
+        manage: { permission: "accounts.write" },
+      },
+      api: { fetchGroupsPage },
+    });
+
+    expect(screen.queryByRole("button", { name: /^groups$/i })).toBeNull();
+    expect(fetchGroupsPage).not.toHaveBeenCalled();
+    expect(fetchGroupsMock).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "New account" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Edit reference notes" }),
+    ).toBeNull();
+    expect(
+      screen.getAllByRole("button", { name: "Trading - orders & trades" })[0],
+    ).toBeInTheDocument();
   });
 
   it("suggests known accounts while typing the account search filter", async () => {

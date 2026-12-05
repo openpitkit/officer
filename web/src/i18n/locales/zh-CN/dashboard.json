@@ -105,7 +105,11 @@
       "issueAccessToken": "签发访问令牌",
       "setPanelPassword": "设置面板密码",
       "issueRecoveryCode": "签发恢复码",
-      "useRecoveryCode": "使用恢复码"
+      "useRecoveryCode": "使用恢复码",
+      "saveRole": "保存角色",
+      "setPrincipalAccess": "设置主体访问权限",
+      "setPrincipalState": "设置主体状态",
+      "removePrincipal": "移除主体"
     }
   }
 }

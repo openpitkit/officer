@@ -213,15 +213,49 @@ scope vocabulary uses `registerPolicy`, `registerScope`, `unregisterPolicy`,
 and `unregisterScope`; locale namespaces use `registerLocaleResources` or
 `registerLocaleResourceMap`. Re-registering the same id replaces an entry,
 unregistering removes it, and permission fields hide rendered routes, nav
-entries, pages, and row actions without removing them.
+entries, pages, row actions, and widgets. A direct visit to a registered
+route with insufficient permission displays an access-denied message.
 
 Authorization is supplied by `AuthProvider`. It is required above every
 component or hook that reads authorization (`Sidebar`, `AppRoutes`,
-`RegistryRowActions`, `useAuth`, `useUser`, `useHasPermission`), which throw
-without it. Mounted without props it grants every permission; the app mounts it
-that way, while a host application can pass a custom `hasPermission` predicate
-or a complete `AuthContextValue`; renderers consume it through
-`useHasPermission`.
+`DashboardWidgets`, `RegistryRowActions`, `AssetCodeField`, `useAuth`,
+`useUser`, `useHasPermission`) and above the built-in panel pages. Supply a
+complete `AuthContextValue` as `value` or supply all three convenience props
+`user`, `hasPermission` and `visibility`. The standalone panel explicitly
+supplies `allowAllAuth`, which grants every permission and gives
+unrestricted visibility to an anonymous user.
+
+`AuthContextValue.visibility` is required and has the shape
+`{ all, accounts, accountGroups }`. The framework reads `all` for its
+visibility checks and passes the value to each mounted widget as `visibility`,
+with the account and group lists as supplied. Declare `accountScope: "all"`
+on a widget that needs desk-wide data. The dashboard polls the overview when a
+permitted overview widget needs it and can display the status cards
+independently when neither overview widget is available.
+
+Routes, navigation entries, page overrides, widgets and row actions can
+declare `permission` to require one right and `anyPermission` to require at
+least one listed right. Both checks apply if both fields are supplied.
+
+Supply a complete set of rules through `ReferencePageContext.Provider` above
+the built-in reference pages, any composition that renders `Page` (which reads
+`maintenanceNotices`), and `AssetCodeField`. Each control accepts `permission`,
+`anyPermission` and `accountScope`, or `false` to omit the control. The
+standalone panel explicitly supplies `openReferencePageFeatures`, an empty
+rule for every control. Links to other pages follow the registered routes
+and their permissions.
+
+Mount `GlobalAccountFilterProvider` inside `AuthProvider` above the built-in
+panel routes that use the global account filter. Its optional `persist` prop
+restores and saves the pin under `pit-officer-global-account-filter` while
+visibility is unrestricted, as in the standalone panel. Limited scopes
+never persist because a saved code cannot be checked against their
+server-scoped account list. With limited visibility, a draft can be pinned
+only if it is the current pin or a server-listed suggestion. Local filter
+text is free-form. A change to the identity of `user` or `hasPermission`, or
+to the content of `visibility`, clears the pin and remounts the provider's
+children. Keep the user and predicate references stable while the caller
+and rights stay the same.
 
 The reference composition under `src/examples/customhost` imports only
 `@openpit/officer-web` for registry and auth surfaces. It adds a private page,

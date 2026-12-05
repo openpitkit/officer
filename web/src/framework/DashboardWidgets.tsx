@@ -15,7 +15,8 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-import { getWidgets } from "./registries/widgets";
+import { useAuth } from "./auth/auth-context";
+import { usePermittedWidgets } from "./registries/widgets";
 
 export function DashboardWidgets<Props extends object = object>({
   ids,
@@ -24,15 +25,20 @@ export function DashboardWidgets<Props extends object = object>({
   ids?: readonly string[];
   props?: Props;
 }) {
-  const idSet = ids ? new Set(ids) : null;
+  const widgets = usePermittedWidgets(ids);
+  const { visibility } = useAuth();
   return (
     <>
-      {getWidgets()
-        .filter((entry) => idSet === null || idSet.has(entry.id))
-        .map((entry) => {
-          const Component = entry.Component;
-          return <Component key={entry.id} {...(props ?? {})} />;
-        })}
+      {widgets.map((entry) => {
+        const Component = entry.Component;
+        return (
+          <Component
+            key={entry.id}
+            {...(props ?? {})}
+            visibility={visibility}
+          />
+        );
+      })}
     </>
   );
 }

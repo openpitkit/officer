@@ -15,72 +15,87 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-import { useMemo, useSyncExternalStore } from "react";
+import { createContext, useContext, useMemo } from "react";
+import { useTranslation } from "react-i18next";
 
 import { accountScope } from "@/lib/accountScope";
-import {
-  readStoredPreference,
-  writeStoredPreference,
-} from "@/lib/browserStorage";
 
-const STORAGE_KEY = "pit-officer-global-account-filter";
+export const GlobalAccountFilterContext = createContext<{
+  account: string;
+  requireListedAccount: boolean;
+  setAccount: (account: string) => void;
+} | null>(null);
 
-const listeners = new Set<() => void>();
-
-let currentAccount = readStoredAccount();
-
-function readStoredAccount(): string {
-  return (readStoredPreference(STORAGE_KEY) ?? "").trim();
-}
-
-function notify(): void {
-  for (const listener of listeners) {
-    listener();
+function useScopedGlobalAccountFilter() {
+  const scoped = useContext(GlobalAccountFilterContext);
+  if (!scoped) {
+    throw new Error(
+      "useGlobalAccountFilter must be used within a GlobalAccountFilterProvider",
+    );
   }
-}
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
-
-function getSnapshot(): string {
-  return currentAccount;
-}
-
-function getServerSnapshot(): string {
-  return "";
-}
-
-export function setGlobalAccountFilter(account: string): void {
-  const next = account.trim();
-  if (next === currentAccount) {
-    return;
-  }
-  currentAccount = next;
-  writeStoredPreference(STORAGE_KEY, next);
-  notify();
+  const account = accountScope().showsAccounts ? scoped.account : "";
+  return { ...scoped, account };
 }
 
 /**
- * The global account filter. While accounts are hidden it reports no filter
- * and keeps the stored one for when they are shown again.
+ * The provider's global account filter. While accounts are hidden it reports
+ * no filter and keeps the selection for when they are shown again.
  */
 export function useGlobalAccountFilter() {
-  const stored = useSyncExternalStore(
-    subscribe,
-    getSnapshot,
-    getServerSnapshot,
-  );
-  const account = accountScope().showsAccounts ? stored : "";
-
+  const { account, requireListedAccount, setAccount } =
+    useScopedGlobalAccountFilter();
   return useMemo(
     () => ({
       account,
       enabled: account !== "",
-      setAccount: setGlobalAccountFilter,
-      clear: () => setGlobalAccountFilter(""),
+      requireListedAccount,
+      clear: () => setAccount(""),
     }),
-    [account],
+    [account, setAccount, requireListedAccount],
   );
+}
+
+function canPinAccount(
+  account: string,
+  filter: { account: string; requireListedAccount: boolean },
+  suggestions: readonly string[],
+): boolean {
+  return (
+    account !== "" &&
+    (!filter.requireListedAccount ||
+      account === filter.account ||
+      suggestions.includes(account))
+  );
+}
+
+/** Build the account field's pin toggle, enforcing the current scope. */
+export function useGlobalAccountToggle(
+  draft: string,
+  suggestions: readonly string[],
+  onPin?: (account: string) => void,
+) {
+  const { t } = useTranslation();
+  const filter = useScopedGlobalAccountFilter();
+  const account = draft.trim();
+  const active = account !== "" && account === filter.account;
+  const canPin = canPinAccount(account, filter, suggestions);
+
+  return {
+    active,
+    disabled: !canPin,
+    activeLabel: t("filters.globalAccount.active"),
+    inactiveLabel: t("filters.globalAccount.inactive"),
+    disabledLabel: t("filters.globalAccount.disabled"),
+    onToggle: () => {
+      if (!canPin) {
+        return;
+      }
+      if (active) {
+        filter.setAccount("");
+        return;
+      }
+      filter.setAccount(account);
+      onPin?.(account);
+    },
+  };
 }

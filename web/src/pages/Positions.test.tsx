@@ -23,7 +23,11 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { renderWithApi as render } from "@/test/apiClient";
+import {
+  limitedAccountVisibility,
+  renderWithApi as render,
+  type RenderWithApiOptions,
+} from "@/test/apiClient";
 import {
   filterSetShare,
   shareLinkParams,
@@ -238,7 +242,10 @@ function acceptedHaltedAdjustment(
   };
 }
 
-function renderPositions(initialEntry = "/positions") {
+function renderPositions(
+  initialEntry = "/positions",
+  auth?: RenderWithApiOptions["auth"],
+) {
   return render(
     <I18nextProvider i18n={i18n}>
       <ThemeProvider storageKey="pit-test-theme" defaultMode="light">
@@ -256,6 +263,7 @@ function renderPositions(initialEntry = "/positions") {
       </ThemeProvider>
     </I18nextProvider>,
     {
+      auth,
       api: {
         createAdjustment: createAdjustmentMock,
         setBalanceRealizedPnl: setBalanceRealizedPnlMock,
@@ -268,6 +276,18 @@ function renderPositions(initialEntry = "/positions") {
     },
   );
 }
+
+it("keeps an unlisted position account local", async () => {
+  renderPositions("/positions", { visibility: limitedAccountVisibility });
+  const input = screen.getByLabelText("Filter by account");
+  fireEvent.change(input, { target: { value: "unlisted-account" } });
+
+  await waitFor(() => expect(fetchAccountsMock).toHaveBeenCalled());
+  expect(input).toHaveValue("unlisted-account");
+  expect(
+    screen.getByRole("button", { name: /global account filter/i }),
+  ).toBeDisabled();
+});
 
 function LocationProbe() {
   const { pathname, search } = useLocation();

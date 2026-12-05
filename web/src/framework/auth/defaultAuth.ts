@@ -26,4 +26,5 @@ import type { AuthContextValue, Permission } from "./auth-context";
 export const allowAllAuth: AuthContextValue = {
   user: null,
   hasPermission: (() => true) satisfies (permission: Permission) => boolean,
+  visibility: { all: true, accounts: [], accountGroups: [] },
 };

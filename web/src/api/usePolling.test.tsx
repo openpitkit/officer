@@ -52,10 +52,12 @@ function AbortProbe({ onAbort }: { onAbort: () => void }) {
 
 function ReloadProbe({
   fetcher,
+  enabled = true,
 }: {
   fetcher: (signal: AbortSignal) => Promise<string>;
+  enabled?: boolean;
 }) {
-  const { load, reload } = usePolling(fetcher, 60000);
+  const { load, reload } = usePolling(fetcher, 60000, undefined, enabled);
   return (
     <>
       <span>{load.state === "ready" ? load.data : load.state}</span>
@@ -80,6 +82,21 @@ function IdentityProbe({
 }
 
 describe("usePolling", () => {
+  it("only requests an enabled catalog and aborts when access is removed", async () => {
+    const fetcher = vi
+      .fn<(signal: AbortSignal) => Promise<string>>()
+      .mockResolvedValue("catalog");
+    const view = render(<ReloadProbe fetcher={fetcher} enabled={false} />);
+    await userEvent.click(screen.getByRole("button", { name: "reload" }));
+    expect(fetcher).not.toHaveBeenCalled();
+    view.rerender(<ReloadProbe fetcher={fetcher} />);
+    expect(await screen.findByText("catalog")).toBeVisible();
+    const signal = fetcher.mock.calls[0]?.[0];
+    view.rerender(<ReloadProbe fetcher={fetcher} enabled={false} />);
+    expect(signal?.aborted).toBe(true);
+    expect(screen.queryByText("catalog")).not.toBeInTheDocument();
+  });
+
   it("marks retained data stale and clears the error after recovery", async () => {
     vi.useFakeTimers();
     try {

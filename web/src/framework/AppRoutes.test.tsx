@@ -21,6 +21,7 @@ import { describe, expect, it } from "vitest";
 
 import { AppRoutes } from "./AppRoutes";
 import { AuthProvider } from "./auth/AuthProvider";
+import { allowAllAuth } from "./auth/defaultAuth";
 import { registerRoute, unregisterRoute } from "./registries/routes";
 
 function LocationProbe() {
@@ -29,10 +30,44 @@ function LocationProbe() {
 }
 
 describe("AppRoutes", () => {
+  it("keeps a denied URL and opens it when the host grants one of its listed rights", () => {
+    registerRoute({
+      id: "desk-assets",
+      path: "/desk-assets",
+      order: 99,
+      anyPermission: ["assets.read", "classes.read"],
+      Component: () => <h1>Desk assets</h1>,
+    });
+    const view = (rights: string[]) => (
+      <MemoryRouter initialEntries={["/desk-assets"]}>
+        <AuthProvider
+          user={null}
+          visibility={allowAllAuth.visibility}
+          hasPermission={(right) => rights.includes(right)}
+        >
+          <AppRoutes />
+          <LocationProbe />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+    try {
+      const { rerender } = render(view([]));
+      expect(
+        screen.getByRole("heading", { name: /access is denied/i }),
+      ).toBeVisible();
+      expect(screen.getByTestId("location")).toHaveTextContent("/desk-assets");
+      rerender(view(["classes.read"]));
+      expect(
+        screen.getByRole("heading", { name: "Desk assets" }),
+      ).toBeVisible();
+    } finally {
+      unregisterRoute("desk-assets");
+    }
+  });
   it("keeps an unknown URL and renders a not-found page", () => {
     render(
       <MemoryRouter initialEntries={["/does-not-exist"]}>
-        <AuthProvider>
+        <AuthProvider value={allowAllAuth}>
           <AppRoutes />
           <LocationProbe />
         </AuthProvider>
@@ -59,7 +94,7 @@ describe("AppRoutes", () => {
     });
     render(
       <MemoryRouter initialEntries={[source]}>
-        <AuthProvider>
+        <AuthProvider value={allowAllAuth}>
           <AppRoutes />
           <LocationProbe />
         </AuthProvider>
