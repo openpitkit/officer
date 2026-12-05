@@ -54,7 +54,10 @@ import {
   ResetAccountPnlConfirm,
 } from "@/components/AccountPnlReset";
 import { useGroupsPage } from "@/api/useGroups";
-import { AccountManagementSettings } from "@/components/AccountManagementSettings";
+import {
+  AccountManagementSettings,
+  hasAccountSettings,
+} from "@/components/AccountManagementSettings";
 import type { PollingResult } from "@/api/usePolling";
 import { useTrading } from "@/api/useTrading";
 import { validateAccountID } from "@/api/validate";
@@ -181,6 +184,8 @@ import { VenueAccessDialogContainer } from "@/pages/VenueAccessDialogContainer";
 import { auditActionLabel } from "@/pages/dashboardActivity";
 
 type AccountsTab = "accounts" | "groups" | "settings";
+/** The tabs in the order the first allowed one is the default. */
+const ACCOUNTS_TABS: AccountsTab[] = ["accounts", "groups", "settings"];
 
 const ACCOUNT_SORT_KEYS = new Set([
   "blockReason",
@@ -3596,7 +3601,6 @@ export function AccountsTable({
                   </span>
                   <span className="ml-auto flex shrink-0 items-center">
                     {accountScope().showsAccounts &&
-                      can("groups.list.get") &&
                       account.group &&
                       selectedGroupCode !== account.group && (
                         <FilterByButton
@@ -3801,8 +3805,9 @@ export function Accounts() {
   const tabAllowed = {
     accounts: can("accounts.list.get"),
     groups: can("groups.list.get"),
-    settings: features.settings && can("account-mode.get"),
+    settings: features.settings && hasAccountSettings(can),
   };
+  const allowedTabs = ACCOUNTS_TABS.filter((tabId) => tabAllowed[tabId]);
   const { t } = useTranslation("accounts");
   const { fetchAccounts, fetchGroups } = useOfficerApi();
   const resetSupported = features.resetPnl && accountScope().accountPnlReset;
@@ -3821,18 +3826,17 @@ export function Accounts() {
   const showVenueAccess = venueLabels !== undefined;
   // A shared deep link seeds the initial filter set for the active tab (defaults
   // to accounts); the operator owns it thereafter.
-  const initialTab: AccountsTab =
-    tabAllowed.groups &&
-    (!tabAllowed.accounts || searchParams.get("tab") === "groups")
+  // With no allowed tab there is none: no list is shown or requested.
+  const initialTab: AccountsTab | null =
+    (searchParams.get("tab") === "groups" && tabAllowed.groups
       ? "groups"
-      : "accounts";
+      : allowedTabs[0]) ?? null;
   const seedAccounts = initialTab === "accounts";
   const seedGroups = initialTab === "groups";
   // The legacy `?group=<code>` link seeds the exact-group filter on the accounts
   // tab, matching the "filter by group" action.
   const [selectedGroupCode, setSelectedGroupCode] = useState<string | null>(
-    () =>
-      tabAllowed.groups && seedAccounts ? searchParams.get("group") : null,
+    () => (seedAccounts ? searchParams.get("group") : null),
   );
   const [accountCode, setAccountCode] = useState(
     seedAccounts
@@ -4287,8 +4291,9 @@ export function Accounts() {
     [];
 
   // Which group row is highlighted; null = show all accounts.
-  const [selectedTab, setTab] = useState<AccountsTab>(initialTab);
-  const tab = tabAllowed[selectedTab] ? selectedTab : initialTab;
+  const [selectedTab, setTab] = useState<AccountsTab | null>(initialTab);
+  const tab =
+    selectedTab !== null && tabAllowed[selectedTab] ? selectedTab : initialTab;
 
   // Account dialog targets.
   const [editAccountTarget, setEditAccountTarget] = useState<Account | null>(
@@ -4427,7 +4432,7 @@ export function Accounts() {
     <Page
       title={t("page.title")}
       actions={
-        tab === "settings" ? undefined : (
+        tab === null || tab === "settings" ? undefined : (
           <>
             <PageSizeSelect
               value={tab === "accounts" ? accountSize : groupSize}
@@ -4502,10 +4507,9 @@ export function Accounts() {
         </p>
       )}
 
-      <div className="flex w-fit gap-1 rounded-card border border-border bg-surface-2 p-1">
-        {(["accounts", "groups", "settings"] as AccountsTab[])
-          .filter((tabId) => tabAllowed[tabId])
-          .map((tabId) => (
+      {allowedTabs.length > 0 && (
+        <div className="flex w-fit gap-1 rounded-card border border-border bg-surface-2 p-1">
+          {allowedTabs.map((tabId) => (
             <button
               key={tabId}
               type="button"
@@ -4520,7 +4524,8 @@ export function Accounts() {
               {t(`tabs.${tabId}`)}
             </button>
           ))}
-      </div>
+        </div>
+      )}
 
       {tab === "settings" && <AccountManagementSettings />}
 

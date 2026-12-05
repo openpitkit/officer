@@ -2320,60 +2320,65 @@ export function InstanceCard({
             />
           )}
           extraColumns={[
-            ...(isManual && canUpsert
+            ...(isManual
               ? [
                   {
                     id: "manualPrice",
                     header: t("table.manualPrice"),
                     renderCell: (
                       instrument: MarketDataInstance["instruments"][number],
-                    ) => (
-                      <div className="flex min-w-40 gap-2">
-                        <NumberStepper
-                          value={manualPriceValue(
-                            instrument.externalSymbol,
-                            instrument.manualPrice,
-                          )}
-                          valueType="price"
-                          aria-label={t("instrument.manualPriceFor", {
-                            symbol: instrument.externalSymbol,
-                          })}
-                          onChange={(value) =>
-                            setManualPriceDraft(
+                    ) =>
+                      canUpsert ? (
+                        <div className="flex min-w-40 gap-2">
+                          <NumberStepper
+                            value={manualPriceValue(
                               instrument.externalSymbol,
-                              value,
-                            )
-                          }
-                          onClear={() =>
-                            setManualPriceDraft(instrument.externalSymbol, "")
-                          }
-                          disabled={busy}
-                          className="min-w-0 flex-1"
-                          inputClassName="nums h-8"
-                        />
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="icon"
-                          aria-label={t("actions.sendPrice")}
-                          title={t("actions.sendPrice")}
-                          disabled={
-                            busy ||
-                            !isOptionalDecimal(
-                              manualPriceValue(
+                              instrument.manualPrice,
+                            )}
+                            valueType="price"
+                            aria-label={t("instrument.manualPriceFor", {
+                              symbol: instrument.externalSymbol,
+                            })}
+                            onChange={(value) =>
+                              setManualPriceDraft(
                                 instrument.externalSymbol,
-                                instrument.manualPrice,
-                              ),
-                            )
-                          }
-                          onClick={() => {
-                            void submitManualPrice(instrument);
-                          }}
-                        >
-                          <Send />
-                        </Button>
-                      </div>
-                    ),
+                                value,
+                              )
+                            }
+                            onClear={() =>
+                              setManualPriceDraft(instrument.externalSymbol, "")
+                            }
+                            disabled={busy}
+                            className="min-w-0 flex-1"
+                            inputClassName="nums h-8"
+                          />
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="icon"
+                            aria-label={t("actions.sendPrice")}
+                            title={t("actions.sendPrice")}
+                            disabled={
+                              busy ||
+                              !isOptionalDecimal(
+                                manualPriceValue(
+                                  instrument.externalSymbol,
+                                  instrument.manualPrice,
+                                ),
+                              )
+                            }
+                            onClick={() => {
+                              void submitManualPrice(instrument);
+                            }}
+                          >
+                            <Send />
+                          </Button>
+                        </div>
+                      ) : (
+                        <span className="nums text-text">
+                          {instrument.manualPrice || "-"}
+                        </span>
+                      ),
                   },
                 ]
               : []),

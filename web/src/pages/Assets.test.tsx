@@ -658,4 +658,58 @@ describe("Assets split rights", () => {
     expect(fetchAssetsPage).not.toHaveBeenCalled();
     expect(fetchAssets).not.toHaveBeenCalled();
   });
+
+  it("keeps the row filter by class when the class catalogue read is denied", () => {
+    renderAssets("/assets", without("asset_classes.list.get"));
+
+    expect(
+      screen.getAllByRole("button", { name: /filter by crypto/i }).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("filters the asset list by a ?class= link when the class catalogue read is denied", () => {
+    renderAssets("/assets?class=crypto", without("asset_classes.list.get"));
+
+    const last = useAssetsMock.mock.calls[useAssetsMock.mock.calls.length - 1];
+    expect(last?.[0]).toEqual(
+      expect.objectContaining({ class: "crypto", classMatch: "exact" }),
+    );
+  });
+
+  it("selects the classes tab when only classes is allowed", () => {
+    renderAssets("/assets", without("assets.list.get"));
+
+    expect(screen.getByText("Asset classes")).toBeInTheDocument();
+    expect(screen.queryByText("Bitcoin")).toBeNull();
+  });
+
+  it("shows no list, action or skeleton and requests no list when every list is denied", () => {
+    const loading = <T,>(): PollingResult<T> => ({
+      load: { state: "loading", data: null, error: null },
+      reload: vi.fn(),
+    });
+    useAssetsMock.mockImplementation(() => loading<PagedResult<Asset>>());
+    useAssetClassesMock.mockImplementation(() =>
+      loading<PagedResult<AssetClass>>(),
+    );
+    renderAssets("/assets", {
+      auth: {
+        can: (id: string) =>
+          id !== "assets.list.get" && id !== "asset_classes.list.get",
+      },
+    });
+
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.queryByRole("status", { name: "Loading" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^assets$/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^classes$/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /new asset/i })).toBeNull();
+    for (const [, enabled] of useAssetsMock.mock.calls) {
+      expect(enabled).toBe(false);
+    }
+    for (const [, enabled] of useAssetClassesMock.mock.calls) {
+      expect(enabled).toBe(false);
+    }
+  });
 });

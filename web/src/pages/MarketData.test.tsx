@@ -846,6 +846,32 @@ describe("manual market-data numeric guards", () => {
     expect(send).toBeDisabled();
     expect(onUpsertInstrument).not.toHaveBeenCalled();
   });
+
+  it("keeps the stored manual price as read-only text when upsert is denied", () => {
+    renderCard(
+      manualInstance({
+        instruments: [
+          {
+            instanceId: "manual-1",
+            externalSymbol: "AAPL",
+            baseAsset: "AAPL",
+            quoteAsset: "USD",
+            manualPrice: "150.25",
+            enabled: true,
+            syntheticInverse: false,
+            stale: false,
+          },
+        ],
+      }),
+      {},
+      ["market-data.instruments.upsert.put"],
+    );
+
+    expect(screen.getByText("Manual price")).toBeInTheDocument();
+    expect(screen.getByText("150.25")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Manual price for AAPL")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Send price" })).toBeNull();
+  });
 });
 
 describe("IB feed resolver", () => {

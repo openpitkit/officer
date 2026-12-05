@@ -61,7 +61,10 @@ import { Button } from "@/components/ui/button";
 import { useCan } from "@/framework";
 import { accountScope } from "@/lib/accountScope";
 import { absoluteAppUrl } from "@/lib/shareLink";
-import { AccountManagementSettings } from "@/components/AccountManagementSettings";
+import {
+  AccountManagementSettings,
+  hasAccountSettings,
+} from "@/components/AccountManagementSettings";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 
 type AccountDialog =
@@ -415,7 +418,9 @@ export function Account() {
   const code = accountScope().account;
   // A list row, not GET /accounts/{code}: only list rows carry the position
   // count the currency dialog warns about.
-  const canList = useCan()("accounts.list.get");
+  const can = useCan();
+  const canList = can("accounts.list.get");
+  const showSettings = hasAccountSettings(can);
   const { load, reload } = useAccounts({ code, codeMatch: "exact" }, canList);
   const account =
     load.state === "ready"
@@ -429,11 +434,15 @@ export function Account() {
           {canList && (
             <TabsTrigger value="account">{t("account.title")}</TabsTrigger>
           )}
-          <TabsTrigger value="settings">{t("tabs.settings")}</TabsTrigger>
+          {showSettings && (
+            <TabsTrigger value="settings">{t("tabs.settings")}</TabsTrigger>
+          )}
         </TabsList>
-        <TabsContent value="settings" className="mt-6">
-          <AccountManagementSettings />
-        </TabsContent>
+        {showSettings && (
+          <TabsContent value="settings" className="mt-6">
+            <AccountManagementSettings />
+          </TabsContent>
+        )}
         {canList && (
           <TabsContent value="account" className="mt-6">
             {load.state === "loading" && <TableSkeleton rows={2} cols={2} />}

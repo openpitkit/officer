@@ -8552,6 +8552,69 @@ describe("Orders split rights", () => {
     expect(fetchTradesPage).not.toHaveBeenCalled();
   });
 
+  it("does not request orders and offers no orders tab when orders.list.get is denied", async () => {
+    const fetchOrdersPage = vi.fn().mockResolvedValue({ items: [], total: 0 });
+    const actual =
+      await vi.importActual<typeof import("@/api/useOrders")>(
+        "@/api/useOrders",
+      );
+    useOrdersMock.mockImplementation(actual.useOrdersPage);
+    useTradesMock.mockReturnValue(readyPage<Trade>([]));
+    renderOrders(
+      "/orders",
+      undefined,
+      { fetchOrdersPage },
+      without("orders.list.get"),
+    );
+
+    expect(
+      screen.queryByRole("tab", { name: /^orders$/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /^trades$/i })).toBeInTheDocument();
+    expect(fetchOrdersPage).not.toHaveBeenCalled();
+  });
+
+  it("shows no list tab, filter or list action when both lists are denied", async () => {
+    const fetchOrdersPage = vi.fn().mockResolvedValue({ items: [], total: 0 });
+    const fetchTradesPage = vi.fn().mockResolvedValue({ items: [], total: 0 });
+    const actualOrders =
+      await vi.importActual<typeof import("@/api/useOrders")>(
+        "@/api/useOrders",
+      );
+    const actualTrades =
+      await vi.importActual<typeof import("@/api/useTrades")>(
+        "@/api/useTrades",
+      );
+    useOrdersMock.mockImplementation(actualOrders.useOrdersPage);
+    useTradesMock.mockImplementation(actualTrades.useTradesPage);
+    renderOrders(
+      "/orders",
+      undefined,
+      { fetchOrdersPage, fetchTradesPage },
+      {
+        auth: {
+          can: (id: string) =>
+            id !== "orders.list.get" && id !== "trades.list.get",
+        },
+      },
+    );
+
+    expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+    // A filter control that lives only inside the tabs block.
+    expect(
+      screen.queryByRole("button", { name: /more filters/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Refresh" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /export orders csv/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "Loading" })).toBeNull();
+    expect(fetchOrdersPage).not.toHaveBeenCalled();
+    expect(fetchTradesPage).not.toHaveBeenCalled();
+  });
+
   it("opens no order detail and reads none when orders.get is denied", async () => {
     const user = userEvent.setup();
     useOrdersMock.mockReturnValue(readyPage<Order>([sampleOrder]));

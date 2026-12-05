@@ -403,10 +403,12 @@ function ManageKeyCard({ onDone }: { onDone: () => void }) {
 function ESignCard({
   enabled,
   busy,
+  canToggle,
   onToggle,
 }: {
   enabled: boolean;
   busy: boolean;
+  canToggle: boolean;
   onToggle: (next: boolean) => void;
 }) {
   const { t } = useTranslation("approvalKeys");
@@ -417,16 +419,18 @@ function ESignCard({
         <CardTitle>{t("eSign.sectionTitle")}</CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-y-3">
-        <label className="flex cursor-pointer items-center gap-3 select-none">
-          <input
-            type="checkbox"
-            checked={enabled}
-            disabled={busy}
-            onChange={(e) => onToggle(e.target.checked)}
-            className="accent-[var(--accent)] h-4 w-4"
-          />
-          <span className="text-sm text-text">{t("eSign.label")}</span>
-        </label>
+        {canToggle && (
+          <label className="flex cursor-pointer items-center gap-3 select-none">
+            <input
+              type="checkbox"
+              checked={enabled}
+              disabled={busy}
+              onChange={(e) => onToggle(e.target.checked)}
+              className="accent-[var(--accent)] h-4 w-4"
+            />
+            <span className="text-sm text-text">{t("eSign.label")}</span>
+          </label>
+        )}
         <p className="text-xs text-muted-lt">{t("eSign.description")}</p>
         {!enabled && (
           <Notice
@@ -557,17 +561,16 @@ export function SigningKeysPanel({
 
           <ManageKeyCard onDone={refresh} />
 
-          {can("signing.config.put") && (
-            <ESignCard
-              enabled={eSignEnabled}
-              busy={eSignBusy}
-              onToggle={(next) => {
-                if (!eSignBusy) {
-                  void handleESignToggle(next);
-                }
-              }}
-            />
-          )}
+          <ESignCard
+            enabled={eSignEnabled}
+            busy={eSignBusy}
+            canToggle={can("signing.config.put")}
+            onToggle={(next) => {
+              if (!eSignBusy) {
+                void handleESignToggle(next);
+              }
+            }}
+          />
         </div>
       )}
     </>

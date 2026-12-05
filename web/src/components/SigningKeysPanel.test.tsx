@@ -43,8 +43,8 @@ function Harness() {
   return <SigningKeysPanel controller={controller} />;
 }
 
-function renderPanel(denied: string[]) {
-  const fetchSigningKeys = vi.fn().mockResolvedValue(status);
+function renderPanel(denied: string[], fetched: SigningKeysStatus = status) {
+  const fetchSigningKeys = vi.fn().mockResolvedValue(fetched);
   renderWithApi(<Harness />, {
     api: { fetchSigningKeys },
     auth: { can: (id) => !denied.includes(id) },
@@ -107,13 +107,24 @@ describe("SigningKeysPanel split rights", () => {
     expect(screen.getByText("Electronic signature")).toBeInTheDocument();
   });
 
-  it("keeps the key status without the e-sign toggle when signing.config.put is denied", async () => {
+  it("keeps the e-sign status without its toggle when signing.config.put is denied", async () => {
     renderPanel(["signing.config.put"]);
 
     expect(await screen.findByText("panel-key-id")).toBeInTheDocument();
-    expect(screen.queryByText("Electronic signature")).toBeNull();
+    expect(screen.getByText("Electronic signature")).toBeInTheDocument();
     expect(screen.queryByRole("checkbox")).toBeNull();
     expect(screen.getByText("Generate or import")).toBeInTheDocument();
+    // Signing is on in the fixture: the absent warning is the on state.
+    expect(screen.queryByText(/Envelopes go out unsigned/)).toBeNull();
+  });
+
+  it("shows the unsigned warning without the toggle when signing is off and signing.config.put is denied", async () => {
+    renderPanel(["signing.config.put"], { ...status, eSignEnabled: false });
+
+    expect(await screen.findByText("panel-key-id")).toBeInTheDocument();
+    expect(screen.getByText("Electronic signature")).toBeInTheDocument();
+    expect(screen.getByText(/Envelopes go out unsigned/)).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox")).toBeNull();
   });
 
   it("keeps the key status without the public key export when its route is denied", async () => {

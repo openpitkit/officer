@@ -5139,6 +5139,8 @@ export function Orders() {
     orders: can("orders.list.get"),
     trades: can("trades.list.get"),
   };
+  // With both lists denied no list view, filter or list action is shown.
+  const hasListTab = tabAllowed.orders || tabAllowed.trades;
   const canGetOrder = can("orders.get");
   const canListAccounts = can("accounts.list.get");
   const canAddOrder = allowedSubmitTabs(can).length > 0;
@@ -6599,36 +6601,40 @@ export function Orders() {
       title={t("title")}
       actions={
         <div className="flex items-center gap-2">
-          <PageSizeSelect
-            value={tab === "orders" ? orderSize : tradeSize}
-            onChange={(value) => {
-              if (tab === "orders") {
-                setOrderSize(value);
-                setOrderPage(0);
-              } else {
-                setTradeSize(value);
-                resetTradePage();
-              }
-            }}
-            ariaLabel={t("filter.sizeAriaLabel")}
-            rowCountLabel={(count) => t("filter.sizeRows", { count })}
-          />
-          <RefreshButton
-            onClick={activeReload}
-            busy={activeLoad.load.state === "loading"}
-          />
-          <CsvTransferMenu
-            exports={[
-              {
-                entity: tab,
-                filters: activeExportFilters,
-                label:
-                  tab === "orders"
-                    ? t("businessCsv.exportOrdersCsv")
-                    : t("businessCsv.exportTradesCsv"),
-              },
-            ]}
-          />
+          {hasListTab && (
+            <>
+              <PageSizeSelect
+                value={tab === "orders" ? orderSize : tradeSize}
+                onChange={(value) => {
+                  if (tab === "orders") {
+                    setOrderSize(value);
+                    setOrderPage(0);
+                  } else {
+                    setTradeSize(value);
+                    resetTradePage();
+                  }
+                }}
+                ariaLabel={t("filter.sizeAriaLabel")}
+                rowCountLabel={(count) => t("filter.sizeRows", { count })}
+              />
+              <RefreshButton
+                onClick={activeReload}
+                busy={activeLoad.load.state === "loading"}
+              />
+              <CsvTransferMenu
+                exports={[
+                  {
+                    entity: tab,
+                    filters: activeExportFilters,
+                    label:
+                      tab === "orders"
+                        ? t("businessCsv.exportOrdersCsv")
+                        : t("businessCsv.exportTradesCsv"),
+                  },
+                ]}
+              />
+            </>
+          )}
           {can("signing.keys.public.get") && (
             <Button
               variant="outline"
@@ -6656,797 +6662,805 @@ export function Orders() {
       )}
 
       {/* Tab toggle */}
-      <Tabs
-        value={tab}
-        onValueChange={(value) => setTab(value as TabId)}
-        className="flex flex-col gap-y-[var(--dens-row-gap)]"
-      >
-        <TabsList aria-label={t("title")}>
-          {(["orders", "trades"] as TabId[])
-            .filter((tabId) => tabAllowed[tabId])
-            .map((tabId) => (
-              <TabsTrigger key={tabId} value={tabId}>
-                {t(`tab.${tabId}`)}
-              </TabsTrigger>
-            ))}
-        </TabsList>
+      {hasListTab && (
+        <Tabs
+          value={tab}
+          onValueChange={(value) => setTab(value as TabId)}
+          className="flex flex-col gap-y-[var(--dens-row-gap)]"
+        >
+          <TabsList aria-label={t("title")}>
+            {(["orders", "trades"] as TabId[])
+              .filter((tabId) => tabAllowed[tabId])
+              .map((tabId) => (
+                <TabsTrigger key={tabId} value={tabId}>
+                  {t(`tab.${tabId}`)}
+                </TabsTrigger>
+              ))}
+          </TabsList>
 
-        {/* Filters */}
-        <div ref={filterRegionRef}>
-          <FilterBar
-            active={activeFilterChips.length > 0}
-            activeLabel={tc("filters.active")}
-            onClearActive={clearActiveFilters}
-            clearActiveLabel={tc("filters.clearAll")}
-            chips={
-              visibleFilterChips.length > 0 ? (
+          {/* Filters */}
+          <div ref={filterRegionRef}>
+            <FilterBar
+              active={activeFilterChips.length > 0}
+              activeLabel={tc("filters.active")}
+              onClearActive={clearActiveFilters}
+              clearActiveLabel={tc("filters.clearAll")}
+              chips={
+                visibleFilterChips.length > 0 ? (
+                  <>
+                    {visibleFilterChips.map((entry) => (
+                      <FilterChip
+                        key={entry.key}
+                        label={entry.label}
+                        removeLabel={tc("filters.removeAdvanced")}
+                        onRemove={entry.onRemove}
+                      />
+                    ))}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 text-[0.6875rem]"
+                      onClick={() => {
+                        for (const entry of visibleFilterChips) {
+                          entry.onRemove();
+                        }
+                      }}
+                    >
+                      {tc("filters.removeAdvanced")}
+                    </Button>
+                  </>
+                ) : undefined
+              }
+              trailing={
                 <>
-                  {visibleFilterChips.map((entry) => (
-                    <FilterChip
-                      key={entry.key}
-                      label={entry.label}
-                      removeLabel={tc("filters.removeAdvanced")}
-                      onRemove={entry.onRemove}
-                    />
-                  ))}
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-6 text-[0.6875rem]"
+                  <MoreFiltersButton
+                    count={advancedFilterCount}
+                    label={tc("filters.more")}
                     onClick={() => {
-                      for (const entry of visibleFilterChips) {
-                        entry.onRemove();
-                      }
+                      syncAdvancedDrafts();
+                      setMoreFiltersOpen(true);
                     }}
-                  >
-                    {tc("filters.removeAdvanced")}
-                  </Button>
-                </>
-              ) : undefined
-            }
-            trailing={
-              <>
-                <MoreFiltersButton
-                  count={advancedFilterCount}
-                  label={tc("filters.more")}
-                  onClick={() => {
-                    syncAdvancedDrafts();
-                    setMoreFiltersOpen(true);
-                  }}
-                />
-                <div className="flex items-end">
-                  <ShareLinkButton
-                    href={shareHref}
-                    title={tc("rowActions.shareFilters")}
-                    copiedTitle={tc("rowActions.copiedLink")}
-                    size={32}
                   />
-                </div>
-              </>
-            }
-            bottom={
-              tab === "orders" ? (
-                canGetOrder ? (
+                  <div className="flex items-end">
+                    <ShareLinkButton
+                      href={shareHref}
+                      title={tc("rowActions.shareFilters")}
+                      copiedTitle={tc("rowActions.copiedLink")}
+                      size={32}
+                    />
+                  </div>
+                </>
+              }
+              bottom={
+                tab === "orders" ? (
+                  canGetOrder ? (
+                    <ExactIdField
+                      label={tc("exactLookup.label")}
+                      value={lookupId}
+                      placeholder={t("lookup.placeholder")}
+                      openLabel={
+                        lookupBusy
+                          ? t("lookup.searching")
+                          : tc("exactLookup.open")
+                      }
+                      onChange={setLookupId}
+                      onOpen={(value) => void openOrderById(value)}
+                      style={{ width: "100%" }}
+                      width={360}
+                    />
+                  ) : undefined
+                ) : (
                   <ExactIdField
                     label={tc("exactLookup.label")}
-                    value={lookupId}
-                    placeholder={t("lookup.placeholder")}
-                    openLabel={
-                      lookupBusy
-                        ? t("lookup.searching")
-                        : tc("exactLookup.open")
-                    }
-                    onChange={setLookupId}
-                    onOpen={(value) => void openOrderById(value)}
+                    value={tradeExternalId}
+                    placeholder={tc("exactLookup.placeholder", {
+                      entity: tc("entities.trade"),
+                    })}
+                    openLabel={tc("exactLookup.open")}
+                    onChange={setTradeExternalId}
+                    onOpen={(value) => {
+                      setAppliedTradeExternalId(value.trim());
+                      resetTradePage();
+                    }}
                     style={{ width: "100%" }}
                     width={360}
                   />
-                ) : undefined
-              ) : (
-                <ExactIdField
-                  label={tc("exactLookup.label")}
-                  value={tradeExternalId}
-                  placeholder={tc("exactLookup.placeholder", {
-                    entity: tc("entities.trade"),
-                  })}
-                  openLabel={tc("exactLookup.open")}
-                  onChange={setTradeExternalId}
-                  onOpen={(value) => {
-                    setAppliedTradeExternalId(value.trim());
-                    resetTradePage();
-                  }}
-                  style={{ width: "100%" }}
-                  width={360}
-                />
-              )
-            }
-          >
-            {tab === "orders" ? (
-              <>
-                {showsAccounts && (
-                  <AutocompleteFilterField
-                    label={t("table.account")}
-                    value={orderAccountDraft}
-                    placeholder={t("filter.accountPlaceholder")}
-                    suggestions={visibleAccountSuggestions}
-                    onChange={(value) => {
-                      if (
-                        orderAccount.trim() === globalAccountFilter.account &&
-                        value.trim() === ""
-                      ) {
-                        globalAccountFilter.clear();
+                )
+              }
+            >
+              {tab === "orders" ? (
+                <>
+                  {showsAccounts && (
+                    <AutocompleteFilterField
+                      label={t("table.account")}
+                      value={orderAccountDraft}
+                      placeholder={t("filter.accountPlaceholder")}
+                      suggestions={visibleAccountSuggestions}
+                      onChange={(value) => {
+                        if (
+                          orderAccount.trim() === globalAccountFilter.account &&
+                          value.trim() === ""
+                        ) {
+                          globalAccountFilter.clear();
+                        }
+                        setOrderAccountDraft(value);
+                      }}
+                      onSuggestionSelect={(value) =>
+                        applyOrderIdentityField("account", value)
                       }
-                      setOrderAccountDraft(value);
-                    }}
+                      onKeyDown={applyOrderIdentityFiltersOnEnter}
+                      onClear={() => {
+                        if (
+                          orderAccount.trim() === globalAccountFilter.account
+                        ) {
+                          globalAccountFilter.clear();
+                        }
+                        setOrderAccountDraft("");
+                        setOrderAccount("");
+                        setOrderPage(0);
+                      }}
+                      clearLabel={tc("filters.clearField")}
+                      globalToggle={orderAccountGlobalToggle}
+                    />
+                  )}
+                  <AutocompleteFilterField
+                    label={t("filter.baseAssetLabel")}
+                    value={orderBaseAssetDraft}
+                    placeholder={t("filter.baseAssetPlaceholder")}
+                    suggestions={orderBaseAssetSuggestions.codes}
+                    onChange={setOrderBaseAssetDraft}
                     onSuggestionSelect={(value) =>
-                      applyOrderIdentityField("account", value)
+                      applyOrderIdentityField("baseAsset", value)
                     }
                     onKeyDown={applyOrderIdentityFiltersOnEnter}
                     onClear={() => {
-                      if (orderAccount.trim() === globalAccountFilter.account) {
-                        globalAccountFilter.clear();
-                      }
-                      setOrderAccountDraft("");
-                      setOrderAccount("");
+                      setOrderBaseAssetDraft("");
+                      setOrderBaseAsset("");
                       setOrderPage(0);
                     }}
                     clearLabel={tc("filters.clearField")}
-                    globalToggle={orderAccountGlobalToggle}
                   />
-                )}
-                <AutocompleteFilterField
-                  label={t("filter.baseAssetLabel")}
-                  value={orderBaseAssetDraft}
-                  placeholder={t("filter.baseAssetPlaceholder")}
-                  suggestions={orderBaseAssetSuggestions.codes}
-                  onChange={setOrderBaseAssetDraft}
-                  onSuggestionSelect={(value) =>
-                    applyOrderIdentityField("baseAsset", value)
-                  }
-                  onKeyDown={applyOrderIdentityFiltersOnEnter}
-                  onClear={() => {
-                    setOrderBaseAssetDraft("");
-                    setOrderBaseAsset("");
-                    setOrderPage(0);
-                  }}
-                  clearLabel={tc("filters.clearField")}
-                />
-                <AutocompleteFilterField
-                  label={t("filter.quoteAssetLabel")}
-                  value={orderQuoteAssetDraft}
-                  placeholder={t("filter.quoteAssetPlaceholder")}
-                  suggestions={orderQuoteAssetSuggestions.codes}
-                  onChange={setOrderQuoteAssetDraft}
-                  onSuggestionSelect={(value) =>
-                    applyOrderIdentityField("quoteAsset", value)
-                  }
-                  onKeyDown={applyOrderIdentityFiltersOnEnter}
-                  onClear={() => {
-                    setOrderQuoteAssetDraft("");
-                    setOrderQuoteAsset("");
-                    setOrderPage(0);
-                  }}
-                  clearLabel={tc("filters.clearField")}
-                />
-                <div className="flex items-end">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={applyOrderIdentityFilters}
-                    disabled={!orderIdentityDraftChanged}
-                  >
-                    {tc("filters.apply")}
-                  </Button>
-                </div>
-                <div className="grid gap-1">
-                  <FieldLabel>{t("filter.quickStatusLabel")}</FieldLabel>
-                  <Segmented
-                    value={statusIsAll ? "all" : statusIsActive ? "active" : ""}
-                    options={[
-                      { value: "all", label: t("filter.quickStatus.all") },
-                      {
-                        value: "active",
-                        label: t("filter.quickStatus.active"),
-                      },
-                    ]}
-                    onChange={(next) => {
-                      if (next === "active") {
-                        applyActiveStatuses();
-                      } else {
-                        applyAllStatuses();
-                      }
-                    }}
-                  />
-                </div>
-                <div className="grid gap-1">
-                  <FieldLabel>{t("filter.sideLabel")}</FieldLabel>
-                  <Segmented
-                    value={orderSide}
-                    options={[
-                      { value: "all", label: t("filter.side.all") },
-                      { value: "buy", label: t("filter.side.buy") },
-                      { value: "sell", label: t("filter.side.sell") },
-                    ]}
-                    onChange={(next) => {
-                      setOrderSide(next as "all" | OrderSide);
-                      setOrderPage(0);
-                    }}
-                  />
-                </div>
-                <div className="grid gap-1">
-                  <FieldLabel>{t("filter.sourceAriaLabel")}</FieldLabel>
-                  <Select
-                    value={orderSource || "_all"}
-                    onValueChange={(value) => {
-                      setOrderSource(value === "_all" ? "" : value);
-                      setOrderPage(0);
-                    }}
-                  >
-                    <SelectTrigger
-                      className="h-8 w-44 text-xs"
-                      aria-label={t("filter.sourceAriaLabel")}
-                    >
-                      <SelectValue placeholder={t("filter.sourceAll")} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="_all">
-                        {t("filter.sourceAll")}
-                      </SelectItem>
-                      {SOURCES.filter(Boolean).map((source) => (
-                        <SelectItem key={source} value={source}>
-                          {sourceLabel(source)}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </>
-            ) : (
-              <>
-                {showsAccounts && (
                   <AutocompleteFilterField
-                    label={t("table.account")}
-                    value={tradeAccountDraft}
-                    placeholder={t("filter.accountPlaceholder")}
-                    suggestions={visibleAccountSuggestions}
-                    onChange={(value) => {
-                      if (
-                        tradeAccount.trim() === globalAccountFilter.account &&
-                        value.trim() === ""
-                      ) {
-                        globalAccountFilter.clear();
-                      }
-                      setTradeAccountDraft(value);
-                    }}
+                    label={t("filter.quoteAssetLabel")}
+                    value={orderQuoteAssetDraft}
+                    placeholder={t("filter.quoteAssetPlaceholder")}
+                    suggestions={orderQuoteAssetSuggestions.codes}
+                    onChange={setOrderQuoteAssetDraft}
                     onSuggestionSelect={(value) =>
-                      applyTradeIdentityField("account", value)
+                      applyOrderIdentityField("quoteAsset", value)
+                    }
+                    onKeyDown={applyOrderIdentityFiltersOnEnter}
+                    onClear={() => {
+                      setOrderQuoteAssetDraft("");
+                      setOrderQuoteAsset("");
+                      setOrderPage(0);
+                    }}
+                    clearLabel={tc("filters.clearField")}
+                  />
+                  <div className="flex items-end">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={applyOrderIdentityFilters}
+                      disabled={!orderIdentityDraftChanged}
+                    >
+                      {tc("filters.apply")}
+                    </Button>
+                  </div>
+                  <div className="grid gap-1">
+                    <FieldLabel>{t("filter.quickStatusLabel")}</FieldLabel>
+                    <Segmented
+                      value={
+                        statusIsAll ? "all" : statusIsActive ? "active" : ""
+                      }
+                      options={[
+                        { value: "all", label: t("filter.quickStatus.all") },
+                        {
+                          value: "active",
+                          label: t("filter.quickStatus.active"),
+                        },
+                      ]}
+                      onChange={(next) => {
+                        if (next === "active") {
+                          applyActiveStatuses();
+                        } else {
+                          applyAllStatuses();
+                        }
+                      }}
+                    />
+                  </div>
+                  <div className="grid gap-1">
+                    <FieldLabel>{t("filter.sideLabel")}</FieldLabel>
+                    <Segmented
+                      value={orderSide}
+                      options={[
+                        { value: "all", label: t("filter.side.all") },
+                        { value: "buy", label: t("filter.side.buy") },
+                        { value: "sell", label: t("filter.side.sell") },
+                      ]}
+                      onChange={(next) => {
+                        setOrderSide(next as "all" | OrderSide);
+                        setOrderPage(0);
+                      }}
+                    />
+                  </div>
+                  <div className="grid gap-1">
+                    <FieldLabel>{t("filter.sourceAriaLabel")}</FieldLabel>
+                    <Select
+                      value={orderSource || "_all"}
+                      onValueChange={(value) => {
+                        setOrderSource(value === "_all" ? "" : value);
+                        setOrderPage(0);
+                      }}
+                    >
+                      <SelectTrigger
+                        className="h-8 w-44 text-xs"
+                        aria-label={t("filter.sourceAriaLabel")}
+                      >
+                        <SelectValue placeholder={t("filter.sourceAll")} />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="_all">
+                          {t("filter.sourceAll")}
+                        </SelectItem>
+                        {SOURCES.filter(Boolean).map((source) => (
+                          <SelectItem key={source} value={source}>
+                            {sourceLabel(source)}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </>
+              ) : (
+                <>
+                  {showsAccounts && (
+                    <AutocompleteFilterField
+                      label={t("table.account")}
+                      value={tradeAccountDraft}
+                      placeholder={t("filter.accountPlaceholder")}
+                      suggestions={visibleAccountSuggestions}
+                      onChange={(value) => {
+                        if (
+                          tradeAccount.trim() === globalAccountFilter.account &&
+                          value.trim() === ""
+                        ) {
+                          globalAccountFilter.clear();
+                        }
+                        setTradeAccountDraft(value);
+                      }}
+                      onSuggestionSelect={(value) =>
+                        applyTradeIdentityField("account", value)
+                      }
+                      onKeyDown={applyTradeIdentityFiltersOnEnter}
+                      onClear={() => {
+                        if (
+                          tradeAccount.trim() === globalAccountFilter.account
+                        ) {
+                          globalAccountFilter.clear();
+                        }
+                        setTradeAccountDraft("");
+                        setTradeAccount("");
+                        resetTradePage();
+                      }}
+                      clearLabel={tc("filters.clearField")}
+                      globalToggle={tradeAccountGlobalToggle}
+                    />
+                  )}
+                  <AutocompleteFilterField
+                    label={t("filter.baseAssetLabel")}
+                    value={tradeBaseAssetDraft}
+                    placeholder={t("filter.baseAssetPlaceholder")}
+                    suggestions={tradeBaseAssetSuggestions.codes}
+                    onChange={setTradeBaseAssetDraft}
+                    onSuggestionSelect={(value) =>
+                      applyTradeIdentityField("baseAsset", value)
                     }
                     onKeyDown={applyTradeIdentityFiltersOnEnter}
                     onClear={() => {
-                      if (tradeAccount.trim() === globalAccountFilter.account) {
-                        globalAccountFilter.clear();
-                      }
-                      setTradeAccountDraft("");
-                      setTradeAccount("");
+                      setTradeBaseAssetDraft("");
+                      setTradeBaseAsset("");
                       resetTradePage();
                     }}
                     clearLabel={tc("filters.clearField")}
-                    globalToggle={tradeAccountGlobalToggle}
                   />
-                )}
-                <AutocompleteFilterField
-                  label={t("filter.baseAssetLabel")}
-                  value={tradeBaseAssetDraft}
-                  placeholder={t("filter.baseAssetPlaceholder")}
-                  suggestions={tradeBaseAssetSuggestions.codes}
-                  onChange={setTradeBaseAssetDraft}
-                  onSuggestionSelect={(value) =>
-                    applyTradeIdentityField("baseAsset", value)
-                  }
-                  onKeyDown={applyTradeIdentityFiltersOnEnter}
-                  onClear={() => {
-                    setTradeBaseAssetDraft("");
-                    setTradeBaseAsset("");
-                    resetTradePage();
-                  }}
-                  clearLabel={tc("filters.clearField")}
-                />
-                <AutocompleteFilterField
-                  label={t("filter.quoteAssetLabel")}
-                  value={tradeQuoteAssetDraft}
-                  placeholder={t("filter.quoteAssetPlaceholder")}
-                  suggestions={tradeQuoteAssetSuggestions.codes}
-                  onChange={setTradeQuoteAssetDraft}
-                  onSuggestionSelect={(value) =>
-                    applyTradeIdentityField("quoteAsset", value)
-                  }
-                  onKeyDown={applyTradeIdentityFiltersOnEnter}
-                  onClear={() => {
-                    setTradeQuoteAssetDraft("");
-                    setTradeQuoteAsset("");
-                    resetTradePage();
-                  }}
-                  clearLabel={tc("filters.clearField")}
-                />
-                <div className="flex items-end">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={applyTradeIdentityFilters}
-                    disabled={!tradeIdentityDraftChanged}
-                  >
-                    {tc("filters.apply")}
-                  </Button>
-                </div>
-                <div className="grid gap-1">
-                  <FieldLabel>{t("filter.sideLabel")}</FieldLabel>
-                  <Segmented
-                    value={tradeSide}
-                    options={[
-                      { value: "all", label: t("filter.side.all") },
-                      { value: "buy", label: t("filter.side.buy") },
-                      { value: "sell", label: t("filter.side.sell") },
-                    ]}
-                    onChange={(next) => {
-                      setTradeSide(next as "all" | OrderSide);
+                  <AutocompleteFilterField
+                    label={t("filter.quoteAssetLabel")}
+                    value={tradeQuoteAssetDraft}
+                    placeholder={t("filter.quoteAssetPlaceholder")}
+                    suggestions={tradeQuoteAssetSuggestions.codes}
+                    onChange={setTradeQuoteAssetDraft}
+                    onSuggestionSelect={(value) =>
+                      applyTradeIdentityField("quoteAsset", value)
+                    }
+                    onKeyDown={applyTradeIdentityFiltersOnEnter}
+                    onClear={() => {
+                      setTradeQuoteAssetDraft("");
+                      setTradeQuoteAsset("");
                       resetTradePage();
                     }}
+                    clearLabel={tc("filters.clearField")}
                   />
-                </div>
-                <div className="grid gap-1">
-                  <FieldLabel>{t("filter.sourceAriaLabel")}</FieldLabel>
-                  <Select
-                    value={tradeSource || "_all"}
-                    onValueChange={(value) => {
-                      setTradeSource(value === "_all" ? "" : value);
-                      resetTradePage();
-                    }}
-                  >
-                    <SelectTrigger
-                      className="h-8 w-44 text-xs"
-                      aria-label={t("filter.sourceAriaLabel")}
+                  <div className="flex items-end">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={applyTradeIdentityFilters}
+                      disabled={!tradeIdentityDraftChanged}
                     >
-                      <SelectValue placeholder={t("filter.sourceAll")} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="_all">
-                        {t("filter.sourceAll")}
-                      </SelectItem>
-                      {SOURCES.filter(Boolean).map((source) => (
-                        <SelectItem key={source} value={source}>
-                          {sourceLabel(source)}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </>
-            )}
-          </FilterBar>
-        </div>
-
-        <Dialog
-          open={moreFiltersOpen}
-          onOpenChange={(next) => {
-            if (next) {
-              syncAdvancedDrafts();
-            }
-            setMoreFiltersOpen(next);
-          }}
-        >
-          <DialogContent className="max-w-2xl">
-            <DialogHeader>
-              <DialogTitle>{tc("filters.more")}</DialogTitle>
-              <DialogDescription>
-                {t("filter.advancedDescription")}
-              </DialogDescription>
-            </DialogHeader>
-            {tab === "orders" ? (
-              <div ref={advancedFilterDialogRef} className="grid gap-3">
-                {venueLabels && (
-                  <VenueFilter
-                    width={VENUE_FILTER_WIDTH}
-                    label={tc("filters.venueLabel")}
-                    value={orderAdvancedDraft.venue}
-                    connections={venueConnections}
-                    allLabel={tc("filters.all")}
-                    anyLabel={tc("filters.venueAny")}
-                    noneLabel={tc("filters.venueNone")}
-                    onChange={(venue) =>
-                      setOrderAdvancedDraft((current) => ({
-                        ...current,
-                        venue,
-                      }))
-                    }
-                  />
-                )}
-                <OrderStatusFilterGroup
-                  selected={orderStatusesDraft}
-                  onChange={setOrderStatusesDraft}
-                />
-                <div className="mt-2 grid gap-3 border-t border-border pt-3">
-                  <RangeFilterControls
-                    label={t("filter.amountLabel")}
-                    mode={orderAdvancedDraft.amountMode}
-                    min={orderAdvancedDraft.amountMin}
-                    max={orderAdvancedDraft.amountMax}
-                    onMode={(value) =>
-                      setOrderAdvancedDraft((current) => ({
-                        ...current,
-                        amountMode: value,
-                      }))
-                    }
-                    onMin={(value) =>
-                      setOrderAdvancedDraft((current) => ({
-                        ...current,
-                        amountMin: value,
-                      }))
-                    }
-                    onMax={(value) =>
-                      setOrderAdvancedDraft((current) => ({
-                        ...current,
-                        amountMax: value,
-                      }))
-                    }
-                  />
-                  <RangeFilterControls
-                    label={t("filter.priceLabel")}
-                    mode={orderAdvancedDraft.priceMode}
-                    min={orderAdvancedDraft.priceMin}
-                    max={orderAdvancedDraft.priceMax}
-                    onMode={(value) =>
-                      setOrderAdvancedDraft((current) => ({
-                        ...current,
-                        priceMode: value,
-                      }))
-                    }
-                    onMin={(value) =>
-                      setOrderAdvancedDraft((current) => ({
-                        ...current,
-                        priceMin: value,
-                      }))
-                    }
-                    onMax={(value) =>
-                      setOrderAdvancedDraft((current) => ({
-                        ...current,
-                        priceMax: value,
-                      }))
-                    }
-                  />
-                  <RangeFilterControls
-                    label={t("filter.timeLabel")}
-                    mode={orderAdvancedDraft.atMode}
-                    min={orderAdvancedDraft.atMin}
-                    max={orderAdvancedDraft.atMax}
-                    inputType="datetime-local"
-                    onMode={(value) =>
-                      setOrderAdvancedDraft((current) => ({
-                        ...current,
-                        atMode: value,
-                      }))
-                    }
-                    onMin={(value) =>
-                      setOrderAdvancedDraft((current) => ({
-                        ...current,
-                        atMin: value,
-                      }))
-                    }
-                    onMax={(value) =>
-                      setOrderAdvancedDraft((current) => ({
-                        ...current,
-                        atMax: value,
-                      }))
-                    }
-                  />
-                </div>
-              </div>
-            ) : (
-              <div ref={advancedFilterDialogRef} className="grid gap-3">
-                {venueLabels && (
-                  <VenueFilter
-                    width={VENUE_FILTER_WIDTH}
-                    label={tc("filters.venueLabel")}
-                    value={tradeAdvancedDraft.venue}
-                    connections={venueConnections}
-                    allLabel={tc("filters.all")}
-                    anyLabel={tc("filters.venueAny")}
-                    noneLabel={tc("filters.venueNone")}
-                    onChange={(venue) =>
-                      setTradeAdvancedDraft((current) => ({
-                        ...current,
-                        venue,
-                      }))
-                    }
-                  />
-                )}
-                <div className="grid gap-3">
+                      {tc("filters.apply")}
+                    </Button>
+                  </div>
                   <div className="grid gap-1">
-                    <FieldLabel>{t("filter.timeLabel")}</FieldLabel>
-                    <TimeRangeFilter
-                      operator={tradeAdvancedDraft.atMode}
-                      operators={operatorOptions(t, "time")}
-                      operatorAriaLabel={t("table.time")}
-                      from={tradeAdvancedDraft.atMin}
-                      to={tradeAdvancedDraft.atMax}
-                      showPresets={false}
-                      clearLabel={tc("filters.clearField")}
-                      onOperatorChange={(value) =>
-                        setTradeAdvancedDraft((current) => ({
+                    <FieldLabel>{t("filter.sideLabel")}</FieldLabel>
+                    <Segmented
+                      value={tradeSide}
+                      options={[
+                        { value: "all", label: t("filter.side.all") },
+                        { value: "buy", label: t("filter.side.buy") },
+                        { value: "sell", label: t("filter.side.sell") },
+                      ]}
+                      onChange={(next) => {
+                        setTradeSide(next as "all" | OrderSide);
+                        resetTradePage();
+                      }}
+                    />
+                  </div>
+                  <div className="grid gap-1">
+                    <FieldLabel>{t("filter.sourceAriaLabel")}</FieldLabel>
+                    <Select
+                      value={tradeSource || "_all"}
+                      onValueChange={(value) => {
+                        setTradeSource(value === "_all" ? "" : value);
+                        resetTradePage();
+                      }}
+                    >
+                      <SelectTrigger
+                        className="h-8 w-44 text-xs"
+                        aria-label={t("filter.sourceAriaLabel")}
+                      >
+                        <SelectValue placeholder={t("filter.sourceAll")} />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="_all">
+                          {t("filter.sourceAll")}
+                        </SelectItem>
+                        {SOURCES.filter(Boolean).map((source) => (
+                          <SelectItem key={source} value={source}>
+                            {sourceLabel(source)}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </>
+              )}
+            </FilterBar>
+          </div>
+
+          <Dialog
+            open={moreFiltersOpen}
+            onOpenChange={(next) => {
+              if (next) {
+                syncAdvancedDrafts();
+              }
+              setMoreFiltersOpen(next);
+            }}
+          >
+            <DialogContent className="max-w-2xl">
+              <DialogHeader>
+                <DialogTitle>{tc("filters.more")}</DialogTitle>
+                <DialogDescription>
+                  {t("filter.advancedDescription")}
+                </DialogDescription>
+              </DialogHeader>
+              {tab === "orders" ? (
+                <div ref={advancedFilterDialogRef} className="grid gap-3">
+                  {venueLabels && (
+                    <VenueFilter
+                      width={VENUE_FILTER_WIDTH}
+                      label={tc("filters.venueLabel")}
+                      value={orderAdvancedDraft.venue}
+                      connections={venueConnections}
+                      allLabel={tc("filters.all")}
+                      anyLabel={tc("filters.venueAny")}
+                      noneLabel={tc("filters.venueNone")}
+                      onChange={(venue) =>
+                        setOrderAdvancedDraft((current) => ({
                           ...current,
-                          atMode: value as RangeFilterMode,
+                          venue,
                         }))
                       }
-                      onFromChange={(value) =>
-                        setTradeAdvancedDraft((current) => ({
+                    />
+                  )}
+                  <OrderStatusFilterGroup
+                    selected={orderStatusesDraft}
+                    onChange={setOrderStatusesDraft}
+                  />
+                  <div className="mt-2 grid gap-3 border-t border-border pt-3">
+                    <RangeFilterControls
+                      label={t("filter.amountLabel")}
+                      mode={orderAdvancedDraft.amountMode}
+                      min={orderAdvancedDraft.amountMin}
+                      max={orderAdvancedDraft.amountMax}
+                      onMode={(value) =>
+                        setOrderAdvancedDraft((current) => ({
+                          ...current,
+                          amountMode: value,
+                        }))
+                      }
+                      onMin={(value) =>
+                        setOrderAdvancedDraft((current) => ({
+                          ...current,
+                          amountMin: value,
+                        }))
+                      }
+                      onMax={(value) =>
+                        setOrderAdvancedDraft((current) => ({
+                          ...current,
+                          amountMax: value,
+                        }))
+                      }
+                    />
+                    <RangeFilterControls
+                      label={t("filter.priceLabel")}
+                      mode={orderAdvancedDraft.priceMode}
+                      min={orderAdvancedDraft.priceMin}
+                      max={orderAdvancedDraft.priceMax}
+                      onMode={(value) =>
+                        setOrderAdvancedDraft((current) => ({
+                          ...current,
+                          priceMode: value,
+                        }))
+                      }
+                      onMin={(value) =>
+                        setOrderAdvancedDraft((current) => ({
+                          ...current,
+                          priceMin: value,
+                        }))
+                      }
+                      onMax={(value) =>
+                        setOrderAdvancedDraft((current) => ({
+                          ...current,
+                          priceMax: value,
+                        }))
+                      }
+                    />
+                    <RangeFilterControls
+                      label={t("filter.timeLabel")}
+                      mode={orderAdvancedDraft.atMode}
+                      min={orderAdvancedDraft.atMin}
+                      max={orderAdvancedDraft.atMax}
+                      inputType="datetime-local"
+                      onMode={(value) =>
+                        setOrderAdvancedDraft((current) => ({
+                          ...current,
+                          atMode: value,
+                        }))
+                      }
+                      onMin={(value) =>
+                        setOrderAdvancedDraft((current) => ({
                           ...current,
                           atMin: value,
                         }))
                       }
-                      onToChange={(value) =>
-                        setTradeAdvancedDraft((current) => ({
+                      onMax={(value) =>
+                        setOrderAdvancedDraft((current) => ({
                           ...current,
                           atMax: value,
                         }))
                       }
                     />
                   </div>
-                  <div className="grid gap-1">
-                    <FieldLabel>{t("table.qty")}</FieldLabel>
-                    <NumberRangeFilter
-                      operator={tradeAdvancedDraft.quantityMode}
-                      operators={operatorOptions(t, "number")}
-                      operatorAriaLabel={t("table.qty")}
-                      min={tradeAdvancedDraft.quantityMin}
-                      max={tradeAdvancedDraft.quantityMax}
-                      clearLabel={tc("filters.clearField")}
-                      onOperatorChange={(value) =>
+                </div>
+              ) : (
+                <div ref={advancedFilterDialogRef} className="grid gap-3">
+                  {venueLabels && (
+                    <VenueFilter
+                      width={VENUE_FILTER_WIDTH}
+                      label={tc("filters.venueLabel")}
+                      value={tradeAdvancedDraft.venue}
+                      connections={venueConnections}
+                      allLabel={tc("filters.all")}
+                      anyLabel={tc("filters.venueAny")}
+                      noneLabel={tc("filters.venueNone")}
+                      onChange={(venue) =>
                         setTradeAdvancedDraft((current) => ({
                           ...current,
-                          quantityMode: value as RangeFilterMode,
-                        }))
-                      }
-                      onMinChange={(value) =>
-                        setTradeAdvancedDraft((current) => ({
-                          ...current,
-                          quantityMin: value,
-                        }))
-                      }
-                      onMaxChange={(value) =>
-                        setTradeAdvancedDraft((current) => ({
-                          ...current,
-                          quantityMax: value,
+                          venue,
                         }))
                       }
                     />
-                  </div>
-                  <div className="grid gap-1">
-                    <FieldLabel>{t("table.price")}</FieldLabel>
-                    <NumberRangeFilter
-                      operator={tradeAdvancedDraft.priceMode}
-                      operators={operatorOptions(t, "number")}
-                      operatorAriaLabel={t("table.price")}
-                      min={tradeAdvancedDraft.priceMin}
-                      max={tradeAdvancedDraft.priceMax}
-                      clearLabel={tc("filters.clearField")}
-                      onOperatorChange={(value) =>
-                        setTradeAdvancedDraft((current) => ({
-                          ...current,
-                          priceMode: value as RangeFilterMode,
-                        }))
-                      }
-                      onMinChange={(value) =>
-                        setTradeAdvancedDraft((current) => ({
-                          ...current,
-                          priceMin: value,
-                        }))
-                      }
-                      onMaxChange={(value) =>
-                        setTradeAdvancedDraft((current) => ({
-                          ...current,
-                          priceMax: value,
-                        }))
-                      }
-                    />
-                  </div>
-                  <div className="grid gap-1">
-                    <FieldLabel>{t("table.lockPrice")}</FieldLabel>
-                    <NumberRangeFilter
-                      operator={tradeAdvancedDraft.lockPriceMode}
-                      operators={operatorOptions(t, "number")}
-                      operatorAriaLabel={t("table.lockPrice")}
-                      min={tradeAdvancedDraft.lockPriceMin}
-                      max={tradeAdvancedDraft.lockPriceMax}
-                      clearLabel={tc("filters.clearField")}
-                      onOperatorChange={(value) =>
-                        setTradeAdvancedDraft((current) => ({
-                          ...current,
-                          lockPriceMode: value as RangeFilterMode,
-                        }))
-                      }
-                      onMinChange={(value) =>
-                        setTradeAdvancedDraft((current) => ({
-                          ...current,
-                          lockPriceMin: value,
-                        }))
-                      }
-                      onMaxChange={(value) =>
-                        setTradeAdvancedDraft((current) => ({
-                          ...current,
-                          lockPriceMax: value,
-                        }))
-                      }
-                    />
+                  )}
+                  <div className="grid gap-3">
+                    <div className="grid gap-1">
+                      <FieldLabel>{t("filter.timeLabel")}</FieldLabel>
+                      <TimeRangeFilter
+                        operator={tradeAdvancedDraft.atMode}
+                        operators={operatorOptions(t, "time")}
+                        operatorAriaLabel={t("table.time")}
+                        from={tradeAdvancedDraft.atMin}
+                        to={tradeAdvancedDraft.atMax}
+                        showPresets={false}
+                        clearLabel={tc("filters.clearField")}
+                        onOperatorChange={(value) =>
+                          setTradeAdvancedDraft((current) => ({
+                            ...current,
+                            atMode: value as RangeFilterMode,
+                          }))
+                        }
+                        onFromChange={(value) =>
+                          setTradeAdvancedDraft((current) => ({
+                            ...current,
+                            atMin: value,
+                          }))
+                        }
+                        onToChange={(value) =>
+                          setTradeAdvancedDraft((current) => ({
+                            ...current,
+                            atMax: value,
+                          }))
+                        }
+                      />
+                    </div>
+                    <div className="grid gap-1">
+                      <FieldLabel>{t("table.qty")}</FieldLabel>
+                      <NumberRangeFilter
+                        operator={tradeAdvancedDraft.quantityMode}
+                        operators={operatorOptions(t, "number")}
+                        operatorAriaLabel={t("table.qty")}
+                        min={tradeAdvancedDraft.quantityMin}
+                        max={tradeAdvancedDraft.quantityMax}
+                        clearLabel={tc("filters.clearField")}
+                        onOperatorChange={(value) =>
+                          setTradeAdvancedDraft((current) => ({
+                            ...current,
+                            quantityMode: value as RangeFilterMode,
+                          }))
+                        }
+                        onMinChange={(value) =>
+                          setTradeAdvancedDraft((current) => ({
+                            ...current,
+                            quantityMin: value,
+                          }))
+                        }
+                        onMaxChange={(value) =>
+                          setTradeAdvancedDraft((current) => ({
+                            ...current,
+                            quantityMax: value,
+                          }))
+                        }
+                      />
+                    </div>
+                    <div className="grid gap-1">
+                      <FieldLabel>{t("table.price")}</FieldLabel>
+                      <NumberRangeFilter
+                        operator={tradeAdvancedDraft.priceMode}
+                        operators={operatorOptions(t, "number")}
+                        operatorAriaLabel={t("table.price")}
+                        min={tradeAdvancedDraft.priceMin}
+                        max={tradeAdvancedDraft.priceMax}
+                        clearLabel={tc("filters.clearField")}
+                        onOperatorChange={(value) =>
+                          setTradeAdvancedDraft((current) => ({
+                            ...current,
+                            priceMode: value as RangeFilterMode,
+                          }))
+                        }
+                        onMinChange={(value) =>
+                          setTradeAdvancedDraft((current) => ({
+                            ...current,
+                            priceMin: value,
+                          }))
+                        }
+                        onMaxChange={(value) =>
+                          setTradeAdvancedDraft((current) => ({
+                            ...current,
+                            priceMax: value,
+                          }))
+                        }
+                      />
+                    </div>
+                    <div className="grid gap-1">
+                      <FieldLabel>{t("table.lockPrice")}</FieldLabel>
+                      <NumberRangeFilter
+                        operator={tradeAdvancedDraft.lockPriceMode}
+                        operators={operatorOptions(t, "number")}
+                        operatorAriaLabel={t("table.lockPrice")}
+                        min={tradeAdvancedDraft.lockPriceMin}
+                        max={tradeAdvancedDraft.lockPriceMax}
+                        clearLabel={tc("filters.clearField")}
+                        onOperatorChange={(value) =>
+                          setTradeAdvancedDraft((current) => ({
+                            ...current,
+                            lockPriceMode: value as RangeFilterMode,
+                          }))
+                        }
+                        onMinChange={(value) =>
+                          setTradeAdvancedDraft((current) => ({
+                            ...current,
+                            lockPriceMin: value,
+                          }))
+                        }
+                        onMaxChange={(value) =>
+                          setTradeAdvancedDraft((current) => ({
+                            ...current,
+                            lockPriceMax: value,
+                          }))
+                        }
+                      />
+                    </div>
                   </div>
                 </div>
-              </div>
-            )}
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  if (tab === "orders") {
-                    setOrderStatusesDraft([]);
-                    setOrderAdvancedDraft({
-                      venue: "",
-                      amountMode: "all",
-                      amountMin: "",
-                      amountMax: "",
-                      priceMode: "all",
-                      priceMin: "",
-                      priceMax: "",
-                      atMode: "all",
-                      atMin: "",
-                      atMax: "",
-                    });
-                  } else {
-                    setTradeAdvancedDraft({
-                      venue: "",
-                      atMode: "after",
-                      atMin: "",
-                      atMax: "",
-                      quantityMode: "eq",
-                      quantityMin: "",
-                      quantityMax: "",
-                      priceMode: "eq",
-                      priceMin: "",
-                      priceMax: "",
-                      lockPriceMode: "eq",
-                      lockPriceMin: "",
-                      lockPriceMax: "",
-                    });
-                  }
-                }}
-              >
-                {tc("filters.removeAdvanced")}
-              </Button>
-              <Button
-                type="button"
-                onClick={applyAdvancedFilters}
-                disabled={
-                  (tab === "orders" &&
-                    (orderStatusesDraft.length === 0 ||
-                      !orderAdvancedNumericValid)) ||
-                  (tab === "trades" && !tradeAdvancedNumericValid)
-                }
-              >
-                {tc("filters.applyAdvanced")}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-
-        {/* Orders view */}
-        {tabAllowed.orders && (
-          <TabsContent
-            value="orders"
-            className="flex flex-col gap-y-[var(--dens-row-gap)]"
-          >
-            {ordersResult.load.state === "loading" && (
-              <TableSkeleton
-                cols={(venueLabels ? 10 : 9) + (showsAccounts ? 1 : 0)}
-              />
-            )}
-            <StaleState {...ordersResult} />
-            {ordersResult.load.state === "error" && (
-              <ErrorState
-                message={ordersResult.load.error}
-                onRetry={ordersResult.reload}
-              />
-            )}
-            {ordersResult.load.state === "ready" &&
-              (ordersResult.load.data.items.length === 0 ? (
-                <>
-                  {ordersResult.load.error === null &&
-                    activeFilterChips.length === 0 && (
-                      <VideoGuideNotice videos={["mcp"]} />
-                    )}
-                  <EmptyState
-                    title={t("empty.orders.title")}
-                    hint={t("empty.orders.hint")}
-                    action={
-                      canAddOrder ? (
-                        <Button size="sm" onClick={openAddOrder}>
-                          <Plus className="h-3.5 w-3.5" />
-                          {t("addOrder.button")}
-                        </Button>
-                      ) : undefined
+              )}
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    if (tab === "orders") {
+                      setOrderStatusesDraft([]);
+                      setOrderAdvancedDraft({
+                        venue: "",
+                        amountMode: "all",
+                        amountMin: "",
+                        amountMax: "",
+                        priceMode: "all",
+                        priceMin: "",
+                        priceMax: "",
+                        atMode: "all",
+                        atMin: "",
+                        atMax: "",
+                      });
+                    } else {
+                      setTradeAdvancedDraft({
+                        venue: "",
+                        atMode: "after",
+                        atMin: "",
+                        atMax: "",
+                        quantityMode: "eq",
+                        quantityMin: "",
+                        quantityMax: "",
+                        priceMode: "eq",
+                        priceMin: "",
+                        priceMax: "",
+                        lockPriceMode: "eq",
+                        lockPriceMin: "",
+                        lockPriceMax: "",
+                      });
                     }
-                  />
-                </>
-              ) : (
-                <>
-                  {orderPager}
-                  <OrdersTable
-                    venueLabels={venueLabels}
-                    orders={pagedOrders}
-                    activeSort={orderSort.sort}
-                    activeOrder={orderSort.order}
-                    onSortChange={(sort, order) => {
-                      setOrderSort(order === "none" ? {} : { sort, order });
-                      setOrderPage(0);
-                    }}
-                    onRowClick={(o) => openDetail(o.id)}
-                    onFilterAccount={filterOrdersAccount}
-                    onFilterInstrument={filterOrdersInstrument}
-                    onClone={openCloneOrder}
-                  />
-                  {orderPager}
-                </>
-              ))}
-          </TabsContent>
-        )}
+                  }}
+                >
+                  {tc("filters.removeAdvanced")}
+                </Button>
+                <Button
+                  type="button"
+                  onClick={applyAdvancedFilters}
+                  disabled={
+                    (tab === "orders" &&
+                      (orderStatusesDraft.length === 0 ||
+                        !orderAdvancedNumericValid)) ||
+                    (tab === "trades" && !tradeAdvancedNumericValid)
+                  }
+                >
+                  {tc("filters.applyAdvanced")}
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
 
-        {/* Trades view */}
-        {tabAllowed.trades && (
-          <TabsContent
-            value="trades"
-            className="flex flex-col gap-y-[var(--dens-row-gap)]"
-          >
-            {tradesResult.load.state === "loading" && (
-              <TableSkeleton
-                cols={(venueLabels ? 10 : 9) + (showsAccounts ? 1 : 0)}
-              />
-            )}
-            <StaleState {...tradesResult} />
-            {tradesResult.load.state === "error" && (
-              <ErrorState
-                message={tradesResult.load.error}
-                onRetry={tradesResult.reload}
-              />
-            )}
-            {tradesResult.load.state === "ready" &&
-              (tradesResult.load.data.total === 0 ? (
-                <EmptyState
-                  title={t("empty.trades.title")}
-                  hint={t("empty.trades.hint")}
+          {/* Orders view */}
+          {tabAllowed.orders && (
+            <TabsContent
+              value="orders"
+              className="flex flex-col gap-y-[var(--dens-row-gap)]"
+            >
+              {ordersResult.load.state === "loading" && (
+                <TableSkeleton
+                  cols={(venueLabels ? 10 : 9) + (showsAccounts ? 1 : 0)}
                 />
-              ) : (
-                <>
-                  {tradePager}
-                  <TradesTable
-                    venueLabels={venueLabels}
-                    trades={pagedTrades}
-                    activeSort={tradeSort.sort}
-                    activeOrder={tradeSort.order}
-                    onSortChange={(sort, order) => {
-                      setTradeSort(order === "none" ? {} : { sort, order });
-                      resetTradePage();
-                    }}
-                    onOrderClick={openDetail}
-                    onFilterAccount={filterTradesAccount}
-                    onFilterInstrument={filterTradesInstrument}
-                    onCloneExecReport={openCloneExecReport}
+              )}
+              <StaleState {...ordersResult} />
+              {ordersResult.load.state === "error" && (
+                <ErrorState
+                  message={ordersResult.load.error}
+                  onRetry={ordersResult.reload}
+                />
+              )}
+              {ordersResult.load.state === "ready" &&
+                (ordersResult.load.data.items.length === 0 ? (
+                  <>
+                    {ordersResult.load.error === null &&
+                      activeFilterChips.length === 0 && (
+                        <VideoGuideNotice videos={["mcp"]} />
+                      )}
+                    <EmptyState
+                      title={t("empty.orders.title")}
+                      hint={t("empty.orders.hint")}
+                      action={
+                        canAddOrder ? (
+                          <Button size="sm" onClick={openAddOrder}>
+                            <Plus className="h-3.5 w-3.5" />
+                            {t("addOrder.button")}
+                          </Button>
+                        ) : undefined
+                      }
+                    />
+                  </>
+                ) : (
+                  <>
+                    {orderPager}
+                    <OrdersTable
+                      venueLabels={venueLabels}
+                      orders={pagedOrders}
+                      activeSort={orderSort.sort}
+                      activeOrder={orderSort.order}
+                      onSortChange={(sort, order) => {
+                        setOrderSort(order === "none" ? {} : { sort, order });
+                        setOrderPage(0);
+                      }}
+                      onRowClick={(o) => openDetail(o.id)}
+                      onFilterAccount={filterOrdersAccount}
+                      onFilterInstrument={filterOrdersInstrument}
+                      onClone={openCloneOrder}
+                    />
+                    {orderPager}
+                  </>
+                ))}
+            </TabsContent>
+          )}
+
+          {/* Trades view */}
+          {tabAllowed.trades && (
+            <TabsContent
+              value="trades"
+              className="flex flex-col gap-y-[var(--dens-row-gap)]"
+            >
+              {tradesResult.load.state === "loading" && (
+                <TableSkeleton
+                  cols={(venueLabels ? 10 : 9) + (showsAccounts ? 1 : 0)}
+                />
+              )}
+              <StaleState {...tradesResult} />
+              {tradesResult.load.state === "error" && (
+                <ErrorState
+                  message={tradesResult.load.error}
+                  onRetry={tradesResult.reload}
+                />
+              )}
+              {tradesResult.load.state === "ready" &&
+                (tradesResult.load.data.total === 0 ? (
+                  <EmptyState
+                    title={t("empty.trades.title")}
+                    hint={t("empty.trades.hint")}
                   />
-                  {tradePager}
-                </>
-              ))}
-          </TabsContent>
-        )}
-      </Tabs>
+                ) : (
+                  <>
+                    {tradePager}
+                    <TradesTable
+                      venueLabels={venueLabels}
+                      trades={pagedTrades}
+                      activeSort={tradeSort.sort}
+                      activeOrder={tradeSort.order}
+                      onSortChange={(sort, order) => {
+                        setTradeSort(order === "none" ? {} : { sort, order });
+                        resetTradePage();
+                      }}
+                      onOrderClick={openDetail}
+                      onFilterAccount={filterTradesAccount}
+                      onFilterInstrument={filterTradesInstrument}
+                      onCloneExecReport={openCloneExecReport}
+                    />
+                    {tradePager}
+                  </>
+                ))}
+            </TabsContent>
+          )}
+        </Tabs>
+      )}
 
       {/* Dialogs */}
       {canAddOrder && (
