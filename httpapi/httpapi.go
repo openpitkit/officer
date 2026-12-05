@@ -97,41 +97,12 @@ func RegisterRoutes(
 	register(registry, "database.reset.post", http.MethodPost, "/database/reset", handleResetDatabase(svc))
 
 	RegisterReferenceRoutes(registry, svc)
-	register(registry, "accounts.adjustments.apply.post", http.MethodPost, "/accounts/{code}/adjustments", handleApplyAdjustment(svc))
+	RegisterAdjustmentRoutes(registry, svc)
 	register(registry, "accounts.balances.realized_pnl.put", http.MethodPut, "/accounts/{code}/balances/realized-pnl", handleSetBalanceRealizedPnl(svc))
 
-	register(registry, "orders.check.post", http.MethodPost, "/orders/check", handleCheckOrder(svc))
-	register(registry, "orders.get", http.MethodGet, "/orders/{id}", handleGetOrder(svc))
-	register(registry, "orders.events.reproduction.get", http.MethodGet, "/orders/{id}/events/{eventId}/reproduction", handleGetOrderEventReproduction(svc))
-	register(registry, "orders.execution-reports.post", http.MethodPost, "/orders/{id}/execution-reports", handleApplyExecutionReport(svc))
+	RegisterOrderRoutes(registry, svc)
 
-	register(registry, "limits.rate.post", http.MethodPost, "/limits/rate",
-		handlePutRateLimit(svc, domain.LimitWriteAdd, http.StatusCreated))
-	register(registry, "limits.rate.put", http.MethodPut, "/limits/rate",
-		handlePutRateLimit(svc, domain.LimitWriteReplace, http.StatusOK))
-	register(registry, "limits.order-size.post", http.MethodPost, "/limits/order-size",
-		handlePutOrderSizeLimit(svc, domain.LimitWriteAdd, http.StatusCreated))
-	register(registry, "limits.order-size.put", http.MethodPut, "/limits/order-size",
-		handlePutOrderSizeLimit(svc, domain.LimitWriteReplace, http.StatusOK))
-	register(registry, "limits.position.post", http.MethodPost, "/limits/position",
-		handlePutPositionLimit(svc, domain.LimitWriteAdd, http.StatusCreated))
-	register(registry, "limits.position.put", http.MethodPut, "/limits/position",
-		handlePutPositionLimit(svc, domain.LimitWriteReplace, http.StatusOK))
-	register(registry, "limits.spot-funds-pnl-bounds.post", http.MethodPost, "/limits/spot-funds-pnl-bounds",
-		handlePutSpotFundsPnlBoundsLimit(svc, domain.SpotFundsPnlAxisRealized, domain.LimitWriteAdd, http.StatusCreated))
-	register(registry, "limits.spot-funds-pnl-bounds.put", http.MethodPut, "/limits/spot-funds-pnl-bounds",
-		handlePutSpotFundsPnlBoundsLimit(svc, domain.SpotFundsPnlAxisRealized, domain.LimitWriteReplace, http.StatusOK))
-	register(registry, "limits.spot-funds-unrealized-pnl-bounds.post", http.MethodPost, "/limits/spot-funds-unrealized-pnl-bounds",
-		handlePutSpotFundsPnlBoundsLimit(svc, domain.SpotFundsPnlAxisUnrealized, domain.LimitWriteAdd, http.StatusCreated))
-	register(registry, "limits.spot-funds-unrealized-pnl-bounds.put", http.MethodPut, "/limits/spot-funds-unrealized-pnl-bounds",
-		handlePutSpotFundsPnlBoundsLimit(svc, domain.SpotFundsPnlAxisUnrealized, domain.LimitWriteReplace, http.StatusOK))
-	register(registry, "limits.spot-funds-total-pnl-bounds.post", http.MethodPost, "/limits/spot-funds-total-pnl-bounds",
-		handlePutSpotFundsPnlBoundsLimit(svc, domain.SpotFundsPnlAxisTotal, domain.LimitWriteAdd, http.StatusCreated))
-	register(registry, "limits.spot-funds-total-pnl-bounds.put", http.MethodPut, "/limits/spot-funds-total-pnl-bounds",
-		handlePutSpotFundsPnlBoundsLimit(svc, domain.SpotFundsPnlAxisTotal, domain.LimitWriteReplace, http.StatusOK))
-	registerDuringSetup(registry, "limits.spot-funds-limit-mode.get", http.MethodGet, "/limits/spot-funds-limit-mode", handleGetSpotFundsLimitMode(svc))
-	registerDuringSetup(registry, "limits.spot-funds-limit-mode.put", http.MethodPut, "/limits/spot-funds-limit-mode", handlePutSpotFundsLimitMode(svc))
-	register(registry, "limits.delete", http.MethodDelete, "/limits", handleDeleteLimit(svc))
+	RegisterLimitRoutes(registry, svc)
 
 	register(registry, "audit.actions.get", http.MethodGet, "/audit/actions", handleListAuditActions())
 
@@ -148,11 +119,7 @@ func RegisterRoutes(
 	register(registry, "orders.send-paper.post", http.MethodPost, "/orders/send-paper", handleSendVenueOrder(svc, svc.SendPaperOrder))
 	register(registry, "orders.send-live.post", http.MethodPost, "/orders/send-live", handleSendVenueOrder(svc, svc.SendLiveOrder))
 	register(registry, "orders.submit-drop-copy.post", http.MethodPost, "/orders/drop-copy/submit", handleSubmitDropCopyOrder(svc))
-	register(registry, "orders.confirm.post", http.MethodPost, "/orders/{id}/confirm", handleConfirmExecution(svc))
-	register(registry, "orders.cancel.post", http.MethodPost, "/orders/{id}/cancel", handleCancelOrder(svc))
-	register(registry, "orders.review.confirm.post", http.MethodPost, "/orders/{id}/review/confirm", handleDecideOrderReview(svc, svc.ConfirmOrderReview))
-	register(registry, "orders.review.force.post", http.MethodPost, "/orders/{id}/review/force", handleDecideOrderReview(svc, svc.ForceOrderReview))
-	register(registry, "orders.review.cancel.post", http.MethodPost, "/orders/{id}/review/cancel", handleCancelOrderReview(svc))
+	RegisterOrderReviewRoutes(registry, svc)
 
 	register(registry, "market-data.list.get", http.MethodGet, "/market-data", handleListMarketData(svc))
 	register(registry, "market-data.restart.post", http.MethodPost, "/market-data/restart", handleRestartMarketData(svc))
@@ -234,6 +201,77 @@ func RegisterListRoutes(registry *httpx.RouteRegistry, svc backend.ControlPlane)
 	register(registry, "trades.list.get", http.MethodGet, "/trades", handleListTrades(svc))
 	register(registry, "limits.list.get", http.MethodGet, "/limits", handleListLimits(svc))
 	register(registry, "audit.list.get", http.MethodGet, "/audit", handleListAudit(svc))
+}
+
+// RegisterOrderRoutes registers order checks, reads, event reproduction,
+// execution reports, execution confirmation, and cancellation.
+// Submission, venue sends, drop-copy ingestion, and lists use other routes.
+// The host supplies authentication, authorization, and the account scope.
+// Registration does not call svc, so a host can pass a nil svc and an empty
+// registry to read the route IDs.
+func RegisterOrderRoutes(registry *httpx.RouteRegistry, svc backend.ControlPlane) {
+	register(registry, "orders.check.post", http.MethodPost, "/orders/check", handleCheckOrder(svc))
+	register(registry, "orders.get", http.MethodGet, "/orders/{id}", handleGetOrder(svc))
+	register(registry, "orders.events.reproduction.get", http.MethodGet, "/orders/{id}/events/{eventId}/reproduction", handleGetOrderEventReproduction(svc))
+	register(registry, "orders.execution-reports.post", http.MethodPost, "/orders/{id}/execution-reports", handleApplyExecutionReport(svc))
+	register(registry, "orders.confirm.post", http.MethodPost, "/orders/{id}/confirm", handleConfirmExecution(svc))
+	register(registry, "orders.cancel.post", http.MethodPost, "/orders/{id}/cancel", handleCancelOrder(svc))
+}
+
+// RegisterOrderReviewRoutes registers confirmation, forced decisions, and
+// cancellation for order reviews. Order submission and reads use other routes.
+// The host supplies authentication, authorization, and the account scope.
+// Registration does not call svc, so a host can pass a nil svc and an empty
+// registry to read the route IDs.
+func RegisterOrderReviewRoutes(registry *httpx.RouteRegistry, svc backend.ControlPlane) {
+	register(registry, "orders.review.confirm.post", http.MethodPost, "/orders/{id}/review/confirm", handleDecideOrderReview(svc, backend.ControlPlane.ConfirmOrderReview))
+	register(registry, "orders.review.force.post", http.MethodPost, "/orders/{id}/review/force", handleDecideOrderReview(svc, backend.ControlPlane.ForceOrderReview))
+	register(registry, "orders.review.cancel.post", http.MethodPost, "/orders/{id}/review/cancel", handleCancelOrderReview(svc))
+}
+
+// RegisterLimitRoutes registers limit creation, replacement, deletion, and
+// Spot Funds limit-mode reads and writes. Limit lists and P&L resets use
+// other routes.
+// The host supplies authentication, authorization, and the account scope.
+// Registration does not call svc, so a host can pass a nil svc and an empty
+// registry to read the route IDs.
+func RegisterLimitRoutes(registry *httpx.RouteRegistry, svc backend.ControlPlane) {
+	register(registry, "limits.rate.post", http.MethodPost, "/limits/rate",
+		handlePutRateLimit(svc, domain.LimitWriteAdd, http.StatusCreated))
+	register(registry, "limits.rate.put", http.MethodPut, "/limits/rate",
+		handlePutRateLimit(svc, domain.LimitWriteReplace, http.StatusOK))
+	register(registry, "limits.order-size.post", http.MethodPost, "/limits/order-size",
+		handlePutOrderSizeLimit(svc, domain.LimitWriteAdd, http.StatusCreated))
+	register(registry, "limits.order-size.put", http.MethodPut, "/limits/order-size",
+		handlePutOrderSizeLimit(svc, domain.LimitWriteReplace, http.StatusOK))
+	register(registry, "limits.position.post", http.MethodPost, "/limits/position",
+		handlePutPositionLimit(svc, domain.LimitWriteAdd, http.StatusCreated))
+	register(registry, "limits.position.put", http.MethodPut, "/limits/position",
+		handlePutPositionLimit(svc, domain.LimitWriteReplace, http.StatusOK))
+	register(registry, "limits.spot-funds-pnl-bounds.post", http.MethodPost, "/limits/spot-funds-pnl-bounds",
+		handlePutSpotFundsPnlBoundsLimit(svc, domain.SpotFundsPnlAxisRealized, domain.LimitWriteAdd, http.StatusCreated))
+	register(registry, "limits.spot-funds-pnl-bounds.put", http.MethodPut, "/limits/spot-funds-pnl-bounds",
+		handlePutSpotFundsPnlBoundsLimit(svc, domain.SpotFundsPnlAxisRealized, domain.LimitWriteReplace, http.StatusOK))
+	register(registry, "limits.spot-funds-unrealized-pnl-bounds.post", http.MethodPost, "/limits/spot-funds-unrealized-pnl-bounds",
+		handlePutSpotFundsPnlBoundsLimit(svc, domain.SpotFundsPnlAxisUnrealized, domain.LimitWriteAdd, http.StatusCreated))
+	register(registry, "limits.spot-funds-unrealized-pnl-bounds.put", http.MethodPut, "/limits/spot-funds-unrealized-pnl-bounds",
+		handlePutSpotFundsPnlBoundsLimit(svc, domain.SpotFundsPnlAxisUnrealized, domain.LimitWriteReplace, http.StatusOK))
+	register(registry, "limits.spot-funds-total-pnl-bounds.post", http.MethodPost, "/limits/spot-funds-total-pnl-bounds",
+		handlePutSpotFundsPnlBoundsLimit(svc, domain.SpotFundsPnlAxisTotal, domain.LimitWriteAdd, http.StatusCreated))
+	register(registry, "limits.spot-funds-total-pnl-bounds.put", http.MethodPut, "/limits/spot-funds-total-pnl-bounds",
+		handlePutSpotFundsPnlBoundsLimit(svc, domain.SpotFundsPnlAxisTotal, domain.LimitWriteReplace, http.StatusOK))
+	registerDuringSetup(registry, "limits.spot-funds-limit-mode.get", http.MethodGet, "/limits/spot-funds-limit-mode", handleGetSpotFundsLimitMode(svc))
+	registerDuringSetup(registry, "limits.spot-funds-limit-mode.put", http.MethodPut, "/limits/spot-funds-limit-mode", handlePutSpotFundsLimitMode(svc))
+	register(registry, "limits.delete", http.MethodDelete, "/limits", handleDeleteLimit(svc))
+}
+
+// RegisterAdjustmentRoutes registers application of account adjustments.
+// Adjustment lists and direct realized P&L writes use other routes.
+// The host supplies authentication, authorization, and the account scope.
+// Registration does not call svc, so a host can pass a nil svc and an empty
+// registry to read the route IDs.
+func RegisterAdjustmentRoutes(registry *httpx.RouteRegistry, svc backend.ControlPlane) {
+	register(registry, "accounts.adjustments.apply.post", http.MethodPost, "/accounts/{code}/adjustments", handleApplyAdjustment(svc))
 }
 
 // NewRouteRegistry builds the application's v1 route registry. sealReports
