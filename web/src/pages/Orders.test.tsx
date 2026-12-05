@@ -2657,6 +2657,7 @@ describe("Orders business CSV export", () => {
 
     expect(useOrdersMock).toHaveBeenCalledWith(
       expect.objectContaining({ account: "desk-alpha", source: undefined }),
+      true,
     );
     expect(useTradesMock).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -2665,6 +2666,7 @@ describe("Orders business CSV export", () => {
         limit: 50,
         offset: 0,
       }),
+      true,
     );
 
     await user.click(

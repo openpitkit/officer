@@ -19,7 +19,7 @@ import { useCallback, useMemo } from "react";
 
 import type { Order, OrderListFilters, PagedResult } from "@/api/types";
 import { usePolling, type PollingResult } from "@/api/usePolling";
-import { useCan, useOfficerApi } from "@/framework";
+import { useOfficerApi } from "@/framework";
 
 /** Poll GET /orders, optionally filtered by account and/or source. */
 export function useOrders(
@@ -36,17 +36,17 @@ export function useOrders(
   return usePolling(fetcher, 5000, JSON.stringify({ account, source, limit }));
 }
 
-/** Poll GET /orders with server-side total; not requested while the host
- *  denies `orders.list.get`. */
+/** Poll GET /orders with server-side total; not requested while `enabled`
+ *  is false. */
 export function useOrdersPage(
   filters?: OrderListFilters,
+  enabled = true,
 ): PollingResult<PagedResult<Order>> {
   const api = useOfficerApi();
-  const can = useCan();
   const filterKey = useMemo(() => JSON.stringify(filters ?? {}), [filters]);
   const fetcher = useCallback(
     (signal: AbortSignal) => api.fetchOrdersPage(filters, signal),
     [api, filters],
   );
-  return usePolling(fetcher, 5000, filterKey, can("orders.list.get"));
+  return usePolling(fetcher, 5000, filterKey, enabled);
 }

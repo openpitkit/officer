@@ -5680,7 +5680,7 @@ export function Orders() {
     orderSort.sort,
     orderStatuses,
   ]);
-  const ordersResult = useOrdersPage(orderListFilters);
+  const ordersResult = useOrdersPage(orderListFilters, tabAllowed.orders);
   const tradeListFilters = useMemo<TradesFilter>(() => {
     const filter: TradesFilter = {
       id: appliedTradeExternalId.trim() || undefined,
@@ -5784,7 +5784,7 @@ export function Orders() {
     tradeSort.order,
     tradeSort.sort,
   ]);
-  const tradesResult = useTradesPage(tradeListFilters);
+  const tradesResult = useTradesPage(tradeListFilters, tabAllowed.trades);
 
   const accountSuggestionQuery =
     tab === "orders" ? debouncedOrderAccountDraft : debouncedTradeAccountDraft;

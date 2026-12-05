@@ -472,12 +472,14 @@ describe("Limits order-size barrier modes", () => {
       );
       expect(useLimitsMock).toHaveBeenCalledWith(
         expect.objectContaining({ policy: "order_size", mode: "reject" }),
+        true,
       );
       expect(useLimitsMock).toHaveBeenCalledWith(
         expect.objectContaining({
           policy: "order_size",
           mode,
         }),
+        true,
       );
     },
   );

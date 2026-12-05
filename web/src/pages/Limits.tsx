@@ -177,7 +177,11 @@ function errMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-function usePolicyCount(policy: Exclude<PolicyFilter, "all">, mode?: RuleMode) {
+function usePolicyCount(
+  enabled: boolean,
+  policy: Exclude<PolicyFilter, "all">,
+  mode?: RuleMode,
+) {
   const filters = useMemo<PolicyListFilters>(
     () => ({
       policy,
@@ -187,7 +191,7 @@ function usePolicyCount(policy: Exclude<PolicyFilter, "all">, mode?: RuleMode) {
     }),
     [policy, mode],
   );
-  return useLimitsPage(filters);
+  return useLimitsPage(filters, enabled);
 }
 
 // Policy description strip shown near the filter when a single policy is selected.
@@ -668,22 +672,29 @@ export function Limits() {
     sort.order,
     sort.sort,
   ]);
-  const { load, reload } = useLimitsPage(filters);
-  const rateCount = usePolicyCount("rate");
-  const orderSizeRejectCount = usePolicyCount("order_size", "reject");
+  const { load, reload } = useLimitsPage(filters, canList);
+  const rateCount = usePolicyCount(canList, "rate");
+  const orderSizeRejectCount = usePolicyCount(canList, "order_size", "reject");
   const orderSizeReviewCount = usePolicyCount(
+    canList,
     "order_size",
     "review_without_hold",
   );
   const orderSizeHeldReviewCount = usePolicyCount(
+    canList,
     "order_size",
     "review_with_hold",
   );
-  const spotFundsPnlBoundsCount = usePolicyCount("spot_funds_pnl_bounds");
+  const spotFundsPnlBoundsCount = usePolicyCount(
+    canList,
+    "spot_funds_pnl_bounds",
+  );
   const spotFundsUnrealizedPnlBoundsCount = usePolicyCount(
+    canList,
     "spot_funds_unrealized_pnl_bounds",
   );
   const spotFundsTotalPnlBoundsCount = usePolicyCount(
+    canList,
     "spot_funds_total_pnl_bounds",
   );
   const policyCounts = useMemo(() => {

@@ -25,7 +25,7 @@ import type {
 } from "@/api/types";
 import type { Policy } from "@/api/vocabulary";
 import { usePolling, type PollingResult } from "@/api/usePolling";
-import { useCan, useOfficerApi } from "@/framework";
+import { useOfficerApi } from "@/framework";
 
 /** Select the barrier count by order-size mode or by policy for other barriers. */
 export function barrierCount(
@@ -51,16 +51,16 @@ export function useLimits(filters?: PolicyListFilters): PollingResult<Limit[]> {
 }
 
 /** Poll the unified GET /api/v1/limits policy list with server-side total;
- *  not requested while the host denies `limits.list.get`. */
+ *  not requested while `enabled` is false. */
 export function useLimitsPage(
   filters?: PolicyListFilters,
+  enabled = true,
 ): PollingResult<PagedResult<Limit>> {
   const api = useOfficerApi();
-  const can = useCan();
   const filterKey = useMemo(() => JSON.stringify(filters ?? {}), [filters]);
   const fetcher = useCallback(
     (signal: AbortSignal) => api.fetchPoliciesPage(filters, signal),
     [api, filters],
   );
-  return usePolling(fetcher, 5000, filterKey, can("limits.list.get"));
+  return usePolling(fetcher, 5000, filterKey, enabled);
 }
