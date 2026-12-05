@@ -57,15 +57,15 @@
       "adjust": "Adjustment"
     },
     "columnDescriptions": {
-      "account": "This column shows the account that owns the balance row.",
-      "asset": "This column shows the asset held by the account.",
-      "available": "This column shows the immediately available balance.",
-      "held": "This column shows the balance currently reserved by pending activity.",
-      "incoming": "This column shows incoming balance that has not settled into availability yet.",
-      "avgEntryPrice": "This column shows the average entry price stored for the balance, in the account currency.",
-      "realizedPnl": "This column shows realized profit and loss recorded for the balance, in the account currency.",
-      "updated": "This column shows when the balance row was last updated.",
-      "adjust": "This column contains the row action for opening a position adjustment."
+      "account": "Account these available, held, and incoming balances belong to.",
+      "asset": "All three balance amounts are in units of this asset.",
+      "available": "Amount of the asset available to use now.",
+      "held": "Amount of the asset held in reserve, whether reserved for open orders or set by a balance adjustment.",
+      "incoming": "Incoming amount of the asset pending receipt, including amounts set by a balance adjustment.",
+      "avgEntryPrice": "Average entry price per unit of the asset, in the account currency.",
+      "realizedPnl": "Realized P&L for this asset, in the account currency.",
+      "updated": "Time the balance was last changed.",
+      "adjust": "Action for opening a position adjustment."
     },
     "noAccountCurrencyHint": "The account sets no currency, so this value has no unit.",
     "pnlHalt": {
@@ -78,7 +78,7 @@
     },
     "empty": {
       "title": "No balances",
-      "hint": "Use Adjust to seed spot-funds balances for an account and asset.",
+      "hint": "Use Adjustment to set opening balances for an account and asset.",
       "noMatching": "No matching balances",
       "noMatchingHint": "No balance matches the current filters."
     },
@@ -145,15 +145,15 @@
       "externalId": "ID"
     },
     "columnDescriptions": {
-      "time": "This column shows when the adjustment request was recorded.",
-      "account": "This column shows the account targeted by the adjustment.",
-      "asset": "This column shows the asset targeted by the adjustment.",
-      "source": "This column shows whether the adjustment came from the panel, REST, MCP, or another source.",
-      "type": "This column shows what the adjustment books: a venue fee, a deposit, a withdrawal, or a manual correction.",
-      "request": "This column shows the requested balance, held, incoming, average-price, or realized-P&L change.",
-      "status": "This column shows whether the adjustment was accepted or rejected.",
-      "outcome": "This column shows the stored result or rejection summary.",
-      "externalId": "This column shows the immutable adjustment ID."
+      "time": "Time the request was logged, including rejected requests.",
+      "account": "Account whose balance the request would change.",
+      "asset": "Asset whose balance or P&L the request would change.",
+      "source": "Source of the request, such as the panel, the API, or MCP.",
+      "type": "Reason for the balance change, such as a venue fee, deposit, withdrawal, or manual correction.",
+      "request": "Requested changes or replacement values for balances, average entry price, or realized P&L.",
+      "status": "Recorded decision on the adjustment. An accepted adjustment can still trigger a P&L halt.",
+      "outcome": "Recorded result for an accepted adjustment or the reason for rejection.",
+      "externalId": "Permanent ID for finding this adjustment in the history."
     },
     "empty": {
       "title": "No adjustments",

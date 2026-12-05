@@ -33,7 +33,7 @@
     }
   },
   "title": "Políticas",
-  "intro": "Barreras relacionales de políticas de riesgo, guardadas en el plano de control y aplicadas al motor OpenPit por política. Cada fila es una barrera para un destino.",
+  "intro": "Configure y revise las barreras de riesgo para órdenes, posiciones y P&L.",
   "addPolicy": "Añadir política",
   "wikiDetails": "Detalles",
   "picker": {
@@ -80,12 +80,12 @@
     "values": "Valores",
     "actions": "Acciones",
     "columnDescriptions": {
-      "policy": "Esta columna muestra la política de riesgo que aplica la barrera.",
-      "scope": "Esta columna muestra si la barrera se aplica de forma global, a un grupo, a una cuenta, a un activo o a un destino combinado.",
-      "account": "Esta columna muestra la cuenta o el grupo de cuentas al que se dirige la barrera, cuando existe ese eje.",
-      "asset": "Esta columna muestra el activo o la moneda de la cuenta al que se dirige la barrera, cuando existe ese eje.",
-      "values": "Esta columna muestra los valores numéricos o de duración configurados para la barrera de política.",
-      "actions": "Esta columna contiene las acciones de fila para compartir, editar y eliminar la barrera."
+      "policy": "Control de riesgo que aplica la barrera, como un límite de frecuencia, un límite de tamaño de orden o un interruptor de emergencia por P&L.",
+      "scope": "Órdenes sujetas a la barrera. Una barrera global se aplica a todas las cuentas y activos.",
+      "account": "Cuenta o grupo al que se aplica la barrera. Un guion indica que el ámbito no designa ninguno.",
+      "asset": "Activo o moneda de la cuenta que determina el ámbito. Un guion indica que el ámbito no especifica ninguno.",
+      "values": "Valores que utiliza la barrera, como los umbrales, la ventana de recuento de órdenes o el modo.",
+      "actions": "Acciones para compartir, editar y eliminar la barrera."
     },
     "edit": "Editar",
     "editAriaLabel": "Editar barrera de política",

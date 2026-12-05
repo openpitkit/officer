@@ -19,9 +19,9 @@
     "actions": "Acciones"
   },
   "columnDescriptions": {
-    "asset": "Esta columna muestra el código del activo y su título visible.",
-    "class": "Esta columna muestra la clase asignada al activo.",
-    "actions": "Esta columna contiene las acciones de fila para filtrar, navegar, compartir y eliminar."
+    "asset": "Código con el que se identifica el activo en órdenes y saldos, junto con su título.",
+    "class": "Código de la clase del activo, si se ha asignado una.",
+    "actions": "Acciones para filtrar, navegar, compartir y eliminar."
   },
   "filters": {
     "searchLabel": "Búsqueda de activos",
@@ -85,10 +85,10 @@
       "actions": "Acciones"
     },
     "columnDescriptions": {
-      "class": "Esta columna muestra el código de la clase de activo y su título visible.",
-      "assets": "Esta columna muestra cuántos activos están asignados a la clase.",
-      "notes": "Esta columna muestra la descripción guardada en la clase de activo.",
-      "actions": "Esta columna contiene las acciones de fila para filtrar, compartir y eliminar."
+      "class": "Código con el que se asigna un activo a esta clase, junto con el título de la clase.",
+      "assets": "Número de activos asignados a esta clase.",
+      "notes": "Descripción opcional introducida para la clase.",
+      "actions": "Acciones para filtrar, compartir y eliminar."
     },
     "filters": {
       "searchLabel": "Búsqueda de clases",

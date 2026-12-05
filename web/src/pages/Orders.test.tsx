@@ -1114,7 +1114,7 @@ describe("Orders submit mode", () => {
     ).toHaveAttribute("aria-selected", "true");
     expect(within(dialog).getByLabelText("Account")).toHaveFocus();
     await fillOrderFields(user, dialog);
-    await user.click(within(dialog).getByRole("button", { name: "Add Order" }));
+    await user.click(within(dialog).getByRole("button", { name: "Add order" }));
     await waitFor(() => expect(createOrderMock).toHaveBeenCalledTimes(1));
     const detail = await screen.findByRole("dialog", {
       name: `Order ${sampleOrder.id}`,
@@ -1246,7 +1246,7 @@ describe("Orders submit mode", () => {
       within(dialog).getByText("Select a submit mode."),
     ).toBeInTheDocument();
     expect(
-      within(dialog).getByRole("button", { name: "Add Order" }),
+      within(dialog).getByRole("button", { name: "Add order" }),
     ).toBeDisabled();
   });
 
@@ -1272,7 +1272,7 @@ describe("Orders submit mode", () => {
       within(dialog).getByText("Select a submit mode."),
     ).toBeInTheDocument();
     const submitButton = within(dialog).getByRole("button", {
-      name: "Add Order",
+      name: "Add order",
     });
     expect(submitButton).toBeDisabled();
     await act(async () => {
@@ -2127,6 +2127,166 @@ describe("Orders drop-copy marker", () => {
   });
 });
 
+describe("Order status rows", () => {
+  it("uses neutral submitted, cancelled and source badges and danger tone for rejected and rolled-back rows", () => {
+    const submitted: Order = { ...sampleOrder, status: "submitted" };
+    const rejected: Order = {
+      ...sampleOrder,
+      id: "ord-rejected",
+      status: "rejected",
+      source: "mcp",
+    };
+    const cancelled: Order = {
+      ...sampleOrder,
+      id: "ord-cancelled",
+      status: "cancelled",
+    };
+    const rolledBack: Order = {
+      ...sampleOrder,
+      id: "ord-rolled-back",
+      status: "rolled_back",
+    };
+    useOrdersMock.mockReturnValue(
+      readyPage([submitted, rejected, cancelled, rolledBack]),
+    );
+    renderOrders("/orders");
+
+    const submittedRow = screen.getByText(submitted.id).closest("tr")!;
+    const rejectedRow = screen.getByText(rejected.id).closest("tr")!;
+    const neutral = badgeVariants({ variant: "neutral" });
+    expect(within(submittedRow).getByText("Submitted")).toHaveClass(neutral, {
+      exact: true,
+    });
+    expect(within(submittedRow).getByText("Panel")).toHaveClass(neutral, {
+      exact: true,
+    });
+    expect(within(rejectedRow).getByText("MCP")).toHaveClass(neutral, {
+      exact: true,
+    });
+    expect(within(rejectedRow).getByText("MCP")).toHaveClass("text-muted-lt");
+    expect(screen.getByText("Cancelled")).toHaveClass(neutral, { exact: true });
+    const cancelledRow = screen.getByText(cancelled.id).closest("tr")!;
+    for (const row of [submittedRow, cancelledRow]) {
+      expect(row).not.toHaveClass("bg-[var(--danger-wash)]");
+    }
+    const rolledBackRow = screen.getByText(rolledBack.id).closest("tr")!;
+    for (const row of [rejectedRow, rolledBackRow]) {
+      expect(row).toHaveClass("bg-[var(--danger-wash)]");
+    }
+
+    act(() => {
+      rejectedRow.focus();
+    });
+    expect(rejectedRow).toHaveClass("bg-[var(--danger-wash)]", "ring-1");
+  });
+});
+
+describe("Orders ledger display", () => {
+  it("groups order values in both the table and read-only details", async () => {
+    const order: Order = {
+      ...sampleOrder,
+      amountValue: "1200.00",
+      price: "2345.67",
+      displayPrice: "3456.7800",
+      commissionSubtotals: [{ amount: "-1234.50", currency: "USD" }],
+    };
+    const trade: Trade = {
+      ...sampleTrade,
+      quantity: "2345.00",
+      price: "3456.78",
+      lockPrice: "4567.8900",
+      commission: { amount: "-2345.60", currency: "USD" },
+    };
+    useOrdersMock.mockReturnValue(readyPage([order]));
+    fetchOrderDetailMock.mockResolvedValue({
+      order,
+      events: [],
+      trades: [trade],
+    });
+    renderOrders("/orders");
+    const row = screen.getByText(order.id).closest("tr")!;
+    const expected = [
+      "1\u202f200.00 qty",
+      "2\u202f345.67",
+      "3\u202f456.7800",
+      "-1\u202f234.50 USD",
+    ];
+    for (const value of expected) {
+      expect(
+        within(row).getByText(value, {
+          selector: "td",
+          normalizer: (text) => text,
+        }),
+      ).toBeVisible();
+    }
+
+    await userEvent.setup().click(within(row).getByText(order.id));
+    const detail = await screen.findByRole("dialog");
+    expect(detail).toHaveAccessibleDescription(
+      /1\u202f200\.00 qty · 2\u202f345\.67$/,
+    );
+    const dialog = within(detail);
+    for (const value of ["3\u202f456.7800", "-1\u202f234.50 USD"]) {
+      expect(
+        dialog.getByText(value, { normalizer: (text) => text }),
+      ).toBeVisible();
+    }
+
+    const tradeRow = dialog.getByText(trade.id).closest("tr")!;
+    for (const value of [
+      "2\u202f345.00",
+      "3\u202f456.78",
+      "4\u202f567.8900",
+      "-2\u202f345.60 USD",
+    ]) {
+      expect(
+        within(tradeRow).getByText(value, {
+          selector: "td",
+          normalizer: (text) => text,
+        }),
+      ).toBeVisible();
+    }
+  });
+
+  it("maps timeline badges to the domain event types", async () => {
+    const cases = [
+      ["submitted", "Submitted", "neutral"],
+      ["pre_trade_accepted", "Pre-trade accepted", "ok"],
+      ["pre_trade_review", "Pre-trade review", "warn"],
+      ["pre_trade_rejected", "Pre-trade rejected", "danger"],
+      ["committed", "Committed", "ok"],
+      ["rolled_back", "Rolled back", "danger"],
+      ["confirmed", "Confirmed", "neutral"],
+      ["fill", "Fill", "ok"],
+      ["commission", "Commission", "neutral"],
+      ["cancelled", "Cancelled", "neutral"],
+      ["future_event", "future_event", "neutral"],
+    ] as const;
+    const events: OrderEvent[] = cases.map(([type]) => ({
+      id: `event-${type}`,
+      order: sampleOrder.id,
+      at: sampleOrder.at,
+      type,
+      source: "api",
+      principal: "",
+      signed: false,
+    }));
+    const dialog = within(
+      await openSampleOrderDetail(userEvent.setup(), {
+        order: sampleOrder,
+        events,
+        trades: [],
+      }),
+    );
+
+    for (const [, label, variant] of cases) {
+      expect(
+        dialog.getByText(label, { selector: "[data-slot=badge]" }),
+      ).toHaveClass(badgeVariants({ variant }), { exact: true });
+    }
+  });
+});
+
 describe("Orders drop-copy submission id", () => {
   async function submitDropCopy(externalId?: string) {
     const user = userEvent.setup();
@@ -2221,9 +2381,10 @@ describe("Orders row filters", () => {
           baseAsset: "AAPL",
           quoteAsset: "USD",
           side: "buy",
-          quantity: "2",
-          price: "12",
-          lockPrice: "12",
+          quantity: "1200.00",
+          price: "2345.67",
+          lockPrice: "3456.7800",
+          commission: { amount: "-1234.50", currency: "USD" },
         },
       ]),
     );
@@ -2231,6 +2392,21 @@ describe("Orders row filters", () => {
 
     await user.click(screen.getByRole("tab", { name: /^trades$/i }));
     const link = screen.getByRole("link", { name: "ord-alpha-1" });
+    expect(link).toHaveClass("text-accent", "hover:underline");
+    const row = link.closest("tr")!;
+    for (const value of [
+      "1\u202f200.00",
+      "2\u202f345.67",
+      "3\u202f456.7800",
+      "-1\u202f234.50 USD",
+    ]) {
+      expect(
+        within(row).getByText(value, {
+          selector: "td",
+          normalizer: (text) => text,
+        }),
+      ).toBeVisible();
+    }
     expect(link).toHaveAttribute(
       "href",
       expect.stringContaining("order=ord-alpha-1"),
@@ -2268,9 +2444,10 @@ describe("Order detail account block placement", () => {
         type: "fill",
         source: "panel",
         principal: "",
-        fillQuantity: "2",
-        fillPrice: "99",
-        fillLockPrice: "99",
+        fillQuantity: "1200.00",
+        fillPrice: "2345.67",
+        fillLockPrice: "3456.7800",
+        commission: { amount: "-1234.50", currency: "USD" },
         rejectCode: "missing_required_field",
         rejectScope: "account",
         rejectReason: "failed to access required field 'remaining quantity'",
@@ -2299,6 +2476,17 @@ describe("Order detail account block placement", () => {
     expect(
       within(fillEvent as HTMLElement).getByText("Fill"),
     ).toBeInTheDocument();
+    for (const value of [
+      "qty\u00a01\u202f200.00 @ 2\u202f345.67",
+      " (lock\u00a03\u202f456.7800)",
+      "commission -1\u202f234.50 USD",
+    ]) {
+      expect(
+        within(fillEvent as HTMLElement).getByText(value, {
+          normalizer: (text) => text,
+        }),
+      ).toBeVisible();
+    }
 
     const orderFields = within(dialog).getByText("Account").closest(".grid");
     expect(orderFields).not.toBeNull();
@@ -4743,7 +4931,7 @@ describe("Orders venue sending", () => {
       within(dialog).getByRole("tab", { name: /Submit and wait/ }),
     );
 
-    await user.click(within(dialog).getByRole("button", { name: "Add Order" }));
+    await user.click(within(dialog).getByRole("button", { name: "Add order" }));
 
     await waitFor(() =>
       expect(createOrderMock).toHaveBeenCalledWith(
@@ -6146,7 +6334,7 @@ describe("Order review panel", () => {
       within(submit).getByRole("tab", { name: "Submit and wait" }),
     );
     await fillOrderFields(user, submit);
-    await user.click(within(submit).getByRole("button", { name: "Add Order" }));
+    await user.click(within(submit).getByRole("button", { name: "Add order" }));
 
     const detail = await screen.findByRole("dialog", {
       name: `Order ${order.id}`,
@@ -6204,7 +6392,7 @@ describe("Order review panel", () => {
       );
       await fillOrderFields(user, submit);
       await user.click(
-        within(submit).getByRole("button", { name: "Add Order" }),
+        within(submit).getByRole("button", { name: "Add order" }),
       );
 
       expect(
@@ -7891,7 +8079,7 @@ describe("Orders add-order dialog with accounts hidden", () => {
     };
     expect(checkOrderMock).toHaveBeenCalledWith(order, expect.any(AbortSignal));
 
-    await user.click(within(dialog).getByRole("button", { name: "Add Order" }));
+    await user.click(within(dialog).getByRole("button", { name: "Add order" }));
 
     await waitFor(() =>
       expect(createOrderMock).toHaveBeenCalledWith(

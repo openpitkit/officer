@@ -113,7 +113,7 @@ export function CountsRow({ counts }: DashboardReadyWidgetProps) {
           key={label}
           type="button"
           onClick={() => navigate(route)}
-          className="animate-fade-in rounded-card text-left hover:bg-accent-dim focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+          className="rounded-card text-left hover:bg-accent-dim focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
         >
           <Card className="h-full pointer-events-none">
             <CardContent className="flex flex-col items-center gap-1 py-4 text-center">
@@ -410,7 +410,7 @@ function ActivityItem({
 function ActivityColumn({ group }: { group: ActivityGroup }) {
   const { t } = useTranslation("dashboard");
   return (
-    <Card className="animate-fade-in flex flex-col">
+    <Card className="flex flex-col">
       <CardHeader className="flex-row items-center gap-2 pb-2">
         <Activity className="h-3.5 w-3.5 shrink-0 text-muted" />
         <CardTitle className="text-xs">{t(group.labelKey)}</CardTitle>
@@ -430,7 +430,7 @@ export function ActivityColumns({ activity }: DashboardReadyWidgetProps) {
 
   if (groups.length === 0) {
     return (
-      <Card className="animate-fade-in">
+      <Card>
         <CardContent className="flex flex-col items-center gap-3 py-10 text-center">
           <Inbox className="h-7 w-7 text-muted" />
           <p className="text-sm text-muted">{t("activity.noRecent")}</p>
@@ -498,7 +498,7 @@ export function AuditStrip() {
   const { load } = useAudit(AUDIT_LIMIT);
 
   return (
-    <Card className="animate-fade-in">
+    <Card>
       <CardHeader className="flex-row items-center gap-2">
         <Activity className="h-4 w-4 text-muted" />
         <CardTitle>{t("audit.title")}</CardTitle>

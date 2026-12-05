@@ -18,41 +18,41 @@
   },
   "kind": {
     "maxOrders": {
-      "integer": "max_orders должен быть целым числом больше 0",
-      "cap": "max_orders должен быть не более 1e9"
+      "integer": "Макс. ордеров: укажите целое число не меньше 1",
+      "cap": "Макс. ордеров: значение не может превышать 1 000 000 000"
     },
     "window": {
-      "duration": "window должен быть положительной длительностью Go (например, 1s, 500ms)",
-      "cap": "window должен быть не более 24h"
+      "duration": "Укажите окно больше 0, например 1s или 500ms",
+      "cap": "Окно не может превышать 24h"
     },
-    "positiveDecimal": "{{kind}} должен быть положительным десятичным числом",
-    "nonNegativeDecimal": "{{kind}} должен быть неотрицательным десятичным числом",
-    "decimal": "{{kind}} должен быть десятичным числом",
-    "mode": "неизвестный режим лимита средств",
-    "notAllowed": "Тип {{kind}} недопустим для политики {{policy}}",
-    "unknown": "неизвестный тип {{kind}}"
+    "positiveDecimal": "Укажите для {{kind}} число больше 0",
+    "nonNegativeDecimal": "Укажите для {{kind}} число не меньше 0",
+    "decimal": "Укажите число для {{kind}}",
+    "mode": "Выберите допустимый режим лимита средств",
+    "notAllowed": "Политика {{policy}} не использует поле {{kind}}",
+    "unknown": "Неизвестное поле {{kind}}"
   },
   "limit": {
-    "unknownPolicy": "неизвестная политика {{policy}}",
-    "unknownScope": "неизвестный скоп {{scope}}",
-    "scopeNotAllowed": "скоп {{scope}} не допускается для {{policy}}",
-    "scopeNoAccount": "скоп {{scope}} не должен содержать счёт",
-    "scopeNoAsset": "скоп {{scope}} не должен содержать актив",
-    "scopeNoAccountGroup": "скоп {{scope}} не должен содержать группу счетов",
-    "policyNoAccountGroup": "{{policy}} не должна содержать группу счетов",
-    "policyNoMode": "{{policy}} не должна содержать режим",
-    "rateLimitRequires": "rate_limit требует указания max_orders и window",
-    "orderSizeRequires": "order_size_limit требует max_quantity или max_notional",
-    "orderSizeUnderlyingRequires": "для скопа базового актива требуется max_quantity",
-    "orderSizeUnderlyingNoNotional": "скоп базового актива не должен содержать max_notional",
-    "orderSizeSettlementRequires": "для скопа расчётного актива требуется max_notional",
-    "orderSizeSettlementNoQuantity": "скоп расчётного актива не должен содержать max_quantity",
-    "positionRequires": "{{policy}} требует {{kind}}",
-    "pnlCurrencyRequired": "{{policy}} требует указать валюту",
-    "pnlRequires": "{{policy}} требует lower_bound или upper_bound",
-    "pnlBoundOrder": "lower_bound должен быть <= upper_bound",
-    "modeRequired": "выберите режим лимита средств",
-    "ruleModeInvalid": "выберите режим барьера"
+    "unknownPolicy": "Неизвестная политика {{policy}}",
+    "unknownScope": "Неизвестный скоп {{scope}}",
+    "scopeNotAllowed": "Политика {{policy}} не поддерживает скоп {{scope}}",
+    "scopeNoAccount": "Оставьте поле «Счёт» пустым для скопа {{scope}}",
+    "scopeNoAsset": "Оставьте поле «Актив» пустым для скопа {{scope}}",
+    "scopeNoAccountGroup": "Оставьте поле «Группа счетов» пустым для скопа {{scope}}",
+    "policyNoAccountGroup": "Оставьте поле «Группа счетов» пустым для политики {{policy}}",
+    "policyNoMode": "Политика {{policy}} не использует режим барьера",
+    "rateLimitRequires": "Укажите «Макс. ордеров» и «Окно» для лимита частоты ордеров",
+    "orderSizeRequires": "Укажите «Макс. количество», «Макс. номинал» или оба значения для лимита размера ордера",
+    "orderSizeUnderlyingRequires": "Укажите «Макс. количество», если скоп задан по базовому активу",
+    "orderSizeUnderlyingNoNotional": "Оставьте поле «Макс. номинал» пустым, если скоп задан по базовому активу",
+    "orderSizeSettlementRequires": "Укажите «Макс. номинал», если скоп задан по расчётному активу",
+    "orderSizeSettlementNoQuantity": "Оставьте поле «Макс. количество» пустым, если скоп задан по расчётному активу",
+    "positionRequires": "Укажите «Макс. позиция» для политики {{policy}}",
+    "pnlCurrencyRequired": "Укажите «Валюта» для политики {{policy}}",
+    "pnlRequires": "Укажите «Нижняя граница», «Верхняя граница» или обе для политики {{policy}}",
+    "pnlBoundOrder": "Нижняя граница должна быть меньше или равна верхней границе",
+    "modeRequired": "Выберите режим лимита средств",
+    "ruleModeInvalid": "Выберите режим барьера"
   },
   "password": {
     "mismatch": "Пароли не совпадают."

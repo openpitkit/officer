@@ -22,11 +22,9 @@ import i18n from "@/i18n";
 // language the operator selected, and so the formatting locale changes live
 // with the switcher.
 //
-// IMPORTANT: `formatNumber` is for counts and derived numbers only. API
-// decimals (prices, quantities, P&L) arrive as strings to preserve precision
-// and MUST NOT be re-parsed through `Number(...)` here - that would lose
-// precision. Render those strings as-is (optionally grouped on the string
-// side), never via this helper.
+// Render API decimals through `formatDecimal`: narrow no-break space digit
+// groups, a `.` decimal point, and unchanged digits in every locale. Never
+// pass these precision-preserving strings through `Number`.
 
 /** The active UI locale code, e.g. "en". */
 function activeLocale(): string {
@@ -46,9 +44,10 @@ export function formatTime(iso: string): string {
   // Explicit component fields (not `timeStyle`): `Intl.DateTimeFormat` throws
   // if a style shorthand is combined with `timeZoneName`.
   return new Intl.DateTimeFormat(activeLocale(), {
-    hour: "numeric",
+    hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",
+    hourCycle: "h23",
     timeZoneName: "short",
   }).format(new Date(iso));
 }
@@ -63,8 +62,10 @@ export function formatDateTime(iso: string): string {
     year: "numeric",
     month: "short",
     day: "numeric",
-    hour: "numeric",
+    hour: "2-digit",
     minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
     timeZoneName: "short",
   }).format(new Date(iso));
 }
@@ -76,6 +77,23 @@ export function formatNumber(
   opts?: Intl.NumberFormatOptions,
 ): string {
   return new Intl.NumberFormat(activeLocale(), opts).format(value);
+}
+
+/** Format a decimal for display without changing its fractional digits. */
+export function formatDecimal(
+  value: string,
+  options?: { signed?: boolean },
+): string {
+  const match = /^([+-]?)([0-9]+)(?:\.([0-9]+))?$/.exec(value);
+  if (!match) return value;
+
+  const [, explicitSign, integer, fraction] = match;
+  const grouped = integer.replace(/\B(?=(?:[0-9]{3})+$)/g, "\u202f");
+  const sign =
+    explicitSign || (options?.signed && /[1-9]/.test(value) ? "+" : "");
+  return fraction === undefined
+    ? sign + grouped
+    : `${sign}${grouped}.${fraction}`;
 }
 
 /** Format a fixed duration (milliseconds) compactly, choosing the largest

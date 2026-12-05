@@ -1,6 +1,6 @@
 {
   "title": "Auditoria",
-  "description": "Registro de auditoria do plano de controle: todas as alterações de contas e de limites, das mais recentes para as mais antigas. Para cada operação são registrados o ator, a ação, a origem e um breve resumo legível.",
+  "description": "Consulte quem alterou contas ou limites, o que foi feito e quando. Os registros mais recentes aparecem primeiro.",
   "actions": {
     "pageSize": {
       "ariaLabel": "Tamanho da página",
@@ -42,13 +42,13 @@
     "source": "Origem",
     "detail": "Detalhe",
     "columnDescriptions": {
-      "externalId": "Esta coluna mostra o ID imutável da entrada de auditoria.",
-      "time": "Esta coluna mostra quando o evento auditado foi registrado.",
-      "actor": "Esta coluna mostra o operador ou a integração que causou o evento.",
-      "action": "Esta coluna mostra o tipo de operação auditada.",
-      "account": "Esta coluna mostra a conta afetada pelo evento, quando houver.",
-      "source": "Esta coluna mostra se o evento veio do painel, de REST, de MCP ou de outra origem.",
-      "detail": "Esta coluna mostra um breve resumo legível do evento."
+      "externalId": "ID permanente para localizar e compartilhar este registro de auditoria.",
+      "time": "Horário de registro da ação, no fuso horário do painel.",
+      "actor": "Operador ou integração responsável pelo evento. Um traço indica que o ator não foi registrado.",
+      "action": "Ação registrada, como o bloqueio de uma conta ou a atualização de uma barreira.",
+      "account": "Conta afetada. Um traço indica que o registro não faz referência a uma conta.",
+      "source": "Origem da ação, como o painel, a API, MCP ou o sistema.",
+      "detail": "Contexto da ação, como o grupo afetado ou o motivo de um bloqueio."
     }
   },
   "empty": {

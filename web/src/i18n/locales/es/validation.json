@@ -18,41 +18,41 @@
   },
   "kind": {
     "maxOrders": {
-      "integer": "max_orders debe ser un entero mayor que 0",
-      "cap": "max_orders debe ser como máximo 1e9"
+      "integer": "Máx. órdenes debe ser un número entero de al menos 1",
+      "cap": "Máx. órdenes no puede superar 1.000.000.000"
     },
     "window": {
-      "duration": "window debe ser una duración de Go positiva (p. ej., 1s, 500ms)",
-      "cap": "window debe ser como máximo 24h"
+      "duration": "Introduzca una ventana mayor que 0, como 1s o 500ms",
+      "cap": "Ventana no puede superar 24h"
     },
-    "positiveDecimal": "{{kind}} debe ser un decimal positivo",
-    "nonNegativeDecimal": "{{kind}} debe ser un decimal no negativo",
-    "decimal": "{{kind}} debe ser un decimal",
-    "mode": "modo de límite de fondos desconocido",
-    "notAllowed": "{{kind}} no se admite para {{policy}}",
-    "unknown": "tipo desconocido {{kind}}"
+    "positiveDecimal": "Introduzca un número mayor que 0 en {{kind}}",
+    "nonNegativeDecimal": "Introduzca un número igual o superior a 0 en {{kind}}",
+    "decimal": "Introduzca un número en {{kind}}",
+    "mode": "Seleccione un modo de límite de fondos válido",
+    "notAllowed": "La política {{policy}} no utiliza el campo {{kind}}",
+    "unknown": "Campo desconocido {{kind}}"
   },
   "limit": {
-    "unknownPolicy": "política desconocida {{policy}}",
-    "unknownScope": "ámbito desconocido {{scope}}",
-    "scopeNotAllowed": "el ámbito {{scope}} no está permitido para {{policy}}",
-    "scopeNoAccount": "el ámbito {{scope}} no debe incluir una cuenta",
-    "scopeNoAsset": "el ámbito {{scope}} no debe incluir un activo",
-    "scopeNoAccountGroup": "el ámbito {{scope}} no debe incluir un grupo de cuentas",
-    "policyNoAccountGroup": "{{policy}} no debe incluir un grupo de cuentas",
-    "policyNoMode": "{{policy}} no debe incluir un modo",
-    "rateLimitRequires": "rate_limit requiere max_orders y window",
-    "orderSizeRequires": "order_size_limit requiere max_quantity o max_notional",
-    "orderSizeUnderlyingRequires": "un ámbito de activo subyacente requiere max_quantity",
-    "orderSizeUnderlyingNoNotional": "un ámbito de activo subyacente no debe incluir max_notional",
-    "orderSizeSettlementRequires": "un ámbito de activo de liquidación requiere max_notional",
-    "orderSizeSettlementNoQuantity": "un ámbito de activo de liquidación no debe incluir max_quantity",
-    "positionRequires": "{{policy}} requiere {{kind}}",
-    "pnlCurrencyRequired": "{{policy}} requiere una moneda",
-    "pnlRequires": "{{policy}} requiere lower_bound o upper_bound",
-    "pnlBoundOrder": "lower_bound debe ser <= upper_bound",
-    "modeRequired": "elija un modo de límite de fondos",
-    "ruleModeInvalid": "elija un modo de barrera"
+    "unknownPolicy": "Política desconocida {{policy}}",
+    "unknownScope": "Ámbito desconocido {{scope}}",
+    "scopeNotAllowed": "La política {{policy}} no admite el ámbito {{scope}}",
+    "scopeNoAccount": "Deje Cuenta en blanco para el ámbito {{scope}}",
+    "scopeNoAsset": "Deje Activo en blanco para el ámbito {{scope}}",
+    "scopeNoAccountGroup": "Deje Grupo de cuentas en blanco para el ámbito {{scope}}",
+    "policyNoAccountGroup": "Deje Grupo de cuentas en blanco para {{policy}}",
+    "policyNoMode": "La política {{policy}} no utiliza un modo de barrera",
+    "rateLimitRequires": "Introduzca Máx. órdenes y Ventana para el límite de frecuencia",
+    "orderSizeRequires": "Introduzca Cantidad máx., Nocional máx. o ambos para el límite de tamaño de orden",
+    "orderSizeUnderlyingRequires": "Introduzca Cantidad máx. para un ámbito de activo subyacente",
+    "orderSizeUnderlyingNoNotional": "Deje Nocional máx. en blanco para un ámbito de activo subyacente",
+    "orderSizeSettlementRequires": "Introduzca Nocional máx. para un ámbito de activo de liquidación",
+    "orderSizeSettlementNoQuantity": "Deje Cantidad máx. en blanco para un ámbito de activo de liquidación",
+    "positionRequires": "Introduzca Posición máx. para {{policy}}",
+    "pnlCurrencyRequired": "Introduzca Moneda para {{policy}}",
+    "pnlRequires": "Introduzca Límite inferior, Límite superior o ambos para {{policy}}",
+    "pnlBoundOrder": "Límite inferior debe ser menor o igual que Límite superior",
+    "modeRequired": "Seleccione un modo de límite de fondos",
+    "ruleModeInvalid": "Seleccione un modo de barrera"
   },
   "password": {
     "mismatch": "Las contraseñas no coinciden."

@@ -12,10 +12,10 @@
     "description": "描述",
     "flags": "标记",
     "columnDescriptions": {
-      "on": "此列显示该 MCP 命令当前是否启用。",
-      "command": "此列显示暴露给智能体的 MCP 命令名称。",
-      "description": "此列说明该命令允许智能体执行的操作。",
-      "flags": "此列显示该命令的安全和实现标记。"
+      "on": "控制智能体能否通过 MCP 调用此命令。",
+      "command": "命令的显示名称及智能体调用时使用的确切名称。",
+      "description": "该命令允许智能体执行的操作。",
+      "flags": "标记会改变状态、受额外保护或尚不可用的命令。"
     },
     "enableAriaLabel": "启用 {{name}}",
     "disabledNotice": "已禁用 - 将向智能体返回「面板已禁用」提示。",

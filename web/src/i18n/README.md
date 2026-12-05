@@ -63,9 +63,9 @@ Render dates and counts through `formatDate` / `formatTime` / `formatDateTime`
 / `formatNumber`. They bind `Intl` formatters to the active UI language and
 update live with the switcher.
 
-**Do not** route API decimals (prices, quantities, P&L) through
-`formatNumber`: they arrive as strings to preserve precision, and
-`Number(...)`-parsing them would lose it. Render those strings as-is.
+Render API decimals (prices, quantities, P&L) through `formatDecimal`. It uses
+narrow no-break spaces for digit groups and `.` for the decimal point and
+preserves every digit in every locale. Never pass API decimals through `Number`.
 
 ## The cross-layer vocabulary rule (must follow)
 

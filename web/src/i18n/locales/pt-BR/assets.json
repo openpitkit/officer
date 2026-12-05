@@ -19,9 +19,9 @@
     "actions": "Ações"
   },
   "columnDescriptions": {
-    "asset": "Esta coluna mostra o código do ativo e o título de exibição.",
-    "class": "Esta coluna mostra a classe atribuída ao ativo.",
-    "actions": "Esta coluna contém as ações de linha para filtrar, navegar, compartilhar e excluir."
+    "asset": "Código usado nas ordens e nos saldos, acompanhado do título.",
+    "class": "Código da classe do ativo, quando há uma classe atribuída.",
+    "actions": "Ações para filtrar, navegar, compartilhar e excluir."
   },
   "filters": {
     "searchLabel": "Busca de ativos",
@@ -85,10 +85,10 @@
       "actions": "Ações"
     },
     "columnDescriptions": {
-      "class": "Esta coluna mostra o código da classe de ativos e o título de exibição.",
-      "assets": "Esta coluna mostra quantos ativos estão atribuídos à classe.",
-      "notes": "Esta coluna mostra a descrição salva na classe de ativos.",
-      "actions": "Esta coluna contém as ações de linha para filtrar, compartilhar e excluir."
+      "class": "Código usado para atribuir um ativo a esta classe, acompanhado do título da classe.",
+      "assets": "Número de ativos atribuídos a esta classe.",
+      "notes": "Descrição opcional informada para a classe.",
+      "actions": "Ações para filtrar, compartilhar e excluir."
     },
     "filters": {
       "searchLabel": "Busca de classes",

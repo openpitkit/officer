@@ -17,13 +17,24 @@
 
 import {
   AlignJustify,
-  Palette,
   Rows2,
   Rows3,
+  SlidersHorizontal,
   type LucideIcon,
 } from "lucide-react";
+import { useId } from "react";
 import { useTranslation } from "react-i18next";
 
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   useDisplayPreferences,
   type DensityMode,
@@ -33,122 +44,105 @@ import { cn } from "@/lib/utils";
 
 const DENSITY_OPTIONS: {
   value: DensityMode;
-  labelKey: string;
   icon: LucideIcon;
 }[] = [
-  {
-    value: "comfortable",
-    labelKey: "display.density.comfortable",
-    icon: Rows2,
-  },
-  { value: "compact", labelKey: "display.density.compact", icon: Rows3 },
-  {
-    value: "terminal",
-    labelKey: "display.density.terminal",
-    icon: AlignJustify,
-  },
+  { value: "comfortable", icon: Rows2 },
+  { value: "compact", icon: Rows3 },
+  { value: "terminal", icon: AlignJustify },
 ];
 
 const TRADE_STYLE_OPTIONS: {
   value: TradeStyle;
-  labelKey: string;
-  titleKey: string;
+  hintKey: string;
   swatchClassName: string;
 }[] = [
   {
     value: "tape",
-    labelKey: "display.tradeStyle.tape",
-    titleKey: "display.tradeStyle.tapeTitle",
+    hintKey: "display.tradeStyle.tapeHint",
     swatchClassName: "bg-[#3fb950]",
   },
   {
     value: "ladder",
-    labelKey: "display.tradeStyle.ladder",
-    titleKey: "display.tradeStyle.ladderTitle",
+    hintKey: "display.tradeStyle.ladderHint",
     swatchClassName: "bg-[#4d9fff]",
   },
 ];
 
 export function DisplaySwitches({ className }: { className?: string }) {
   const { t } = useTranslation();
+  const tradeStyleId = useId();
   const { density, tradeStyle, setDensity, setTradeStyle } =
     useDisplayPreferences();
+  const label = t("display.label", {
+    density: t(`display.density.${density}`),
+    style: t(`display.tradeStyle.${tradeStyle}`),
+  });
 
   return (
-    <div
-      className={cn(
-        "display-switches flex shrink-0 items-center gap-0.5 sm:gap-2",
-        className,
-      )}
-    >
-      <div
-        className="display-switches__density inline-flex h-[var(--dens-control-h)] shrink-0 overflow-hidden rounded-card border border-border bg-bg/70 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]"
-        role="group"
-        aria-label={t("display.density.ariaLabel")}
-        title={t("display.density.label")}
-      >
-        {DENSITY_OPTIONS.map(({ value, labelKey, icon: Icon }) => (
-          <button
-            key={value}
-            type="button"
-            title={t(labelKey)}
-            className={cn(
-              "inline-flex h-[var(--dens-control-h)] items-center gap-[var(--dens-control-gap)] border-l border-border px-1 text-[length:var(--dens-control-fz)] font-medium transition-colors duration-[180ms] first:border-l-0 sm:px-[var(--dens-control-px)]",
-              density === value
-                ? "bg-accent-dim text-accent"
-                : "text-muted-lt hover:bg-surface-hover hover:text-accent",
-            )}
-            aria-pressed={density === value}
-            onClick={() => setDensity(value)}
-          >
-            <Icon className="h-[var(--dens-control-icon)] w-[var(--dens-control-icon)]" />
-            <span className="display-switches__density-label">
-              {t(labelKey)}
-            </span>
-          </button>
-        ))}
-      </div>
-
-      <div
-        className="display-switches__trade inline-flex h-[var(--dens-control-h)] shrink-0 overflow-hidden rounded-card border border-border bg-bg/70 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]"
-        role="group"
-        aria-label={t("display.tradeStyle.ariaLabel")}
-        title={t("display.tradeStyle.label")}
-      >
-        <div className="display-switches__trade-heading inline-flex h-[var(--dens-control-h)] items-center gap-[var(--dens-control-gap)] border-r border-border px-[var(--dens-control-px)] text-[length:var(--dens-control-fz)] font-bold uppercase tracking-[0.07em] text-muted">
-          <Palette className="h-[var(--dens-control-icon)] w-[var(--dens-control-icon)]" />
-          <span className="display-switches__trade-heading-label">
-            {t("display.tradeStyle.label")}
-          </span>
-        </div>
-        {TRADE_STYLE_OPTIONS.map(
-          ({ value, labelKey, titleKey, swatchClassName }) => (
-            <button
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="outline"
+          size="icon"
+          className={cn("shrink-0", className)}
+          aria-label={label}
+          title={label}
+        >
+          <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="max-w-[calc(100vw-1rem)]">
+        <DropdownMenuRadioGroup
+          aria-label={t("display.density.ariaLabel")}
+          value={density}
+        >
+          <DropdownMenuLabel>{t("display.density.label")}</DropdownMenuLabel>
+          {DENSITY_OPTIONS.map(({ value, icon: Icon }) => (
+            <DropdownMenuRadioItem
               key={value}
-              type="button"
-              title={t(titleKey)}
-              className={cn(
-                "inline-flex h-[var(--dens-control-h)] items-center gap-[var(--dens-control-gap)] border-l border-border px-1 text-[length:var(--dens-control-fz)] font-medium transition-colors duration-[180ms] first:border-l-0 sm:px-[var(--dens-control-px)]",
-                tradeStyle === value
-                  ? "bg-accent-dim text-accent"
-                  : "text-muted-lt hover:bg-surface-hover hover:text-accent",
-              )}
-              aria-pressed={tradeStyle === value}
-              onClick={() => setTradeStyle(value)}
+              value={value}
+              onSelect={() => setDensity(value)}
             >
-              <span
-                className={cn(
-                  "h-[var(--dens-swatch)] w-[var(--dens-swatch)] rounded-[2px] shadow-[0_0_0_1px_var(--tag-border)]",
-                  swatchClassName,
-                )}
-              />
-              <span className="display-switches__trade-label">
-                {t(labelKey)}
-              </span>
-            </button>
-          ),
-        )}
-      </div>
-    </div>
+              <Icon className="h-3.5 w-3.5" />
+              <span>{t(`display.density.${value}`)}</span>
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuRadioGroup
+          aria-label={t("display.tradeStyle.ariaLabel")}
+          value={tradeStyle}
+        >
+          <DropdownMenuLabel>{t("display.tradeStyle.label")}</DropdownMenuLabel>
+          {TRADE_STYLE_OPTIONS.map(({ value, hintKey, swatchClassName }) => {
+            const labelId = `${tradeStyleId}-${value}-label`;
+            const hintId = `${tradeStyleId}-${value}-hint`;
+            return (
+              <DropdownMenuRadioItem
+                key={value}
+                value={value}
+                onSelect={() => setTradeStyle(value)}
+                aria-labelledby={labelId}
+                aria-describedby={hintId}
+              >
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "h-[var(--dens-swatch)] w-[var(--dens-swatch)] shrink-0 rounded-[2px] shadow-[0_0_0_1px_var(--tag-border)]",
+                    swatchClassName,
+                  )}
+                />
+                <span className="flex min-w-0 flex-col">
+                  <span id={labelId}>{t(`display.tradeStyle.${value}`)}</span>
+                  <span id={hintId} className="text-[0.6875rem] text-muted-lt">
+                    {t(hintKey)}
+                  </span>
+                </span>
+              </DropdownMenuRadioItem>
+            );
+          })}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

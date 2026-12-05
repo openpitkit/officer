@@ -47,6 +47,7 @@ Please see https://officer.openpit.dev and the OWNERS file for details.
     --ok-dim: rgba(78, 199, 122, 0.12);
     --warn-dim: rgba(255, 179, 71, 0.14);
     --danger-dim: rgba(255, 93, 82, 0.14);
+    --danger-wash: rgba(255, 93, 82, 0.04);
     --ring: #ff7a00;
     --buy: #3fb950;
     --buy-dim: rgba(63, 185, 80, 0.14);
@@ -91,6 +92,7 @@ Please see https://officer.openpit.dev and the OWNERS file for details.
     --ok-dim: rgba(31, 138, 76, 0.1);
     --warn-dim: rgba(138, 90, 0, 0.12);
     --danger-dim: rgba(178, 42, 31, 0.1);
+    --danger-wash: rgba(178, 42, 31, 0.025);
     --ring: #c25400;
     --buy: #1f8a4c;
     --buy-dim: rgba(31, 138, 76, 0.12);
@@ -115,8 +117,9 @@ Please see https://officer.openpit.dev and the OWNERS file for details.
   :root {
     --radius-card: 6px;
     --radius-badge: 3px;
-    --font-display:
-      "Newsreader", Georgia, "JetBrains Mono", ui-monospace, monospace;
+    --font-body:
+      "JetBrains Mono", ui-monospace, "Cascadia Code", "Fira Code", monospace;
+    --font-display: var(--font-body);
     --sidebar-width: 14rem;
     --topbar-height: 3.5rem;
     --content-max: 72rem;
@@ -225,6 +228,7 @@ Please see https://officer.openpit.dev and the OWNERS file for details.
     --text: #e8e8e8;
     --muted: #8c8c8c;
     --muted-lt: #c7c7c7;
+    --danger-wash: rgba(255, 93, 82, 0.1);
     --terminal-grid: rgba(255, 255, 255, 0.16);
     --terminal-head: #303034;
     --terminal-head-text: #f4f4f4;
@@ -295,6 +299,7 @@ Please see https://officer.openpit.dev and the OWNERS file for details.
     --text: #1a1a1a;
     --muted: #6b6a64;
     --muted-lt: #4a4944;
+    --danger-wash: rgba(178, 42, 31, 0.025);
     --terminal-grid: #cfc6b4;
     --terminal-head: #e8deca;
     --terminal-head-text: #1a1a1a;
@@ -327,8 +332,7 @@ Please see https://officer.openpit.dev and the OWNERS file for details.
   }
 
   html {
-    font-family:
-      "JetBrains Mono", ui-monospace, "Cascadia Code", "Fira Code", monospace;
+    font-family: var(--font-body);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     letter-spacing: 0;
@@ -462,28 +466,6 @@ Please see https://officer.openpit.dev and the OWNERS file for details.
     overflow: hidden;
   }
 
-  .display-switches__density-label,
-  .display-switches__trade-heading-label,
-  .display-switches__trade-label {
-    display: inline;
-  }
-
-  [data-topbar-compact-level="1"] .display-switches__density-label,
-  [data-topbar-compact-level="2"] .display-switches__density-label,
-  [data-topbar-compact-level="3"] .display-switches__density-label,
-  [data-topbar-compact-level="4"] .display-switches__density-label {
-    display: none;
-  }
-
-  [data-topbar-compact-level="2"] .display-switches__trade-heading-label,
-  [data-topbar-compact-level="2"] .display-switches__trade-label,
-  [data-topbar-compact-level="3"] .display-switches__trade-heading-label,
-  [data-topbar-compact-level="3"] .display-switches__trade-label,
-  [data-topbar-compact-level="4"] .display-switches__trade-heading-label,
-  [data-topbar-compact-level="4"] .display-switches__trade-label {
-    display: none;
-  }
-
   [data-topbar-compact-level="3"] .topbar-page-actions button,
   [data-topbar-compact-level="4"] .topbar-page-actions button {
     font-size: 0;
@@ -496,14 +478,6 @@ Please see https://officer.openpit.dev and the OWNERS file for details.
 
   [data-topbar-compact-level="4"] .topbar-language {
     display: none;
-  }
-
-  @media (max-width: 639px) {
-    .display-switches__density-label,
-    .display-switches__trade-heading,
-    .display-switches__trade-label {
-      display: none;
-    }
   }
 
   .ledger-rule {

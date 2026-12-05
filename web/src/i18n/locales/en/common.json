@@ -457,10 +457,10 @@
     "audit": "Audit",
     "restartRequired": "Restart needed",
     "mcpAccess": "MCP access",
-    "marketData": "Market Data",
+    "marketData": "Market data",
     "tradingConnections": "Trading connections",
     "service": "Service",
-    "signingKeys": "Signing Keys",
+    "signingKeys": "Signing keys",
     "logOut": "Log out"
   },
   "brand": {
@@ -554,6 +554,7 @@
     }
   },
   "display": {
+    "label": "Display: {{density}}, {{style}}",
     "density": {
       "label": "Density",
       "ariaLabel": "Density",
@@ -565,9 +566,9 @@
       "label": "Style",
       "ariaLabel": "Trading style",
       "tape": "Tape",
-      "tapeTitle": "Tape: cash, spot, FX, and portfolio desk dialect",
+      "tapeHint": "For cash, spot, FX, and portfolio desks",
       "ladder": "Ladder",
-      "ladderTitle": "Ladder: futures, options, DOM, and price-ladder desk dialect"
+      "ladderHint": "For futures, options, and DOM desks"
     }
   },
   "theme": {

@@ -98,6 +98,28 @@ describe("NumberStepper", () => {
     }
   });
 
+  it.each([
+    { integerOnly: false, pasted: "1\u202f185.25", expected: "1185.25" },
+    { integerOnly: true, pasted: "1\u202f185", expected: "1185" },
+  ])("pastes a grouped number $pasted as $expected", async (testCase) => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(
+      <NumberStepper
+        aria-label="Amount"
+        value=""
+        integerOnly={testCase.integerOnly}
+        onChange={onChange}
+      />,
+    );
+    const input = screen.getByRole("textbox", { name: "Amount" });
+    await user.click(input);
+    await user.paste(testCase.pasted);
+
+    expect(input).toHaveValue(testCase.expected);
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(testCase.expected);
+  });
+
   it.each([",", "."])(
     "keeps sequential %s decimal entry exact",
     async (separator) => {

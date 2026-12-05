@@ -12,10 +12,10 @@
     "description": "Description",
     "flags": "Flags",
     "columnDescriptions": {
-      "on": "This column shows whether the MCP command is currently enabled.",
-      "command": "This column shows the MCP command name exposed to the agent.",
-      "description": "This column explains what the command lets the agent do.",
-      "flags": "This column shows safety and implementation flags for the command."
+      "on": "Controls whether agents can call the command through MCP.",
+      "command": "The display title and the exact name agents use to call the command.",
+      "description": "What the command lets the agent do.",
+      "flags": "Marks commands that change state, have extra safeguards, or are unavailable."
     },
     "enableAriaLabel": "Enable {{name}}",
     "disabledNotice": "Disabled - returns a “disabled in panel” notice to the agent.",

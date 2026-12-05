@@ -685,6 +685,56 @@ describe("Accounts video guides", () => {
   });
 });
 
+describe("Blocked account and group rows", () => {
+  it.each([
+    {
+      block: "its own block",
+      account: accountFixture({
+        ...accounts[1],
+        blocked: true,
+        blockReason: "Trading halt",
+      }),
+    },
+    {
+      block: "an inherited group block",
+      account: {
+        ...accounts[1],
+        blocked: true,
+        blockReason: "Desk halt",
+        blockSource: "group",
+        accountBlocked: false,
+        accountBlockReason: "",
+        groupBlocked: true,
+        groupBlockReason: "Desk halt",
+      } satisfies Account,
+    },
+  ])("uses danger tone for an account with $block", ({ account }) => {
+    useAccountsMock.mockReturnValue(readyPage([accounts[0], account]));
+    renderAccounts();
+
+    expect(screen.getByText("Desk alpha").closest("tr")).toHaveClass(
+      "bg-[var(--danger-wash)]",
+    );
+    expect(screen.getByText("Desk default").closest("tr")).not.toHaveClass(
+      "bg-[var(--danger-wash)]",
+    );
+  });
+
+  it("uses danger tone for a blocked group", () => {
+    useGroupsMock.mockReturnValue(
+      readyPage([groups[0], { ...groups[1], blocked: true }]),
+    );
+    renderAccounts("/accounts?tab=groups");
+
+    expect(screen.getByText("Equity desks").closest("tr")).toHaveClass(
+      "bg-[var(--danger-wash)]",
+    );
+    expect(screen.getByText("Default group").closest("tr")).not.toHaveClass(
+      "bg-[var(--danger-wash)]",
+    );
+  });
+});
+
 describe("DeleteAccountConfirm", () => {
   it("warns about trading fees even when credentials are sealed", async () => {
     useTradingMock.mockReturnValue(ready(tradingSnapshot));
@@ -2441,7 +2491,7 @@ describe("Accounts business CSV", () => {
             group: "",
             effectiveCurrency: "USD",
             notes: "",
-            pnl: "123.4500",
+            pnl: "1123.4500",
             pnlHaltReason: "",
           },
           {
@@ -2523,7 +2573,7 @@ describe("Accounts business CSV", () => {
     const cell = (title: string): HTMLElement =>
       within(row(title)).getAllByRole("cell")[3];
 
-    expect(cell("Positive PnL")).toHaveTextContent("123.4500");
+    expect(cell("Positive PnL").textContent).toBe("+1\u202f123.4500");
     expect(cell("Positive PnL")).toHaveClass("text-[var(--pnl-pos)]");
     expect(cell("Positive PnL")).not.toHaveTextContent("USD");
     expect(cell("Negative PnL")).toHaveTextContent("-0.1250");
@@ -2718,7 +2768,9 @@ describe("Accounts business CSV", () => {
 
     renderAccounts();
     const row = screen.getByText("Desk alpha").closest("tr");
-    expect(row).not.toBeNull();
+    expect(within(row as HTMLElement).getByText("desk-alpha")).toHaveClass(
+      "text-muted-lt",
+    );
     expect(
       within(row as HTMLElement).getByText(/blocked/i),
     ).toBeInTheDocument();

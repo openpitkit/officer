@@ -4365,7 +4365,7 @@ describe("Test execution policy", () => {
     expect(
       section.getByText(/Keep exactly one enabled market-data instrument/),
     ).toHaveTextContent("Restart feeds");
-    expect(section.getByRole("link", { name: "Market Data" })).toHaveAttribute(
+    expect(section.getByRole("link", { name: "Market data" })).toHaveAttribute(
       "href",
       "/market-data",
     );

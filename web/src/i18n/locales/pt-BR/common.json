@@ -557,6 +557,7 @@
     }
   },
   "display": {
+    "label": "Exibição: {{density}}, {{style}}",
     "density": {
       "label": "Densidade",
       "ariaLabel": "Densidade",
@@ -568,9 +569,9 @@
       "label": "Estilo",
       "ariaLabel": "Estilo de negociação",
       "tape": "Tape",
-      "tapeTitle": "Tape: dialeto das mesas de caixa, mercado à vista, FX e carteiras",
+      "tapeHint": "Para mesas de caixa, mercado à vista, FX e carteiras",
       "ladder": "Ladder",
-      "ladderTitle": "Ladder: dialeto das mesas de futuros, opções, livro de ofertas e escada de preços"
+      "ladderHint": "Para mesas de futuros, opções e livro de ofertas"
     }
   },
   "theme": {

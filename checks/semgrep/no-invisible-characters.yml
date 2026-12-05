@@ -28,7 +28,7 @@ rules:
       homoglyph confusion.
     severity: ERROR
     languages: [generic]
-    pattern-regex: '[\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2060}-\x{2064}\x{2066}-\x{206F}]'
+    pattern-regex: '[\x{200B}-\x{200F}\x{202A}-\x{202F}\x{2060}-\x{2064}\x{2066}-\x{206F}]'
     paths:
       exclude:
         - /web/node_modules

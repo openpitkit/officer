@@ -33,30 +33,30 @@
   },
   "kindHint": {
     "rate_limit": {
-      "max_orders": "entero > 0, <= 1e9",
-      "window": "duración de Go, > 0, <= 24h (p. ej., 1s, 500ms)"
+      "max_orders": "Intentos de envío por ventana, de 1 a 1.000.000.000",
+      "window": "Ventana en la que se cuentan los intentos de envío, superior a 0 y hasta 24h (por ejemplo, 1s o 500ms)"
     },
     "order_size_limit": {
-      "max_quantity": "decimal positivo",
-      "max_notional": "decimal positivo"
+      "max_quantity": "Cantidad por orden en unidades del activo subyacente, mayor que 0",
+      "max_notional": "Valor nocional por orden en unidades del activo de liquidación, mayor que 0"
     },
     "position_limit": {
-      "max_position": "decimal no negativo"
+      "max_position": "Posición máxima larga o corta, incluidas las órdenes abiertas, en unidades del activo, igual o superior a 0"
     },
     "spot_funds_pnl_bounds_kill_switch": {
-      "currency": "código de activo",
-      "lower_bound": "decimal",
-      "upper_bound": "decimal"
+      "currency": "Código del activo de la moneda en la que se mide el P&L (por ejemplo, USD)",
+      "lower_bound": "P&L mínimo permitido, en la moneda seleccionada",
+      "upper_bound": "P&L máximo permitido, en la moneda seleccionada"
     },
     "spot_funds_unrealized_pnl_bounds_kill_switch": {
-      "currency": "código de activo",
-      "lower_bound": "decimal",
-      "upper_bound": "decimal"
+      "currency": "Código del activo de la moneda en la que se mide el P&L (por ejemplo, USD)",
+      "lower_bound": "P&L mínimo permitido, en la moneda seleccionada",
+      "upper_bound": "P&L máximo permitido, en la moneda seleccionada"
     },
     "spot_funds_total_pnl_bounds_kill_switch": {
-      "currency": "código de activo",
-      "lower_bound": "decimal",
-      "upper_bound": "decimal"
+      "currency": "Código del activo de la moneda en la que se mide el P&L (por ejemplo, USD)",
+      "lower_bound": "P&L mínimo permitido, en la moneda seleccionada",
+      "upper_bound": "P&L máximo permitido, en la moneda seleccionada"
     }
   },
   "policy": {
@@ -74,7 +74,7 @@
     },
     "spot_funds_pnl_bounds_kill_switch": {
       "label": "Interruptor de emergencia por pérdidas y ganancias realizadas",
-      "description": "Utiliza las pérdidas y ganancias (P&L) realizadas que calcula el motor en la moneda de la cuenta, netas de la comisión opcional transmitida. Si falta un dato obligatorio, por ejemplo una cotización FX necesaria para valorar el P&L realizado en la moneda de la cuenta, el motor bloquea las cuentas bajo control de P&L porque no puede garantizar el límite. FX solo se requiere cuando es necesario: no para activos que ya están en la moneda de la cuenta ni para cuentas fuera del control de P&L."
+      "description": "Utiliza el P&L realizado en la moneda de la cuenta, descontando la comisión si se indicó en la operación. El motor bloquea la cuenta si no puede calcular el P&L realizado porque falta un dato necesario (una cotización FX, la moneda de la cuenta, la base de costo de la posición o el P&L inicial) o porque el cálculo supera el rango numérico admitido."
     },
     "spot_funds_unrealized_pnl_bounds_kill_switch": {
       "label": "Interruptor de emergencia por pérdidas y ganancias no realizadas",
@@ -92,76 +92,76 @@
   "policyField": {
     "rate_limit": {
       "max_orders": {
-        "label": "máx. órdenes",
-        "hint": "entero mayor que 0"
+        "label": "Máx. órdenes",
+        "hint": "Intentos de envío por ventana, de 1 a 1.000.000.000"
       },
       "window": {
-        "label": "ventana",
-        "hint": "duración de hasta 24h, p. ej., 1s, 500ms"
+        "label": "Ventana",
+        "hint": "Ventana en la que se cuentan los intentos de envío, superior a 0 y hasta 24h (por ejemplo, 1s o 500ms)"
       }
     },
     "order_size_limit": {
       "max_quantity": {
-        "label": "cantidad máx.",
-        "hint": "decimal positivo"
+        "label": "Cantidad máx.",
+        "hint": "Cantidad por orden en unidades del activo subyacente, mayor que 0"
       },
       "max_notional": {
-        "label": "nocional máx.",
-        "hint": "decimal positivo"
+        "label": "Nocional máx.",
+        "hint": "Valor nocional por orden en unidades del activo de liquidación, mayor que 0"
       }
     },
     "position_limit": {
       "max_position": {
-        "label": "posición máx.",
-        "hint": "decimal no negativo"
+        "label": "Posición máx.",
+        "hint": "Posición máxima larga o corta, incluidas las órdenes abiertas, en unidades del activo, igual o superior a 0"
       }
     },
     "spot_funds_pnl_bounds_kill_switch": {
       "currency": {
-        "label": "moneda",
-        "hint": "código de activo, p. ej., USD"
+        "label": "Moneda",
+        "hint": "Código del activo de la moneda en la que se mide el P&L (por ejemplo, USD)"
       },
       "lower_bound": {
-        "label": "límite inferior",
-        "hint": "decimal, p. ej., -1000"
+        "label": "Límite inferior",
+        "hint": "P&L mínimo permitido, en la moneda seleccionada (por ejemplo, -1000)"
       },
       "upper_bound": {
-        "label": "límite superior",
-        "hint": "decimal, p. ej., 500"
+        "label": "Límite superior",
+        "hint": "P&L máximo permitido, en la moneda seleccionada (por ejemplo, 500)"
       }
     },
     "spot_funds_unrealized_pnl_bounds_kill_switch": {
       "currency": {
-        "label": "moneda",
-        "hint": "código de activo, p. ej., USD"
+        "label": "Moneda",
+        "hint": "Código del activo de la moneda en la que se mide el P&L (por ejemplo, USD)"
       },
       "lower_bound": {
-        "label": "límite inferior",
-        "hint": "decimal, p. ej., -1000"
+        "label": "Límite inferior",
+        "hint": "P&L mínimo permitido, en la moneda seleccionada (por ejemplo, -1000)"
       },
       "upper_bound": {
-        "label": "límite superior",
-        "hint": "decimal, p. ej., 500"
+        "label": "Límite superior",
+        "hint": "P&L máximo permitido, en la moneda seleccionada (por ejemplo, 500)"
       }
     },
     "spot_funds_total_pnl_bounds_kill_switch": {
       "currency": {
-        "label": "moneda",
-        "hint": "código de activo, p. ej., USD"
+        "label": "Moneda",
+        "hint": "Código del activo de la moneda en la que se mide el P&L (por ejemplo, USD)"
       },
       "lower_bound": {
-        "label": "límite inferior",
-        "hint": "decimal, p. ej., -1000"
+        "label": "Límite inferior",
+        "hint": "P&L mínimo permitido, en la moneda seleccionada (por ejemplo, -1000)"
       },
       "upper_bound": {
-        "label": "límite superior",
-        "hint": "decimal, p. ej., 500"
+        "label": "Límite superior",
+        "hint": "P&L máximo permitido, en la moneda seleccionada (por ejemplo, 500)"
       }
     },
     "spot_funds_limit_mode": {
       "mode": {
-        "label": "modo",
-        "hint": "se aplica de inmediato"
+        "label": "Modo",
+        "hint": "Tratamiento de las nuevas órdenes con fondos insuficientes. Se aplica de inmediato."
       }
     }
   }

@@ -33,7 +33,7 @@
     }
   },
   "title": "Políticas",
-  "intro": "Barreiras relacionais de políticas de risco, mantidas no plano de controle e aplicadas ao motor OpenPit por política. Cada linha é uma barreira para um alvo.",
+  "intro": "Configure e revise as barreiras de risco para ordens, posições e P&L.",
   "addPolicy": "Adicionar política",
   "wikiDetails": "Detalhes",
   "picker": {
@@ -77,12 +77,12 @@
     "values": "Valores",
     "actions": "Ações",
     "columnDescriptions": {
-      "policy": "Esta coluna mostra a política de risco aplicada pela barreira.",
-      "scope": "Esta coluna mostra se a barreira se aplica globalmente, a um grupo, a uma conta, a um ativo ou a um alvo combinado.",
-      "account": "Esta coluna mostra a conta ou o grupo de contas visado pela barreira, quando esse eixo está presente.",
-      "asset": "Esta coluna mostra o ativo ou a moeda da conta visado pela barreira, quando esse eixo está presente.",
-      "values": "Esta coluna mostra os valores numéricos ou de duração configurados para a barreira de política.",
-      "actions": "Esta coluna contém as ações de linha para compartilhar, editar e excluir a barreira."
+      "policy": "Controle de risco aplicado pela barreira, como limite de frequência, limite de tamanho de ordem ou interruptor de emergência por P&L.",
+      "scope": "Ordens abrangidas pela barreira. Uma barreira global vale para todas as contas e todos os ativos.",
+      "account": "Conta ou grupo abrangido pela barreira. Um traço indica que o escopo não especifica nenhum dos dois.",
+      "asset": "Ativo ou moeda da conta definido pelo escopo. Um traço indica que o escopo não especifica nenhum dos dois.",
+      "values": "Valores que a barreira usa, como limiares, a janela de contagem de ordens ou o modo.",
+      "actions": "Ações para compartilhar, editar e excluir a barreira."
     },
     "edit": "Editar",
     "editAriaLabel": "Editar barreira de política",

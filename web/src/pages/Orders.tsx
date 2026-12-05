@@ -111,7 +111,7 @@ import {
   sourceLabel,
   statusLabel,
 } from "@/i18n/codeLabel";
-import { formatDateTime } from "@/i18n/format";
+import { formatDateTime, formatDecimal } from "@/i18n/format";
 import {
   DEFAULT_SEARCH_DEBOUNCE_MS,
   useDebouncedValue,
@@ -407,53 +407,42 @@ function mutationErrorMessage(
 /** Order status → badge variant. */
 function statusVariant(status: string): BadgeProps["variant"] {
   switch (status) {
-    case "submitted":
-      return "accent";
     case "accepted":
     case "committed":
     case "filled":
       return "ok";
     case "rejected":
     case "rolled_back":
-    case "cancelled":
       return "danger";
     case "partially_filled":
     case "awaiting_review":
       return "warn";
+    case "submitted":
+    case "cancelled":
     default:
-      return "neutral";
-  }
-}
-
-/** Source → badge variant. */
-function sourceVariant(source: Source): BadgeProps["variant"] {
-  switch (source) {
-    case "panel":
-      return "accent";
-    case "api":
-      return "neutral";
-    case "mcp":
-      return "warn";
-    case "system":
       return "neutral";
   }
 }
 
 /** Event type → badge variant. */
 function eventTypeVariant(type: string): BadgeProps["variant"] {
-  if (type === "pre_trade_review") {
-    return "warn";
+  switch (type) {
+    case "pre_trade_rejected":
+    case "rolled_back":
+      return "danger";
+    case "pre_trade_review":
+      return "warn";
+    case "pre_trade_accepted":
+    case "committed":
+    case "fill":
+      return "ok";
+    case "submitted":
+    case "confirmed":
+    case "commission":
+    case "cancelled":
+    default:
+      return "neutral";
   }
-  if (type.startsWith("reject")) {
-    return "danger";
-  }
-  if (type === "fill" || type === "filled") {
-    return "ok";
-  }
-  if (type === "accepted" || type === "created") {
-    return "accent";
-  }
-  return "neutral";
 }
 
 /** Instrument label: "AAPL / USD". */
@@ -466,7 +455,10 @@ function commissionLabel(commissions: Commission[]): string {
     .filter(
       (commission) => commission.amount !== "" && commission.currency !== "",
     )
-    .map((commission) => `${commission.amount} ${commission.currency}`)
+    .map(
+      (commission) =>
+        `${formatDecimal(commission.amount)} ${commission.currency}`,
+    )
     .join(", ");
 }
 
@@ -2961,9 +2953,9 @@ function OrderDetailDialog({
 
   // Amount label: "100 qty" or "500 vol".
   function amountLabel(kind: string, value: string): string {
-    return kind === "quantity"
-      ? t("amount.qty", { value })
-      : t("amount.vol", { value });
+    return t(kind === "quantity" ? "amount.qty" : "amount.vol", {
+      value: formatDecimal(value),
+    });
   }
 
   // Price display: empty string or "0" → "market".
@@ -2971,7 +2963,7 @@ function OrderDetailDialog({
     if (!price || price === "0") {
       return t("price.market");
     }
-    return price;
+    return formatDecimal(price);
   }
 
   const awaitingReview =
@@ -3312,9 +3304,7 @@ function OrderDetailDialog({
                     {t("detail.dialog.fieldSource")}
                   </span>
                   <div className="mt-0.5">
-                    <Badge variant={sourceVariant(state.order.source)}>
-                      {sourceLabel(state.order.source)}
-                    </Badge>
+                    <Badge>{sourceLabel(state.order.source)}</Badge>
                   </div>
                 </div>
                 <div className="col-span-3">
@@ -3331,7 +3321,7 @@ function OrderDetailDialog({
                       {t("detail.dialog.fieldDisplayPrice")}
                     </span>
                     <div className="nums mt-0.5 text-text">
-                      {state.order.displayPrice}
+                      {formatDecimal(state.order.displayPrice)}
                     </div>
                   </div>
                 )}
@@ -3479,7 +3469,7 @@ function OrderDetailDialog({
                           key={ev.id}
                           className="flex gap-3 rounded-card border border-border bg-surface-2 p-2.5 text-xs"
                         >
-                          <div className="w-32 shrink-0">
+                          <div className="w-32 shrink-0 sm:w-56">
                             <div className="nums text-muted-lt">
                               {formatDateTime(ev.at)}
                             </div>
@@ -3488,9 +3478,7 @@ function OrderDetailDialog({
                             <Badge variant={eventTypeVariant(ev.type)}>
                               {eventTypeLabel(ev.type)}
                             </Badge>
-                            <Badge variant={sourceVariant(ev.source)}>
-                              {sourceLabel(ev.source)}
-                            </Badge>
+                            <Badge>{sourceLabel(ev.source)}</Badge>
                             {ev.principal && (
                               <span className="text-muted-lt">
                                 {t("detail.dialog.timeline.by", {
@@ -3502,13 +3490,13 @@ function OrderDetailDialog({
                             {ev.fillQuantity !== undefined && (
                               <span className="text-text">
                                 {t("detail.dialog.timeline.fillQty", {
-                                  qty: ev.fillQuantity,
+                                  qty: formatDecimal(ev.fillQuantity),
                                 })}
                                 {ev.fillPrice !== undefined && (
                                   <>
                                     {" "}
                                     {t("detail.dialog.timeline.fillAt", {
-                                      price: ev.fillPrice,
+                                      price: formatDecimal(ev.fillPrice),
                                     })}
                                   </>
                                 )}
@@ -3516,7 +3504,7 @@ function OrderDetailDialog({
                                   <span className="text-muted-lt">
                                     {" "}
                                     {t("detail.dialog.timeline.fillLock", {
-                                      price: ev.fillLockPrice,
+                                      price: formatDecimal(ev.fillLockPrice),
                                     })}
                                   </span>
                                 )}
@@ -3761,21 +3749,21 @@ function OrderDetailDialog({
                             />
                           </TableCell>
                           <TableCell className="nums text-xs">
-                            {trade.quantity}
+                            {formatDecimal(trade.quantity)}
                           </TableCell>
                           <TableCell className="nums text-xs">
-                            {trade.price}
+                            {formatDecimal(trade.price)}
                           </TableCell>
                           <TableCell className="nums text-xs text-muted-lt">
-                            {trade.lockPrice || tc("value.none")}
+                            {trade.lockPrice
+                              ? formatDecimal(trade.lockPrice)
+                              : tc("value.none")}
                           </TableCell>
                           <TableCell className="nums text-xs text-muted-lt">
                             {tradeCommissionLabel(trade) || tc("value.none")}
                           </TableCell>
                           <TableCell>
-                            <Badge variant={sourceVariant(trade.source)}>
-                              {sourceLabel(trade.source)}
-                            </Badge>
+                            <Badge>{sourceLabel(trade.source)}</Badge>
                           </TableCell>
                           <TableCell className="nums whitespace-nowrap text-xs text-muted-lt">
                             {formatDateTime(trade.at)}
@@ -4019,9 +4007,9 @@ function OrdersTable({
 
   // Amount label: "100 qty" or "500 vol".
   function amountLabel(kind: string, value: string): string {
-    return kind === "quantity"
-      ? t("amount.qty", { value })
-      : t("amount.vol", { value });
+    return t(kind === "quantity" ? "amount.qty" : "amount.vol", {
+      value: formatDecimal(value),
+    });
   }
 
   // Price display: empty string or "0" → "market".
@@ -4029,7 +4017,7 @@ function OrdersTable({
     if (!price || price === "0") {
       return t("price.market");
     }
-    return price;
+    return formatDecimal(price);
   }
 
   return (
@@ -4145,6 +4133,9 @@ function OrdersTable({
         {orders.map((order, index) => (
           <TableRow
             key={order.id}
+            tone={
+              statusVariant(order.status) === "danger" ? "danger" : undefined
+            }
             ref={(node) => {
               rowRefs.current[index] = node;
             }}
@@ -4237,7 +4228,7 @@ function OrdersTable({
             </TableCell>
             <TableCell className="nums text-xs text-muted-lt">
               {order.displayPrice !== ""
-                ? order.displayPrice
+                ? formatDecimal(order.displayPrice)
                 : tc("value.none")}
             </TableCell>
             <TableCell className="nums text-xs text-muted-lt">
@@ -4249,9 +4240,7 @@ function OrdersTable({
               </Badge>
             </TableCell>
             <TableCell>
-              <Badge variant={sourceVariant(order.source)}>
-                {sourceLabel(order.source)}
-              </Badge>
+              <Badge>{sourceLabel(order.source)}</Badge>
             </TableCell>
             {venueLabels && (
               <TableCell className="whitespace-nowrap text-xs text-muted-lt">
@@ -4570,18 +4559,22 @@ function TradesTable({
                 {sideLabel(trade.side)}
               </Badge>
             </TableCell>
-            <TableCell className="nums text-xs">{trade.quantity}</TableCell>
-            <TableCell className="nums text-xs">{trade.price}</TableCell>
+            <TableCell className="nums text-xs">
+              {formatDecimal(trade.quantity)}
+            </TableCell>
+            <TableCell className="nums text-xs">
+              {formatDecimal(trade.price)}
+            </TableCell>
             <TableCell className="nums text-xs text-muted-lt">
-              {trade.lockPrice || tc("value.none")}
+              {trade.lockPrice
+                ? formatDecimal(trade.lockPrice)
+                : tc("value.none")}
             </TableCell>
             <TableCell className="nums text-xs text-muted-lt">
               {tradeCommissionLabel(trade) || tc("value.none")}
             </TableCell>
             <TableCell>
-              <Badge variant={sourceVariant(trade.source)}>
-                {sourceLabel(trade.source)}
-              </Badge>
+              <Badge>{sourceLabel(trade.source)}</Badge>
             </TableCell>
             {venueLabels && (
               <TableCell className="whitespace-nowrap text-xs text-muted-lt">

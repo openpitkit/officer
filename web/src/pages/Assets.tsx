@@ -967,7 +967,7 @@ function AssetsTable({
                           copiedTitle={tc("rowActions.copiedId")}
                           gap={4}
                         >
-                          <span className="text-[0.6875rem] text-accent">
+                          <span className="text-[0.6875rem] text-muted-lt">
                             {asset.code}
                           </span>
                         </IdCell>
@@ -1206,7 +1206,7 @@ function ClassesPanel({
                           copiedTitle={tc("rowActions.copiedId")}
                           gap={4}
                         >
-                          <span className="text-[0.6875rem] text-accent">
+                          <span className="text-[0.6875rem] text-muted-lt">
                             {assetClass.code}
                           </span>
                         </IdCell>

@@ -3,7 +3,7 @@
   "inheritedVenueAccess": "Includes access inherited from the account group.",
   "page": {
     "title": "Accounts",
-    "description": "Operator accounts persisted in the control plane and applied to the engine. Block an account or group to halt orders via the kill switch."
+    "description": "Manage accounts and groups. Blocking an account or group halts new orders for the affected accounts."
   },
   "account": {
     "title": "Account",
@@ -99,14 +99,14 @@
       "actions": "Actions"
     },
     "columnDescriptions": {
-      "group": "This column shows the account group code and display title.",
-      "accounts": "This column shows how many accounts belong to the group.",
-      "positions": "This column shows how many open position rows belong to the group.",
-      "venueAccess": "This column shows whether the group itself has access to at least one trading connection; its accounts get that access through the group.",
+      "group": "Group code and display title. The default row represents accounts with no assigned group.",
+      "accounts": "Number of member accounts. The default group counts accounts without an assigned group.",
+      "positions": "Number of position records across the group's accounts.",
+      "venueAccess": "Access granted to the group for at least one trading connection. All member accounts inherit it.",
       "currency": "Default currency for group accounts.",
-      "status": "This column shows whether the group is active or blocked.",
-      "notes": "This column shows the operator notes stored on the group.",
-      "actions": "This column contains row actions for filtering, sharing, trading connection access, and deleting the group."
+      "status": "Member accounts inherit the group block.",
+      "notes": "Optional notes about the group entered by an operator.",
+      "actions": "Actions for filtering, sharing, trading connection access, and group deletion."
     },
     "status": {
       "blocked": "blocked",
@@ -161,14 +161,14 @@
       "actions": "Actions"
     },
     "columnDescriptions": {
-      "account": "This column shows the account code and display title.",
-      "group": "This column shows the group assigned to the account.",
+      "account": "Account code used in orders and policies, with its display title.",
+      "group": "Group code, if the account belongs to a group.",
       "currency": "Account currency.",
-      "pnl": "This column shows the exact account P&L reported by Spot Funds.",
-      "positions": "This column shows how many position rows are stored for the account.",
+      "pnl": "Exact realized P&L from Spot Funds, in the account currency. A warning appears in place of the amount when calculation is halted.",
+      "positions": "Number of position records for this account, counted across assets.",
       "venueAccess": "Number of trading connections this account can access directly or through its group, including disabled connections. Each connection is counted once.",
-      "status": "This column shows whether the account is active or blocked.",
-      "notes": "This column shows the operator notes stored on the account.",
+      "status": "An account can be blocked directly or through its group.",
+      "notes": "Optional notes about the account entered by an operator.",
       "actions": "Actions for trading, policies, audit and deletion. Positions and trading connection access open from their own columns."
     },
     "status": {

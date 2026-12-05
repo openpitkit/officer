@@ -74,12 +74,15 @@ TableBody.displayName = "TableBody";
 
 const TableRow = forwardRef<
   HTMLTableRowElement,
-  HTMLAttributes<HTMLTableRowElement>
->(({ className, ...props }, ref) => (
+  HTMLAttributes<HTMLTableRowElement> & { tone?: "danger" }
+>(({ className, tone, ...props }, ref) => (
   <tr
     ref={ref}
     className={cn(
-      "border-b border-border transition-colors duration-[180ms] hover:bg-accent-dim",
+      "border-b border-border transition-colors duration-[180ms]",
+      tone === "danger"
+        ? "bg-[var(--danger-wash)] hover:bg-[var(--danger-wash)]"
+        : "hover:bg-accent-dim",
       className,
     )}
     {...props}

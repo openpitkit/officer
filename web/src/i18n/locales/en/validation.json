@@ -18,41 +18,41 @@
   },
   "kind": {
     "maxOrders": {
-      "integer": "max_orders must be an integer greater than 0",
-      "cap": "max_orders must be at most 1e9"
+      "integer": "Max orders must be a whole number of at least 1",
+      "cap": "Max orders cannot exceed 1,000,000,000"
     },
     "window": {
-      "duration": "window must be a positive Go duration (e.g. 1s, 500ms)",
-      "cap": "window must be at most 24h"
+      "duration": "Enter a window longer than 0, such as 1s or 500ms",
+      "cap": "Window cannot exceed 24h"
     },
-    "positiveDecimal": "{{kind}} must be a positive decimal",
-    "nonNegativeDecimal": "{{kind}} must be a non-negative decimal",
-    "decimal": "{{kind}} must be a decimal",
-    "mode": "unknown funds limit mode",
-    "notAllowed": "{{kind}} is not allowed for {{policy}}",
-    "unknown": "unknown kind {{kind}}"
+    "positiveDecimal": "Enter a number greater than 0 for {{kind}}",
+    "nonNegativeDecimal": "Enter a number of 0 or greater for {{kind}}",
+    "decimal": "Enter a number for {{kind}}",
+    "mode": "Choose a valid funds limit mode",
+    "notAllowed": "{{policy}} does not use the {{kind}} field",
+    "unknown": "Unknown field {{kind}}"
   },
   "limit": {
-    "unknownPolicy": "unknown policy {{policy}}",
-    "unknownScope": "unknown scope {{scope}}",
-    "scopeNotAllowed": "scope {{scope}} is not allowed for {{policy}}",
-    "scopeNoAccount": "scope {{scope}} must not carry an account",
-    "scopeNoAsset": "scope {{scope}} must not carry an asset",
-    "scopeNoAccountGroup": "scope {{scope}} must not carry an account group",
-    "policyNoAccountGroup": "{{policy}} must not carry an account group",
-    "policyNoMode": "{{policy}} must not carry a mode",
-    "rateLimitRequires": "rate_limit requires both max_orders and window",
-    "orderSizeRequires": "order_size_limit requires max_quantity or max_notional",
-    "orderSizeUnderlyingRequires": "an underlying-asset scope requires max_quantity",
-    "orderSizeUnderlyingNoNotional": "an underlying-asset scope must not carry max_notional",
-    "orderSizeSettlementRequires": "a settlement-asset scope requires max_notional",
-    "orderSizeSettlementNoQuantity": "a settlement-asset scope must not carry max_quantity",
-    "positionRequires": "{{policy}} requires {{kind}}",
-    "pnlCurrencyRequired": "{{policy}} requires currency",
-    "pnlRequires": "{{policy}} requires lower_bound or upper_bound",
-    "pnlBoundOrder": "lower_bound must be <= upper_bound",
-    "modeRequired": "choose a funds limit mode",
-    "ruleModeInvalid": "choose a barrier mode"
+    "unknownPolicy": "Unknown policy {{policy}}",
+    "unknownScope": "Unknown scope {{scope}}",
+    "scopeNotAllowed": "{{policy}} cannot use the {{scope}} scope",
+    "scopeNoAccount": "Leave Account blank for the {{scope}} scope",
+    "scopeNoAsset": "Leave Asset blank for the {{scope}} scope",
+    "scopeNoAccountGroup": "Leave Account group blank for the {{scope}} scope",
+    "policyNoAccountGroup": "Leave Account group blank for {{policy}}",
+    "policyNoMode": "{{policy}} does not use a barrier mode",
+    "rateLimitRequires": "Enter both Max orders and Window for the rate limit",
+    "orderSizeRequires": "Enter Max quantity, Max notional, or both for the order size limit",
+    "orderSizeUnderlyingRequires": "Enter Max quantity for an underlying asset scope",
+    "orderSizeUnderlyingNoNotional": "Leave Max notional blank for an underlying asset scope",
+    "orderSizeSettlementRequires": "Enter Max notional for a settlement asset scope",
+    "orderSizeSettlementNoQuantity": "Leave Max quantity blank for a settlement asset scope",
+    "positionRequires": "Enter Max position for {{policy}}",
+    "pnlCurrencyRequired": "Enter Currency for {{policy}}",
+    "pnlRequires": "Enter Lower bound, Upper bound, or both for {{policy}}",
+    "pnlBoundOrder": "Lower bound must be less than or equal to Upper bound",
+    "modeRequired": "Choose a funds limit mode",
+    "ruleModeInvalid": "Choose a barrier mode"
   },
   "password": {
     "mismatch": "The passwords do not match."

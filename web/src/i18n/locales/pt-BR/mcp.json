@@ -12,10 +12,10 @@
     "description": "Descrição",
     "flags": "Marcadores",
     "columnDescriptions": {
-      "on": "Esta coluna mostra se o comando MCP está ativado no momento.",
-      "command": "Esta coluna mostra o nome do comando MCP exposto ao agente.",
-      "description": "Esta coluna explica o que o comando permite que o agente faça.",
-      "flags": "Esta coluna mostra os marcadores de segurança e de implementação do comando."
+      "on": "Controla se os agentes podem chamar o comando via MCP.",
+      "command": "Título exibido e nome exato usado pelos agentes para chamar o comando.",
+      "description": "O que o comando permite que o agente faça.",
+      "flags": "Identifica comandos que alteram o estado, têm proteções adicionais ou estão indisponíveis."
     },
     "enableAriaLabel": "Ativar {{name}}",
     "disabledNotice": "Desativado - retorna ao agente o aviso “desativado no painel”.",

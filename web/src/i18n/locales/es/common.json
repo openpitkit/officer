@@ -557,6 +557,7 @@
     }
   },
   "display": {
+    "label": "Visualización: {{density}}, {{style}}",
     "density": {
       "label": "Densidad",
       "ariaLabel": "Densidad",
@@ -568,9 +569,9 @@
       "label": "Estilo",
       "ariaLabel": "Estilo de negociación",
       "tape": "Tape",
-      "tapeTitle": "Tape: dialecto de mesas de efectivo, contado, FX y carteras",
+      "tapeHint": "Para mesas de efectivo, contado, FX y carteras",
       "ladder": "Ladder",
-      "ladderTitle": "Ladder: dialecto de mesas de futuros, opciones, profundidad de mercado y escalera de precios"
+      "ladderHint": "Para mesas de futuros, opciones y profundidad de mercado"
     }
   },
   "theme": {

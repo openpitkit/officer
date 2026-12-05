@@ -1,7 +1,7 @@
 {
   "currencyChange": {
     "halt_missing_fx": "所需的汇率报价不可用",
-    "halt_missing_account_currency": "未设置账户币种",
+    "halt_missing_account_currency": "未设置账户货币",
     "halt_missing_initial_pnl": "权威的初始 P&L 值不可用",
     "halt_missing_cost_basis": "持仓成本基础不可用",
     "halt_arithmetic_overflow": "精确计算超出了支持的数值范围",
