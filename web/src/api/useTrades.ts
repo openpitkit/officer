@@ -19,13 +19,15 @@ import { useCallback } from "react";
 
 import type { PagedResult, Trade } from "@/api/types";
 import { usePolling, type PollingResult } from "@/api/usePolling";
-import { type TradesFilter, useOfficerApi } from "@/framework";
+import { type TradesFilter, useCan, useOfficerApi } from "@/framework";
 
-/** Poll GET /trades with server-side total and offset paging. */
+/** Poll GET /trades with server-side total and offset paging; not requested
+ *  while the host denies `trades.list.get`. */
 export function useTradesPage(
   filter: TradesFilter = {},
 ): PollingResult<PagedResult<Trade>> {
   const api = useOfficerApi();
+  const can = useCan();
   const filterKey = JSON.stringify(filter);
   const fetcher = useCallback(
     (signal: AbortSignal) => api.fetchTradesPage(filter, signal),
@@ -33,7 +35,7 @@ export function useTradesPage(
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [api, filterKey],
   );
-  return usePolling(fetcher, 5000, filterKey);
+  return usePolling(fetcher, 5000, filterKey, can("trades.list.get"));
 }
 
 /** Poll GET /trades, optionally filtered by account and/or source. */

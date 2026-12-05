@@ -2020,6 +2020,26 @@ describe("Orders workflow confirm/cancel shortcuts", () => {
     ).toBeInTheDocument();
   });
 
+  it("hides Cancel order and keeps Confirm when orders.cancel.post is denied", async () => {
+    const user = userEvent.setup();
+    useOrdersMock.mockReturnValue(readyPage<Order>([sampleOrder]));
+    renderOrders("/orders", undefined, undefined, {
+      auth: { can: (id: string) => id !== "orders.cancel.post" },
+    });
+
+    await user.click(screen.getByText("ord-alpha-1"));
+    const detail = await screen.findByRole("dialog", {
+      name: "Order ord-alpha-1",
+    });
+
+    expect(
+      await within(detail).findByRole("button", { name: "Confirm" }),
+    ).toBeInTheDocument();
+    expect(
+      within(detail).queryByRole("button", { name: "Cancel order" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("hides shortcuts without a recorded pre-trade accept attestation", async () => {
     const user = userEvent.setup();
     useOrdersMock.mockReturnValue(readyPage<Order>([sampleOrder]));
@@ -8453,5 +8473,103 @@ describe("Orders page with accounts hidden", () => {
 
     expect(screen.getByText("Account blocked:")).toBeInTheDocument();
     expect(screen.queryByText(/Account main/)).not.toBeInTheDocument();
+  });
+});
+
+describe("Orders split rights", () => {
+  const without = (denied: string) => ({
+    auth: { can: (id: string) => id !== denied },
+  });
+
+  it("offers no drop-copy tab when orders.submit-drop-copy.post is denied", async () => {
+    const user = userEvent.setup();
+    renderOrders("/orders", undefined, undefined, {
+      auth: without("orders.submit-drop-copy.post").auth,
+    });
+    const dialog = await openDialog(user);
+
+    expect(
+      within(dialog).queryByRole("tab", { name: "Drop copy" }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("tab", { name: "Submit and settle" }),
+    ).toBeInTheDocument();
+  });
+
+  it("does not send the preview check when orders.check.post is denied and still submits", async () => {
+    const user = userEvent.setup();
+    renderOrders("/orders", undefined, undefined, {
+      auth: without("orders.check.post").auth,
+    });
+    const dialog = await openDialog(user, false);
+    await user.click(
+      within(dialog).getByRole("tab", { name: "Submit and wait" }),
+    );
+    await user.type(within(dialog).getByLabelText("Account"), "desk-alpha");
+    await user.type(within(dialog).getByLabelText("Base asset"), "AAPL");
+    await user.type(within(dialog).getByLabelText("Quote asset"), "USD");
+    await user.type(within(dialog).getByLabelText("Amount"), "100");
+    await user.click(within(dialog).getByRole("button", { name: /buy/i }));
+    await user.click(within(dialog).getByRole("button", { name: /quantity/i }));
+    await act(async () => {
+      await new Promise((resolve) =>
+        window.setTimeout(resolve, DEFAULT_SEARCH_DEBOUNCE_MS + 50),
+      );
+    });
+
+    expect(checkOrderMock).not.toHaveBeenCalled();
+    expect(
+      within(dialog).queryByText("Preview: would pass"),
+    ).not.toBeInTheDocument();
+
+    await user.click(
+      within(dialog).getByRole("button", { name: /add order/i }),
+    );
+    await waitFor(() => expect(createOrderMock).toHaveBeenCalledTimes(1));
+    expect(checkOrderMock).not.toHaveBeenCalled();
+  });
+
+  it("does not request trades and offers no trades tab when trades.list.get is denied", async () => {
+    const fetchTradesPage = vi.fn().mockResolvedValue({ items: [], total: 0 });
+    const actual =
+      await vi.importActual<typeof import("@/api/useTrades")>(
+        "@/api/useTrades",
+      );
+    useTradesMock.mockImplementation(actual.useTradesPage);
+    useOrdersMock.mockReturnValue(readyPage<Order>([sampleOrder]));
+    renderOrders(
+      "/orders?tab=trades",
+      undefined,
+      { fetchTradesPage },
+      without("trades.list.get"),
+    );
+
+    expect(
+      screen.queryByRole("tab", { name: /^trades$/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /^orders$/i })).toBeInTheDocument();
+    expect(screen.getByText("ord-alpha-1")).toBeInTheDocument();
+    expect(fetchTradesPage).not.toHaveBeenCalled();
+  });
+
+  it("opens no order detail and reads none when orders.get is denied", async () => {
+    const user = userEvent.setup();
+    useOrdersMock.mockReturnValue(readyPage<Order>([sampleOrder]));
+    renderOrders(
+      "/orders?order=ord-alpha-1",
+      undefined,
+      undefined,
+      without("orders.get"),
+    );
+
+    // The deep link names an order, but its detail stays closed.
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await user.click(screen.getByText("ord-alpha-1"));
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(fetchOrderDetailMock).not.toHaveBeenCalled();
+    expect(
+      screen.queryByPlaceholderText(/^exact id$/i),
+    ).not.toBeInTheDocument();
   });
 });

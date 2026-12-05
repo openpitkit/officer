@@ -52,6 +52,7 @@ import {
   TimeRangeFilter,
   ViewEntityButton,
   VenueFilter,
+  useCan,
   useOpenInNewTabHint,
   useOfficerApi,
   type ExecutionReportBody,
@@ -204,6 +205,42 @@ type SubmitTab = (typeof SUBMIT_TABS)[number];
 
 function isSubmitTab(value: unknown): value is SubmitTab {
   return SUBMIT_TABS.some((tab) => tab === value);
+}
+
+type Can = ReturnType<typeof useCan>;
+
+const VENUE_MODES: TradingMode[] = ["paper", "live"];
+const VENUE_SEND_ROUTES: Record<TradingMode, string> = {
+  paper: "orders.send-paper.post",
+  live: "orders.send-live.post",
+};
+
+/** Venue modes the host lets this caller send to. The target list read is
+ *  part of every venue send: without it no destination can be chosen. */
+function allowedVenueModes(can: Can): TradingMode[] {
+  return can("accounts.trading-destinations.list.get")
+    ? VENUE_MODES.filter((mode) => can(VENUE_SEND_ROUTES[mode]))
+    : [];
+}
+
+const DIRECT_SUBMIT_ROUTES: Record<Exclude<SubmitTab, "venue">, string> = {
+  immediate: "orders.submit.post",
+  hold: "orders.submit.post",
+  drop_copy: "orders.submit-drop-copy.post",
+};
+
+/** Submit modes whose every route the host allows, in tab order. Every mode
+ *  ends by opening the new order's detail (`orders.get`), and createOrder
+ *  reads the order back after the submit, so `orders.get` is on each path. */
+function allowedSubmitTabs(can: Can): SubmitTab[] {
+  if (!can("orders.get")) {
+    return [];
+  }
+  return SUBMIT_TABS.filter((tab) =>
+    tab === "venue"
+      ? allowedVenueModes(can).length > 0
+      : can(DIRECT_SUBMIT_ROUTES[tab]),
+  );
 }
 
 const VENUE_MODE_PREFERENCE = "pit-officer-orders-venue-mode";
@@ -703,6 +740,11 @@ function SubmitOrderDialog({
     sendPaperOrder,
     sendLiveOrder,
   } = useOfficerApi();
+  const can = useCan();
+  const submitTabs = allowedSubmitTabs(can);
+  const venueModes = allowedVenueModes(can);
+  const canCheck = can("orders.check.post");
+  const canListAccounts = can("accounts.list.get");
   const { showsAccounts } = accountScope();
   // While accounts are hidden the field is not rendered, so the default
   // account seeded here is what every request of this dialog carries.
@@ -798,7 +840,7 @@ function SubmitOrderDialog({
   }, []);
 
   useEffect(() => {
-    if (!showsAccounts || debouncedAccount === "") {
+    if (!showsAccounts || !canListAccounts || debouncedAccount === "") {
       return;
     }
     const controller = new AbortController();
@@ -822,7 +864,7 @@ function SubmitOrderDialog({
         }
       });
     return () => controller.abort();
-  }, [debouncedAccount, fetchAccounts, showsAccounts]);
+  }, [canListAccounts, debouncedAccount, fetchAccounts, showsAccounts]);
 
   useEffect(() => {
     if (
@@ -900,7 +942,7 @@ function SubmitOrderDialog({
 
   // Debounced live check: fires after the shared search interval.
   useEffect(() => {
-    if (tab === "" || tab === "drop_copy") {
+    if (tab === "" || tab === "drop_copy" || !canCheck) {
       checkAbortRef.current?.abort();
       checkAbortRef.current = null;
       // Drop-copy still runs policies, but their rejects are intentionally not
@@ -965,6 +1007,7 @@ function SubmitOrderDialog({
       checkAbortRef.current?.abort();
     };
   }, [
+    canCheck,
     checkOrder,
     account,
     baseAsset,
@@ -981,11 +1024,16 @@ function SubmitOrderDialog({
     if (open) {
       const storedTab = readStoredPreference(SUBMIT_TAB_PREFERENCE);
       const clonedVenue = initialValues?.venueConnection !== undefined;
-      const restoredTab = clonedVenue
+      const preferredTab = clonedVenue
         ? "venue"
         : isSubmitTab(storedTab)
           ? storedTab
           : "";
+      // A preferred mode the host denies falls to the first permitted one.
+      const restoredTab =
+        preferredTab === "" || submitTabs.includes(preferredTab)
+          ? preferredTab
+          : submitTabs[0];
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setAccount(initialAccount);
       setBaseAsset(initialValues?.baseAsset ?? "");
@@ -1001,12 +1049,17 @@ function SubmitOrderDialog({
       setPrice(initialValues?.price ?? "");
       setTab(restoredTab);
       const storedMode = readStoredPreference(VENUE_MODE_PREFERENCE);
+      const preferredMode = clonedVenue
+        ? (initialValues.venueMode ?? "")
+        : storedMode === "paper" || storedMode === "live"
+          ? storedMode
+          : "";
+      // A mode the host denies is never preselected; the operator picks one
+      // of the permitted modes, as when no mode was ever chosen.
       setVenueMode(
-        clonedVenue
-          ? (initialValues.venueMode ?? "")
-          : storedMode === "paper" || storedMode === "live"
-            ? storedMode
-            : "",
+        preferredMode !== "" && !venueModes.includes(preferredMode)
+          ? ""
+          : preferredMode,
       );
       setDropCopyConfirmOpen(false);
       setBusy(false);
@@ -1425,10 +1478,10 @@ function SubmitOrderDialog({
           <div className="flex flex-col gap-y-1.5">
             <Label className="block">{t("addOrder.dialog.venue.mode")}</Label>
             <Segmented
-              options={[
-                { value: "paper", label: tt("mode.paper") },
-                { value: "live", label: tt("mode.live") },
-              ]}
+              options={venueModes.map((mode) => ({
+                value: mode,
+                label: tt(`mode.${mode}`),
+              }))}
               value={venueMode}
               onChange={(value) => changeVenueMode(value as TradingMode)}
               ariaLabel={t("addOrder.dialog.venue.mode")}
@@ -1726,7 +1779,7 @@ function SubmitOrderDialog({
         )}
       </div>
 
-      {tab !== "drop_copy" && <CheckPreview state={checkState} />}
+      {tab !== "drop_copy" && canCheck && <CheckPreview state={checkState} />}
     </div>
   );
 
@@ -1764,18 +1817,42 @@ function SubmitOrderDialog({
         <Tabs value={tab} onValueChange={changeTab} activationMode="manual">
           <div className="flex items-center justify-between gap-2">
             <TabsList aria-label={t("addOrder.dialog.submitMode")}>
-              <TabsTrigger ref={firstTabRef} value="immediate" disabled={busy}>
-                {t("addOrder.dialog.submitModeImmediate")}
-              </TabsTrigger>
-              <TabsTrigger value="hold" disabled={busy}>
-                {t("addOrder.dialog.submitModeHold")}
-              </TabsTrigger>
-              <TabsTrigger value="venue" disabled={busy}>
-                {t("addOrder.dialog.venue.sendToVenue")}
-              </TabsTrigger>
-              <TabsTrigger value="drop_copy" disabled={busy}>
-                {t("addOrder.dialog.submitModeDropCopy")}
-              </TabsTrigger>
+              {submitTabs.includes("immediate") && (
+                <TabsTrigger
+                  ref={submitTabs[0] === "immediate" ? firstTabRef : undefined}
+                  value="immediate"
+                  disabled={busy}
+                >
+                  {t("addOrder.dialog.submitModeImmediate")}
+                </TabsTrigger>
+              )}
+              {submitTabs.includes("hold") && (
+                <TabsTrigger
+                  ref={submitTabs[0] === "hold" ? firstTabRef : undefined}
+                  value="hold"
+                  disabled={busy}
+                >
+                  {t("addOrder.dialog.submitModeHold")}
+                </TabsTrigger>
+              )}
+              {submitTabs.includes("venue") && (
+                <TabsTrigger
+                  ref={submitTabs[0] === "venue" ? firstTabRef : undefined}
+                  value="venue"
+                  disabled={busy}
+                >
+                  {t("addOrder.dialog.venue.sendToVenue")}
+                </TabsTrigger>
+              )}
+              {submitTabs.includes("drop_copy") && (
+                <TabsTrigger
+                  ref={submitTabs[0] === "drop_copy" ? firstTabRef : undefined}
+                  value="drop_copy"
+                  disabled={busy}
+                >
+                  {t("addOrder.dialog.submitModeDropCopy")}
+                </TabsTrigger>
+              )}
             </TabsList>
             {/* Only the venue mode sends anywhere; the guide is about trying
                 it on a paper account first. */}
@@ -1786,7 +1863,7 @@ function SubmitOrderDialog({
               {t("addOrder.dialog.submitModeRequired")}
             </p>
           )}
-          {SUBMIT_TABS.map((value) => (
+          {submitTabs.map((value) => (
             <TabsContent key={value} value={value} className="mt-4">
               {fields}
             </TabsContent>
@@ -2704,6 +2781,7 @@ function OrderReviewSection({
   onDecision: (action: ReviewAction) => void;
 }) {
   const { t } = useTranslation("orders");
+  const can = useCan();
   const [cancelOpen, setCancelOpen] = useState(false);
   const [forceOpen, setForceOpen] = useState(false);
   return (
@@ -2768,29 +2846,33 @@ function OrderReviewSection({
       )}
       {error && <ErrorBanner message={error} onDismiss={onDismissError} />}
       <div className="flex gap-2">
-        <Button
-          size="sm"
-          disabled={action !== null}
-          onClick={() => onDecision("confirm")}
-        >
-          {action === "confirm"
-            ? t("detail.dialog.workflow.confirmBusy")
-            : review.lastConfirm
-              ? t("detail.dialog.review.retry")
-              : t("detail.dialog.workflow.confirm")}
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          className="text-[var(--danger)] hover:border-[var(--danger)] hover:text-[var(--danger)]"
-          disabled={action !== null}
-          onClick={() => setCancelOpen(true)}
-        >
-          {action === "cancel"
-            ? t("detail.dialog.workflow.cancelBusy")
-            : t("detail.dialog.workflow.cancel")}
-        </Button>
-        {review.held && (
+        {can("orders.review.confirm.post") && (
+          <Button
+            size="sm"
+            disabled={action !== null}
+            onClick={() => onDecision("confirm")}
+          >
+            {action === "confirm"
+              ? t("detail.dialog.workflow.confirmBusy")
+              : review.lastConfirm
+                ? t("detail.dialog.review.retry")
+                : t("detail.dialog.workflow.confirm")}
+          </Button>
+        )}
+        {can("orders.review.cancel.post") && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="text-[var(--danger)] hover:border-[var(--danger)] hover:text-[var(--danger)]"
+            disabled={action !== null}
+            onClick={() => setCancelOpen(true)}
+          >
+            {action === "cancel"
+              ? t("detail.dialog.workflow.cancelBusy")
+              : t("detail.dialog.workflow.cancel")}
+          </Button>
+        )}
+        {review.held && can("orders.review.force.post") && (
           <Button
             variant="outline"
             size="sm"
@@ -2861,6 +2943,15 @@ function OrderDetailDialog({
   } = useOfficerApi();
   const globalAccountFilter = useGlobalAccountFilter();
   const { showsAccounts } = accountScope();
+  const can = useCan();
+  const canClone = allowedSubmitTabs(can).length > 0;
+  const canSubmitExecReport = can("orders.execution-reports.post");
+  const canConfirm = can("orders.confirm.post");
+  const canCancel = can("orders.cancel.post");
+  // The key button opens the verification panel, which has a tab only for a
+  // read the host allows.
+  const canOpenVerification =
+    can("orders.events.reproduction.get") || can("signing.keys.public.get");
 
   const [state, setState] = useState<DetailState>({ phase: "loading" });
   // The event whose per-event reproduction/verification panel is open, or null
@@ -3575,7 +3666,7 @@ function OrderDetailDialog({
                           </div>
                           {/* Per-event attestation: open the reproduction /
                           verification panel for this event's signature. */}
-                          {eventHasAttestation(ev) && (
+                          {eventHasAttestation(ev) && canOpenVerification && (
                             <button
                               type="button"
                               className={cn(
@@ -3604,7 +3695,7 @@ function OrderDetailDialog({
                           )}
                           {/* Re-issue the engine action this event recorded:
                           a submission clones the order, a fill clones the report. */}
-                          {ev.type === "submitted" && (
+                          {ev.type === "submitted" && canClone && (
                             <Button
                               variant="ghost"
                               size="sm"
@@ -3626,6 +3717,7 @@ function OrderDetailDialog({
                             </Button>
                           )}
                           {canUseExecutionActions &&
+                            canSubmitExecReport &&
                             !venueOrder &&
                             ev.type === "fill" &&
                             ev.fillQuantity !== undefined && (
@@ -3769,24 +3861,26 @@ function OrderDetailDialog({
                             {formatDateTime(trade.at)}
                           </TableCell>
                           <TableCell className="text-right">
-                            {canUseExecutionActions && !venueOrder && (
-                              <RowActions>
-                                <CloneButton
-                                  title={t("clone.execReportAriaLabel", {
-                                    tradeId: trade.id,
-                                  })}
-                                  onClick={() =>
-                                    onCloneExecReport(orderExternalId, {
-                                      quantity: trade.quantity,
-                                      price: trade.price,
-                                      lockPrice: trade.lockPrice,
-                                      commission: trade.commission,
-                                      leaves: state.order.leavesQuantity,
-                                    })
-                                  }
-                                />
-                              </RowActions>
-                            )}
+                            {canUseExecutionActions &&
+                              canSubmitExecReport &&
+                              !venueOrder && (
+                                <RowActions>
+                                  <CloneButton
+                                    title={t("clone.execReportAriaLabel", {
+                                      tradeId: trade.id,
+                                    })}
+                                    onClick={() =>
+                                      onCloneExecReport(orderExternalId, {
+                                        quantity: trade.quantity,
+                                        price: trade.price,
+                                        lockPrice: trade.lockPrice,
+                                        commission: trade.commission,
+                                        leaves: state.order.leavesQuantity,
+                                      })
+                                    }
+                                  />
+                                </RowActions>
+                              )}
                           </TableCell>
                         </TableRow>
                       ))}
@@ -3795,7 +3889,7 @@ function OrderDetailDialog({
                 )}
               </div>
 
-              {canUseWorkflowShortcut && (
+              {canUseWorkflowShortcut && (canConfirm || canCancel) && (
                 <div className="flex flex-col gap-y-3 rounded-card border border-border bg-surface-2 p-3">
                   <div>
                     <h4 className="text-xs font-bold text-text">
@@ -3812,16 +3906,18 @@ function OrderDetailDialog({
                     />
                   )}
                   <div className="flex gap-2">
-                    <Button
-                      size="sm"
-                      onClick={() => void runWorkflowShortcut("confirm")}
-                      disabled={shortcutAction !== null}
-                    >
-                      {shortcutAction === "confirm"
-                        ? t("detail.dialog.workflow.confirmBusy")
-                        : t("detail.dialog.workflow.confirm")}
-                    </Button>
-                    {!cancelFormOpen && (
+                    {canConfirm && (
+                      <Button
+                        size="sm"
+                        onClick={() => void runWorkflowShortcut("confirm")}
+                        disabled={shortcutAction !== null}
+                      >
+                        {shortcutAction === "confirm"
+                          ? t("detail.dialog.workflow.confirmBusy")
+                          : t("detail.dialog.workflow.confirm")}
+                      </Button>
+                    )}
+                    {canCancel && !cancelFormOpen && (
                       <Button
                         variant="outline"
                         size="sm"
@@ -3833,7 +3929,7 @@ function OrderDetailDialog({
                       </Button>
                     )}
                   </div>
-                  {cancelFormOpen && (
+                  {canCancel && cancelFormOpen && (
                     <div className="flex flex-col gap-y-2 border-t border-border pt-3">
                       <div className="flex flex-col gap-y-1.5">
                         <Label htmlFor="workflow-cancel-leaves">
@@ -3879,25 +3975,27 @@ function OrderDetailDialog({
               )}
 
               <DialogFooter>
-                {canUseExecutionActions && !venueOrder && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="sm:mr-auto"
-                    onClick={() =>
-                      onExecReport(
-                        orderExternalId,
-                        execReportInitialValuesFromOrder(
-                          state.order,
-                          state.events,
-                        ),
-                      )
-                    }
-                  >
-                    {t("detail.dialog.trades.submitExecReport")}
-                  </Button>
-                )}
-                {state.phase === "ready" && (
+                {canUseExecutionActions &&
+                  canSubmitExecReport &&
+                  !venueOrder && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="sm:mr-auto"
+                      onClick={() =>
+                        onExecReport(
+                          orderExternalId,
+                          execReportInitialValuesFromOrder(
+                            state.order,
+                            state.events,
+                          ),
+                        )
+                      }
+                    >
+                      {t("detail.dialog.trades.submitExecReport")}
+                    </Button>
+                  )}
+                {state.phase === "ready" && canClone && (
                   <Button
                     variant="outline"
                     size="sm"
@@ -3973,6 +4071,9 @@ function OrdersTable({
   const { t } = useTranslation("orders");
   const { t: tc } = useTranslation();
   const { showsAccounts } = accountScope();
+  const can = useCan();
+  const canOpenDetail = can("orders.get");
+  const canClone = allowedSubmitTabs(can).length > 0;
   const rowRefs = useRef<Array<HTMLTableRowElement | null>>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
 
@@ -3987,7 +4088,9 @@ function OrdersTable({
   ) => {
     if (event.key === "Enter") {
       event.preventDefault();
-      onRowClick(order);
+      if (canOpenDetail) {
+        onRowClick(order);
+      }
       return;
     }
     if (event.key === "ArrowDown" || event.key === "j") {
@@ -4141,10 +4244,11 @@ function OrdersTable({
             }}
             tabIndex={0}
             className={cn(
-              "cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+              "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+              canOpenDetail && "cursor-pointer",
               selectedIndex === index && "ring-1 ring-inset ring-ring",
             )}
-            onClick={() => onRowClick(order)}
+            onClick={canOpenDetail ? () => onRowClick(order) : undefined}
             onFocus={() => setSelectedIndex(index)}
             onKeyDown={(event) => onRowKeyDown(event, index, order)}
           >
@@ -4257,21 +4361,25 @@ function OrdersTable({
               onClick={(event) => event.stopPropagation()}
             >
               <RowActions>
-                <ViewEntityButton
-                  title={tc("rowActions.viewTitle", {
-                    entity: order.id,
-                  })}
-                  href={ordersFilterHref({ order: order.id })}
-                  onClick={() => onRowClick(order)}
-                />
-                <CloneButton
-                  title={t("clone.orderAriaLabel", {
-                    orderExternalId: order.id,
-                  })}
-                  onClick={() =>
-                    onClone(orderInitialValues(order, order.venueConnection))
-                  }
-                />
+                {canOpenDetail && (
+                  <ViewEntityButton
+                    title={tc("rowActions.viewTitle", {
+                      entity: order.id,
+                    })}
+                    href={ordersFilterHref({ order: order.id })}
+                    onClick={() => onRowClick(order)}
+                  />
+                )}
+                {canClone && (
+                  <CloneButton
+                    title={t("clone.orderAriaLabel", {
+                      orderExternalId: order.id,
+                    })}
+                    onClick={() =>
+                      onClone(orderInitialValues(order, order.venueConnection))
+                    }
+                  />
+                )}
               </RowActions>
             </TableCell>
           </TableRow>
@@ -4315,6 +4423,9 @@ function TradesTable({
   const { t: tc } = useTranslation();
   const { showsAccounts } = accountScope();
   const openInNewTabHint = useOpenInNewTabHint();
+  const can = useCan();
+  const canOpenDetail = can("orders.get");
+  const canSubmitExecReport = can("orders.execution-reports.post");
   const rowRefs = useRef<Array<HTMLTableRowElement | null>>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
 
@@ -4329,7 +4440,9 @@ function TradesTable({
   ) => {
     if (event.key === "Enter") {
       event.preventDefault();
-      onOrderClick(trade.order);
+      if (canOpenDetail) {
+        onOrderClick(trade.order);
+      }
       return;
     }
     if (event.key === "ArrowDown" || event.key === "j") {
@@ -4493,16 +4606,18 @@ function TradesTable({
                 copyTitle={t("common:rowActions.copyId")}
                 copiedTitle={t("common:rowActions.copiedId")}
               >
-                <a
-                  className="nums text-xs text-accent underline-offset-2 hover:underline"
-                  href={ordersFilterHref({ order: trade.order })}
-                  title={`${tc("rowActions.viewTitle", {
-                    entity: trade.order,
-                  })}\n${openInNewTabHint}`}
-                  onClick={(event) => onOrderLinkClick(event, trade.order)}
-                >
-                  {trade.order}
-                </a>
+                {canOpenDetail ? (
+                  <a
+                    className="nums text-xs text-accent underline-offset-2 hover:underline"
+                    href={ordersFilterHref({ order: trade.order })}
+                    title={`${tc("rowActions.viewTitle", {
+                      entity: trade.order,
+                    })}\n${openInNewTabHint}`}
+                    onClick={(event) => onOrderLinkClick(event, trade.order)}
+                  >
+                    {trade.order}
+                  </a>
+                ) : undefined}
               </IdCell>
             </TableCell>
             {showsAccounts && (
@@ -4588,19 +4703,21 @@ function TradesTable({
             </TableCell>
             <TableCell className="text-right">
               <RowActions>
-                <CloneButton
-                  title={t("clone.execReportAriaLabel", {
-                    tradeId: trade.id,
-                  })}
-                  onClick={() =>
-                    onCloneExecReport(trade.order, {
-                      quantity: trade.quantity,
-                      price: trade.price,
-                      lockPrice: trade.lockPrice,
-                      commission: trade.commission,
-                    })
-                  }
-                />
+                {canSubmitExecReport && (
+                  <CloneButton
+                    title={t("clone.execReportAriaLabel", {
+                      tradeId: trade.id,
+                    })}
+                    onClick={() =>
+                      onCloneExecReport(trade.order, {
+                        quantity: trade.quantity,
+                        price: trade.price,
+                        lockPrice: trade.lockPrice,
+                        commission: trade.commission,
+                      })
+                    }
+                  />
+                )}
               </RowActions>
             </TableCell>
           </TableRow>
@@ -5017,16 +5134,28 @@ export function Orders() {
   const [params, setSearchParams] = useSearchParams();
   const globalAccountFilter = useGlobalAccountFilter();
   const { showsAccounts } = accountScope();
-  const tradingResult = useTrading();
+  const can = useCan();
+  const tabAllowed = {
+    orders: can("orders.list.get"),
+    trades: can("trades.list.get"),
+  };
+  const canGetOrder = can("orders.get");
+  const canListAccounts = can("accounts.list.get");
+  const canAddOrder = allowedSubmitTabs(can).length > 0;
+  const tradingResult = useTrading(can("trading.list.get"));
   const tradingSnapshot =
     tradingResult.load.state === "ready" ? tradingResult.load.data : null;
   const { labels: venueLabels, connections: venueConnections } =
     useVenueConnectionLabels(tradingSnapshot);
   // A deep link from the Assets screen lands on the trades tab when asked
-  // (?tab=trades) and seeds the matching base-asset filter on both tabs.
-  const [tab, setTab] = useState<TabId>(
-    params.get("tab") === "trades" ? "trades" : "orders",
-  );
+  // (?tab=trades) and seeds the matching base-asset filter on both tabs. A tab
+  // whose list the host denies is never selected.
+  const initialTab: TabId =
+    tabAllowed.trades && (!tabAllowed.orders || params.get("tab") === "trades")
+      ? "trades"
+      : "orders";
+  const [selectedTab, setTab] = useState<TabId>(initialTab);
+  const tab = tabAllowed[selectedTab] ? selectedTab : initialTab;
   const initialBaseAsset = params.get("baseAsset") ?? "";
   // While accounts are hidden the account filter stays empty, so no request,
   // export or share link from this page carries an account.
@@ -5683,7 +5812,7 @@ export function Orders() {
 
   useEffect(() => {
     const query = accountSuggestionQuery.trim();
-    if (query === "") {
+    if (query === "" || !canListAccounts) {
       return;
     }
     const controller = new AbortController();
@@ -5703,7 +5832,7 @@ export function Orders() {
         }
       });
     return () => controller.abort();
-  }, [accountSuggestionQuery, fetchAccounts]);
+  }, [accountSuggestionQuery, canListAccounts, fetchAccounts]);
 
   const orderBaseAssetSuggestions = useAssetCodeSuggestions(
     orderBaseAssetDraft,
@@ -5727,9 +5856,12 @@ export function Orders() {
   const [submitInitialValues, setSubmitInitialValues] = useState<
     OrderInitialValues | undefined
   >(undefined);
-  const [detailOrderExternalId, setDetailOrderExternalId] = useState<
+  // The requested order opens only when the host allows reading one; a deep
+  // link, a trade link or a submit then leaves the detail closed and unread.
+  const [requestedDetailOrderId, setDetailOrderExternalId] = useState<
     string | null
   >(params.get("order"));
+  const detailOrderExternalId = canGetOrder ? requestedDetailOrderId : null;
   const [detailRefreshKey, setDetailRefreshKey] = useState(0);
   const [inFlightReviewActions, setInFlightReviewActions] = useState<
     ReadonlyMap<string, ReviewAction>
@@ -5781,7 +5913,7 @@ export function Orders() {
       },
       { replace: true },
     );
-  }, [setSearchParams]);
+  }, [setSearchParams, setDetailSuccessBanner]);
 
   function openExecReport(
     externalId: string,
@@ -6497,18 +6629,22 @@ export function Orders() {
               },
             ]}
           />
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setVerifyEnvelopeOpen(true)}
-          >
-            <ShieldCheck className="h-3.5 w-3.5" />
-            {t("panel.verifyTokenButton")}
-          </Button>
-          <Button size="sm" onClick={openAddOrder}>
-            <Plus className="h-3.5 w-3.5" />
-            {t("addOrder.button")}
-          </Button>
+          {can("signing.keys.public.get") && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setVerifyEnvelopeOpen(true)}
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              {t("panel.verifyTokenButton")}
+            </Button>
+          )}
+          {canAddOrder && (
+            <Button size="sm" onClick={openAddOrder}>
+              <Plus className="h-3.5 w-3.5" />
+              {t("addOrder.button")}
+            </Button>
+          )}
         </div>
       }
     >
@@ -6526,11 +6662,13 @@ export function Orders() {
         className="flex flex-col gap-y-[var(--dens-row-gap)]"
       >
         <TabsList aria-label={t("title")}>
-          {(["orders", "trades"] as TabId[]).map((tabId) => (
-            <TabsTrigger key={tabId} value={tabId}>
-              {t(`tab.${tabId}`)}
-            </TabsTrigger>
-          ))}
+          {(["orders", "trades"] as TabId[])
+            .filter((tabId) => tabAllowed[tabId])
+            .map((tabId) => (
+              <TabsTrigger key={tabId} value={tabId}>
+                {t(`tab.${tabId}`)}
+              </TabsTrigger>
+            ))}
         </TabsList>
 
         {/* Filters */}
@@ -6589,18 +6727,22 @@ export function Orders() {
             }
             bottom={
               tab === "orders" ? (
-                <ExactIdField
-                  label={tc("exactLookup.label")}
-                  value={lookupId}
-                  placeholder={t("lookup.placeholder")}
-                  openLabel={
-                    lookupBusy ? t("lookup.searching") : tc("exactLookup.open")
-                  }
-                  onChange={setLookupId}
-                  onOpen={(value) => void openOrderById(value)}
-                  style={{ width: "100%" }}
-                  width={360}
-                />
+                canGetOrder ? (
+                  <ExactIdField
+                    label={tc("exactLookup.label")}
+                    value={lookupId}
+                    placeholder={t("lookup.placeholder")}
+                    openLabel={
+                      lookupBusy
+                        ? t("lookup.searching")
+                        : tc("exactLookup.open")
+                    }
+                    onChange={setLookupId}
+                    onOpen={(value) => void openOrderById(value)}
+                    style={{ width: "100%" }}
+                    width={360}
+                  />
+                ) : undefined
               ) : (
                 <ExactIdField
                   label={tc("exactLookup.label")}
@@ -7198,126 +7340,134 @@ export function Orders() {
         </Dialog>
 
         {/* Orders view */}
-        <TabsContent
-          value="orders"
-          className="flex flex-col gap-y-[var(--dens-row-gap)]"
-        >
-          {ordersResult.load.state === "loading" && (
-            <TableSkeleton
-              cols={(venueLabels ? 10 : 9) + (showsAccounts ? 1 : 0)}
-            />
-          )}
-          <StaleState {...ordersResult} />
-          {ordersResult.load.state === "error" && (
-            <ErrorState
-              message={ordersResult.load.error}
-              onRetry={ordersResult.reload}
-            />
-          )}
-          {ordersResult.load.state === "ready" &&
-            (ordersResult.load.data.items.length === 0 ? (
-              <>
-                {ordersResult.load.error === null &&
-                  activeFilterChips.length === 0 && (
-                    <VideoGuideNotice videos={["mcp"]} />
-                  )}
-                <EmptyState
-                  title={t("empty.orders.title")}
-                  hint={t("empty.orders.hint")}
-                  action={
-                    <Button size="sm" onClick={openAddOrder}>
-                      <Plus className="h-3.5 w-3.5" />
-                      {t("addOrder.button")}
-                    </Button>
-                  }
-                />
-              </>
-            ) : (
-              <>
-                {orderPager}
-                <OrdersTable
-                  venueLabels={venueLabels}
-                  orders={pagedOrders}
-                  activeSort={orderSort.sort}
-                  activeOrder={orderSort.order}
-                  onSortChange={(sort, order) => {
-                    setOrderSort(order === "none" ? {} : { sort, order });
-                    setOrderPage(0);
-                  }}
-                  onRowClick={(o) => openDetail(o.id)}
-                  onFilterAccount={filterOrdersAccount}
-                  onFilterInstrument={filterOrdersInstrument}
-                  onClone={openCloneOrder}
-                />
-                {orderPager}
-              </>
-            ))}
-        </TabsContent>
+        {tabAllowed.orders && (
+          <TabsContent
+            value="orders"
+            className="flex flex-col gap-y-[var(--dens-row-gap)]"
+          >
+            {ordersResult.load.state === "loading" && (
+              <TableSkeleton
+                cols={(venueLabels ? 10 : 9) + (showsAccounts ? 1 : 0)}
+              />
+            )}
+            <StaleState {...ordersResult} />
+            {ordersResult.load.state === "error" && (
+              <ErrorState
+                message={ordersResult.load.error}
+                onRetry={ordersResult.reload}
+              />
+            )}
+            {ordersResult.load.state === "ready" &&
+              (ordersResult.load.data.items.length === 0 ? (
+                <>
+                  {ordersResult.load.error === null &&
+                    activeFilterChips.length === 0 && (
+                      <VideoGuideNotice videos={["mcp"]} />
+                    )}
+                  <EmptyState
+                    title={t("empty.orders.title")}
+                    hint={t("empty.orders.hint")}
+                    action={
+                      canAddOrder ? (
+                        <Button size="sm" onClick={openAddOrder}>
+                          <Plus className="h-3.5 w-3.5" />
+                          {t("addOrder.button")}
+                        </Button>
+                      ) : undefined
+                    }
+                  />
+                </>
+              ) : (
+                <>
+                  {orderPager}
+                  <OrdersTable
+                    venueLabels={venueLabels}
+                    orders={pagedOrders}
+                    activeSort={orderSort.sort}
+                    activeOrder={orderSort.order}
+                    onSortChange={(sort, order) => {
+                      setOrderSort(order === "none" ? {} : { sort, order });
+                      setOrderPage(0);
+                    }}
+                    onRowClick={(o) => openDetail(o.id)}
+                    onFilterAccount={filterOrdersAccount}
+                    onFilterInstrument={filterOrdersInstrument}
+                    onClone={openCloneOrder}
+                  />
+                  {orderPager}
+                </>
+              ))}
+          </TabsContent>
+        )}
 
         {/* Trades view */}
-        <TabsContent
-          value="trades"
-          className="flex flex-col gap-y-[var(--dens-row-gap)]"
-        >
-          {tradesResult.load.state === "loading" && (
-            <TableSkeleton
-              cols={(venueLabels ? 10 : 9) + (showsAccounts ? 1 : 0)}
-            />
-          )}
-          <StaleState {...tradesResult} />
-          {tradesResult.load.state === "error" && (
-            <ErrorState
-              message={tradesResult.load.error}
-              onRetry={tradesResult.reload}
-            />
-          )}
-          {tradesResult.load.state === "ready" &&
-            (tradesResult.load.data.total === 0 ? (
-              <EmptyState
-                title={t("empty.trades.title")}
-                hint={t("empty.trades.hint")}
+        {tabAllowed.trades && (
+          <TabsContent
+            value="trades"
+            className="flex flex-col gap-y-[var(--dens-row-gap)]"
+          >
+            {tradesResult.load.state === "loading" && (
+              <TableSkeleton
+                cols={(venueLabels ? 10 : 9) + (showsAccounts ? 1 : 0)}
               />
-            ) : (
-              <>
-                {tradePager}
-                <TradesTable
-                  venueLabels={venueLabels}
-                  trades={pagedTrades}
-                  activeSort={tradeSort.sort}
-                  activeOrder={tradeSort.order}
-                  onSortChange={(sort, order) => {
-                    setTradeSort(order === "none" ? {} : { sort, order });
-                    resetTradePage();
-                  }}
-                  onOrderClick={openDetail}
-                  onFilterAccount={filterTradesAccount}
-                  onFilterInstrument={filterTradesInstrument}
-                  onCloneExecReport={openCloneExecReport}
+            )}
+            <StaleState {...tradesResult} />
+            {tradesResult.load.state === "error" && (
+              <ErrorState
+                message={tradesResult.load.error}
+                onRetry={tradesResult.reload}
+              />
+            )}
+            {tradesResult.load.state === "ready" &&
+              (tradesResult.load.data.total === 0 ? (
+                <EmptyState
+                  title={t("empty.trades.title")}
+                  hint={t("empty.trades.hint")}
                 />
-                {tradePager}
-              </>
-            ))}
-        </TabsContent>
+              ) : (
+                <>
+                  {tradePager}
+                  <TradesTable
+                    venueLabels={venueLabels}
+                    trades={pagedTrades}
+                    activeSort={tradeSort.sort}
+                    activeOrder={tradeSort.order}
+                    onSortChange={(sort, order) => {
+                      setTradeSort(order === "none" ? {} : { sort, order });
+                      resetTradePage();
+                    }}
+                    onOrderClick={openDetail}
+                    onFilterAccount={filterTradesAccount}
+                    onFilterInstrument={filterTradesInstrument}
+                    onCloneExecReport={openCloneExecReport}
+                  />
+                  {tradePager}
+                </>
+              ))}
+          </TabsContent>
+        )}
       </Tabs>
 
       {/* Dialogs */}
-      <SubmitOrderDialog
-        open={submitOpen}
-        onClose={() => {
-          setSubmitOpen(false);
-          setSubmitInitialValues(undefined);
-        }}
-        onCreated={ordersResult.reload}
-        onOpenDetail={(id, banner) =>
-          openDetailWithBanner(
-            id,
-            banner ?? { text: t("addOrder.added"), tone: "ok" },
-          )
-        }
-        accountSuggestions={allAccountSuggestions}
-        tradingSnapshot={tradingSnapshot}
-        initialValues={submitInitialValues}
-      />
+      {canAddOrder && (
+        <SubmitOrderDialog
+          open={submitOpen}
+          onClose={() => {
+            setSubmitOpen(false);
+            setSubmitInitialValues(undefined);
+          }}
+          onCreated={ordersResult.reload}
+          onOpenDetail={(id, banner) =>
+            openDetailWithBanner(
+              id,
+              banner ?? { text: t("addOrder.added"), tone: "ok" },
+            )
+          }
+          accountSuggestions={allAccountSuggestions}
+          tradingSnapshot={tradingSnapshot}
+          initialValues={submitInitialValues}
+        />
+      )}
 
       <OrderDetailDialog
         orderExternalId={detailOrderExternalId}
