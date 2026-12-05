@@ -10,10 +10,11 @@ Pit Officer lets you manage trading accounts, set risk limits, connect to
 brokers, and send orders from a web panel. The [OpenPit](https://openpit.dev)
 risk engine checks each order before Officer sends it through a trading
 connection. You can also use Officer from trading software or AI agents.
+Watch [What is Pit Officer?](https://youtu.be/AILRFZbGxJs) for a video introduction.
 
 ## Run
 
-Watch the [video guide](https://officer.openpit.dev/video-guides#guide-quickstart)
+Watch the [video guide](https://officer.openpit.dev/video-guides/#quickstart)
 or follow the steps below. The [quickstart](docs/quickstart.md) covers
 stopping, ports and troubleshooting.
 

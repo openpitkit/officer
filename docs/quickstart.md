@@ -2,6 +2,7 @@
 
 This page starts Pit Officer on your own computer with Docker. You need Docker
 and one command. You do not need programming tools, a build, or any settings.
+For a video introduction, watch [What is Pit Officer?](https://youtu.be/AILRFZbGxJs).
 
 A few words used below:
 
@@ -122,6 +123,8 @@ available balance, which can go negative.
 **Accounting without blocking** lets the order pass the funds check and keeps
 track of the balance, which can go negative. The setup does not finish until
 you choose a mode. You can change it later on the Policies page.
+[Watch a 36-second example of an operator confirming a BTC order](https://www.youtube.com/shorts/Up16qA4Ytn8)
+or [follow the full order review walkthrough](https://youtu.be/qE-WXp3Sz78).
 
 The access step decides how software on this computer gets in. With an access
 token - a secret that software must show - the REST API and MCP, described
@@ -526,6 +529,13 @@ policies. Starting Officer does not do that for you. Nothing trades until you
 add a trading connection.
 
 For paper trading without a venue, follow the [test trading guide](test_trading.md).
+
+Before giving a bot access, try two controls on a paper account.
+[Limit orders to one per minute](https://www.youtube.com/shorts/6E_YQlsxV3Q)
+and repeat a buy to see which request reaches the broker. Then
+[block the account](https://www.youtube.com/shorts/Vp_p7Exm4kI)
+and preview another buy. The block stops new orders and leaves your shares
+in place. Orders already at the broker can still fill.
 
 Approval signing is off on a fresh Officer. The first-run setup offers to turn
 it on. To turn it on later:

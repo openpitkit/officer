@@ -7,6 +7,7 @@ keys and sends no requests to an external venue. It fills paper orders through
 the ordinary send path according to its execution policy, using current quotes.
 Use it for strategy and AI-agent forward
 testing without a venue account.
+[Watch an agent place orders on the test connection](https://youtu.be/2ke1H6TuN0E).
 
 ## Setup from an empty Officer
 
