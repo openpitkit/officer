@@ -43,4 +43,14 @@ describe("ProductLinks", () => {
       ["OpenPit website", "https://openpit.dev?officer"],
     ]);
   });
+
+  it("offers a GitHub star beside the About links", () => {
+    render(<ProductLinks variant="about" />);
+
+    const starLink = screen.getByRole("link", { name: "Star on GitHub" });
+    expect(starLink).toHaveAttribute(
+      "href",
+      "https://github.com/openpitkit/officer",
+    );
+  });
 });

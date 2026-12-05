@@ -55,6 +55,7 @@ import {
   FullScreenLoading,
   LoadingStatus,
 } from "@/components/PageStates";
+import { StarOfficerLink } from "@/components/ProductLinks";
 import {
   SigningKeysPanel,
   useSigningKeysPanel,
@@ -721,6 +722,7 @@ function Wizard({ pass }: { pass: WizardPass }) {
                 accessMode={accessMode}
                 places={places}
               />
+              {!review && <StarOfficerLink className="self-start" />}
               <WelcomeQuickStart />
             </>
           ),

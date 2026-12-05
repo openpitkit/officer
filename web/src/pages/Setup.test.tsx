@@ -1211,6 +1211,9 @@ describe("Setup", () => {
         screen.getByRole("heading", { level: 1, name: TITLES.access }),
       ).toBeInTheDocument();
       expect(
+        screen.queryByRole("link", { name: "Star on GitHub" }),
+      ).not.toBeInTheDocument();
+      expect(
         screen.getByLabelText("New panel password"),
       ).not.toHaveAccessibleDescription("account mode is not chosen");
     });
@@ -1359,6 +1362,9 @@ describe("Setup", () => {
 
     await heading(TITLES.done);
     expect(screen.getByText("Step 8 of 8")).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Star on GitHub" }),
+    ).toBeInTheDocument();
     for (const name of [
       "Welcome",
       "Accounts",
@@ -1461,6 +1467,9 @@ describe("SetupReview", () => {
     await user.click(railStep("Done", GUIDE));
 
     await heading(TITLES.done);
+    expect(
+      screen.queryByRole("link", { name: "Star on GitHub" }),
+    ).not.toBeInTheDocument();
     expectNoSetupRequest();
   });
 
