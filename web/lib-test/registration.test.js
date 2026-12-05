@@ -136,6 +136,7 @@ describe("published officer defaults", () => {
   it("provides shared input widgets to hosts through the built package", async () => {
     await officer.initOfficerI18n();
     expect(officer.TextField).toBeTypeOf("function");
+    expect(officer.DependentsDeleteDialog).toBeTypeOf("function");
     expect(officer.AssetCodeField).toBeTypeOf("function");
     const onChange = vi.fn();
     const user = userEvent.setup();
