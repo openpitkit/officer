@@ -23,9 +23,10 @@ import {
   jsonResponse,
   makeApi,
   renderWithApi as render,
+  type RenderWithApiOptions,
 } from "@/test/apiClient";
 import { I18nextProvider } from "react-i18next";
-import { useState } from "react";
+import { useState, type ComponentProps } from "react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -138,7 +139,7 @@ function unsealedStorage(
   };
 }
 
-function renderBackupCard() {
+function renderBackupCard(auth?: RenderWithApiOptions["auth"]) {
   return render(
     <I18nextProvider i18n={i18n}>
       <MemoryRouter>
@@ -151,22 +152,28 @@ function renderBackupCard() {
         restoreBackup: restoreBackupMock,
         fetchTrading: fetchTradingMock,
       },
+      auth,
     },
   );
 }
 
-function renderDatabaseCard(onReset = vi.fn()) {
+function renderDatabaseCard(
+  onReset = vi.fn(),
+  auth?: RenderWithApiOptions["auth"],
+  database: ComponentProps<typeof DatabaseCard>["database"] = {
+    path: "/tmp/officer.db",
+    reachable: true,
+  },
+) {
   render(
     <I18nextProvider i18n={i18n}>
-      <DatabaseCard
-        database={{ path: "/tmp/officer.db", reachable: true }}
-        onReset={onReset}
-      />
+      <DatabaseCard database={database} onReset={onReset} />
     </I18nextProvider>,
     {
       api: {
         resetDatabase: resetDatabaseMock,
       },
+      auth,
     },
   );
   return onReset;
@@ -174,6 +181,7 @@ function renderDatabaseCard(onReset = vi.fn()) {
 
 function renderServiceLifecycleCard(
   onAction = vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+  auth?: RenderWithApiOptions["auth"],
 ) {
   render(
     <I18nextProvider i18n={i18n}>
@@ -183,6 +191,7 @@ function renderServiceLifecycleCard(
         onAction={onAction}
       />
     </I18nextProvider>,
+    { auth },
   );
   return onAction;
 }
@@ -340,6 +349,7 @@ describe("Service", () => {
     entry: string,
     api: Partial<OfficerApi> = {},
     fetch?: (url: string, init: RequestInit) => Promise<Response>,
+    auth?: RenderWithApiOptions["auth"],
   ) {
     render(
       <I18nextProvider i18n={i18n}>
@@ -371,6 +381,7 @@ describe("Service", () => {
           ...api,
         },
         fetch: fetch as unknown as typeof globalThis.fetch | undefined,
+        auth,
       },
     );
   }
@@ -391,6 +402,184 @@ describe("Service", () => {
       "Engine",
       "Logs",
     ]);
+  });
+
+  function tabNames() {
+    return within(screen.getByRole("tablist", { name: "Service sections" }))
+      .getAllByRole("tab")
+      .map((tab) => tab.textContent);
+  }
+
+  describe("split rights", () => {
+    const denying = (...denied: string[]) => ({
+      can: (id: string) => !denied.includes(id),
+    });
+
+    it("shows Logs from the hash and sends no info read when service.get is denied", async () => {
+      vi.spyOn(window, "requestAnimationFrame").mockReturnValue(0);
+      const fetchServiceInfo = vi.fn().mockResolvedValue(serviceInfo);
+      renderService(
+        "/service#logs",
+        { fetchServiceInfo },
+        undefined,
+        denying("service.get"),
+      );
+
+      expect(await screen.findByText("Service log")).toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: "Logs" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      expect(fetchServiceInfo).not.toHaveBeenCalled();
+      // The header read feeds the info cards only: no Engine tab, no
+      // loading skeleton standing for the read, no refresh of it.
+      expect(tabNames()).toEqual([
+        "Application",
+        "API",
+        "Security",
+        "Account mode",
+        "Database",
+        "Logs",
+      ]);
+      expect(screen.queryByLabelText("Loading")).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: "Refresh service info" }),
+      ).toBeNull();
+    });
+
+    it("falls from the #logs hash to the first allowed tab when the logs read is denied", async () => {
+      const fetchServiceLogs = vi.fn().mockResolvedValue({ lines: ["x"] });
+      renderService(
+        "/service#logs",
+        { fetchServiceLogs },
+        undefined,
+        denying("service.logs.get"),
+      );
+
+      expect(
+        await screen.findByRole("tab", { name: "Application" }),
+      ).toHaveAttribute("aria-selected", "true");
+      expect(screen.queryByRole("tab", { name: "Logs" })).toBeNull();
+      expect(fetchServiceLogs).not.toHaveBeenCalled();
+    });
+
+    it("drops the Application tab when nothing in it is allowed and selects the first allowed one", async () => {
+      renderService(
+        "/service",
+        {},
+        undefined,
+        denying("service.get", "service.restart.post", "service.stop.post"),
+      );
+
+      expect(await screen.findByRole("tab", { name: "API" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      expect(screen.queryByRole("tab", { name: "Application" })).toBeNull();
+      expect(screen.queryByRole("tab", { name: "Engine" })).toBeNull();
+    });
+
+    it("sends no account mode read and shows no such tab when account-mode.get is denied", async () => {
+      const fetch = answeringAccountMode(waitingMulti);
+      renderService("/service#account-mode", {}, fetch, {
+        can: (id) => id !== "account-mode.get",
+      });
+
+      expect(
+        await screen.findByRole("tab", { name: "Application" }),
+      ).toHaveAttribute("aria-selected", "true");
+      expect(screen.queryByRole("tab", { name: "Account mode" })).toBeNull();
+      expect(screen.queryByText(noticeTitle)).toBeNull();
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it("keeps the restart notice without its restart entry when service.restart.post is denied", async () => {
+      renderService(
+        "/service#account-mode",
+        {},
+        answeringAccountMode(waitingMulti),
+        denying("service.restart.post"),
+      );
+
+      expect(await screen.findByText(noticeTitle)).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Restart service" }),
+      ).toBeNull();
+    });
+
+    it("hides the restart-feeds action when market-data.restart.post is denied and keeps Refresh", async () => {
+      renderService(
+        "/service",
+        {},
+        undefined,
+        denying("market-data.restart.post"),
+      );
+
+      expect(
+        await screen.findByRole("button", { name: "Refresh service info" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Restart market-data feeds" }),
+      ).toBeNull();
+    });
+
+    it("ends the busy state of an accepted restart when service.get is denied, as nothing observes recovery", async () => {
+      const user = userEvent.setup();
+      const restartService = vi.fn().mockResolvedValue(undefined);
+      const fetchServiceInfo = vi.fn().mockResolvedValue(serviceInfo);
+      renderService(
+        "/service",
+        { restartService, fetchServiceInfo },
+        undefined,
+        denying("service.get"),
+      );
+
+      await user.click(
+        await screen.findByRole("button", { name: "Restart service" }),
+      );
+      await confirmDialog(user, "Restart service");
+
+      await waitFor(() => expect(restartService).toHaveBeenCalledTimes(1));
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: "Restart service" }),
+        ).toBeEnabled(),
+      );
+      expect(fetchServiceInfo).not.toHaveBeenCalled();
+    });
+
+    it("sends no MCP read and lists no MCP commands when mcp-access.list.get is denied", async () => {
+      const user = userEvent.setup();
+      const getMcpCommands = vi.fn().mockResolvedValue([]);
+      renderService(
+        "/service",
+        { getMcpCommands },
+        undefined,
+        denying("mcp-access.list.get"),
+      );
+
+      await user.click(await screen.findByRole("tab", { name: "API" }));
+
+      expect(screen.getByText("/docs")).toBeInTheDocument();
+      expect(screen.queryByText("MCP API")).toBeNull();
+      expect(getMcpCommands).not.toHaveBeenCalled();
+    });
+
+    it("hides the logs download when its route is denied and keeps the logs", async () => {
+      vi.spyOn(window, "requestAnimationFrame").mockReturnValue(0);
+      renderService(
+        "/service#logs",
+        {},
+        undefined,
+        denying("service.logs.download.get"),
+      );
+
+      expect(await screen.findByText("Service log")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Download" })).toBeNull();
+      expect(
+        screen.getByRole("button", { name: "Refresh logs" }),
+      ).toBeInTheDocument();
+    });
   });
 
   async function renderAtLogsHash() {
@@ -1894,5 +2083,157 @@ describe("ServiceLifecycleCard", () => {
     await user.click(screen.getByRole("button", { name: "Cancel" }));
 
     expect(onAction).not.toHaveBeenCalled();
+  });
+});
+
+describe("BackupCard split rights", () => {
+  const denying = (...denied: string[]) => ({
+    can: (id: string) => !denied.includes(id),
+  });
+
+  it("offers only Restore when backup.export.post is denied", () => {
+    renderBackupCard(denying("backup.export.post"));
+
+    expect(screen.queryByRole("tab", { name: /^export$/i })).toBeNull();
+    expect(screen.getByRole("tab", { name: /^restore$/i })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.queryByRole("button", { name: "Export" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Restore" })).toBeInTheDocument();
+  });
+
+  it("offers only Export when backup.restore.post is denied", () => {
+    renderBackupCard(denying("backup.restore.post"));
+
+    expect(screen.queryByRole("tab", { name: /^restore$/i })).toBeNull();
+    expect(screen.getByRole("button", { name: "Export" })).toBeInTheDocument();
+  });
+
+  it("renders no backup card when export and restore are both denied", () => {
+    renderBackupCard(denying("backup.export.post", "backup.restore.post"));
+
+    expect(screen.queryByText("Database backup")).toBeNull();
+  });
+
+  it("sends no trading read and exports every account of trading when trading.list.get is denied", async () => {
+    const user = userEvent.setup();
+    exportBackupMock.mockResolvedValue({
+      blob: new Blob(["backup"]),
+      filename: "backup.zip",
+    });
+    renderBackupCard(denying("trading.list.get"));
+
+    await user.click(screen.getByRole("checkbox", { name: "All data" }));
+    // Trading stays selected, so the account selector is not offered: the
+    // server refuses a narrowed one while trading connections exist, and
+    // without the read they cannot be told apart.
+    expect(
+      screen.queryByRole("checkbox", { name: "All accounts and groups" }),
+    ).toBeNull();
+    expect(
+      screen.queryByPlaceholderText("accounts, comma-separated"),
+    ).toBeNull();
+    expect(
+      screen.getByRole("checkbox", { name: "Positions" }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Export" }));
+
+    await waitFor(() => expect(exportBackupMock).toHaveBeenCalledTimes(1));
+    expect(exportBackupMock.mock.calls[0][0]).toMatchObject({
+      all: false,
+      accounts: { all: true },
+    });
+    expect(fetchTradingMock).not.toHaveBeenCalled();
+  });
+
+  it("still offers the account selector for an export without trading when trading.list.get is denied", async () => {
+    const user = userEvent.setup();
+    renderBackupCard(denying("trading.list.get"));
+
+    await user.click(screen.getByRole("checkbox", { name: "All data" }));
+    await user.click(
+      screen.getByRole("checkbox", { name: "Trading connections" }),
+    );
+
+    expect(
+      screen.getByRole("checkbox", { name: "All accounts and groups" }),
+    ).toBeEnabled();
+  });
+
+  it("sends no credential storage read and shows no key warning when credential-storage.get is denied", async () => {
+    fetchCredentialStorageMock.mockResolvedValue(unsealedStorage(true, true));
+    renderBackupCard(denying("credential-storage.get"));
+    await act(async () => {});
+
+    expect(fetchCredentialStorageMock).not.toHaveBeenCalled();
+    expect(screen.queryByText(warningTitle)).toBeNull();
+    expect(screen.getByRole("button", { name: "Export" })).toBeInTheDocument();
+  });
+});
+
+describe("DatabaseCard split rights", () => {
+  it("keeps the status without the reset when database.reset.post is denied", () => {
+    renderDatabaseCard(undefined, {
+      can: (id) => id !== "database.reset.post",
+    });
+
+    expect(screen.getByText("Reachable")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /delete all data/i }),
+    ).toBeNull();
+  });
+
+  it("keeps the reset without the status while the service read is denied", () => {
+    renderDatabaseCard(undefined, undefined, null);
+
+    expect(screen.queryByText("Reachable")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: /delete all data/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("renders nothing when it has neither the status nor the reset", () => {
+    renderDatabaseCard(
+      undefined,
+      { can: (id) => id !== "database.reset.post" },
+      null,
+    );
+
+    expect(screen.queryByText("Database")).toBeNull();
+  });
+});
+
+describe("ServiceLifecycleCard split rights", () => {
+  it("keeps Stop when service.restart.post is denied", () => {
+    renderServiceLifecycleCard(undefined, {
+      can: (id) => id !== "service.restart.post",
+    });
+
+    expect(
+      screen.queryByRole("button", { name: "Restart service" }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Stop service" }),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps Restart when service.stop.post is denied", () => {
+    renderServiceLifecycleCard(undefined, {
+      can: (id) => id !== "service.stop.post",
+    });
+
+    expect(screen.queryByRole("button", { name: "Stop service" })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Restart service" }),
+    ).toBeInTheDocument();
+  });
+
+  it("renders no card when both are denied", () => {
+    renderServiceLifecycleCard(undefined, {
+      can: (id) => id !== "service.restart.post" && id !== "service.stop.post",
+    });
+
+    expect(screen.queryByText("Service lifecycle")).toBeNull();
   });
 });

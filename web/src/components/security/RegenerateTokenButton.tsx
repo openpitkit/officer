@@ -33,6 +33,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { useCan } from "@/framework";
 
 /**
  * Regenerate for one token, after a confirmation that says what stops working.
@@ -48,6 +49,7 @@ export function RegenerateTokenButton({
 }) {
   const { t } = useTranslation("service");
   const { t: tc } = useTranslation();
+  const canRegenerate = useCan()("access.tokens.regenerate.post");
   const [confirming, setConfirming] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -64,6 +66,10 @@ export function RegenerateTokenButton({
       setRegenerating(false);
     }
   };
+
+  if (!canRegenerate) {
+    return null;
+  }
 
   return (
     <>

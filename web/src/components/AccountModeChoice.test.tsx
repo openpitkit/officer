@@ -680,15 +680,36 @@ describe("AccountModeChoice split rights", () => {
     expect(screen.queryByRole("button", { name: "One account" })).toBeNull();
   });
 
-  it("does not offer a save that restarts Officer when service.restart.post is denied", async () => {
+  it("does not render a save that restarts Officer when service.restart.post is denied", async () => {
     const user = userEvent.setup();
     renderChoice(storedMulti, {
       accounts: ["main"],
       auth: { can: (id) => id !== "service.restart.post" },
     });
 
+    // Nothing is chosen beyond the stored mode: Save stays, disabled.
+    expect(saveButton()).toBeDisabled();
     await choose(user, "One account");
     await screen.findByText("Officer acts on the account main only.");
-    expect(saveButton()).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    // The choice stays on screen with the other controls.
+    expect(
+      screen.getByRole("button", { name: "Several accounts" }),
+    ).toBeInTheDocument();
+  });
+
+  it("still renders a save that needs no restart when service.restart.post is denied", async () => {
+    const user = userEvent.setup();
+    renderChoice(
+      { ...storedMulti, live: true },
+      {
+        accounts: ["main"],
+        auth: { can: (id) => id !== "service.restart.post" },
+      },
+    );
+
+    await choose(user, "One account");
+    await screen.findByText("Officer acts on the account main only.");
+    expect(saveButton()).toBeEnabled();
   });
 });

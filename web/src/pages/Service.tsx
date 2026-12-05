@@ -92,7 +92,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   serviceLogsDownloadUrl,
   useApiClient,
+  useCan,
   useOfficerApi,
+  type RouteId,
 } from "@/framework";
 import { codeLabel } from "@/i18n/codeLabel";
 import { accountScope } from "@/lib/accountScope";
@@ -135,6 +137,45 @@ const serviceTabs: {
   { id: "engine", labelKey: "engine.title", icon: Info },
   { id: "logs", labelKey: "tabs.logs", icon: Logs },
 ];
+
+/**
+ * Whether a tab holds at least one element the host allows. A tab is judged by
+ * the reads and actions of its own content, never by the page's header read
+ * (`service.get`), which only feeds the info cards:
+ *
+ * - application: the info card (`service.get`), restart, stop;
+ * - engine: the info card (`service.get`);
+ * - account-mode: the polled mode (`account-mode.get`);
+ * - database: the status (`service.get`), reset, backup export, restore;
+ * - logs: the log tail (`service.logs.get`);
+ * - api, security: guide links and sections that gate their own elements.
+ */
+function canShowTab(tab: ServiceTab, can: (routeId: RouteId) => boolean) {
+  switch (tab) {
+    case "application":
+      return (
+        can("service.get") ||
+        can("service.restart.post") ||
+        can("service.stop.post")
+      );
+    case "engine":
+      return can("service.get");
+    case "account-mode":
+      return can("account-mode.get");
+    case "database":
+      return (
+        can("service.get") ||
+        can("database.reset.post") ||
+        can("backup.export.post") ||
+        can("backup.restore.post")
+      );
+    case "logs":
+      return can("service.logs.get");
+    case "api":
+    case "security":
+      return true;
+  }
+}
 
 const backupWorkflowTabs: {
   id: BackupWorkflow;
@@ -221,6 +262,7 @@ function LogsCard() {
   const { t } = useTranslation("service");
   const { t: tc } = useTranslation();
   const apiClient = useApiClient();
+  const canDownload = useCan()("service.logs.download.get");
   const { load, reload } = useServiceLogs();
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
@@ -262,17 +304,19 @@ function LogsCard() {
             )}
             {tc("actions.refresh")}
           </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              void download();
-            }}
-            disabled={downloading}
-          >
-            <Download className="h-3.5 w-3.5" />
-            {tc("actions.download")}
-          </Button>
+          {canDownload && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                void download();
+              }}
+              disabled={downloading}
+            >
+              <Download className="h-3.5 w-3.5" />
+              {tc("actions.download")}
+            </Button>
+          )}
         </div>
       </CardHeader>
       <CardContent>
@@ -335,8 +379,16 @@ export function BackupCard() {
   const { t } = useTranslation("service");
   const { t: tc } = useTranslation();
   const { exportBackup, restoreBackup } = useOfficerApi();
-  const { load: tradingLoad } = useTrading();
-  const { load: credentialStorage } = useCredentialStorage();
+  const can = useCan();
+  const canExport = can("backup.export.post");
+  const canRestore = can("backup.restore.post");
+  // The export's account selector is composed from the trading read (see
+  // `scope`), and the plain-text warning is fed by the storage read.
+  const canReadTrading = can("trading.list.get");
+  const { load: tradingLoad } = useTrading(canReadTrading);
+  const { load: credentialStorage } = useCredentialStorage(
+    can("credential-storage.get"),
+  );
   const [workflow, setWorkflow] = useState<BackupWorkflow>("export");
   const [all, setAll] = useState(true);
   const [sections, setSections] = useState<BackupSection[]>(backupSections);
@@ -353,13 +405,21 @@ export function BackupCard() {
   const [error, setError] = useState("");
   const [summary, setSummary] = useState<BackupRestoreSummary | null>(null);
   const [downloaded, setDownloaded] = useState("");
+  // The workflow shown: the chosen one while the host allows it.
+  const activeWorkflow: BackupWorkflow =
+    canExport && (workflow === "export" || !canRestore) ? "export" : "restore";
   const tradingSelected = all || sections.includes("trading");
   const marketDataSelected = all || sections.includes("market_data_settings");
   const exportAllAccounts =
-    workflow === "export" &&
+    activeWorkflow === "export" &&
     tradingSelected &&
     tradingLoad.state === "ready" &&
     tradingLoad.data.connections.length > 0;
+  // The server refuses an export that narrows the accounts while trading
+  // connections exist. Without the trading read they cannot be told apart, so
+  // an export of trading keeps every account and offers no account selector.
+  const accountsFixed =
+    activeWorkflow === "export" && tradingSelected && !canReadTrading;
   const plaintextTradingExport =
     tradingSelected &&
     credentialStorage.state === "ready" &&
@@ -406,9 +466,10 @@ export function BackupCard() {
     }
     out.sections = sections;
     if (sections.some((section) => accountScopedSections.has(section))) {
-      out.accounts = exportAllAccounts
-        ? { all: true }
-        : selectorScope(accountAll, accountIDs, accountGroups);
+      out.accounts =
+        exportAllAccounts || accountsFixed
+          ? { all: true }
+          : selectorScope(accountAll, accountIDs, accountGroups);
     }
     if (sections.includes("positions")) {
       out.positions = selectorScope(
@@ -474,6 +535,7 @@ export function BackupCard() {
       setAll={setAll}
       sections={sections}
       exportAllAccounts={exportAllAccounts}
+      hideAccounts={accountsFixed}
       toggleSection={toggleSection}
       accountAll={accountAll}
       setAccountAll={setAccountAll}
@@ -490,6 +552,10 @@ export function BackupCard() {
     />
   );
 
+  if (!canExport && !canRestore) {
+    return null;
+  }
+
   return (
     <Card>
       <CardHeader>
@@ -497,123 +563,134 @@ export function BackupCard() {
       </CardHeader>
       <CardContent className="flex flex-col gap-y-4">
         <Tabs
-          value={workflow}
+          value={activeWorkflow}
           onValueChange={(value) => setWorkflow(value as BackupWorkflow)}
           className="flex flex-col gap-y-4"
         >
           <TabsList aria-label={t("backup.tabs.ariaLabel")}>
-            {backupWorkflowTabs.map(({ id, labelKey, icon: Icon }) => (
-              <TabsTrigger key={id} value={id}>
-                <Icon className="h-3.5 w-3.5" />
-                {t(labelKey)}
-              </TabsTrigger>
-            ))}
+            {backupWorkflowTabs
+              .filter(({ id }) => (id === "export" ? canExport : canRestore))
+              .map(({ id, labelKey, icon: Icon }) => (
+                <TabsTrigger key={id} value={id}>
+                  <Icon className="h-3.5 w-3.5" />
+                  {t(labelKey)}
+                </TabsTrigger>
+              ))}
           </TabsList>
 
-          <TabsContent value="export" className="flex flex-col gap-y-4">
-            {scopeControls}
-            <div className="flex flex-col gap-y-2">
-              <label className="flex w-fit items-center gap-2 text-xs text-muted">
-                <input
-                  type="checkbox"
-                  checked={zipArchive}
-                  onChange={(event) => setZipArchive(event.target.checked)}
-                />
-                {t("backup.zip")}
-              </label>
-              {(plaintextTradingExport || plaintextMarketDataExport) && (
-                <Notice
-                  tone="danger"
-                  icon={AlertTriangle}
-                  title={t("backup.plaintextKeys.title")}
-                >
-                  {plaintextTradingExport && (
-                    <p>{t("backup.plaintextKeys.trading")}</p>
-                  )}
-                  {plaintextMarketDataExport && (
-                    <p>{t("backup.plaintextKeys.marketData")}</p>
-                  )}
-                  <p>{t("backup.plaintextKeys.advice")}</p>
-                  <p>
-                    <MasterKeyLink />
-                  </p>
-                </Notice>
-              )}
-              {credentialStorage.state === "error" &&
-                (tradingSelected || marketDataSelected) && (
-                  <ErrorBanner
-                    message={tc("sensitiveData.unknown", {
-                      error: credentialStorage.error,
-                    })}
+          {canExport && (
+            <TabsContent value="export" className="flex flex-col gap-y-4">
+              {scopeControls}
+              <div className="flex flex-col gap-y-2">
+                <label className="flex w-fit items-center gap-2 text-xs text-muted">
+                  <input
+                    type="checkbox"
+                    checked={zipArchive}
+                    onChange={(event) => setZipArchive(event.target.checked)}
                   />
+                  {t("backup.zip")}
+                </label>
+                {(plaintextTradingExport || plaintextMarketDataExport) && (
+                  <Notice
+                    tone="danger"
+                    icon={AlertTriangle}
+                    title={t("backup.plaintextKeys.title")}
+                  >
+                    {plaintextTradingExport && (
+                      <p>{t("backup.plaintextKeys.trading")}</p>
+                    )}
+                    {plaintextMarketDataExport && (
+                      <p>{t("backup.plaintextKeys.marketData")}</p>
+                    )}
+                    <p>{t("backup.plaintextKeys.advice")}</p>
+                    <p>
+                      <MasterKeyLink />
+                    </p>
+                  </Notice>
                 )}
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => {
-                  void runExport();
-                }}
-                disabled={busy}
-              >
-                {busy ? <Loader2 className="animate-spin" /> : <Download />}
-                {t("backup.export")}
-              </Button>
-              {downloaded && (
-                <p className="break-all text-xs text-muted-lt">{downloaded}</p>
-              )}
-            </div>
-          </TabsContent>
-          <TabsContent value="restore" className="flex flex-col gap-y-4">
-            {scopeControls}
-            <div className="rounded-card border border-[var(--danger)] bg-[var(--danger-dim)] px-3 py-2 text-xs text-[var(--danger)]">
-              <div className="flex items-start gap-2">
-                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                <p>
-                  <span className="font-bold">
-                    {t("backup.restoreScopeWarningTitle")}
-                  </span>{" "}
-                  {t("backup.restoreScopeWarning")}
-                </p>
-              </div>
-            </div>
-            <div className="flex flex-col gap-y-3">
-              <div className="grid gap-2">
-                {restoreModes.map((mode) => (
-                  <label key={mode} className="flex items-center gap-2 text-xs">
-                    <input
-                      type="radio"
-                      name="restore-mode"
-                      checked={restoreMode === mode}
-                      onChange={() => setRestoreMode(mode)}
+                {credentialStorage.state === "error" &&
+                  (tradingSelected || marketDataSelected) && (
+                    <ErrorBanner
+                      message={tc("sensitiveData.unknown", {
+                        error: credentialStorage.error,
+                      })}
                     />
-                    {t(`backup.modes.${mode}`)}
-                  </label>
-                ))}
+                  )}
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    void runExport();
+                  }}
+                  disabled={busy}
+                >
+                  {busy ? <Loader2 className="animate-spin" /> : <Download />}
+                  {t("backup.export")}
+                </Button>
+                {downloaded && (
+                  <p className="break-all text-xs text-muted-lt">
+                    {downloaded}
+                  </p>
+                )}
               </div>
-              <label className="flex items-center gap-2 text-xs text-muted">
-                <FileArchive className="h-3.5 w-3.5" />
-                <input
-                  type="file"
-                  accept="application/json,application/zip,.json,.zip"
-                  onChange={(event) =>
-                    setRestoreFile(event.target.files?.[0] ?? null)
-                  }
-                />
-              </label>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  void runRestore();
-                }}
-                disabled={busy || !restoreMode || !restoreFile}
-              >
-                {busy ? <Loader2 className="animate-spin" /> : <Upload />}
-                {t("backup.restore")}
-              </Button>
-            </div>
-          </TabsContent>
+            </TabsContent>
+          )}
+          {canRestore && (
+            <TabsContent value="restore" className="flex flex-col gap-y-4">
+              {scopeControls}
+              <div className="rounded-card border border-[var(--danger)] bg-[var(--danger-dim)] px-3 py-2 text-xs text-[var(--danger)]">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <p>
+                    <span className="font-bold">
+                      {t("backup.restoreScopeWarningTitle")}
+                    </span>{" "}
+                    {t("backup.restoreScopeWarning")}
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-col gap-y-3">
+                <div className="grid gap-2">
+                  {restoreModes.map((mode) => (
+                    <label
+                      key={mode}
+                      className="flex items-center gap-2 text-xs"
+                    >
+                      <input
+                        type="radio"
+                        name="restore-mode"
+                        checked={restoreMode === mode}
+                        onChange={() => setRestoreMode(mode)}
+                      />
+                      {t(`backup.modes.${mode}`)}
+                    </label>
+                  ))}
+                </div>
+                <label className="flex items-center gap-2 text-xs text-muted">
+                  <FileArchive className="h-3.5 w-3.5" />
+                  <input
+                    type="file"
+                    accept="application/json,application/zip,.json,.zip"
+                    onChange={(event) =>
+                      setRestoreFile(event.target.files?.[0] ?? null)
+                    }
+                  />
+                </label>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    void runRestore();
+                  }}
+                  disabled={busy || !restoreMode || !restoreFile}
+                >
+                  {busy ? <Loader2 className="animate-spin" /> : <Upload />}
+                  {t("backup.restore")}
+                </Button>
+              </div>
+            </TabsContent>
+          )}
         </Tabs>
 
         {error && <p className="text-xs text-[var(--danger)]">{error}</p>}
@@ -690,6 +767,8 @@ function BackupScopeControls(props: {
   setAll: (value: boolean) => void;
   sections: BackupSection[];
   exportAllAccounts: boolean;
+  /** Offers no account selector: the export keeps every account. */
+  hideAccounts: boolean;
   toggleSection: (section: BackupSection) => void;
   accountAll: boolean;
   setAccountAll: (value: boolean) => void;
@@ -754,19 +833,21 @@ function BackupScopeControls(props: {
       {showsAccounts && (
         <>
           <div className="grid gap-3 md:grid-cols-2">
-            <SelectorBox
-              title={t("backup.accounts.title")}
-              allLabel={t("backup.accounts.all")}
-              all={props.exportAllAccounts || props.accountAll}
-              disabled={props.exportAllAccounts}
-              setAll={props.setAccountAll}
-              accounts={props.exportAllAccounts ? "" : props.accountIDs}
-              setAccounts={props.setAccountIDs}
-              groups={props.exportAllAccounts ? "" : props.accountGroups}
-              setGroups={props.setAccountGroups}
-              accountsPlaceholder={t("backup.accountsPlaceholder")}
-              groupsPlaceholder={t("backup.groupsPlaceholder")}
-            />
+            {!props.hideAccounts && (
+              <SelectorBox
+                title={t("backup.accounts.title")}
+                allLabel={t("backup.accounts.all")}
+                all={props.exportAllAccounts || props.accountAll}
+                disabled={props.exportAllAccounts}
+                setAll={props.setAccountAll}
+                accounts={props.exportAllAccounts ? "" : props.accountIDs}
+                setAccounts={props.setAccountIDs}
+                groups={props.exportAllAccounts ? "" : props.accountGroups}
+                setGroups={props.setAccountGroups}
+                accountsPlaceholder={t("backup.accountsPlaceholder")}
+                groupsPlaceholder={t("backup.groupsPlaceholder")}
+              />
+            )}
             <SelectorBox
               title={t("backup.positions.title")}
               allLabel={t("backup.positions.all")}
@@ -780,7 +861,7 @@ function BackupScopeControls(props: {
               groupsPlaceholder={t("backup.positionsGroupsPlaceholder")}
             />
           </div>
-          {props.exportAllAccounts && (
+          {(props.exportAllAccounts || props.hideAccounts) && (
             <p className="text-xs text-muted-lt">
               {t("backup.tradingAccountsHint")}
             </p>
@@ -838,12 +919,15 @@ export function DatabaseCard({
   database,
   onReset,
 }: {
-  database: ServiceInfo["database"];
+  /** The status from the service read; null while the host denies that read,
+   *  which leaves the reset as the card's only content. */
+  database: ServiceInfo["database"] | null;
   onReset: () => void;
 }) {
   const { t } = useTranslation("service");
   const { t: tc } = useTranslation();
   const { resetDatabase } = useOfficerApi();
+  const canReset = useCan()("database.reset.post");
   const [resetting, setResetting] = useState(false);
   const [resetDone, setResetDone] = useState(false);
   const [resetError, setResetError] = useState("");
@@ -868,72 +952,84 @@ export function DatabaseCard({
     }
   };
 
+  if (database === null && !canReset) {
+    return null;
+  }
+
   return (
     <Card>
       <CardHeader className="flex-row items-center justify-between gap-2">
         <CardTitle>{t("database.title")}</CardTitle>
-        <Badge variant={database.reachable ? "ok" : "danger"}>
-          <StatusDot
-            tone={database.reachable ? "ok" : "danger"}
-            pulse={database.reachable}
-          />
-          {database.reachable
-            ? t("database.reachable")
-            : t("database.unreachable")}
-        </Badge>
+        {database !== null && (
+          <Badge variant={database.reachable ? "ok" : "danger"}>
+            <StatusDot
+              tone={database.reachable ? "ok" : "danger"}
+              pulse={database.reachable}
+            />
+            {database.reachable
+              ? t("database.reachable")
+              : t("database.unreachable")}
+          </Badge>
+        )}
       </CardHeader>
       <CardContent>
-        <StatRow
-          label={t("database.reachableLabel")}
-          value={database.reachable ? tc("value.yes") : tc("value.no")}
-        />
-        <StatRow
-          label={t("database.path")}
-          value={
-            <span className="flex items-center justify-end gap-2">
-              <span
-                className="min-w-0 truncate"
-                title={database.path || undefined}
+        {database !== null && (
+          <>
+            <StatRow
+              label={t("database.reachableLabel")}
+              value={database.reachable ? tc("value.yes") : tc("value.no")}
+            />
+            <StatRow
+              label={t("database.path")}
+              value={
+                <span className="flex items-center justify-end gap-2">
+                  <span
+                    className="min-w-0 truncate"
+                    title={database.path || undefined}
+                  >
+                    {database.path || tc("value.none")}
+                  </span>
+                  <VideoGuideButton video="whereDataLives" />
+                </span>
+              }
+              mono={false}
+            />
+          </>
+        )}
+        {canReset && (
+          <div className="mt-4 border-t border-[var(--danger)]/50 pt-3">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+              <div>
+                <p className="text-xs font-bold text-[var(--danger)]">
+                  {t("database.resetTitle")}
+                </p>
+                <p className="mt-1 max-w-2xl text-xs text-muted-lt">
+                  {t("database.resetDescription")}
+                </p>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                className="border-[var(--danger)] bg-[var(--danger)] text-bg hover:border-[var(--danger)] hover:bg-[var(--danger)]"
+                onClick={() => {
+                  void runReset();
+                }}
+                disabled={resetting}
               >
-                {database.path || tc("value.none")}
-              </span>
-              <VideoGuideButton video="whereDataLives" />
-            </span>
-          }
-          mono={false}
-        />
-        <div className="mt-4 border-t border-[var(--danger)]/50 pt-3">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-            <div>
-              <p className="text-xs font-bold text-[var(--danger)]">
-                {t("database.resetTitle")}
-              </p>
-              <p className="mt-1 max-w-2xl text-xs text-muted-lt">
-                {t("database.resetDescription")}
-              </p>
+                {resetting ? <Loader2 className="animate-spin" /> : <Trash2 />}
+                {t("database.resetButton")}
+              </Button>
             </div>
-            <Button
-              type="button"
-              size="sm"
-              className="border-[var(--danger)] bg-[var(--danger)] text-bg hover:border-[var(--danger)] hover:bg-[var(--danger)]"
-              onClick={() => {
-                void runReset();
-              }}
-              disabled={resetting}
-            >
-              {resetting ? <Loader2 className="animate-spin" /> : <Trash2 />}
-              {t("database.resetButton")}
-            </Button>
+            {resetDone && (
+              <p className="mt-2 text-xs font-medium text-[var(--ok)]">
+                {t("database.resetDone")}
+              </p>
+            )}
+            {resetError && (
+              <p className="mt-2 text-xs text-[var(--danger)]">{resetError}</p>
+            )}
           </div>
-          {resetDone && (
-            <p className="mt-2 text-xs font-medium text-[var(--ok)]">
-              {t("database.resetDone")}
-            </p>
-          )}
-          {resetError && (
-            <p className="mt-2 text-xs text-[var(--danger)]">{resetError}</p>
-          )}
-        </div>
+        )}
       </CardContent>
     </Card>
   );
@@ -949,9 +1045,16 @@ export function ServiceLifecycleCard({
   onAction: (action: ServiceLifecycleAction) => Promise<void>;
 }) {
   const { t } = useTranslation("service");
+  const can = useCan();
+  const canRestart = can("service.restart.post");
+  const canStop = can("service.stop.post");
   const [confirmAction, setConfirmAction] =
     useState<ServiceLifecycleAction | null>(null);
   const busy = busyAction !== null;
+
+  if (!canRestart && !canStop) {
+    return null;
+  }
 
   return (
     <Card>
@@ -969,35 +1072,39 @@ export function ServiceLifecycleCard({
           </p>
         )}
         <div className="flex flex-wrap gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setConfirmAction("restart")}
-            disabled={busy}
-          >
-            {busyAction === "restart" ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <RotateCcw className="h-3.5 w-3.5" />
-            )}
-            {t("lifecycle.restart")}
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="border-[var(--danger)]/60 text-[var(--danger)] hover:border-[var(--danger)] hover:text-[var(--danger)]"
-            onClick={() => setConfirmAction("stop")}
-            disabled={busy}
-          >
-            {busyAction === "stop" ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Power className="h-3.5 w-3.5" />
-            )}
-            {t("lifecycle.stop")}
-          </Button>
+          {canRestart && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setConfirmAction("restart")}
+              disabled={busy}
+            >
+              {busyAction === "restart" ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RotateCcw className="h-3.5 w-3.5" />
+              )}
+              {t("lifecycle.restart")}
+            </Button>
+          )}
+          {canStop && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="border-[var(--danger)]/60 text-[var(--danger)] hover:border-[var(--danger)] hover:text-[var(--danger)]"
+              onClick={() => setConfirmAction("stop")}
+              disabled={busy}
+            >
+              {busyAction === "stop" ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Power className="h-3.5 w-3.5" />
+              )}
+              {t("lifecycle.stop")}
+            </Button>
+          )}
         </div>
       </CardContent>
       <LifecycleConfirmDialog
@@ -1089,6 +1196,7 @@ function AccountModeRestartNotice({
   onRestart: () => Promise<void>;
 }) {
   const { t } = useTranslation("service");
+  const canRestart = useCan()("service.restart.post");
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -1112,32 +1220,36 @@ function AccountModeRestartNotice({
         icon={Info}
         title={t("accountMode.restartNotice.title")}
         action={
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setConfirming(true)}
-            disabled={busyAction !== null}
-          >
-            {busyAction === "restart" ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <RotateCcw className="h-3.5 w-3.5" />
-            )}
-            {t("lifecycle.restart")}
-          </Button>
+          canRestart ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setConfirming(true)}
+              disabled={busyAction !== null}
+            >
+              {busyAction === "restart" ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RotateCcw className="h-3.5 w-3.5" />
+              )}
+              {t("lifecycle.restart")}
+            </Button>
+          ) : undefined
         }
       >
         <p>{t("accountMode.restartNotice.detail")}</p>
         <CompactStaleState load={load} />
         {error !== null && <ErrorBanner message={error} />}
       </Notice>
-      <LifecycleConfirmDialog
-        action={confirming ? "restart" : null}
-        busyAction={busyAction}
-        onClose={() => setConfirming(false)}
-        onAction={restart}
-      />
+      {canRestart && (
+        <LifecycleConfirmDialog
+          action={confirming ? "restart" : null}
+          busyAction={busyAction}
+          onClose={() => setConfirming(false)}
+          onAction={restart}
+        />
+      )}
     </>
   );
 }
@@ -1241,7 +1353,9 @@ export function ServiceCard({
   onLifecycleAction,
   onAccountModeRestart,
 }: {
-  info: ServiceInfo;
+  /** The service info; null while the host denies the service read, which
+   *  leaves the cards that need no info. */
+  info: ServiceInfo | null;
   activeTab: ServiceTab;
   onTabChange: (tab: ServiceTab) => void;
   onDatabaseReset: () => void;
@@ -1255,9 +1369,12 @@ export function ServiceCard({
   const { t } = useTranslation("service");
   const { t: tc } = useTranslation();
   const { t: tmcp } = useTranslation("mcp");
-  const { load: mcpLoad } = useMcpAccess();
-  const accountMode = useAccountMode();
+  const can = useCan();
+  const canReadMcp = can("mcp-access.list.get");
+  const { load: mcpLoad } = useMcpAccess(canReadMcp);
+  const accountMode = useAccountMode(can("account-mode.get"));
   const mcpCommands = mcpLoad.state === "ready" ? mcpLoad.data : null;
+  const shows = (tab: ServiceTab) => canShowTab(tab, can);
   return (
     <Tabs
       value={activeTab}
@@ -1270,65 +1387,82 @@ export function ServiceCard({
         onRestart={onAccountModeRestart}
       />
       <TabsList aria-label={t("tabs.ariaLabel")}>
-        {serviceTabs.map(({ id, labelKey, icon: Icon }) => (
-          <TabsTrigger
-            key={id}
-            value={id}
-            // Radix reports only a changed value; the click also re-commits
-            // the selected tab, which drops a #logs hash.
-            onClick={() => onTabChange(id)}
-          >
-            <Icon className="h-3.5 w-3.5" />
-            {t(labelKey)}
-          </TabsTrigger>
-        ))}
+        {serviceTabs
+          .filter(({ id }) => shows(id))
+          .map(({ id, labelKey, icon: Icon }) => (
+            <TabsTrigger
+              key={id}
+              value={id}
+              // Radix reports only a changed value; the click also re-commits
+              // the selected tab, which drops a #logs hash.
+              onClick={() => onTabChange(id)}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              {t(labelKey)}
+            </TabsTrigger>
+          ))}
       </TabsList>
 
-      <TabsContent value="application" className="flex flex-col gap-y-4">
-        <Card>
-          <CardHeader>
-            <CardTitle>{t("application.title")}</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <StatRow
-              label={t("application.name")}
-              value={info.name || t("application.defaultName")}
-              mono={false}
-            />
-            {!info.release && (
-              <StatRow
-                label={t("application.build")}
-                value={
-                  <Badge variant="warn">{t("application.nonRelease")}</Badge>
-                }
-              />
-            )}
-          </CardContent>
-        </Card>
+      {shows("application") && (
+        <TabsContent value="application" className="flex flex-col gap-y-4">
+          {info !== null && (
+            <Card>
+              <CardHeader>
+                <CardTitle>{t("application.title")}</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <StatRow
+                  label={t("application.name")}
+                  value={info.name || t("application.defaultName")}
+                  mono={false}
+                />
+                {!info.release && (
+                  <StatRow
+                    label={t("application.build")}
+                    value={
+                      <Badge variant="warn">
+                        {t("application.nonRelease")}
+                      </Badge>
+                    }
+                  />
+                )}
+              </CardContent>
+            </Card>
+          )}
 
-        <ServiceLifecycleCard
-          busyAction={lifecycleBusyAction}
-          error={lifecycleError}
-          onAction={onLifecycleAction}
-        />
-      </TabsContent>
+          <ServiceLifecycleCard
+            busyAction={lifecycleBusyAction}
+            error={lifecycleError}
+            onAction={onLifecycleAction}
+          />
+        </TabsContent>
+      )}
 
-      <TabsContent value="engine">
-        <EngineInfoCard info={info} />
-      </TabsContent>
+      {shows("engine") && info !== null && (
+        <TabsContent value="engine">
+          <EngineInfoCard info={info} />
+        </TabsContent>
+      )}
 
-      <TabsContent value="account-mode" className="flex flex-col gap-y-4">
-        <AccountModeCard
-          poll={accountMode}
-          restart={onAccountModeRestart}
-          disabled={lifecycleBusyAction !== null}
-        />
-      </TabsContent>
+      {shows("account-mode") && (
+        <TabsContent value="account-mode" className="flex flex-col gap-y-4">
+          <AccountModeCard
+            poll={accountMode}
+            restart={onAccountModeRestart}
+            disabled={lifecycleBusyAction !== null}
+          />
+        </TabsContent>
+      )}
 
-      <TabsContent value="database" className="flex flex-col gap-y-4">
-        <DatabaseCard database={info.database} onReset={onDatabaseReset} />
-        <BackupCard />
-      </TabsContent>
+      {shows("database") && (
+        <TabsContent value="database" className="flex flex-col gap-y-4">
+          <DatabaseCard
+            database={info === null ? null : info.database}
+            onReset={onDatabaseReset}
+          />
+          <BackupCard />
+        </TabsContent>
+      )}
 
       <TabsContent value="api">
         <Card>
@@ -1356,71 +1490,75 @@ export function ServiceCard({
               </div>
             </div>
 
-            <div>
-              <div className="mb-1.5 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <p className="text-xs font-medium text-muted">
-                    {t("api.mcp")}
-                  </p>
-                  <CompactStaleState load={mcpLoad} />
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="nums text-[0.6875rem] text-muted-lt">
-                    /mcp
-                  </span>
-                  <Link
-                    to="/mcp-access"
-                    className="text-[0.6875rem] text-accent hover:underline"
-                  >
-                    {t("api.configureAccess")}
-                  </Link>
-                </div>
-              </div>
-              {mcpCommands === null ? (
-                <p className="text-xs text-muted-lt italic">
-                  {t("api.loadingCommands")}
-                </p>
-              ) : mcpCommands.length === 0 ? (
-                <p className="text-xs text-muted-lt italic">
-                  {t("api.noCommands")}
-                </p>
-              ) : (
-                <div className="flex flex-col gap-y-3">
-                  <div className="flex flex-col gap-y-1">
-                    {mcpCommands.map((cmd) => (
-                      <div
-                        key={cmd.name}
-                        className="flex items-start gap-2 text-xs"
-                      >
-                        <span
-                          className={
-                            cmd.protective
-                              ? "nums shrink-0 font-medium text-[var(--danger)]"
-                              : "nums shrink-0 font-medium text-text"
-                          }
-                        >
-                          {cmd.name}
-                        </span>
-                        <span className="text-muted-lt">
-                          {tmcp(`command.${cmd.name}.description`, {
-                            defaultValue:
-                              cmd.agentDescription || tc("value.none"),
-                          })}
-                        </span>
-                      </div>
-                    ))}
+            {canReadMcp && (
+              <div>
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <p className="text-xs font-medium text-muted">
+                      {t("api.mcp")}
+                    </p>
+                    <CompactStaleState load={mcpLoad} />
                   </div>
-                  <ConnectAgent />
+                  <div className="flex items-center gap-2">
+                    <span className="nums text-[0.6875rem] text-muted-lt">
+                      /mcp
+                    </span>
+                    <Link
+                      to="/mcp-access"
+                      className="text-[0.6875rem] text-accent hover:underline"
+                    >
+                      {t("api.configureAccess")}
+                    </Link>
+                  </div>
                 </div>
-              )}
-            </div>
+                {mcpCommands === null ? (
+                  <p className="text-xs text-muted-lt italic">
+                    {t("api.loadingCommands")}
+                  </p>
+                ) : mcpCommands.length === 0 ? (
+                  <p className="text-xs text-muted-lt italic">
+                    {t("api.noCommands")}
+                  </p>
+                ) : (
+                  <div className="flex flex-col gap-y-3">
+                    <div className="flex flex-col gap-y-1">
+                      {mcpCommands.map((cmd) => (
+                        <div
+                          key={cmd.name}
+                          className="flex items-start gap-2 text-xs"
+                        >
+                          <span
+                            className={
+                              cmd.protective
+                                ? "nums shrink-0 font-medium text-[var(--danger)]"
+                                : "nums shrink-0 font-medium text-text"
+                            }
+                          >
+                            {cmd.name}
+                          </span>
+                          <span className="text-muted-lt">
+                            {tmcp(`command.${cmd.name}.description`, {
+                              defaultValue:
+                                cmd.agentDescription || tc("value.none"),
+                            })}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                    <ConnectAgent />
+                  </div>
+                )}
+              </div>
+            )}
           </CardContent>
         </Card>
       </TabsContent>
 
-      <TabsContent value="logs">
-        <LogsCard />
-      </TabsContent>
+      {shows("logs") && (
+        <TabsContent value="logs">
+          <LogsCard />
+        </TabsContent>
+      )}
 
       <TabsContent value="security" className="flex flex-col gap-y-4">
         <AccessTokensProvider>
@@ -1437,7 +1575,10 @@ export function Service() {
   const { t } = useTranslation("service");
   const { t: tc } = useTranslation();
   const [serviceRefreshKey, setServiceRefreshKey] = useState(0);
-  const { load, reload } = useService(serviceRefreshKey);
+  const can = useCan();
+  // The header read feeds only the info cards and the load marks below.
+  const canReadService = can("service.get");
+  const { load, reload } = useService(serviceRefreshKey, canReadService);
   const { restartMarketData, restartService, stopService } = useOfficerApi();
   const location = useLocation();
   const navigate = useNavigate();
@@ -1459,7 +1600,11 @@ export function Service() {
       setLifecycleBusyAction(null);
     }
   }, [load]);
-  const displayedTab: ServiceTab =
+  // The hash and the selected tab name a tab only while the host allows it;
+  // otherwise the page shows the first allowed one (the API and Security tabs
+  // always are).
+  const allowedTabs = serviceTabs.filter(({ id }) => canShowTab(id, can));
+  const requestedTab: ServiceTab =
     location.hash === "#logs"
       ? "logs"
       : location.hash === "#account-mode"
@@ -1467,20 +1612,26 @@ export function Service() {
         : location.hash === "#security"
           ? "security"
           : activeTab;
+  const displayedTab: ServiceTab = allowedTabs.some(
+    ({ id }) => id === requestedTab,
+  )
+    ? requestedTab
+    : allowedTabs[0].id;
 
   useEffect(() => {
     if (location.hash !== "#logs") {
       scrolledToLogs.current = false;
       return;
     }
-    if (scrolledToLogs.current || load.state !== "ready") {
+    // Without the service read the page never waits for it.
+    if (scrolledToLogs.current || (canReadService && load.state !== "ready")) {
       return;
     }
     scrolledToLogs.current = true;
     window.requestAnimationFrame(() => {
       document.getElementById("logs")?.scrollIntoView({ block: "start" });
     });
-  }, [load.state, location.hash]);
+  }, [canReadService, load.state, location.hash]);
 
   const selectTab = (tab: ServiceTab) => {
     setActiveTab(tab);
@@ -1507,6 +1658,13 @@ export function Service() {
     try {
       if (action === "restart") {
         await restartService();
+        if (!canReadService) {
+          // Only the service poll observes recovery and it is off without the
+          // read, so waiting for it would keep every restart and stop entry
+          // busy until reload: the accepted restart ends the busy state here.
+          setLifecycleBusyAction(null);
+          return;
+        }
         // Acceptance precedes shutdown. Restart the background poll so an
         // expected disconnect preserves the page until the service is back.
         awaitingRestartRecovery.current = true;
@@ -1532,41 +1690,45 @@ export function Service() {
       title={t("title")}
       actions={
         <>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              void restartFeeds();
-            }}
-            disabled={restarting}
-            aria-label={t("restartFeedsAriaLabel")}
-          >
-            {restarting ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <RotateCcw className="h-3.5 w-3.5" />
-            )}
-            {tc("actions.restartFeeds")}
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={reload}
-            disabled={refreshing}
-            aria-label={t("refreshAriaLabel")}
-          >
-            {refreshing ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <RefreshCw className="h-3.5 w-3.5" />
-            )}
-            {tc("actions.refresh")}
-          </Button>
+          {can("market-data.restart.post") && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                void restartFeeds();
+              }}
+              disabled={restarting}
+              aria-label={t("restartFeedsAriaLabel")}
+            >
+              {restarting ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RotateCcw className="h-3.5 w-3.5" />
+              )}
+              {tc("actions.restartFeeds")}
+            </Button>
+          )}
+          {canReadService && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={reload}
+              disabled={refreshing}
+              aria-label={t("refreshAriaLabel")}
+            >
+              {refreshing ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5" />
+              )}
+              {tc("actions.refresh")}
+            </Button>
+          )}
         </>
       }
     >
       <SensitiveDataBanner />
-      {load.state === "loading" && (
+      {canReadService && load.state === "loading" && (
         <div
           role="status"
           aria-busy="true"
@@ -1590,7 +1752,7 @@ export function Service() {
       {load.state === "error" && (
         <ErrorState message={load.error} onRetry={reload} />
       )}
-      {load.state === "ready" && (
+      {(!canReadService || load.state === "ready") && (
         <ServiceCard
           info={load.data}
           activeTab={displayedTab}

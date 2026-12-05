@@ -185,10 +185,13 @@ export function AccountModeChoice({
   const blocked = busy || disabled;
   // A stored choice the running process does not apply yet saves again, so a
   // restart that was refused can be requested once more.
+  // A choice that restarts Officer is not offered when the restart is denied.
+  const restartDenied =
+    request !== null && !canRestart && restarts(request, features, state.live);
   const canSave =
     request !== null &&
     (!isStored(request, state) || state.restartRequired) &&
-    (canRestart || !restarts(request, features, state.live)) &&
+    !restartDenied &&
     !blocked;
 
   useEffect(() => {
@@ -322,14 +325,16 @@ export function AccountModeChoice({
             disabled={blocked}
           />
           {/* Right under the choice, so the mode details never move it. */}
-          <Button
-            type="button"
-            size="sm"
-            onClick={requestSave}
-            disabled={!canSave}
-          >
-            {tc("actions.save")}
-          </Button>
+          {!restartDenied && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={requestSave}
+              disabled={!canSave}
+            >
+              {tc("actions.save")}
+            </Button>
+          )}
           {outcome === "saved" && (
             <p role="status" className="text-xs font-medium text-[var(--ok)]">
               {t("accountMode.saved")}
