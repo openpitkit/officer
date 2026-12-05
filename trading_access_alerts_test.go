@@ -199,7 +199,7 @@ func mixedAlertApp(t *testing.T, channels []alerts.Channel, configure ...func(*f
 	}
 	var opened store.Store
 	var local node.Node
-	builder.SetNodeBuilder(func(ctx context.Context, st store.Store, fatal frameworkapp.FatalShutdownHook) (node.Node, engine.Engine, error) {
+	builder.SetNodeBuilder(func(ctx context.Context, st store.Store, fatal frameworkapp.FatalShutdownHook, options ...node.LocalOption) (node.Node, engine.Engine, error) {
 		opened = st
 		realm, err := st.ForRealm(ctx, domain.DefaultRealm)
 		if err != nil {
@@ -223,7 +223,7 @@ func mixedAlertApp(t *testing.T, channels []alerts.Channel, configure ...func(*f
 			return nil, nil, err
 		}
 		sink := &mixedAlertQuoteSink{changed: make(chan struct{})}
-		n, eng, err := node.NewLocalNode(ctx, domain.DefaultRealm, st, func(engine.Snapshot) (engine.Engine, error) { return &fakeEngine{running: true, sink: sink}, nil }, fatal)
+		n, eng, err := node.NewLocalNode(ctx, domain.DefaultRealm, st, func(engine.Snapshot) (engine.Engine, error) { return &fakeEngine{running: true, sink: sink}, nil }, fatal, options...)
 		local = n
 		return n, eng, err
 	})
@@ -306,7 +306,7 @@ func TestMixedAlertAutomaticGrantsCompleteOutsideBackendLocks(t *testing.T) {
 			caller := domain.Caller{Source: domain.SourcePanel, Principal: domain.PrincipalOperator}
 			ctx := auth.ContextWithCaller(t.Context(), caller)
 			paper, live := seedMixedAlertConnections(t, realm)
-			if err := local.PutTradingAccess(ctx, domain.TradingAccess{Account: "default", Connection: paper}, false, caller); err != nil {
+			if err := local.PutTradingAccess(ctx, node.NewMutationKey(), domain.TradingAccess{Account: "default", Connection: paper}, false, caller); err != nil {
 				t.Fatal(err)
 			}
 			if operation == "enable regrant" {
@@ -479,7 +479,7 @@ func TestMixedAlertInstalledAccountScopeAcrossRESTAndMCP(t *testing.T) {
 			caller := domain.Caller{Source: domain.SourcePanel, Principal: domain.PrincipalOperator}
 			ctx := auth.ContextWithCaller(t.Context(), caller)
 			paper, live := seedMixedAlertConnections(t, realm)
-			if err := local.PutTradingAccess(ctx, domain.TradingAccess{Account: "hidden", Connection: paper}, false, caller); err != nil {
+			if err := local.PutTradingAccess(ctx, node.NewMutationKey(), domain.TradingAccess{Account: "hidden", Connection: paper}, false, caller); err != nil {
 				t.Fatal(err)
 			}
 			archive, err := realm.ExportBackup(ctx, backup.Scope{Sections: []backup.Section{backup.SectionTrading}})
@@ -736,7 +736,7 @@ func TestRegisteredMixedTradingAccessAlertAndAcknowledgement(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := local.PutTradingAccess(ctx, domain.TradingAccess{Account: "desk", Connection: connection.ExternalID}, false, caller); err != nil {
+		if err := local.PutTradingAccess(ctx, node.NewMutationKey(), domain.TradingAccess{Account: "desk", Connection: connection.ExternalID}, false, caller); err != nil {
 			t.Fatal(err)
 		}
 	}

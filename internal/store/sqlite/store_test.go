@@ -47,6 +47,7 @@ import (
 	fwstore "go.openpit.dev/officer/framework/store"
 	"go.openpit.dev/officer/framework/store/schema"
 	"go.openpit.dev/officer/internal/access"
+	"go.openpit.dev/officer/internal/store/relational"
 	sqlitedriver "modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 )
@@ -1187,16 +1188,16 @@ func TestTimeStrTextOrderIsChronological(t *testing.T) {
 	base := time.Date(2026, time.September, 15, 10, 0, 0, 0, time.UTC)
 	earlier := base.Add(123450 * time.Microsecond)
 	later := base.Add(123456 * time.Microsecond)
-	earlierText, laterText := timeStr(earlier), timeStr(later)
-	if len(earlierText) != len(laterText) || len(earlierText) != len(timeStr(base)) {
+	earlierText, laterText := relational.TimeString(earlier), relational.TimeString(later)
+	if len(earlierText) != len(laterText) || len(earlierText) != len(relational.TimeString(base)) {
 		t.Fatalf(
-			"timeStr widths differ: %q %q %q", earlierText, laterText, timeStr(base),
+			"timeStr widths differ: %q %q %q", earlierText, laterText, relational.TimeString(base),
 		)
 	}
 	if earlierText >= laterText {
 		t.Fatalf("text order %q >= %q, want chronological", earlierText, laterText)
 	}
-	if got := timeStr(later.In(time.FixedZone("plus-one", 3600))); got != laterText {
+	if got := relational.TimeString(later.In(time.FixedZone("plus-one", 3600))); got != laterText {
 		t.Fatalf("timeStr of a non-UTC time = %q, want %q", got, laterText)
 	}
 	parsed, err := time.Parse(time.RFC3339Nano, earlierText)

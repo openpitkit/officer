@@ -60,7 +60,10 @@ func (n *limitTestNode) SpotFundsLimitMode(context.Context) (domain.SpotFundsLim
 	return n.modeState, n.modeErr
 }
 
-func (n *limitTestNode) SetSpotFundsLimitMode(_ context.Context, mode domain.SpotFundsLimitMode, caller domain.Caller) error {
+func (n *limitTestNode) SetSpotFundsLimitMode(
+	_ context.Context, _ node.MutationKey,
+	mode domain.SpotFundsLimitMode, caller domain.Caller,
+) error {
 	n.storageMu.Lock()
 	defer n.storageMu.Unlock()
 	n.modeWriteCalls++
@@ -214,14 +217,14 @@ func TestServicePutSpotFundsLimitModeValidatesBeforeNode(t *testing.T) {
 }
 
 func (n *limitTestNode) DeleteLimit(
-	_ context.Context, _ node.LimitTarget, _ domain.Caller,
+	_ context.Context, _ node.MutationKey, _ node.LimitTarget, _ domain.Caller,
 ) (marketdata.Sink, error) {
 	n.deleteCalls++
 	return nil, nil
 }
 
 func (n *limitTestNode) PutSpotFundsPnlBoundsLimit(
-	_ context.Context,
+	_ context.Context, _ node.MutationKey,
 	limit domain.LimitSpotFundsPnlBounds,
 	write domain.LimitWrite,
 	_ domain.MissingAccountPolicy,
@@ -236,7 +239,7 @@ func (n *limitTestNode) PutSpotFundsPnlBoundsLimit(
 }
 
 func (n *limitTestNode) PutRateLimit(
-	_ context.Context, limit domain.LimitRate, write domain.LimitWrite,
+	_ context.Context, _ node.MutationKey, limit domain.LimitRate, write domain.LimitWrite,
 	_ domain.MissingAccountPolicy, _ domain.Caller,
 ) (marketdata.Sink, error) {
 	n.storageMu.Lock()
@@ -248,7 +251,7 @@ func (n *limitTestNode) PutRateLimit(
 }
 
 func (n *limitTestNode) PutOrderSizeLimit(
-	_ context.Context, limit domain.LimitOrderSize, write domain.LimitWrite,
+	_ context.Context, _ node.MutationKey, limit domain.LimitOrderSize, write domain.LimitWrite,
 	_ domain.MissingAccountPolicy, _ domain.Caller,
 ) (marketdata.Sink, error) {
 	n.storageMu.Lock()
@@ -260,7 +263,7 @@ func (n *limitTestNode) PutOrderSizeLimit(
 }
 
 func (n *limitTestNode) PutPositionLimit(
-	_ context.Context, limit domain.LimitPosition, write domain.LimitWrite,
+	_ context.Context, _ node.MutationKey, limit domain.LimitPosition, write domain.LimitWrite,
 	_ domain.MissingAccountPolicy, _ domain.Caller,
 ) (marketdata.Sink, error) {
 	n.storageMu.Lock()
@@ -972,7 +975,10 @@ func TestServiceLimitModeWriteReadsStoredValue(t *testing.T) {
 	}
 }
 
-func (n *limitTestNode) DeleteAccount(_ context.Context, code domain.AccountID, force bool, _ domain.Caller) error {
+func (n *limitTestNode) DeleteAccount(
+	_ context.Context, _ node.MutationKey,
+	code domain.AccountID, force bool, _ domain.Caller,
+) error {
 	n.storageMu.Lock()
 	defer n.storageMu.Unlock()
 	if !force {
@@ -985,7 +991,10 @@ func (n *limitTestNode) DeleteAccount(_ context.Context, code domain.AccountID, 
 	return nil
 }
 
-func (n *limitTestNode) UpdateAccount(_ context.Context, oldCode domain.AccountID, account domain.Account, _ domain.Caller) (domain.Account, error) {
+func (n *limitTestNode) UpdateAccount(
+	_ context.Context, _ node.MutationKey,
+	oldCode domain.AccountID, account domain.Account, _ domain.Caller,
+) (domain.Account, error) {
 	n.storageMu.Lock()
 	defer n.storageMu.Unlock()
 	n.limits.OrderSizeLimits = slices.Clone(n.limits.OrderSizeLimits)
@@ -997,7 +1006,10 @@ func (n *limitTestNode) UpdateAccount(_ context.Context, oldCode domain.AccountI
 	return account, nil
 }
 
-func (n *limitTestNode) DeleteGroup(_ context.Context, code string, force bool, _ domain.Caller) error {
+func (n *limitTestNode) DeleteGroup(
+	_ context.Context, _ node.MutationKey,
+	code string, force bool, _ domain.Caller,
+) error {
 	n.storageMu.Lock()
 	defer n.storageMu.Unlock()
 	if !force {
@@ -1012,7 +1024,10 @@ func (n *limitTestNode) DeleteGroup(_ context.Context, code string, force bool, 
 	return nil
 }
 
-func (n *limitTestNode) UpdateGroup(_ context.Context, oldCode string, group domain.AccountGroup, _ domain.Caller) (domain.AccountGroup, error) {
+func (n *limitTestNode) UpdateGroup(
+	_ context.Context, _ node.MutationKey,
+	oldCode string, group domain.AccountGroup, _ domain.Caller,
+) (domain.AccountGroup, error) {
 	n.storageMu.Lock()
 	defer n.storageMu.Unlock()
 	n.limits.SpotFundsPnlBoundsLimits = slices.Clone(n.limits.SpotFundsPnlBoundsLimits)
@@ -1024,7 +1039,10 @@ func (n *limitTestNode) UpdateGroup(_ context.Context, oldCode string, group dom
 	return group, nil
 }
 
-func (n *limitTestNode) UpdateAsset(_ context.Context, oldCode string, asset domain.Asset, _ domain.Caller) (domain.Asset, error) {
+func (n *limitTestNode) UpdateAsset(
+	_ context.Context, _ node.MutationKey,
+	oldCode string, asset domain.Asset, _ domain.Caller,
+) (domain.Asset, error) {
 	n.storageMu.Lock()
 	defer n.storageMu.Unlock()
 	n.limits.OrderSizeLimits = slices.Clone(n.limits.OrderSizeLimits)
@@ -1048,20 +1066,29 @@ func (n *interleavingLimitNode) afterFirstWrite(err error) {
 	}
 }
 
-func (n *interleavingLimitNode) PutOrderSizeLimit(ctx context.Context, limit domain.LimitOrderSize, write domain.LimitWrite, missing domain.MissingAccountPolicy, caller domain.Caller) (marketdata.Sink, error) {
-	sink, err := n.Node.PutOrderSizeLimit(ctx, limit, write, missing, caller)
+func (n *interleavingLimitNode) PutOrderSizeLimit(
+	ctx context.Context, mutationKey node.MutationKey,
+	limit domain.LimitOrderSize, write domain.LimitWrite, missing domain.MissingAccountPolicy, caller domain.Caller,
+) (marketdata.Sink, error) {
+	sink, err := n.Node.PutOrderSizeLimit(ctx, mutationKey, limit, write, missing, caller)
 	n.afterFirstWrite(err)
 	return sink, err
 }
 
-func (n *interleavingLimitNode) PutSpotFundsPnlBoundsLimit(ctx context.Context, limit domain.LimitSpotFundsPnlBounds, write domain.LimitWrite, missing domain.MissingAccountPolicy, caller domain.Caller) (marketdata.Sink, error) {
-	sink, err := n.Node.PutSpotFundsPnlBoundsLimit(ctx, limit, write, missing, caller)
+func (n *interleavingLimitNode) PutSpotFundsPnlBoundsLimit(
+	ctx context.Context, mutationKey node.MutationKey,
+	limit domain.LimitSpotFundsPnlBounds, write domain.LimitWrite, missing domain.MissingAccountPolicy, caller domain.Caller,
+) (marketdata.Sink, error) {
+	sink, err := n.Node.PutSpotFundsPnlBoundsLimit(ctx, mutationKey, limit, write, missing, caller)
 	n.afterFirstWrite(err)
 	return sink, err
 }
 
-func (n *interleavingLimitNode) SetSpotFundsLimitMode(ctx context.Context, mode domain.SpotFundsLimitMode, caller domain.Caller) error {
-	err := n.Node.SetSpotFundsLimitMode(ctx, mode, caller)
+func (n *interleavingLimitNode) SetSpotFundsLimitMode(
+	ctx context.Context, mutationKey node.MutationKey,
+	mode domain.SpotFundsLimitMode, caller domain.Caller,
+) error {
+	err := n.Node.SetSpotFundsLimitMode(ctx, mutationKey, mode, caller)
 	n.afterFirstWrite(err)
 	return err
 }

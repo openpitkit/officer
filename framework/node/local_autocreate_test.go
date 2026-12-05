@@ -55,7 +55,7 @@ func TestEnsureAccountAndAssetsValidatesPolicyOnFastPath(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	n, _ := newTestNode(t, newFakeEngine())
-	if _, err := n.CreateAccount(ctx, testAccount("acc-1"), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("acc-1"), testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 
@@ -99,7 +99,7 @@ func TestUpsertMarketDataInstrumentCreatesAssets(t *testing.T) {
 		Instance: instance.ExternalID, ExternalSymbol: "BTCUSDT",
 		BaseAsset: "BTC", QuoteAsset: "USDT", Enabled: true,
 	}
-	if err := n.UpsertMarketDataInstrument(ctx, instrument, testCaller); err != nil {
+	if err := n.UpsertMarketDataInstrument(ctx, NewMutationKey(), instrument, testCaller); err != nil {
 		t.Fatalf("UpsertMarketDataInstrument: %v", err)
 	}
 	for _, code := range []string{"BTC", "USDT"} {
@@ -144,14 +144,14 @@ func TestUpsertInstrumentUnknownTargetCreatesNoAsset(t *testing.T) {
 		t.Fatalf("NewExternalID: %v", err)
 	}
 
-	err = n.UpsertMarketDataInstrument(ctx, domain.MarketDataInstrument{
+	err = n.UpsertMarketDataInstrument(ctx, NewMutationKey(), domain.MarketDataInstrument{
 		Instance: unknown, ExternalSymbol: "BTCUSDT",
 		BaseAsset: "BTC", QuoteAsset: "USDT", Enabled: true,
 	}, testCaller)
 	if !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("UpsertMarketDataInstrument(unknown instance) = %v, want ErrNotFound", err)
 	}
-	err = n.UpsertTradingInstrument(ctx, domain.TradingInstrument{
+	err = n.UpsertTradingInstrument(ctx, NewMutationKey(), domain.TradingInstrument{
 		Connection: unknown, ExternalSymbol: "ETHUSDT",
 		BaseAsset: "ETH", QuoteAsset: "USDT", Enabled: true,
 	}, testCaller)
@@ -177,7 +177,7 @@ func TestUpsertTradingInstrumentCreatesAssets(t *testing.T) {
 		Connection: connection.ExternalID, ExternalSymbol: "BTCUSDT",
 		BaseAsset: "BTC", QuoteAsset: "USDT", Enabled: true,
 	}
-	if err := n.UpsertTradingInstrument(ctx, instrument, testCaller); err != nil {
+	if err := n.UpsertTradingInstrument(ctx, NewMutationKey(), instrument, testCaller); err != nil {
 		t.Fatalf("UpsertTradingInstrument: %v", err)
 	}
 	for _, code := range []string{"BTC", "USDT"} {
@@ -295,10 +295,10 @@ func TestAutoCreateInheritsDefaultCurrencyWithoutAccountOverride(t *testing.T) {
 	if err := n.realm.CreatePrincipal(ctx, domain.Principal{Code: testCaller.Principal}); err != nil && !errors.Is(err, domain.ErrAlreadyExists) {
 		t.Fatalf("CreatePrincipal(%s): %v", testCaller.Principal, err)
 	}
-	if _, err := n.CreateAsset(ctx, domain.Asset{Code: "USD"}, testCaller); err != nil {
+	if _, err := n.CreateAsset(ctx, NewMutationKey(), domain.Asset{Code: "USD"}, testCaller); err != nil {
 		t.Fatalf("CreateAsset(USD): %v", err)
 	}
-	if err := n.SetDefaultGroupCurrency(ctx, "USD", testCaller); err != nil {
+	if err := n.SetDefaultGroupCurrency(ctx, NewMutationKey(), "USD", testCaller); err != nil {
 		t.Fatalf("SetDefaultGroupCurrency: %v", err)
 	}
 	eng.mu.Lock()
@@ -306,7 +306,7 @@ func TestAutoCreateInheritsDefaultCurrencyWithoutAccountOverride(t *testing.T) {
 	eng.mu.Unlock()
 
 	if _, err := n.ApplyAdjustment(
-		ctx,
+		ctx, NewMutationKey(),
 		"fresh",
 		"",
 		domain.AdjustmentRequest{
@@ -342,7 +342,7 @@ func TestAutoCreateDoesNotTouchAccountCurrencyOverride(t *testing.T) {
 	eng := newFakeEngine()
 	eng.enforceResolver = true
 	n, probe := newRebuildProbeNode(t, eng)
-	if err := n.SetDefaultGroupCurrency(ctx, "USD", testCaller); err != nil {
+	if err := n.SetDefaultGroupCurrency(ctx, NewMutationKey(), "USD", testCaller); err != nil {
 		t.Fatalf("SetDefaultGroupCurrency: %v", err)
 	}
 	err := n.ensureAccountAndAssetsRegisteredExclusive(
@@ -373,7 +373,7 @@ func TestAutoCreatePublishesAccountWithoutRebuild(t *testing.T) {
 	ctx := context.Background()
 
 	if _, err := n.ApplyAdjustment(
-		ctx,
+		ctx, NewMutationKey(),
 		"fresh",
 		"",
 		domain.AdjustmentRequest{

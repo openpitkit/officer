@@ -124,7 +124,7 @@ func TestNodeFailedRestoreKeepsTestPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = target.Close() })
-	if _, _, err := target.RestoreBackup(ctx, archive, backup.RestoreOptions{
+	if _, _, err := target.RestoreBackup(ctx, node.NewMutationKey(), archive, backup.RestoreOptions{
 		Scope: scope, Mode: backup.RestoreModeOverwrite,
 	}, auth.SystemCaller()); !errors.Is(err, cause) {
 		t.Fatalf("restore error = %v, want audit failure", err)

@@ -1459,7 +1459,7 @@ func (r *cancellationAwareOrderRealm) AppendAudit(ctx context.Context, entry sto
 // migrated, empty) store and writes one startup hydrate audit row, so a fresh
 // node already has exactly one audit row. It returns the node and the bound
 // realm handle for direct store assertions.
-func newTestNode(t *testing.T, eng *fakeEngine) (*localNode, store.RealmStore) {
+func newTestNode(t *testing.T, eng *fakeEngine, options ...LocalOption) (*localNode, store.RealmStore) {
 	t.Helper()
 	st := newMemoryStore("node.db")
 	ctx := context.Background()
@@ -1469,7 +1469,7 @@ func newTestNode(t *testing.T, eng *fakeEngine) (*localNode, store.RealmStore) {
 	t.Cleanup(func() { _ = st.Close() })
 
 	var seed engine.Snapshot
-	n, _, err := NewLocalNode(ctx, domain.DefaultRealm, st, fakeBuild(eng, &seed), failOnFatal(t))
+	n, _, err := NewLocalNode(ctx, domain.DefaultRealm, st, fakeBuild(eng, &seed), failOnFatal(t), options...)
 	if err != nil {
 		t.Fatalf("NewLocalNode: %v", err)
 	}
@@ -1483,11 +1483,11 @@ func newTestNode(t *testing.T, eng *fakeEngine) (*localNode, store.RealmStore) {
 // newTestNode but lets a test inject a failing realm decorator and its
 // fatal-shutdown hook; a test that expects no fail-stop passes failOnFatal(t).
 func newTestNodeWithStore(
-	t *testing.T, st store.Store, eng *fakeEngine, fatal func(error),
+	t *testing.T, st store.Store, eng *fakeEngine, fatal func(error), options ...LocalOption,
 ) *localNode {
 	t.Helper()
 	var seed engine.Snapshot
-	n, _, err := NewLocalNode(context.Background(), domain.DefaultRealm, st, fakeBuild(eng, &seed), fatal)
+	n, _, err := NewLocalNode(context.Background(), domain.DefaultRealm, st, fakeBuild(eng, &seed), fatal, options...)
 	if err != nil {
 		t.Fatalf("NewLocalNode: %v", err)
 	}
@@ -1521,7 +1521,7 @@ func seedTestPrincipal(t *testing.T, n *localNode) {
 	}
 	if eng, ok := n.currentEngine().(*fakeEngine); ok && eng.enforceResolver {
 		for _, code := range []string{"USD", "EUR", "AAPL"} {
-			if _, err := n.CreateAsset(ctx, domain.Asset{Code: code}, testCaller); err != nil &&
+			if _, err := n.CreateAsset(ctx, NewMutationKey(), domain.Asset{Code: code}, testCaller); err != nil &&
 				!errors.Is(err, domain.ErrAlreadyExists) {
 				t.Fatalf("CreateAsset(%s): %v", code, err)
 			}

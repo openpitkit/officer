@@ -97,14 +97,14 @@ func newEtoroRuntimeTest(t *testing.T) *etoroRuntimeTest {
 	t.Cleanup(h.server.Close)
 	t.Cleanup(h.close)
 	h.open()
-	_, err := h.n.CreateAccount(ctx, domain.Account{Code: "desk", Currency: "USD"}, h.caller)
+	_, err := h.n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk", Currency: "USD"}, h.caller)
 	h.must(err)
-	_, err = h.n.CreateAsset(ctx, domain.Asset{Code: "AAPL"}, h.caller)
+	_, err = h.n.CreateAsset(ctx, node.NewMutationKey(), domain.Asset{Code: "AAPL"}, h.caller)
 	h.must(err)
 	for asset, amount := range map[string]string{"USD": "1000", "EUR": "100", "AAPL": "10"} {
 		id, err := domain.NewExternalID()
 		h.must(err)
-		funding, err := h.n.ApplyAdjustment(ctx, "desk", id, domain.AdjustmentRequest{
+		funding, err := h.n.ApplyAdjustment(ctx, node.NewMutationKey(), "desk", id, domain.AdjustmentRequest{
 			Type: domain.AdjustmentTypeDeposit, Asset: asset, AverageEntryPrice: "1", RealizedPnl: "0",
 			Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: amount},
 		}, domain.MissingAccountReject, h.caller)
@@ -158,7 +158,7 @@ func (h *etoroRuntimeTest) open() {
 }
 
 func (h *etoroRuntimeTest) start() {
-	signer, err := signing.New(h.realm)
+	signer, err := signing.New(h.ctx, h.realm)
 	h.must(err)
 	service, err := backend.New(h.n, nil, signer, engine.LockSettlementPrice)
 	h.must(err)

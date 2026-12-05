@@ -298,7 +298,7 @@ func (r *Runtime) Read(ctx context.Context) (backend.AccountPnlResetScheduleStat
 }
 
 func (r *Runtime) audit(ctx context.Context, caller domain.Caller, value string) error {
-	err := r.node.AppendAudit(context.WithoutCancel(ctx), store.AuditEntry{
+	err := r.node.AppendAudit(context.WithoutCancel(ctx), node.NewMutationKey(), store.AuditEntry{
 		Action: domain.AuditActionSetSetting,
 		Detail: domain.NewAuditDetail(domain.AuditDetailSetSetting, domain.AuditDetailParams{"key": "account_pnl_reset_schedule", "value": value}),
 	}, caller)

@@ -32,6 +32,7 @@ import (
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/store"
 	"go.openpit.dev/officer/framework/trading"
+	"go.openpit.dev/officer/internal/store/relational"
 )
 
 func isolationRegistry(t testing.TB) *trading.Registry {
@@ -136,7 +137,7 @@ func isolationState(t testing.TB, r *realmStore) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows, err := scanStrings(db.QueryContext(context.Background(),
+	rows, err := relational.ScanStrings(db.QueryContext(context.Background(),
 		`SELECT 'account:' || code || ':' || COALESCE(group_id, 0) FROM account
 		 UNION ALL SELECT 'grant:' || COALESCE(account_id, 0) || ':' ||
 		 COALESCE(account_group_id, 0) || ':' || connection_id || ':' || venue_account

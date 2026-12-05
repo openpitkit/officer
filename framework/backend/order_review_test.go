@@ -28,6 +28,7 @@ import (
 
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/engine"
+	"go.openpit.dev/officer/framework/node"
 	fwsigning "go.openpit.dev/officer/framework/signing"
 	"go.openpit.dev/officer/framework/store"
 	"go.openpit.dev/officer/framework/trading"
@@ -217,7 +218,52 @@ func TestOrderReviewViewMissingHistory(t *testing.T) {
 	}
 }
 
+func (n *paperSendTestNode) reviewAttestor(ctx context.Context, id domain.ExternalID, caller domain.Caller,
+	request domain.AttestationRequestType, result *node.OrderOutcome) (node.OrderAttestor, error) {
+	detail, err := n.GetOrder(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	factory, err := n.attestor(ctx, n, node.OrderOperation{RequestType: request, Order: id, Caller: caller, Recorded: &detail})
+	if err != nil {
+		return nil, err
+	}
+	return func(o domain.Order, d node.OrderDecision) store.EventAttestor {
+		attest := factory(o, d)
+		return func(ctx context.Context, event domain.OrderEvent) (domain.EventAttestation, bool, error) {
+			att, ok, err := attest(ctx, event)
+			if err == nil && ok && att.RequestType == request &&
+				(event.Type == domain.OrderEventCancelled || event.Type == domain.OrderEventPreTradeAccepted || event.Type == domain.OrderEventPreTradeRejected) {
+				event.Attestation = &att
+				result.AttestedEvent = &event
+			}
+			return att, ok, err
+		}
+	}, nil
+}
+
 func (n *paperSendTestNode) ConfirmOrderReview(
+	ctx context.Context, _ node.MutationKey,
+	id domain.ExternalID, caller domain.Caller,
+) (node.OrderOutcome, engine.OrderResult, error) {
+	var outcome node.OrderOutcome
+	factory, err := n.reviewAttestor(ctx, id, caller, domain.AttestationRequestReviewConfirm, &outcome)
+	if err != nil {
+		return node.OrderOutcome{}, engine.OrderResult{}, err
+	}
+	var decision engine.OrderResult
+	build := func(o domain.Order, r engine.OrderResult) store.EventAttestor {
+		return factory(o, node.OrderDecision{Verdict: r.Verdict, Rejects: r.Rejects, Reviews: r.Reviews,
+			SettlementLockPrice: r.SettlementLockPrice})
+	}
+	outcome.Order, decision, err = n.confirmOrderReviewWithAttestor(ctx, id, caller, build)
+	if err != nil {
+		return node.OrderOutcome{}, engine.OrderResult{}, err
+	}
+	return outcome, decision, nil
+}
+
+func (n *paperSendTestNode) confirmOrderReviewWithAttestor(
 	ctx context.Context, id domain.ExternalID, _ domain.Caller,
 	attestFor func(domain.Order, engine.OrderResult) store.EventAttestor,
 ) (domain.Order, engine.OrderResult, error) {
@@ -225,6 +271,27 @@ func (n *paperSendTestNode) ConfirmOrderReview(
 }
 
 func (n *paperSendTestNode) ForceOrderReview(
+	ctx context.Context, _ node.MutationKey,
+	id domain.ExternalID, caller domain.Caller,
+) (node.OrderOutcome, engine.OrderResult, error) {
+	var outcome node.OrderOutcome
+	factory, err := n.reviewAttestor(ctx, id, caller, domain.AttestationRequestReviewForce, &outcome)
+	if err != nil {
+		return node.OrderOutcome{}, engine.OrderResult{}, err
+	}
+	var decision engine.OrderResult
+	build := func(o domain.Order, r engine.OrderResult) store.EventAttestor {
+		return factory(o, node.OrderDecision{Verdict: r.Verdict, Rejects: r.Rejects, Reviews: r.Reviews,
+			SettlementLockPrice: r.SettlementLockPrice})
+	}
+	outcome.Order, decision, err = n.forceOrderReviewWithAttestor(ctx, id, caller, build)
+	if err != nil {
+		return node.OrderOutcome{}, engine.OrderResult{}, err
+	}
+	return outcome, decision, nil
+}
+
+func (n *paperSendTestNode) forceOrderReviewWithAttestor(
 	ctx context.Context, id domain.ExternalID, _ domain.Caller,
 	attestFor func(domain.Order, engine.OrderResult) store.EventAttestor,
 ) (domain.Order, engine.OrderResult, error) {
@@ -312,6 +379,23 @@ func newTradingReviewTest(t *testing.T, held ...bool) (*Service, *paperSendTestN
 }
 
 func (n *paperSendTestNode) CancelOrderReview(
+	ctx context.Context, _ node.MutationKey,
+	id domain.ExternalID, caller domain.Caller,
+) (node.OrderOutcome, error) {
+	var outcome node.OrderOutcome
+	factory, err := n.reviewAttestor(ctx, id, caller, domain.AttestationRequestReviewCancel, &outcome)
+	if err != nil {
+		return node.OrderOutcome{}, err
+	}
+	build := factory(*n.order, node.OrderDecision{})
+	outcome.Order, err = n.cancelOrderReviewWithAttestor(ctx, id, caller, build)
+	if err != nil {
+		return node.OrderOutcome{}, err
+	}
+	return outcome, nil
+}
+
+func (n *paperSendTestNode) cancelOrderReviewWithAttestor(
 	ctx context.Context, id domain.ExternalID, _ domain.Caller,
 	attest store.EventAttestor,
 ) (domain.Order, error) {

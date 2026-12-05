@@ -41,10 +41,10 @@ func TestLocalNode_RestoreBackupPositionLimitOnlyConfiguresOnline(t *testing.T) 
 	limit := domain.LimitPosition{Mode: domain.RuleModeReject,
 		Scope: domain.ScopeAccountAsset, Account: "acc", Asset: "AAPL", MaxPosition: "100",
 	}
-	if _, err := n.PutPositionLimit(ctx, limit, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller); err != nil {
+	if _, err := n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller); err != nil {
 		t.Fatal(err)
 	}
-	archive, err := n.ExportBackup(ctx, backup.Scope{All: true}, testCaller)
+	archive, err := n.ExportBackup(ctx, NewMutationKey(), backup.Scope{All: true}, testCaller)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func TestLocalNode_RestoreBackupPositionLimitOnlyConfiguresOnline(t *testing.T) 
 			archive.Data.PositionLimits = []domain.LimitPosition{limit}
 		}
 		eng.configureCalls = nil
-		summary, sink, err := n.RestoreBackup(ctx, archive, backup.RestoreOptions{
+		summary, sink, err := n.RestoreBackup(ctx, NewMutationKey(), archive, backup.RestoreOptions{
 			Scope: backup.Scope{All: true}, Mode: backup.RestoreModeOverwrite,
 		}, testCaller)
 		if err != nil {
@@ -90,10 +90,10 @@ func TestLocalNode_RestoreBackupPublishesNewPositionLimitAxesOnline(t *testing.T
 	existing := domain.LimitPosition{Mode: domain.RuleModeReject,
 		Scope: domain.ScopeAccountAsset, Account: "acc", Asset: "AAPL", MaxPosition: "100",
 	}
-	if _, err := n.PutPositionLimit(ctx, existing, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller); err != nil {
+	if _, err := n.PutPositionLimit(ctx, NewMutationKey(), existing, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller); err != nil {
 		t.Fatal(err)
 	}
-	archive, err := n.ExportBackup(ctx, backup.Scope{All: true}, testCaller)
+	archive, err := n.ExportBackup(ctx, NewMutationKey(), backup.Scope{All: true}, testCaller)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestLocalNode_RestoreBackupPublishesNewPositionLimitAxesOnline(t *testing.T
 	}
 	eng.configureCalls = nil
 
-	summary, sink, err := n.RestoreBackup(ctx, archive, backup.RestoreOptions{
+	summary, sink, err := n.RestoreBackup(ctx, NewMutationKey(), archive, backup.RestoreOptions{
 		Scope: backup.Scope{All: true}, Mode: backup.RestoreModeOverwrite,
 	}, testCaller)
 	if err != nil {
@@ -149,11 +149,11 @@ func TestLocalNode_RestoreBackupDropsAssetPositionLimit(t *testing.T) {
 		Scope: domain.ScopeAccountAsset, Account: "acc", Asset: "MSFT", MaxPosition: "25",
 	}
 	for _, limit := range []domain.LimitPosition{removed, kept} {
-		if _, err := n.PutPositionLimit(ctx, limit, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller); err != nil {
+		if _, err := n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller); err != nil {
 			t.Fatal(err)
 		}
 	}
-	archive, err := n.ExportBackup(ctx, backup.Scope{All: true}, testCaller)
+	archive, err := n.ExportBackup(ctx, NewMutationKey(), backup.Scope{All: true}, testCaller)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +172,7 @@ func TestLocalNode_RestoreBackupDropsAssetPositionLimit(t *testing.T) {
 	}
 	eng.configureCalls = nil
 
-	summary, sink, err := n.RestoreBackup(ctx, archive, backup.RestoreOptions{
+	summary, sink, err := n.RestoreBackup(ctx, NewMutationKey(), archive, backup.RestoreOptions{
 		Scope: backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
 	}, testCaller)
 	if err != nil {
@@ -198,7 +198,7 @@ func TestLocalNode_ExportBackupAudits(t *testing.T) {
 	ctx := context.Background()
 	n, st := newTestNode(t, newFakeEngine())
 
-	if _, err := n.ExportBackup(ctx, backup.Scope{All: true}, testCaller); err != nil {
+	if _, err := n.ExportBackup(ctx, NewMutationKey(), backup.Scope{All: true}, testCaller); err != nil {
 		t.Fatalf("ExportBackup: %v", err)
 	}
 
@@ -368,7 +368,7 @@ func TestLocalNode_RestoreBackupPublishesInsertedAccountOnline(t *testing.T) {
 		},
 	)
 
-	summary, _, err := n.RestoreBackup(ctx, archive, backup.RestoreOptions{
+	summary, _, err := n.RestoreBackup(ctx, NewMutationKey(), archive, backup.RestoreOptions{
 		Scope: backup.Scope{All: true},
 		Mode:  backup.RestoreModeInsertMissing,
 	}, testCaller)
@@ -401,7 +401,7 @@ func TestLocalNode_RestoreBackupPublishesInsertedAccountOnline(t *testing.T) {
 		t.Fatalf("latest action = %q, want restore_backup", rows[0].Action)
 	}
 	if _, err := n.ApplyAdjustment(
-		ctx,
+		ctx, NewMutationKey(),
 		"restored",
 		"",
 		domain.AdjustmentRequest{
@@ -427,7 +427,7 @@ func TestLocalNode_RestoreBackupSettingsOnlyPublishesInsertedAssetOnline(
 	oldEngine := newFakeEngine()
 	oldEngine.enforceResolver = true
 	n, _ := newTestNode(t, oldEngine)
-	if _, err := n.CreateAccount(ctx, testAccount("restored"), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("restored"), testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	oldSink := oldEngine.MarketDataSink()
@@ -441,7 +441,7 @@ func TestLocalNode_RestoreBackupSettingsOnlyPublishesInsertedAssetOnline(
 		backup.Scope{Sections: []backup.Section{backup.SectionGeneralSettings}},
 		backup.Data{Assets: []backup.Asset{{Code: "restored-asset"}}},
 	)
-	summary, _, err := n.RestoreBackup(ctx, archive, backup.RestoreOptions{
+	summary, _, err := n.RestoreBackup(ctx, NewMutationKey(), archive, backup.RestoreOptions{
 		Scope: backup.Scope{Sections: []backup.Section{
 			backup.SectionGeneralSettings,
 		}},
@@ -460,7 +460,7 @@ func TestLocalNode_RestoreBackupSettingsOnlyPublishesInsertedAssetOnline(
 		t.Fatal("settings restore replaced market-data sink")
 	}
 	if _, err := n.ApplyAdjustment(
-		ctx,
+		ctx, NewMutationKey(),
 		"restored",
 		"",
 		domain.AdjustmentRequest{
@@ -493,7 +493,7 @@ func TestLocalNode_RestoreBackupSerializesAssetClassificationWithDelete(
 	eng := newFakeEngine()
 	eng.enforceResolver = true
 	n := newTestNodeWithStore(t, st, eng, failOnFatal(t))
-	asset, err := n.CreateAsset(ctx, domain.Asset{Code: "GOLD"}, testCaller)
+	asset, err := n.CreateAsset(ctx, NewMutationKey(), domain.Asset{Code: "GOLD"}, testCaller)
 	if err != nil {
 		t.Fatalf("CreateAsset: %v", err)
 	}
@@ -514,7 +514,7 @@ func TestLocalNode_RestoreBackupSerializesAssetClassificationWithDelete(
 	restored := make(chan restoreResult, 1)
 	go func() {
 		summary, _, err := n.RestoreBackup(
-			ctx,
+			ctx, NewMutationKey(),
 			testArchive(
 				backup.Scope{Sections: []backup.Section{backup.SectionGeneralSettings}},
 				backup.Data{Assets: []backup.Asset{{Code: asset.Code}}},
@@ -538,7 +538,7 @@ func TestLocalNode_RestoreBackupSerializesAssetClassificationWithDelete(
 	}
 	deleted := make(chan error, 1)
 	go func() {
-		deleted <- n.DeleteAsset(ctx, asset.Code, false, testCaller)
+		deleted <- n.DeleteAsset(ctx, NewMutationKey(), asset.Code, false, testCaller)
 	}()
 	releaseClassification()
 	result := <-restored
@@ -575,7 +575,7 @@ func TestLocalNode_RestoreBackupAssetOnlyRuntimeDeltaPublishesOnline(
 	oldEngine := newFakeEngine()
 	oldEngine.enforceResolver = true
 	n, _ := newTestNode(t, oldEngine)
-	if _, err := n.CreateAccount(ctx, testAccount("restored"), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("restored"), testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	before, err := n.realm.ExportBackup(ctx, backup.Scope{All: true})
@@ -594,7 +594,7 @@ func TestLocalNode_RestoreBackupAssetOnlyRuntimeDeltaPublishesOnline(
 	}
 
 	summary, _, err := n.RestoreBackup(
-		ctx,
+		ctx, NewMutationKey(),
 		testArchive(backup.Scope{All: true}, before.Data),
 		backup.RestoreOptions{
 			Scope: backup.Scope{All: true},
@@ -615,7 +615,7 @@ func TestLocalNode_RestoreBackupAssetOnlyRuntimeDeltaPublishesOnline(
 		t.Fatal("asset-only runtime restore replaced market-data sink")
 	}
 	if _, err := n.ApplyAdjustment(
-		ctx,
+		ctx, NewMutationKey(),
 		"restored",
 		"",
 		domain.AdjustmentRequest{
@@ -652,7 +652,7 @@ func TestLocalNode_RestoreBackupDetachesReconciliationAfterCommit(t *testing.T) 
 	n.fatal = func(err error) { fatalErr = err }
 
 	summary, _, err := n.RestoreBackup(
-		ctx,
+		ctx, NewMutationKey(),
 		testArchive(backup.Scope{All: true}, backup.Data{
 			Accounts: []backup.Account{{Code: "restored"}},
 		}),
@@ -684,11 +684,11 @@ func TestLocalNode_RestoreBackupOverwriteUpdatesRuntimeOnline(t *testing.T) {
 	eng := newFakeEngine()
 	eng.enforceResolver = true
 	n, _ := newTestNode(t, eng)
-	group, err := n.CreateGroup(ctx, domain.AccountGroup{Code: "desk"}, testCaller)
+	group, err := n.CreateGroup(ctx, NewMutationKey(), domain.AccountGroup{Code: "desk"}, testCaller)
 	if err != nil {
 		t.Fatalf("CreateGroup: %v", err)
 	}
-	account, err := n.CreateAccount(ctx, testAccount("existing"), testCaller)
+	account, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("existing"), testCaller)
 	if err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
@@ -696,7 +696,7 @@ func TestLocalNode_RestoreBackupOverwriteUpdatesRuntimeOnline(t *testing.T) {
 	prepared := newFakeEngine()
 	prepared.enforceResolver = true
 	n.build = fakeBuild(prepared, new(engine.Snapshot))
-	if _, err := n.PutRateLimit(ctx, initialRate, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller); err != nil {
+	if _, err := n.PutRateLimit(ctx, NewMutationKey(), initialRate, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller); err != nil {
 		t.Fatalf("PutRateLimit: %v", err)
 	}
 	eng = prepared
@@ -731,7 +731,7 @@ func TestLocalNode_RestoreBackupOverwriteUpdatesRuntimeOnline(t *testing.T) {
 		},
 	})
 
-	summary, sink, err := n.RestoreBackup(ctx, archive, backup.RestoreOptions{
+	summary, sink, err := n.RestoreBackup(ctx, NewMutationKey(), archive, backup.RestoreOptions{
 		Scope: backup.Scope{All: true}, Mode: backup.RestoreModeOverwrite,
 	}, testCaller)
 	if err != nil {
@@ -774,7 +774,7 @@ func TestLocalNode_RestoreBackupAccountDeletionStillRebuilds(t *testing.T) {
 	ctx := context.Background()
 	old := newFakeEngine()
 	n, _ := newTestNode(t, old)
-	if _, err := n.CreateAccount(ctx, testAccount("delete-me"), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("delete-me"), testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	next := newFakeEngine()
@@ -785,7 +785,7 @@ func TestLocalNode_RestoreBackupAccountDeletionStillRebuilds(t *testing.T) {
 	}
 
 	summary, sink, err := n.RestoreBackup(
-		ctx,
+		ctx, NewMutationKey(),
 		testArchive(backup.Scope{All: true}, backup.Data{}),
 		backup.RestoreOptions{
 			Scope: backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
@@ -818,7 +818,7 @@ func TestLocalNode_RestoreBackupReservesRestartBeforeCommit(t *testing.T) {
 	})
 	old := newFakeEngine()
 	n := newTestNodeWithStore(t, st, old, failOnFatal(t))
-	if _, err := n.CreateAccount(ctx, testAccount("delete-me"), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("delete-me"), testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	next := newFakeEngine()
@@ -837,7 +837,7 @@ func TestLocalNode_RestoreBackupReservesRestartBeforeCommit(t *testing.T) {
 	results := make(chan restoreResult, 1)
 	go func() {
 		summary, _, err := n.RestoreBackup(
-			ctx,
+			ctx, NewMutationKey(),
 			testArchive(backup.Scope{All: true}, backup.Data{}),
 			backup.RestoreOptions{
 				Scope: backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
@@ -887,7 +887,7 @@ func TestLocalNode_RestoreBackupPublishesDefaultCurrencyOnline(t *testing.T) {
 	}
 
 	summary, sink, err := n.RestoreBackup(
-		ctx,
+		ctx, NewMutationKey(),
 		testArchive(backup.Scope{All: true}, backup.Data{
 			Assets:               []backup.Asset{{Code: "EUR"}, {Code: "USD"}},
 			Accounts:             []backup.Account{{Code: "probe"}},
@@ -924,7 +924,7 @@ func TestLocalNode_RestoreBackupClearsDefaultCurrencyWithoutRemovingResolver(t *
 	eng.enforceResolver = true
 	n, _ := newTestNode(t, eng)
 	if _, _, err := n.RestoreBackup(
-		ctx,
+		ctx, NewMutationKey(),
 		testArchive(backup.Scope{All: true}, backup.Data{
 			Assets:               []backup.Asset{{Code: "EUR"}},
 			Accounts:             []backup.Account{{Code: "probe"}},
@@ -939,7 +939,7 @@ func TestLocalNode_RestoreBackupClearsDefaultCurrencyWithoutRemovingResolver(t *
 	}
 
 	summary, _, err := n.RestoreBackup(
-		ctx,
+		ctx, NewMutationKey(),
 		testArchive(backup.Scope{All: true}, backup.Data{
 			Assets:   []backup.Asset{{Code: "EUR"}, {Code: "USD"}},
 			Accounts: []backup.Account{{Code: "probe"}},
@@ -1020,7 +1020,7 @@ func TestLocalNode_RestoreBackupNonRuntimeScopePublishesForceIncludedGroup(t *te
 		},
 	)
 
-	summary, _, err := n.RestoreBackup(ctx, archive, backup.RestoreOptions{
+	summary, _, err := n.RestoreBackup(ctx, NewMutationKey(), archive, backup.RestoreOptions{
 		Scope: backup.Scope{Sections: []backup.Section{backup.SectionAuditLog}},
 		Mode:  backup.RestoreModeInsertMissing,
 	}, testCaller)
@@ -1042,7 +1042,7 @@ func TestLocalNode_RestoreBackupNonRuntimeScopePublishesForceIncludedGroup(t *te
 
 	// The store lists the group and, because the rebuild reconciled the resolver,
 	// a group block into it succeeds instead of failing with ErrInvalid.
-	if err := n.SetGroupBlocked(ctx, "restored-desk", true, "risk", testCaller); err != nil {
+	if err := n.SetGroupBlocked(ctx, NewMutationKey(), "restored-desk", true, "risk", testCaller); err != nil {
 		t.Fatalf("SetGroupBlocked into restored group: %v", err)
 	}
 	group, ok, err := n.realm.GetGroup(ctx, "restored-desk")
@@ -1057,7 +1057,7 @@ func TestLocalNode_RestoreBackupBuildFailureKeepsCommittedStoreAndFatals(t *test
 	ctx := context.Background()
 	oldEngine := newFakeEngine()
 	n, st := newTestNode(t, oldEngine)
-	if _, err := n.CreateAccount(ctx, testAccount("keep"), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("keep"), testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	buildErr := errors.New("build failed")
@@ -1071,7 +1071,7 @@ func TestLocalNode_RestoreBackupBuildFailureKeepsCommittedStoreAndFatals(t *test
 		backup.Data{Accounts: []backup.Account{{Code: "new"}}},
 	)
 
-	_, _, err := n.RestoreBackup(ctx, archive, backup.RestoreOptions{
+	_, _, err := n.RestoreBackup(ctx, NewMutationKey(), archive, backup.RestoreOptions{
 		Scope: backup.Scope{All: true},
 		Mode:  backup.RestoreModeReplaceAll,
 	}, testCaller)
@@ -1099,7 +1099,7 @@ func TestLocalNode_RestoreBackupPostSwapMirrorFailureDoesNotRollback(t *testing.
 	var fatalErr error
 	n, realm := newTestNode(t, old)
 	n.fatal = func(err error) { fatalErr = err }
-	if _, err := n.CreateAccount(ctx, testAccount("removed"), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("removed"), testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	next := &seedBlockEngine{
@@ -1114,7 +1114,7 @@ func TestLocalNode_RestoreBackupPostSwapMirrorFailureDoesNotRollback(t *testing.
 	}
 	archive := testArchive(backup.Scope{All: true}, backup.Data{})
 
-	_, _, err := n.RestoreBackup(ctx, archive, backup.RestoreOptions{
+	_, _, err := n.RestoreBackup(ctx, NewMutationKey(), archive, backup.RestoreOptions{
 		Scope: backup.Scope{All: true},
 		Mode:  backup.RestoreModeReplaceAll,
 	}, testCaller)
@@ -1168,7 +1168,7 @@ func TestLocalNode_RestoreBackupAuditFailureKeepsCommittedRuntimeAndFatals(t *te
 	}
 	n := nn.(*localNode)
 	seedTestPrincipal(t, n)
-	if _, err := n.CreateAccount(ctx, testAccount("keep"), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("keep"), testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	var fatalErr error
@@ -1178,7 +1178,7 @@ func TestLocalNode_RestoreBackupAuditFailureKeepsCommittedRuntimeAndFatals(t *te
 		backup.Data{Accounts: []backup.Account{{Code: "new"}}},
 	)
 
-	_, _, err = n.RestoreBackup(ctx, archive, backup.RestoreOptions{
+	_, _, err = n.RestoreBackup(ctx, NewMutationKey(), archive, backup.RestoreOptions{
 		Scope: backup.Scope{All: true},
 		Mode:  backup.RestoreModeReplaceAll,
 	}, testCaller)
@@ -1230,7 +1230,7 @@ func TestLocalNode_RestoreBackupRollsBackStoreOnAuditFailureWithoutRuntime(t *te
 		return &failRestoreAuditRealm{RealmStore: r}
 	})
 	n := newTestNodeWithStore(t, st, oldEngine, failOnFatal(t))
-	if _, err := n.CreateAccount(ctx, testAccount("keep-runtime"), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("keep-runtime"), testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	var fatalErr error
@@ -1240,7 +1240,7 @@ func TestLocalNode_RestoreBackupRollsBackStoreOnAuditFailureWithoutRuntime(t *te
 		backup.Data{McpAccess: map[string]bool{"submit_order": false}},
 	)
 
-	if _, _, err := n.RestoreBackup(ctx, archive, backup.RestoreOptions{
+	if _, _, err := n.RestoreBackup(ctx, NewMutationKey(), archive, backup.RestoreOptions{
 		// All means every section available in this archive, not every possible
 		// section. The manifest carries only general settings, so this restore is
 		// non-runtime and remains safely rollback-capable.
@@ -1323,7 +1323,7 @@ func TestLocalNode_RestoreBackupRollbackSuccessIsInternal(t *testing.T) {
 		backup.Data{McpAccess: map[string]bool{"submit_order": false}},
 	)
 
-	if _, _, err := n.RestoreBackup(ctx, archive, backup.RestoreOptions{
+	if _, _, err := n.RestoreBackup(ctx, NewMutationKey(), archive, backup.RestoreOptions{
 		// All means every section available in this archive, not every possible
 		// section. The manifest carries only general settings, so this restore is
 		// non-runtime and remains safely rollback-capable.
@@ -1381,7 +1381,7 @@ func TestLocalNode_RestoreBackupRollbackPreservesExactSelectors(t *testing.T) {
 		Key: "no_esign", Value: "0",
 	}}})
 
-	if _, _, err := n.RestoreBackup(ctx, archive, backup.RestoreOptions{
+	if _, _, err := n.RestoreBackup(ctx, NewMutationKey(), archive, backup.RestoreOptions{
 		Scope: scope,
 		Mode:  backup.RestoreModeReplaceAll,
 	}, testCaller); !errors.Is(err, errRestoreAuditFailed) {
@@ -1427,7 +1427,7 @@ func TestLocalNode_RestoreBackupDisablesTradingOnlyOnForwardRestore(t *testing.T
 	archive := testArchive(scope, backup.Data{})
 	archive.Manifest.Sections = []backup.Section{backup.SectionTrading}
 
-	if _, _, err := n.RestoreBackup(ctx, archive, backup.RestoreOptions{
+	if _, _, err := n.RestoreBackup(ctx, NewMutationKey(), archive, backup.RestoreOptions{
 		Scope:                     scope,
 		Mode:                      backup.RestoreModeReplaceAll,
 		DisableTradingConnections: true,
@@ -1477,7 +1477,7 @@ func TestLocalNode_RestoreBackupRollbackKeepsTradingFeeSeam(t *testing.T) {
 		return false, errSeam
 	}
 
-	if _, _, err := n.RestoreBackup(ctx, archive, backup.RestoreOptions{
+	if _, _, err := n.RestoreBackup(ctx, NewMutationKey(), archive, backup.RestoreOptions{
 		Scope:                             scope,
 		Mode:                              backup.RestoreModeReplaceAll,
 		TradingProviderRequiresFeeAccount: seam,
@@ -1530,7 +1530,7 @@ func TestLocalNode_RestoreBackupJoinsRollbackRestoreFailure(t *testing.T) {
 		backup.Data{McpAccess: map[string]bool{"submit_order": false}},
 	)
 
-	_, _, err = n.RestoreBackup(ctx, archive, backup.RestoreOptions{
+	_, _, err = n.RestoreBackup(ctx, NewMutationKey(), archive, backup.RestoreOptions{
 		Scope: backup.Scope{Sections: []backup.Section{backup.SectionGeneralSettings}},
 		Mode:  backup.RestoreModeReplaceAll,
 	}, testCaller)
@@ -1557,7 +1557,7 @@ func TestLocalNode_ResetDatabaseCommittedStoreFailureIsFatal(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	n := newTestNodeWithStore(t, st, newFakeEngine(), failOnFatal(t))
-	if _, err := n.CreateAccount(ctx, testAccount("reset-me"), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("reset-me"), testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	cleanupErr := errors.New("reset temporary database cleanup failed")
@@ -1565,7 +1565,7 @@ func TestLocalNode_ResetDatabaseCommittedStoreFailureIsFatal(t *testing.T) {
 	var fatalErr error
 	n.fatal = func(err error) { fatalErr = err }
 
-	_, err := n.ResetDatabase(ctx, testCaller)
+	_, err := n.ResetDatabase(ctx, NewMutationKey(), testCaller)
 	if !errors.Is(err, cleanupErr) {
 		t.Fatalf("ResetDatabase error = %v, want cleanup failure", err)
 	}
@@ -1592,7 +1592,7 @@ func TestLocalNode_ResetDatabaseRebuildFailureIsFatal(t *testing.T) {
 	t.Cleanup(func() { _ = st.Close() })
 	old := newFakeEngine()
 	n := newTestNodeWithStore(t, st, old, failOnFatal(t))
-	if _, err := n.CreateAccount(ctx, testAccount("reset-me"), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("reset-me"), testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	rebuildErr := errors.New("reset rebuild failed")
@@ -1602,7 +1602,7 @@ func TestLocalNode_ResetDatabaseRebuildFailureIsFatal(t *testing.T) {
 	var fatalErr error
 	n.fatal = func(err error) { fatalErr = err }
 
-	_, err := n.ResetDatabase(ctx, testCaller)
+	_, err := n.ResetDatabase(ctx, NewMutationKey(), testCaller)
 	if !errors.Is(err, rebuildErr) {
 		t.Fatalf("ResetDatabase error = %v, want rebuild failure", err)
 	}
@@ -1642,7 +1642,7 @@ func TestLocalNode_ResetDatabaseDetachesReconciliationAfterCommit(t *testing.T) 
 	var fatalErr error
 	n.fatal = func(err error) { fatalErr = err }
 
-	if _, err := n.ResetDatabase(ctx, testCaller); err != nil {
+	if _, err := n.ResetDatabase(ctx, NewMutationKey(), testCaller); err != nil {
 		t.Fatalf("ResetDatabase after request cancellation: %v", err)
 	}
 	if ctx.Err() == nil {
@@ -1683,11 +1683,11 @@ func TestLocalNode_ResetDatabaseRecreatesStoreAndAudits(t *testing.T) {
 	}
 	n := nn.(*localNode)
 	seedTestPrincipal(t, n)
-	if _, err := n.CreateAccount(ctx, testAccount("reset-me"), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("reset-me"), testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 
-	sink, err := n.ResetDatabase(ctx, testCaller)
+	sink, err := n.ResetDatabase(ctx, NewMutationKey(), testCaller)
 	if err != nil {
 		t.Fatalf("ResetDatabase: %v", err)
 	}
@@ -1779,7 +1779,7 @@ func TestLocalNode_ConcurrentRestoreSwapAndReads(t *testing.T) {
 			}}},
 			backup.CredentialFormPlaintext,
 		)
-		if _, _, err := n.RestoreBackup(ctx, archive, backup.RestoreOptions{
+		if _, _, err := n.RestoreBackup(ctx, NewMutationKey(), archive, backup.RestoreOptions{
 			Scope: backup.Scope{All: true},
 			Mode:  backup.RestoreModeReplaceAll,
 		}, testCaller); err != nil {
@@ -1823,7 +1823,7 @@ func TestLocalNode_ErrorMessagesNoNodePrefix(t *testing.T) {
 	// A rejecting SetAccountBlocked on a missing account must also not carry
 	// "node: ".
 	err = n.SetAccountBlocked(
-		ctx, "no-such-account", true, "test",
+		ctx, NewMutationKey(), "no-such-account", true, "test",
 		domain.MissingAccountReject, testCaller,
 	)
 	if err == nil {
@@ -1856,7 +1856,7 @@ func TestLocalNode_MissingAccountAdminRejectsWithResolver(t *testing.T) {
 	// SetAccountBlocked on a missing account must be ErrAccountMissing (404),
 	// not the resolver's ErrInvalid (400).
 	err := n.SetAccountBlocked(
-		ctx, "no-such-account", true, "risk",
+		ctx, NewMutationKey(), "no-such-account", true, "risk",
 		domain.MissingAccountReject, testCaller,
 	)
 	if err == nil {
@@ -1867,11 +1867,11 @@ func TestLocalNode_MissingAccountAdminRejectsWithResolver(t *testing.T) {
 	}
 
 	// SetAccountGroup on a missing account must likewise be ErrAccountMissing.
-	if _, err := n.CreateGroup(ctx, domain.AccountGroup{Code: "desk-a"}, testCaller); err != nil {
+	if _, err := n.CreateGroup(ctx, NewMutationKey(), domain.AccountGroup{Code: "desk-a"}, testCaller); err != nil {
 		t.Fatalf("CreateGroup: %v", err)
 	}
 	err = n.SetAccountGroup(
-		ctx, "no-such-account", "desk-a",
+		ctx, NewMutationKey(), "no-such-account", "desk-a",
 		domain.MissingAccountReject, testCaller,
 	)
 	if err == nil {
@@ -1908,7 +1908,7 @@ func TestLocalNode_TerminalCancellationUsesRestoredLeaves(t *testing.T) {
 	const account domain.AccountID = "acc-restored"
 	orderID := externalID(t, "0123456789abcdefghjkmnpqrs")
 	order := restoredOrder(orderID, account)
-	if _, _, err := n.RestoreBackup(ctx, testArchive(backup.Scope{All: true}, backup.Data{
+	if _, _, err := n.RestoreBackup(ctx, NewMutationKey(), testArchive(backup.Scope{All: true}, backup.Data{
 		Accounts: []backup.Account{{Code: string(account), Currency: "USD"}},
 		Orders:   []backup.OrderRecord{{Order: order}},
 	}), backup.RestoreOptions{
@@ -1922,7 +1922,7 @@ func TestLocalNode_TerminalCancellationUsesRestoredLeaves(t *testing.T) {
 	}
 
 	const leaves = "2"
-	if _, err := n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+	if _, err := n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 		Order:          orderID,
 		LeavesQuantity: leaves,
 		OrderStatus:    domain.OrderStatusCancelled,
@@ -1972,7 +1972,7 @@ func TestLocalNode_TerminalCancellationUsesStoredZeroOverReportedLeaves(t *testi
 		t.Fatalf("CreateOrder: %v", err)
 	}
 
-	if _, err := n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+	if _, err := n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 		Order:          order.ExternalID,
 		LeavesQuantity: "2",
 		OrderStatus:    domain.OrderStatusCancelled,

@@ -33,6 +33,7 @@ import (
 
 	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/framework/node"
 	"go.openpit.dev/officer/framework/secret"
 	"go.openpit.dev/officer/framework/store"
 )
@@ -96,7 +97,7 @@ type fakeAuditor struct {
 }
 
 func (a *fakeAuditor) AppendAudit(
-	_ context.Context, entry store.AuditEntry, caller domain.Caller,
+	_ context.Context, _ node.MutationKey, entry store.AuditEntry, caller domain.Caller,
 ) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()

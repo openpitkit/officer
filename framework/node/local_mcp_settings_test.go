@@ -32,7 +32,7 @@ func TestLocalNode_SetSettingStoresAndAudits(t *testing.T) {
 	ctx := context.Background()
 	before := auditRowCount(t, ctx, realm)
 
-	if err := n.SetSetting(ctx, "example_key", "example-value", testCaller); err != nil {
+	if err := n.SetSetting(ctx, NewMutationKey(), "example_key", "example-value", testCaller); err != nil {
 		t.Fatalf("SetSetting: %v", err)
 	}
 
@@ -61,7 +61,7 @@ func TestLocalNode_SettingRejectsEmptyKey(t *testing.T) {
 	ctx := context.Background()
 	before := auditRowCount(t, ctx, realm)
 
-	err := n.SetSetting(ctx, "", "value", testCaller)
+	err := n.SetSetting(ctx, NewMutationKey(), "", "value", testCaller)
 	if !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("SetSetting empty key error = %v, want ErrInvalid", err)
 	}
@@ -93,7 +93,7 @@ func TestLocalNode_SetSettingRefusesSigningOwnedKey(t *testing.T) {
 		refused = "1"
 	}
 
-	err = n.SetSetting(ctx, domain.SettingKeyNoESign, refused, testCaller)
+	err = n.SetSetting(ctx, NewMutationKey(), domain.SettingKeyNoESign, refused, testCaller)
 	if !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("SetSetting no_esign error = %v, want ErrInvalid", err)
 	}
@@ -124,7 +124,7 @@ func TestLocalNode_SetSettingRefusesSpotFundsLimitModeKey(t *testing.T) {
 		t.Fatalf("%s before = ok %v, err %v; want absent", key, ok, err)
 	}
 
-	err := n.SetSetting(ctx, key, string(domain.SpotFundsLimitModeTrackOnly), testCaller)
+	err := n.SetSetting(ctx, NewMutationKey(), key, string(domain.SpotFundsLimitModeTrackOnly), testCaller)
 	if !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("SetSetting %s error = %v, want ErrInvalid", key, err)
 	}
@@ -149,7 +149,7 @@ func TestLocalNode_SetSettingRejectedWhileRestarting(t *testing.T) {
 	ctx := context.Background()
 
 	n.restarting.Store(true)
-	err := n.SetSetting(ctx, "example_key", "example-value", testCaller)
+	err := n.SetSetting(ctx, NewMutationKey(), "example_key", "example-value", testCaller)
 	n.restarting.Store(false)
 	if !errors.Is(err, domain.ErrEngineRestarting) {
 		t.Fatalf("SetSetting while restarting error = %v, want ErrEngineRestarting", err)
@@ -168,7 +168,7 @@ func TestLocalNode_SetSettingStoreFailureNotAudited(t *testing.T) {
 	ctx := context.Background()
 	n.realm = &failSetSettingRealm{RealmStore: realm}
 
-	err := n.SetSetting(ctx, "example_key", "example-value", testCaller)
+	err := n.SetSetting(ctx, NewMutationKey(), "example_key", "example-value", testCaller)
 	if !errors.Is(err, errSetSettingStore) {
 		t.Fatalf("SetSetting with failing store error = %v, want %v", err, errSetSettingStore)
 	}

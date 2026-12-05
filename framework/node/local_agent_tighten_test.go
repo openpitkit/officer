@@ -59,7 +59,7 @@ func newDeskNode(t *testing.T) (*localNode, *rebuildProbe) {
 	t.Helper()
 	n, probe := newRebuildProbeNode(t, newResolvingEngine())
 	if _, err := n.CreateGroup(
-		context.Background(), domain.AccountGroup{Code: "desk"}, testCaller,
+		context.Background(), NewMutationKey(), domain.AccountGroup{Code: "desk"}, testCaller,
 	); err != nil {
 		t.Fatalf("CreateGroup(desk): %v", err)
 	}
@@ -131,13 +131,13 @@ func TestLocalNode_AgentDeleteGroupRefusesBlockedGroup(t *testing.T) {
 		t.Helper()
 		n, probe := newDeskNode(t)
 		for _, code := range members {
-			if _, err := n.CreateAccount(ctx, domain.Account{
+			if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
 				Code: code, GroupCode: "desk",
 			}, testCaller); err != nil {
 				t.Fatalf("CreateAccount(%s): %v", code, err)
 			}
 		}
-		if err := n.SetGroupBlocked(ctx, "desk", true, "risk", testCaller); err != nil {
+		if err := n.SetGroupBlocked(ctx, NewMutationKey(), "desk", true, "risk", testCaller); err != nil {
 			t.Fatalf("SetGroupBlocked: %v", err)
 		}
 		prepareGroupDeleteRebuild(n, probe, newResolvingEngine())
@@ -150,7 +150,7 @@ func TestLocalNode_AgentDeleteGroupRefusesBlockedGroup(t *testing.T) {
 		unchanged := refusalLeavesNoTrace(t, n, probe)
 		for _, force := range []bool{false, true} {
 			requireLoosening(t, fmt.Sprintf("DeleteGroup(force=%v)", force),
-				n.DeleteGroup(ctx, "desk", force, agentCaller))
+				n.DeleteGroup(ctx, NewMutationKey(), "desk", force, agentCaller))
 		}
 		unchanged()
 		group, ok := storedGroup(t, n, "desk")
@@ -175,7 +175,7 @@ func TestLocalNode_AgentDeleteGroupRefusesBlockedGroup(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			n, _ := newBlockedNode(t)
-			if err := n.DeleteGroup(ctx, "desk", false, caller); err != nil {
+			if err := n.DeleteGroup(ctx, NewMutationKey(), "desk", false, caller); err != nil {
 				t.Fatalf("DeleteGroup: %v", err)
 			}
 			if _, ok := storedGroup(t, n, "desk"); ok {
@@ -208,13 +208,13 @@ func TestLocalNode_AgentGroupDeleteRefusalPrecedesCurrencyGuard(t *testing.T) {
 	for name, loosening := range map[string]func(*testing.T, *localNode, *rebuildProbe){
 		"blocked group": func(t *testing.T, n *localNode, _ *rebuildProbe) {
 			t.Helper()
-			if err := n.SetGroupBlocked(ctx, "desk", true, "risk", testCaller); err != nil {
+			if err := n.SetGroupBlocked(ctx, NewMutationKey(), "desk", true, "risk", testCaller); err != nil {
 				t.Fatalf("SetGroupBlocked: %v", err)
 			}
 		},
 		"group-scoped spot funds pnl bound": func(t *testing.T, n *localNode, _ *rebuildProbe) {
 			t.Helper()
-			if _, err := n.PutSpotFundsPnlBoundsLimit(ctx, domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject,
+			if _, err := n.PutSpotFundsPnlBoundsLimit(ctx, NewMutationKey(), domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject,
 				Axis:  domain.SpotFundsPnlAxisRealized,
 				Scope: domain.ScopeAccountGroup, AccountGroup: "desk",
 				Currency: "EUR", UpperBound: "10",
@@ -226,7 +226,7 @@ func TestLocalNode_AgentGroupDeleteRefusalPrecedesCurrencyGuard(t *testing.T) {
 			t.Helper()
 			// The first rate barrier replaces the engine.
 			prepareGroupDeleteRebuild(n, probe, newFakeEngine())
-			if _, err := n.PutRateLimit(ctx, rateLimit(
+			if _, err := n.PutRateLimit(ctx, NewMutationKey(), rateLimit(
 				domain.ScopeBroker, "", "", 100, time.Second,
 			), domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller); err != nil {
 				t.Fatalf("PutRateLimit: %v", err)
@@ -237,15 +237,15 @@ func TestLocalNode_AgentGroupDeleteRefusalPrecedesCurrencyGuard(t *testing.T) {
 			t.Parallel()
 			n, probe := newRebuildProbeNode(t, newFakeEngine())
 			createCurrencyAssets(t, n.realm, "USD", "EUR")
-			if err := n.SetDefaultGroupCurrency(ctx, "USD", testCaller); err != nil {
+			if err := n.SetDefaultGroupCurrency(ctx, NewMutationKey(), "USD", testCaller); err != nil {
 				t.Fatalf("SetDefaultGroupCurrency: %v", err)
 			}
-			if _, err := n.CreateGroup(ctx, domain.AccountGroup{
+			if _, err := n.CreateGroup(ctx, NewMutationKey(), domain.AccountGroup{
 				Code: "desk", Currency: "EUR",
 			}, testCaller); err != nil {
 				t.Fatalf("CreateGroup: %v", err)
 			}
-			if _, err := n.CreateAccount(ctx, domain.Account{
+			if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
 				Code: "member-a", GroupCode: "desk",
 			}, testCaller); err != nil {
 				t.Fatalf("CreateAccount: %v", err)
@@ -263,11 +263,11 @@ func TestLocalNode_AgentGroupDeleteRefusalPrecedesCurrencyGuard(t *testing.T) {
 
 			unchanged := refusalLeavesNoTrace(t, n, probe)
 			requireLoosening(t, "agent DeleteGroup",
-				n.DeleteGroup(ctx, "desk", false, agentCaller))
+				n.DeleteGroup(ctx, NewMutationKey(), "desk", false, agentCaller))
 			unchanged()
 
 			var currencyBlocked domain.CurrencyChangeBlockedError
-			if err := n.DeleteGroup(ctx, "desk", false, testCaller); !errors.As(err, &currencyBlocked) {
+			if err := n.DeleteGroup(ctx, NewMutationKey(), "desk", false, testCaller); !errors.As(err, &currencyBlocked) {
 				t.Fatalf("operator DeleteGroup = %v, want the currency guard's refusal", err)
 			}
 		})
@@ -284,7 +284,7 @@ func TestLocalNode_AgentDeleteGroupRefusesGroupPnlBound(t *testing.T) {
 	newBoundNode := func(t *testing.T) (*localNode, *rebuildProbe) {
 		t.Helper()
 		n, probe := newDeskNode(t)
-		if _, err := n.PutSpotFundsPnlBoundsLimit(ctx, domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject,
+		if _, err := n.PutSpotFundsPnlBoundsLimit(ctx, NewMutationKey(), domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject,
 			Axis:  domain.SpotFundsPnlAxisRealized,
 			Scope: domain.ScopeAccountGroup, AccountGroup: "desk",
 			Currency: "USD", UpperBound: "10",
@@ -309,7 +309,7 @@ func TestLocalNode_AgentDeleteGroupRefusesGroupPnlBound(t *testing.T) {
 		unchanged := refusalLeavesNoTrace(t, n, probe)
 		for _, force := range []bool{false, true} {
 			requireLoosening(t, fmt.Sprintf("DeleteGroup(force=%v)", force),
-				n.DeleteGroup(ctx, "desk", force, agentCaller))
+				n.DeleteGroup(ctx, NewMutationKey(), "desk", force, agentCaller))
 		}
 		unchanged()
 		if _, ok := storedGroup(t, n, "desk"); !ok {
@@ -323,14 +323,14 @@ func TestLocalNode_AgentDeleteGroupRefusesGroupPnlBound(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			n, probe := newBoundNode(t)
-			if err := n.DeleteGroup(ctx, "desk", false, caller); !errors.Is(err, domain.ErrHasDependents) {
+			if err := n.DeleteGroup(ctx, NewMutationKey(), "desk", false, caller); !errors.Is(err, domain.ErrHasDependents) {
 				t.Fatalf("DeleteGroup without force = %v, want ErrHasDependents", err)
 			}
 			if !boundStored(t, n) {
 				t.Fatal("the group's bound is gone after the refused delete")
 			}
 			prepareGroupDeleteRebuild(n, probe, newResolvingEngine())
-			if err := n.DeleteGroup(ctx, "desk", true, caller); err != nil {
+			if err := n.DeleteGroup(ctx, NewMutationKey(), "desk", true, caller); err != nil {
 				t.Fatalf("DeleteGroup with force: %v", err)
 			}
 			if _, ok := storedGroup(t, n, "desk"); ok {
@@ -358,7 +358,7 @@ func TestLocalNode_AgentDeleteGroupRefusedWhileRateBarrierExists(t *testing.T) {
 		n, probe := newDeskNode(t)
 		// The first rate barrier replaces the engine.
 		prepareGroupDeleteRebuild(n, probe, newResolvingEngine())
-		if _, err := n.PutRateLimit(ctx, rateLimit(
+		if _, err := n.PutRateLimit(ctx, NewMutationKey(), rateLimit(
 			domain.ScopeBroker, "", "", 100, time.Second,
 		), domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller); err != nil {
 			t.Fatalf("PutRateLimit: %v", err)
@@ -380,7 +380,7 @@ func TestLocalNode_AgentDeleteGroupRefusedWhileRateBarrierExists(t *testing.T) {
 		n, probe := newRateNode(t)
 		unchanged := refusalLeavesNoTrace(t, n, probe)
 		requireLoosening(t, "DeleteGroup",
-			n.DeleteGroup(ctx, "desk", false, agentCaller))
+			n.DeleteGroup(ctx, NewMutationKey(), "desk", false, agentCaller))
 		unchanged()
 		if _, ok := storedGroup(t, n, "desk"); !ok {
 			t.Fatal("group desk is gone after the refusal")
@@ -393,7 +393,7 @@ func TestLocalNode_AgentDeleteGroupRefusedWhileRateBarrierExists(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			n, _ := newRateNode(t)
-			if err := n.DeleteGroup(ctx, "desk", false, caller); err != nil {
+			if err := n.DeleteGroup(ctx, NewMutationKey(), "desk", false, caller); err != nil {
 				t.Fatalf("DeleteGroup: %v", err)
 			}
 			if _, ok := storedGroup(t, n, "desk"); ok {
@@ -408,11 +408,11 @@ func TestLocalNode_AgentDeleteGroupRefusedWhileRateBarrierExists(t *testing.T) {
 		t.Parallel()
 		n, probe := newDeskNode(t)
 		if _, err := n.CreateGroup(
-			ctx, domain.AccountGroup{Code: "other"}, testCaller,
+			ctx, NewMutationKey(), domain.AccountGroup{Code: "other"}, testCaller,
 		); err != nil {
 			t.Fatalf("CreateGroup(other): %v", err)
 		}
-		if _, err := n.PutSpotFundsPnlBoundsLimit(ctx, domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject,
+		if _, err := n.PutSpotFundsPnlBoundsLimit(ctx, NewMutationKey(), domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject,
 			Axis:  domain.SpotFundsPnlAxisRealized,
 			Scope: domain.ScopeAccountGroup, AccountGroup: "other",
 			Currency: "USD", UpperBound: "10",
@@ -420,7 +420,7 @@ func TestLocalNode_AgentDeleteGroupRefusedWhileRateBarrierExists(t *testing.T) {
 			t.Fatalf("PutSpotFundsPnlBoundsLimit: %v", err)
 		}
 		prepareGroupDeleteRebuild(n, probe, newResolvingEngine())
-		if err := n.DeleteGroup(ctx, "desk", false, agentCaller); err != nil {
+		if err := n.DeleteGroup(ctx, NewMutationKey(), "desk", false, agentCaller); err != nil {
 			t.Fatalf("DeleteGroup: %v", err)
 		}
 		if _, ok := storedGroup(t, n, "desk"); ok {
@@ -479,7 +479,7 @@ func TestLocalNode_AgentDeleteGroupFailsOnUnreadableBarriers(t *testing.T) {
 			realm.RealmStore = n.realm
 			n.realm = &realm
 			unchanged := refusalLeavesNoTrace(t, n, probe)
-			if err := n.DeleteGroup(ctx, "desk", false, agentCaller); !errors.Is(err, readErr) {
+			if err := n.DeleteGroup(ctx, NewMutationKey(), "desk", false, agentCaller); !errors.Is(err, readErr) {
 				t.Fatalf("DeleteGroup = %v, want the read failure", err)
 			}
 			unchanged()
@@ -500,7 +500,7 @@ func newSubjectNode(
 	t.Helper()
 	ctx := context.Background()
 	n, probe := newDeskNode(t)
-	if _, err := n.CreateAccount(ctx, domain.Account{
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
 		Code: "acc", GroupCode: "desk",
 	}, testCaller); err != nil {
 		t.Fatalf("CreateAccount(acc): %v", err)
@@ -740,15 +740,15 @@ func TestLocalNode_AgentAccountReleaseRefusedWhileProtected(t *testing.T) {
 				unchanged := refusalKeepsRiskState(t, n, probe)
 				for _, force := range []bool{false, true} {
 					requireLoosening(t, fmt.Sprintf("DeleteAccount(force=%v)", force),
-						n.DeleteAccount(ctx, "acc", force, agentCaller))
+						n.DeleteAccount(ctx, NewMutationKey(), "acc", force, agentCaller))
 				}
 				_, err := n.UpdateAccount(
-					ctx, "acc", domain.Account{Code: "acc-2"}, agentCaller,
+					ctx, NewMutationKey(), "acc", domain.Account{Code: "acc-2"}, agentCaller,
 				)
 				requireLoosening(t, "UpdateAccount(acc -> acc-2)", err)
 				unchanged()
 				updated, err := n.UpdateAccount(
-					ctx, "acc", domain.Account{Code: "acc", Title: "Desk"}, agentCaller,
+					ctx, NewMutationKey(), "acc", domain.Account{Code: "acc", Title: "Desk"}, agentCaller,
 				)
 				if err != nil || updated.Title != "Desk" {
 					t.Fatalf(
@@ -762,11 +762,11 @@ func TestLocalNode_AgentAccountReleaseRefusedWhileProtected(t *testing.T) {
 					t.Parallel()
 					n, probe := newSubjectNode(t, protect)
 					if _, err := n.UpdateAccount(
-						ctx, "acc", domain.Account{Code: "acc-2"}, caller,
+						ctx, NewMutationKey(), "acc", domain.Account{Code: "acc-2"}, caller,
 					); err != nil {
 						t.Fatalf("UpdateAccount(acc -> acc-2): %v", err)
 					}
-					if err := n.DeleteAccount(ctx, "acc-2", true, caller); err != nil {
+					if err := n.DeleteAccount(ctx, NewMutationKey(), "acc-2", true, caller); err != nil {
 						t.Fatalf("DeleteAccount(acc-2, force): %v", err)
 					}
 					if rebuiltWithAccount(probe, "acc-2") {
@@ -796,15 +796,15 @@ func TestLocalNode_AgentAssetReleaseRefusedWhileBarrierReferencesIt(t *testing.T
 				unchanged := refusalKeepsRiskState(t, n, probe)
 				for _, force := range []bool{false, true} {
 					requireLoosening(t, fmt.Sprintf("DeleteAsset(force=%v)", force),
-						n.DeleteAsset(ctx, "AAPL", force, agentCaller))
+						n.DeleteAsset(ctx, NewMutationKey(), "AAPL", force, agentCaller))
 				}
 				_, err := n.UpdateAsset(
-					ctx, "AAPL", domain.Asset{Code: "AAPL2"}, agentCaller,
+					ctx, NewMutationKey(), "AAPL", domain.Asset{Code: "AAPL2"}, agentCaller,
 				)
 				requireLoosening(t, "UpdateAsset(AAPL -> AAPL2)", err)
 				unchanged()
 				kept := domain.Asset{Code: "AAPL", Title: "Apple", AssetClass: "equity"}
-				updated, err := n.UpdateAsset(ctx, "AAPL", kept, agentCaller)
+				updated, err := n.UpdateAsset(ctx, NewMutationKey(), "AAPL", kept, agentCaller)
 				if err != nil || updated.Title != kept.Title ||
 					updated.AssetClass != kept.AssetClass {
 					t.Fatalf(
@@ -818,11 +818,11 @@ func TestLocalNode_AgentAssetReleaseRefusedWhileBarrierReferencesIt(t *testing.T
 					t.Parallel()
 					n, probe := newSubjectNode(t, protect)
 					if _, err := n.UpdateAsset(
-						ctx, "AAPL", domain.Asset{Code: "AAPL2"}, caller,
+						ctx, NewMutationKey(), "AAPL", domain.Asset{Code: "AAPL2"}, caller,
 					); err != nil {
 						t.Fatalf("UpdateAsset(AAPL -> AAPL2): %v", err)
 					}
-					if err := n.DeleteAsset(ctx, "AAPL2", true, caller); err != nil {
+					if err := n.DeleteAsset(ctx, NewMutationKey(), "AAPL2", true, caller); err != nil {
 						t.Fatalf("DeleteAsset(AAPL2, force): %v", err)
 					}
 					if rebuiltWithAsset(probe, "AAPL2") {
@@ -869,7 +869,7 @@ func TestLocalNode_AgentForcedAssetDeleteRefused(t *testing.T) {
 				n, probe := newNode(t)
 				unchanged := refusalKeepsRiskState(t, n, probe)
 				requireLoosening(t, "DeleteAsset(AAPL, force)",
-					n.DeleteAsset(ctx, "AAPL", true, agentCaller))
+					n.DeleteAsset(ctx, NewMutationKey(), "AAPL", true, agentCaller))
 				unchanged()
 				stored, err := n.realm.ListBalances(ctx, "", "AAPL")
 				if err != nil || len(stored) != len(balances) {
@@ -883,7 +883,7 @@ func TestLocalNode_AgentForcedAssetDeleteRefused(t *testing.T) {
 				t.Run(callerName, func(t *testing.T) {
 					t.Parallel()
 					n, probe := newNode(t)
-					if err := n.DeleteAsset(ctx, "AAPL", true, caller); err != nil {
+					if err := n.DeleteAsset(ctx, NewMutationKey(), "AAPL", true, caller); err != nil {
 						t.Fatalf("DeleteAsset(AAPL, force): %v", err)
 					}
 					if _, ok, err := n.realm.GetAsset(ctx, "AAPL"); err != nil || ok {
@@ -923,13 +923,13 @@ func TestLocalNode_AgentReleasesUnprotectedSubjects(t *testing.T) {
 			t.Fatalf("%s: %v", what, err)
 		}
 	}
-	_, err := n.CreateGroup(ctx, domain.AccountGroup{Code: "halted"}, testCaller)
+	_, err := n.CreateGroup(ctx, NewMutationKey(), domain.AccountGroup{Code: "halted"}, testCaller)
 	must("CreateGroup(halted)", err)
-	_, err = n.CreateAccount(ctx, domain.Account{
+	_, err = n.CreateAccount(ctx, NewMutationKey(), domain.Account{
 		Code: "other", GroupCode: "halted",
 	}, testCaller)
 	must("CreateAccount(other)", err)
-	_, err = n.CreateAsset(ctx, domain.Asset{Code: "MSFT"}, testCaller)
+	_, err = n.CreateAsset(ctx, NewMutationKey(), domain.Asset{Code: "MSFT"}, testCaller)
 	must("CreateAsset(MSFT)", err)
 	must("block other", n.realm.SetAccountBlocked(ctx, "other", true, "risk"))
 	must("block halted", n.realm.SetGroupBlocked(ctx, "halted", true, "risk"))
@@ -951,14 +951,14 @@ func TestLocalNode_AgentReleasesUnprotectedSubjects(t *testing.T) {
 		Asset: "USD", MaxNotional: "100",
 	}))
 
-	_, err = n.UpdateAccount(ctx, "acc", domain.Account{Code: "acc-2"}, agentCaller)
+	_, err = n.UpdateAccount(ctx, NewMutationKey(), "acc", domain.Account{Code: "acc-2"}, agentCaller)
 	must("UpdateAccount(acc -> acc-2)", err)
-	must("DeleteAccount(acc-2)", n.DeleteAccount(ctx, "acc-2", false, agentCaller))
-	_, err = n.UpdateAsset(ctx, "AAPL", domain.Asset{Code: "AAPL2"}, agentCaller)
+	must("DeleteAccount(acc-2)", n.DeleteAccount(ctx, NewMutationKey(), "acc-2", false, agentCaller))
+	_, err = n.UpdateAsset(ctx, NewMutationKey(), "AAPL", domain.Asset{Code: "AAPL2"}, agentCaller)
 	must("UpdateAsset(AAPL -> AAPL2)", err)
-	must("DeleteAsset(AAPL2)", n.DeleteAsset(ctx, "AAPL2", false, agentCaller))
+	must("DeleteAsset(AAPL2)", n.DeleteAsset(ctx, NewMutationKey(), "AAPL2", false, agentCaller))
 	requireLoosening(t, "DeleteAsset(MSFT, force)",
-		n.DeleteAsset(ctx, "MSFT", true, agentCaller))
+		n.DeleteAsset(ctx, NewMutationKey(), "MSFT", true, agentCaller))
 }
 
 // TestLocalNode_AgentRebuildingDeletesRefusedWhileRateBarrierExists refuses an
@@ -984,22 +984,22 @@ func TestLocalNode_AgentRebuildingDeletesRefusedWhileRateBarrierExists(t *testin
 		unchanged := refusalKeepsRiskState(t, n, probe)
 		for _, force := range []bool{false, true} {
 			requireLoosening(t, fmt.Sprintf("DeleteAccount(force=%v)", force),
-				n.DeleteAccount(ctx, "acc", force, agentCaller))
+				n.DeleteAccount(ctx, NewMutationKey(), "acc", force, agentCaller))
 		}
 		requireLoosening(t, "DeleteAsset(force=true)",
-			n.DeleteAsset(ctx, "AAPL", true, agentCaller))
+			n.DeleteAsset(ctx, NewMutationKey(), "AAPL", true, agentCaller))
 		unchanged()
 		if _, err := n.UpdateAccount(
-			ctx, "acc", domain.Account{Code: "acc-2"}, agentCaller,
+			ctx, NewMutationKey(), "acc", domain.Account{Code: "acc-2"}, agentCaller,
 		); err != nil {
 			t.Fatalf("UpdateAccount(acc -> acc-2): %v", err)
 		}
 		if _, err := n.UpdateAsset(
-			ctx, "AAPL", domain.Asset{Code: "AAPL2"}, agentCaller,
+			ctx, NewMutationKey(), "AAPL", domain.Asset{Code: "AAPL2"}, agentCaller,
 		); err != nil {
 			t.Fatalf("UpdateAsset(AAPL -> AAPL2): %v", err)
 		}
-		if err := n.DeleteAsset(ctx, "AAPL2", false, agentCaller); err != nil {
+		if err := n.DeleteAsset(ctx, NewMutationKey(), "AAPL2", false, agentCaller); err != nil {
 			t.Fatalf("DeleteAsset(AAPL2): %v", err)
 		}
 	})
@@ -1007,11 +1007,11 @@ func TestLocalNode_AgentRebuildingDeletesRefusedWhileRateBarrierExists(t *testin
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			n, probe := newSubjectNode(t, brokerRate)
-			if err := n.DeleteAccount(ctx, "acc", true, caller); err != nil {
+			if err := n.DeleteAccount(ctx, NewMutationKey(), "acc", true, caller); err != nil {
 				t.Fatalf("DeleteAccount(acc, force): %v", err)
 			}
 			prepareGroupDeleteRebuild(n, probe, newResolvingEngine())
-			if err := n.DeleteAsset(ctx, "AAPL", true, caller); err != nil {
+			if err := n.DeleteAsset(ctx, NewMutationKey(), "AAPL", true, caller); err != nil {
 				t.Fatalf("DeleteAsset(AAPL, force): %v", err)
 			}
 		})
@@ -1031,22 +1031,22 @@ func TestLocalNode_AgentReleaseFailsOnUnreadableState(t *testing.T) {
 	readErr := errors.New("read failure")
 	accountReleases := map[string]func(*localNode) error{
 		"DeleteAccount": func(n *localNode) error {
-			return n.DeleteAccount(ctx, "acc", false, agentCaller)
+			return n.DeleteAccount(ctx, NewMutationKey(), "acc", false, agentCaller)
 		},
 		"UpdateAccount": func(n *localNode) error {
 			_, err := n.UpdateAccount(
-				ctx, "acc", domain.Account{Code: "acc-2"}, agentCaller,
+				ctx, NewMutationKey(), "acc", domain.Account{Code: "acc-2"}, agentCaller,
 			)
 			return err
 		},
 	}
 	releases := map[string]func(*localNode) error{
 		"DeleteAsset": func(n *localNode) error {
-			return n.DeleteAsset(ctx, "AAPL", false, agentCaller)
+			return n.DeleteAsset(ctx, NewMutationKey(), "AAPL", false, agentCaller)
 		},
 		"UpdateAsset": func(n *localNode) error {
 			_, err := n.UpdateAsset(
-				ctx, "AAPL", domain.Asset{Code: "AAPL2"}, agentCaller,
+				ctx, NewMutationKey(), "AAPL", domain.Asset{Code: "AAPL2"}, agentCaller,
 			)
 			return err
 		},
@@ -1215,7 +1215,7 @@ func TestLocalNode_AgentRateLimitTightensOnly(t *testing.T) {
 	t.Run("agent", func(t *testing.T) {
 		t.Parallel()
 		n, probe := newNode(t)
-		if _, err := n.CreateAccount(ctx, domain.Account{Code: "acc"}, testCaller); err != nil {
+		if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{Code: "acc"}, testCaller); err != nil {
 			t.Fatalf("CreateAccount(acc): %v", err)
 		}
 		unchanged := refusalKeepsRiskState(t, n, probe)
@@ -1226,7 +1226,7 @@ func TestLocalNode_AgentRateLimitTightensOnly(t *testing.T) {
 			),
 			"longer window": rateLimit(domain.ScopeBroker, "", "", 100, 2*time.Second),
 		} {
-			_, err := n.PutRateLimit(ctx, looser, domain.LimitWriteReplace, domain.MissingAccountCreate, agentCaller)
+			_, err := n.PutRateLimit(ctx, NewMutationKey(), looser, domain.LimitWriteReplace, domain.MissingAccountCreate, agentCaller)
 			requireLoosening(t, "PutRateLimit("+name+")", err)
 		}
 		unchanged()
@@ -1235,7 +1235,7 @@ func TestLocalNode_AgentRateLimitTightensOnly(t *testing.T) {
 			rateLimit(domain.ScopeAccount, "acc", "", 1000, time.Second),
 		} {
 			if _, err := n.PutRateLimit(
-				ctx, accepted, domain.LimitWriteReplace, domain.MissingAccountCreate, agentCaller,
+				ctx, NewMutationKey(), accepted, domain.LimitWriteReplace, domain.MissingAccountCreate, agentCaller,
 			); err != nil {
 				t.Fatalf("PutRateLimit(%+v): %v", accepted, err)
 			}
@@ -1248,7 +1248,7 @@ func TestLocalNode_AgentRateLimitTightensOnly(t *testing.T) {
 			n, _ := newNode(t)
 			looser := rateLimit(domain.ScopeBroker, "", "", 1000, time.Millisecond)
 			if _, err := n.PutRateLimit(
-				ctx, looser, domain.LimitWriteReplace, domain.MissingAccountCreate, caller,
+				ctx, NewMutationKey(), looser, domain.LimitWriteReplace, domain.MissingAccountCreate, caller,
 			); err != nil {
 				t.Fatalf("PutRateLimit: %v", err)
 			}
@@ -1286,14 +1286,14 @@ func TestLocalNode_AgentOrderSizeLimitTightensOnly(t *testing.T) {
 			"dropped notional": broker("100", ""),
 		} {
 			_, err := n.PutOrderSizeLimit(
-				ctx, looser, domain.LimitWriteReplace, domain.MissingAccountCreate, agentCaller,
+				ctx, NewMutationKey(), looser, domain.LimitWriteReplace, domain.MissingAccountCreate, agentCaller,
 			)
 			requireLoosening(t, "PutOrderSizeLimit("+name+")", err)
 		}
 		unchanged()
 		stricter := broker("50", "1000.0")
 		if _, err := n.PutOrderSizeLimit(
-			ctx, stricter, domain.LimitWriteReplace, domain.MissingAccountCreate, agentCaller,
+			ctx, NewMutationKey(), stricter, domain.LimitWriteReplace, domain.MissingAccountCreate, agentCaller,
 		); err != nil {
 			t.Fatalf("PutOrderSizeLimit: %v", err)
 		}
@@ -1305,7 +1305,7 @@ func TestLocalNode_AgentOrderSizeLimitTightensOnly(t *testing.T) {
 			n, _ := newNode(t)
 			looser := broker("1000", "")
 			if _, err := n.PutOrderSizeLimit(
-				ctx, looser, domain.LimitWriteReplace, domain.MissingAccountCreate, caller,
+				ctx, NewMutationKey(), looser, domain.LimitWriteReplace, domain.MissingAccountCreate, caller,
 			); err != nil {
 				t.Fatalf("PutOrderSizeLimit: %v", err)
 			}
@@ -1343,7 +1343,7 @@ func TestLocalNode_AgentAccountOrderSizeCapTightensAssetCap(t *testing.T) {
 			{Mode: domain.RuleModeReject, Scope: domain.ScopeUnderlyingAsset, Asset: "AAPL", MaxQuantity: "100"},
 			{Mode: domain.RuleModeReject, Scope: domain.ScopeSettlementAsset, Asset: "USD", MaxNotional: "1000"},
 		}})
-		if _, err := n.CreateAccount(ctx, domain.Account{Code: "acc"}, testCaller); err != nil {
+		if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{Code: "acc"}, testCaller); err != nil {
 			t.Fatalf("CreateAccount(acc): %v", err)
 		}
 		return n, probe
@@ -1358,7 +1358,7 @@ func TestLocalNode_AgentAccountOrderSizeCapTightensAssetCap(t *testing.T) {
 			"account_settlement_asset": settlement("1000.01"),
 		} {
 			_, err := n.PutOrderSizeLimit(
-				ctx, looser, domain.LimitWriteReplace, domain.MissingAccountCreate, agentCaller,
+				ctx, NewMutationKey(), looser, domain.LimitWriteReplace, domain.MissingAccountCreate, agentCaller,
 			)
 			requireLoosening(t, "PutOrderSizeLimit("+name+")", err)
 		}
@@ -1367,7 +1367,7 @@ func TestLocalNode_AgentAccountOrderSizeCapTightensAssetCap(t *testing.T) {
 			underlying("99"), settlement("999"),
 		} {
 			if _, err := n.PutOrderSizeLimit(
-				ctx, stricter, domain.LimitWriteReplace, domain.MissingAccountCreate, agentCaller,
+				ctx, NewMutationKey(), stricter, domain.LimitWriteReplace, domain.MissingAccountCreate, agentCaller,
 			); err != nil {
 				t.Fatalf("PutOrderSizeLimit(%+v): %v", stricter, err)
 			}
@@ -1382,7 +1382,7 @@ func TestLocalNode_AgentAccountOrderSizeCapTightensAssetCap(t *testing.T) {
 				underlying("1000"), settlement("10000"),
 			} {
 				if _, err := n.PutOrderSizeLimit(
-					ctx, looser, domain.LimitWriteReplace, domain.MissingAccountCreate, caller,
+					ctx, NewMutationKey(), looser, domain.LimitWriteReplace, domain.MissingAccountCreate, caller,
 				); err != nil {
 					t.Fatalf("PutOrderSizeLimit(%+v): %v", looser, err)
 				}
@@ -1417,7 +1417,7 @@ func TestLocalNode_AgentFirstOrderSizeLimitRefusedWhileRateBarrierExists(t *test
 		prepareGroupDeleteRebuild(n, probe, newFakeEngine())
 		builds := probe.builds
 		if _, err := n.PutOrderSizeLimit(
-			ctx, first, domain.LimitWriteReplace, domain.MissingAccountCreate, caller,
+			ctx, NewMutationKey(), first, domain.LimitWriteReplace, domain.MissingAccountCreate, caller,
 		); err != nil {
 			t.Fatalf("PutOrderSizeLimit: %v", err)
 		}
@@ -1432,7 +1432,7 @@ func TestLocalNode_AgentFirstOrderSizeLimitRefusedWhileRateBarrierExists(t *test
 		n, probe := newLimitNode(t, rateBarrier)
 		prepareGroupDeleteRebuild(n, probe, newFakeEngine())
 		unchanged := refusalKeepsRiskState(t, n, probe)
-		_, err := n.PutOrderSizeLimit(ctx, first, domain.LimitWriteReplace, domain.MissingAccountCreate, agentCaller)
+		_, err := n.PutOrderSizeLimit(ctx, NewMutationKey(), first, domain.LimitWriteReplace, domain.MissingAccountCreate, agentCaller)
 		requireLoosening(t, "PutOrderSizeLimit", err)
 		unchanged()
 	})
@@ -1460,20 +1460,20 @@ func TestLocalNode_AgentOrderSizeModeGuard(t *testing.T) {
 			neighbour := asset
 			neighbour.Mode, neighbour.MaxQuantity = neighbourMode, "1"
 			n, _ := newLimitNode(t, AccountLimits{OrderSizeLimits: []domain.LimitOrderSize{neighbour, asset}})
-			if _, err := n.CreateAccount(ctx, domain.Account{Code: "acc"}, testCaller); err != nil {
+			if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{Code: "acc"}, testCaller); err != nil {
 				t.Fatal(err)
 			}
 			account := asset
 			account.Scope, account.Account, account.MaxQuantity = domain.ScopeAccountUnderlyingAsset, "acc", "90"
-			if _, err := n.PutOrderSizeLimit(ctx, account, domain.LimitWriteAdd, domain.MissingAccountReject, agentCaller); err != nil {
+			if _, err := n.PutOrderSizeLimit(ctx, NewMutationKey(), account, domain.LimitWriteAdd, domain.MissingAccountReject, agentCaller); err != nil {
 				t.Fatalf("same-mode tightening refused using neighbour: %v", err)
 			}
 			// A new account barrier above its own asset-tier cap must be refused.
-			if _, err := n.CreateAccount(ctx, domain.Account{Code: "other"}, testCaller); err != nil {
+			if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{Code: "other"}, testCaller); err != nil {
 				t.Fatal(err)
 			}
 			account.Account, account.MaxQuantity = "other", "101"
-			_, err := n.PutOrderSizeLimit(ctx, account, domain.LimitWriteAdd, domain.MissingAccountReject, agentCaller)
+			_, err := n.PutOrderSizeLimit(ctx, NewMutationKey(), account, domain.LimitWriteAdd, domain.MissingAccountReject, agentCaller)
 			requireLoosening(t, "same-mode asset reference", err)
 
 			first := domain.LimitOrderSize{Mode: mode, Scope: domain.ScopeBroker, MaxQuantity: "10"}
@@ -1481,7 +1481,7 @@ func TestLocalNode_AgentOrderSizeModeGuard(t *testing.T) {
 				OrderSizeLimits: []domain.LimitOrderSize{neighbour},
 				RateLimits:      []domain.LimitRate{rateLimit(domain.ScopeBroker, "", "", 100, time.Second)},
 			})
-			_, err = n.PutOrderSizeLimit(ctx, first, domain.LimitWriteAdd, domain.MissingAccountCreate, agentCaller)
+			_, err = n.PutOrderSizeLimit(ctx, NewMutationKey(), first, domain.LimitWriteAdd, domain.MissingAccountCreate, agentCaller)
 			requireLoosening(t, "first barrier of mode with rate windows", err)
 		})
 	}
@@ -1518,14 +1518,14 @@ func TestLocalNode_AgentSpotFundsPnlBoundsTightensOnly(t *testing.T) {
 			"another currency":    global("EUR", "-100", "100"),
 		} {
 			_, err := n.PutSpotFundsPnlBoundsLimit(
-				ctx, looser, domain.LimitWriteReplace, domain.MissingAccountCreate, agentCaller,
+				ctx, NewMutationKey(), looser, domain.LimitWriteReplace, domain.MissingAccountCreate, agentCaller,
 			)
 			requireLoosening(t, "PutSpotFundsPnlBoundsLimit("+name+")", err)
 		}
 		unchanged()
 		stricter := global("USD", "-50", "50.0")
 		if _, err := n.PutSpotFundsPnlBoundsLimit(
-			ctx, stricter, domain.LimitWriteReplace, domain.MissingAccountCreate, agentCaller,
+			ctx, NewMutationKey(), stricter, domain.LimitWriteReplace, domain.MissingAccountCreate, agentCaller,
 		); err != nil {
 			t.Fatalf("PutSpotFundsPnlBoundsLimit: %v", err)
 		}
@@ -1537,7 +1537,7 @@ func TestLocalNode_AgentSpotFundsPnlBoundsTightensOnly(t *testing.T) {
 			n, _ := newNode(t)
 			looser := global("USD", "-1000", "")
 			if _, err := n.PutSpotFundsPnlBoundsLimit(
-				ctx, looser, domain.LimitWriteReplace, domain.MissingAccountCreate, caller,
+				ctx, NewMutationKey(), looser, domain.LimitWriteReplace, domain.MissingAccountCreate, caller,
 			); err != nil {
 				t.Fatalf("PutSpotFundsPnlBoundsLimit: %v", err)
 			}
@@ -1565,12 +1565,12 @@ func TestLocalNode_AgentAccountPnlBoundTightensResolvedTier(t *testing.T) {
 	newNode := func(t *testing.T) (*localNode, *rebuildProbe) {
 		t.Helper()
 		n, probe := newLimitNode(t, AccountLimits{})
-		if err := n.SetDefaultGroupCurrency(ctx, "USD", testCaller); err != nil {
+		if err := n.SetDefaultGroupCurrency(ctx, NewMutationKey(), "USD", testCaller); err != nil {
 			t.Fatal(err)
 		}
 		for _, code := range []string{"desk", "fx", "pool"} {
 			if _, err := n.CreateGroup(
-				ctx, domain.AccountGroup{Code: code}, testCaller,
+				ctx, NewMutationKey(), domain.AccountGroup{Code: code}, testCaller,
 			); err != nil {
 				t.Fatalf("CreateGroup(%s): %v", code, err)
 			}
@@ -1583,7 +1583,7 @@ func TestLocalNode_AgentAccountPnlBoundTightensResolvedTier(t *testing.T) {
 			{Code: "crossed", GroupCode: "fx", Currency: "USD"},
 			{Code: "pooled", GroupCode: "pool"},
 		} {
-			if _, err := n.CreateAccount(ctx, created, testCaller); err != nil {
+			if _, err := n.CreateAccount(ctx, NewMutationKey(), created, testCaller); err != nil {
 				t.Fatalf("CreateAccount(%s): %v", created.Code, err)
 			}
 		}
@@ -1616,7 +1616,7 @@ func TestLocalNode_AgentAccountPnlBoundTightensResolvedTier(t *testing.T) {
 			"pooled below the global bound":  {account("pooled", "USD", "-2000", "1000"), "-1000"},
 		} {
 			_, err := n.PutSpotFundsPnlBoundsLimit(
-				ctx, tc.looser, domain.LimitWriteReplace, domain.MissingAccountCreate, agentCaller,
+				ctx, NewMutationKey(), tc.looser, domain.LimitWriteReplace, domain.MissingAccountCreate, agentCaller,
 			)
 			requireLoosening(t, "PutSpotFundsPnlBoundsLimit("+name+")", err)
 			if want := "below the current " + tc.against + ":"; !strings.Contains(err.Error(), want) {
@@ -1633,7 +1633,7 @@ func TestLocalNode_AgentAccountPnlBoundTightensResolvedTier(t *testing.T) {
 			account("euro", "EUR", "-5000", ""),
 		} {
 			if _, err := n.PutSpotFundsPnlBoundsLimit(
-				ctx, accepted, domain.LimitWriteReplace, domain.MissingAccountCreate, agentCaller,
+				ctx, NewMutationKey(), accepted, domain.LimitWriteReplace, domain.MissingAccountCreate, agentCaller,
 			); err != nil {
 				t.Fatalf("PutSpotFundsPnlBoundsLimit(%+v): %v", accepted, err)
 			}
@@ -1646,7 +1646,7 @@ func TestLocalNode_AgentAccountPnlBoundTightensResolvedTier(t *testing.T) {
 			n, _ := newNode(t)
 			looser := account("member", "USD", "-10000", "")
 			if _, err := n.PutSpotFundsPnlBoundsLimit(
-				ctx, looser, domain.LimitWriteReplace, domain.MissingAccountCreate, caller,
+				ctx, NewMutationKey(), looser, domain.LimitWriteReplace, domain.MissingAccountCreate, caller,
 			); err != nil {
 				t.Fatalf("PutSpotFundsPnlBoundsLimit: %v", err)
 			}
@@ -1674,7 +1674,7 @@ func TestLocalNode_AgentGroupPnlBoundTightensGlobal(t *testing.T) {
 			},
 		})
 		if _, err := n.CreateGroup(
-			ctx, domain.AccountGroup{Code: "desk"}, testCaller,
+			ctx, NewMutationKey(), domain.AccountGroup{Code: "desk"}, testCaller,
 		); err != nil {
 			t.Fatalf("CreateGroup(desk): %v", err)
 		}
@@ -1690,14 +1690,14 @@ func TestLocalNode_AgentGroupPnlBoundTightensGlobal(t *testing.T) {
 			"looser":           desk("USD", "-200", "100"),
 		} {
 			_, err := n.PutSpotFundsPnlBoundsLimit(
-				ctx, looser, domain.LimitWriteReplace, domain.MissingAccountCreate, agentCaller,
+				ctx, NewMutationKey(), looser, domain.LimitWriteReplace, domain.MissingAccountCreate, agentCaller,
 			)
 			requireLoosening(t, "PutSpotFundsPnlBoundsLimit("+name+")", err)
 		}
 		unchanged()
 		stricter := desk("USD", "-50", "50")
 		if _, err := n.PutSpotFundsPnlBoundsLimit(
-			ctx, stricter, domain.LimitWriteReplace, domain.MissingAccountCreate, agentCaller,
+			ctx, NewMutationKey(), stricter, domain.LimitWriteReplace, domain.MissingAccountCreate, agentCaller,
 		); err != nil {
 			t.Fatalf("PutSpotFundsPnlBoundsLimit: %v", err)
 		}
@@ -1709,7 +1709,7 @@ func TestLocalNode_AgentGroupPnlBoundTightensGlobal(t *testing.T) {
 			n, _ := newNode(t)
 			other := desk("EUR", "-1000", "")
 			if _, err := n.PutSpotFundsPnlBoundsLimit(
-				ctx, other, domain.LimitWriteReplace, domain.MissingAccountCreate, caller,
+				ctx, NewMutationKey(), other, domain.LimitWriteReplace, domain.MissingAccountCreate, caller,
 			); err != nil {
 				t.Fatalf("PutSpotFundsPnlBoundsLimit: %v", err)
 			}
@@ -1766,13 +1766,13 @@ func TestLocalNode_AgentGroupProtectedByReviewPnlBound(t *testing.T) {
 		for _, mode := range []domain.RuleMode{domain.RuleModeReviewWithHold, domain.RuleModeReviewWithoutHold} {
 			t.Run(string(axis)+"/"+string(mode), func(t *testing.T) {
 				n, _ := newDeskNode(t)
-				if _, err := n.PutSpotFundsPnlBoundsLimit(t.Context(), domain.LimitSpotFundsPnlBounds{
+				if _, err := n.PutSpotFundsPnlBoundsLimit(t.Context(), NewMutationKey(), domain.LimitSpotFundsPnlBounds{
 					Mode: mode, Axis: axis, Scope: domain.ScopeAccountGroup, AccountGroup: "desk", Currency: "USD", LowerBound: "-100",
 				}, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller); err != nil {
 					t.Fatal(err)
 				}
 				for _, force := range []bool{false, true} {
-					requireLoosening(t, "DeleteGroup protected by review bound", n.DeleteGroup(t.Context(), "desk", force, agentCaller))
+					requireLoosening(t, "DeleteGroup protected by review bound", n.DeleteGroup(t.Context(), NewMutationKey(), "desk", force, agentCaller))
 				}
 			})
 		}
@@ -1816,7 +1816,7 @@ func TestLocalNode_AgentPnlBoundForUnknownAccount(t *testing.T) {
 				},
 			})
 			if tc.currency != "" {
-				if err := n.SetDefaultGroupCurrency(ctx, tc.currency, testCaller); err != nil {
+				if err := n.SetDefaultGroupCurrency(ctx, NewMutationKey(), tc.currency, testCaller); err != nil {
 					t.Fatalf("SetDefaultGroupCurrency: %v", err)
 				}
 			}
@@ -1824,7 +1824,7 @@ func TestLocalNode_AgentPnlBoundForUnknownAccount(t *testing.T) {
 			bound.Currency = tc.currency
 			unchanged := refusalKeepsRiskState(t, n, probe)
 			_, err := n.PutSpotFundsPnlBoundsLimit(
-				ctx, bound, domain.LimitWriteReplace, domain.MissingAccountCreate, agentCaller,
+				ctx, NewMutationKey(), bound, domain.LimitWriteReplace, domain.MissingAccountCreate, agentCaller,
 			)
 			requireLoosening(t, "PutSpotFundsPnlBoundsLimit", err)
 			if !strings.Contains(err.Error(), tc.refusal) {
@@ -1868,7 +1868,7 @@ func TestLocalNode_AgentDeleteLimitRefused(t *testing.T) {
 		prepareGroupDeleteRebuild(n, probe, newFakeEngine())
 		unchanged := refusalKeepsRiskState(t, n, probe)
 		for _, target := range targets {
-			_, err := n.DeleteLimit(ctx, target, agentCaller)
+			_, err := n.DeleteLimit(ctx, NewMutationKey(), target, agentCaller)
 			requireLoosening(t, "DeleteLimit("+target.Policy+")", err)
 		}
 		unchanged()
@@ -1880,7 +1880,7 @@ func TestLocalNode_AgentDeleteLimitRefused(t *testing.T) {
 			for _, target := range targets {
 				// Deleting a policy's last barrier rebuilds the engine.
 				prepareGroupDeleteRebuild(n, probe, newFakeEngine())
-				if _, err := n.DeleteLimit(ctx, target, caller); err != nil {
+				if _, err := n.DeleteLimit(ctx, NewMutationKey(), target, caller); err != nil {
 					t.Fatalf("DeleteLimit(%s): %v", target.Policy, err)
 				}
 			}
@@ -1918,7 +1918,7 @@ func TestLocalNode_AgentLimitFailsOnUnreadableState(t *testing.T) {
 				return &failingBarrierReadsRealm{RealmStore: realm, rateErr: readErr}
 			},
 			put: func(n *localNode) error {
-				_, err := n.PutOrderSizeLimit(ctx, domain.LimitOrderSize{
+				_, err := n.PutOrderSizeLimit(ctx, NewMutationKey(), domain.LimitOrderSize{
 					Mode:  domain.RuleModeReject,
 					Scope: domain.ScopeBroker, MaxQuantity: "10",
 				}, domain.LimitWriteReplace, domain.MissingAccountCreate, agentCaller)
@@ -1935,7 +1935,7 @@ func TestLocalNode_AgentLimitFailsOnUnreadableState(t *testing.T) {
 				}
 			},
 			put: func(n *localNode) error {
-				_, err := n.PutSpotFundsPnlBoundsLimit(ctx, pnlBound(
+				_, err := n.PutSpotFundsPnlBoundsLimit(ctx, NewMutationKey(), pnlBound(
 					domain.ScopeAccount, "acc", "USD", "-50", "50",
 				), domain.LimitWriteReplace, domain.MissingAccountCreate, agentCaller)
 				return err
@@ -1951,7 +1951,7 @@ func TestLocalNode_AgentLimitFailsOnUnreadableState(t *testing.T) {
 				}
 			},
 			put: func(n *localNode) error {
-				_, err := n.PutSpotFundsPnlBoundsLimit(ctx, pnlBound(
+				_, err := n.PutSpotFundsPnlBoundsLimit(ctx, NewMutationKey(), pnlBound(
 					domain.ScopeAccount, "ghost", "USD", "-50", "50",
 				), domain.LimitWriteReplace, domain.MissingAccountCreate, agentCaller)
 				return err
@@ -1961,7 +1961,7 @@ func TestLocalNode_AgentLimitFailsOnUnreadableState(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			n, probe := newLimitNode(t, tc.stored)
-			if _, err := n.CreateAccount(ctx, domain.Account{Code: "acc"}, testCaller); err != nil {
+			if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{Code: "acc"}, testCaller); err != nil {
 				t.Fatalf("CreateAccount(acc): %v", err)
 			}
 			prepareGroupDeleteRebuild(n, probe, newFakeEngine())
@@ -1986,7 +1986,7 @@ func newFundsNode(
 	eng := newFakeEngine()
 	n, probe := newRebuildProbeNode(t, eng)
 	if _, err := n.CreateAccount(
-		ctx, domain.Account{Code: "acc", Currency: "USD"}, testCaller,
+		ctx, NewMutationKey(), domain.Account{Code: "acc", Currency: "USD"}, testCaller,
 	); err != nil {
 		t.Fatalf("CreateAccount(acc): %v", err)
 	}
@@ -2057,7 +2057,7 @@ func TestLocalNode_AgentAdjustmentOnlyLowersBalances(t *testing.T) {
 			"one field of two":  adjust("USD", delta("-1"), delta("1"), nil),
 		} {
 			_, err := n.ApplyAdjustment(
-				ctx, "acc", "", raising, domain.MissingAccountReject, agentCaller,
+				ctx, NewMutationKey(), "acc", "", raising, domain.MissingAccountReject, agentCaller,
 			)
 			requireLoosening(t, "ApplyAdjustment("+name+")", err)
 		}
@@ -2073,7 +2073,7 @@ func TestLocalNode_AgentAdjustmentOnlyLowersBalances(t *testing.T) {
 		}
 		for name, request := range lowering {
 			rec, err := n.ApplyAdjustment(
-				ctx, "acc", "", request, domain.MissingAccountReject, agentCaller,
+				ctx, NewMutationKey(), "acc", "", request, domain.MissingAccountReject, agentCaller,
 			)
 			if err != nil || rec.Accepted == nil {
 				t.Fatalf("ApplyAdjustment(%s) = %+v, %v, want it accepted", name, rec, err)
@@ -2094,7 +2094,7 @@ func TestLocalNode_AgentAdjustmentOnlyLowersBalances(t *testing.T) {
 				BalanceDelta: "50", BalanceResult: "150",
 			}
 			rec, err := n.ApplyAdjustment(
-				ctx, "acc", "", adjust("USD", delta("50"), nil, nil),
+				ctx, NewMutationKey(), "acc", "", adjust("USD", delta("50"), nil, nil),
 				domain.MissingAccountReject, caller,
 			)
 			if err != nil || rec.Accepted == nil {
@@ -2129,7 +2129,7 @@ func TestLocalNode_AgentRealizedPnlRefusedOnHaltedPosition(t *testing.T) {
 		n, probe, eng := newFundsNode(t, halted)
 		unchanged := refusalKeepsRiskState(t, n, probe)
 		_, err := n.ApplyAdjustment(
-			ctx, "acc", "", restart, domain.MissingAccountReject, agentCaller,
+			ctx, NewMutationKey(), "acc", "", restart, domain.MissingAccountReject, agentCaller,
 		)
 		requireLoosening(t, "ApplyAdjustment(halted)", err)
 		unchanged()
@@ -2143,7 +2143,7 @@ func TestLocalNode_AgentRealizedPnlRefusedOnHaltedPosition(t *testing.T) {
 				RealizedPnlDelta: "0", RealizedPnlResult: "-1",
 			}
 			rec, err := n.ApplyAdjustment(
-				ctx, "acc", "", restart, domain.MissingAccountReject, caller,
+				ctx, NewMutationKey(), "acc", "", restart, domain.MissingAccountReject, caller,
 			)
 			if err != nil || rec.Accepted == nil {
 				t.Fatalf("ApplyAdjustment = %+v, %v, want it accepted", rec, err)
@@ -2201,14 +2201,14 @@ func TestLocalNode_AgentAdjustmentOnlyOfAccountCurrency(t *testing.T) {
 			},
 		)
 		if _, err := n.CreateGroup(
-			ctx, domain.AccountGroup{Code: "desk", Currency: "USD"}, testCaller,
+			ctx, NewMutationKey(), domain.AccountGroup{Code: "desk", Currency: "USD"}, testCaller,
 		); err != nil {
 			t.Fatalf("CreateGroup(desk): %v", err)
 		}
 		for _, account := range []domain.Account{
 			{Code: "bare"}, {Code: "member", GroupCode: "desk"},
 		} {
-			if _, err := n.CreateAccount(ctx, account, testCaller); err != nil {
+			if _, err := n.CreateAccount(ctx, NewMutationKey(), account, testCaller); err != nil {
 				t.Fatalf("CreateAccount(%s): %v", account.Code, err)
 			}
 		}
@@ -2221,7 +2221,7 @@ func TestLocalNode_AgentAdjustmentOnlyOfAccountCurrency(t *testing.T) {
 		unchanged := refusalKeepsRiskState(t, n, probe)
 		for name, tc := range requests {
 			_, err := n.ApplyAdjustment(
-				ctx, tc.account, "", tc.request, domain.MissingAccountReject, agentCaller,
+				ctx, NewMutationKey(), tc.account, "", tc.request, domain.MissingAccountReject, agentCaller,
 			)
 			requireLoosening(t, "ApplyAdjustment("+name+")", err)
 		}
@@ -2234,7 +2234,7 @@ func TestLocalNode_AgentAdjustmentOnlyOfAccountCurrency(t *testing.T) {
 			n, _, eng := newNode(t)
 			for request, tc := range requests {
 				rec, err := n.ApplyAdjustment(
-					ctx, tc.account, "", tc.request, domain.MissingAccountReject, caller,
+					ctx, NewMutationKey(), tc.account, "", tc.request, domain.MissingAccountReject, caller,
 				)
 				if err != nil || rec.Accepted == nil {
 					t.Fatalf("ApplyAdjustment(%s) = %+v, %v, want it accepted", request, rec, err)
@@ -2315,7 +2315,7 @@ func TestLocalNode_AgentAdjustmentOfMissingAssetRefused(t *testing.T) {
 		n, probe, eng := newVaultNode(t)
 		unchanged := refusalKeepsRiskState(t, n, probe)
 		_, err := n.ApplyAdjustment(
-			ctx, "vault", "", withdrawal("XAU"), domain.MissingAccountReject, agentCaller,
+			ctx, NewMutationKey(), "vault", "", withdrawal("XAU"), domain.MissingAccountReject, agentCaller,
 		)
 		requireLoosening(t, "ApplyAdjustment(XAU)", err)
 		unchanged()
@@ -2336,7 +2336,7 @@ func TestLocalNode_AgentAdjustmentOfMissingAssetRefused(t *testing.T) {
 		unchanged := refusalLeavesNoTrace(t, n, probe)
 		n.realm = &vanishingAssetRealm{RealmStore: memory, memory: memory, code: "USD"}
 		_, err := n.ApplyAdjustment(
-			ctx, "acc", "", withdrawal("USD"), domain.MissingAccountReject, agentCaller,
+			ctx, NewMutationKey(), "acc", "", withdrawal("USD"), domain.MissingAccountReject, agentCaller,
 		)
 		requireLoosening(t, "ApplyAdjustment(USD deleted)", err)
 		unchanged()
@@ -2348,7 +2348,7 @@ func TestLocalNode_AgentAdjustmentOfMissingAssetRefused(t *testing.T) {
 			t.Parallel()
 			n, _, _ := newVaultNode(t)
 			rec, err := n.ApplyAdjustment(
-				ctx, "vault", "", withdrawal("XAU"), domain.MissingAccountReject, caller,
+				ctx, NewMutationKey(), "vault", "", withdrawal("XAU"), domain.MissingAccountReject, caller,
 			)
 			if err != nil || rec.Accepted == nil {
 				t.Fatalf("ApplyAdjustment = %+v, %v, want it accepted", rec, err)
@@ -2386,7 +2386,7 @@ func TestLocalNode_AgentAdjustmentUnderTradingRuntimeIDRefused(t *testing.T) {
 			accountErr: readErr, assetErr: readErr, balanceErr: readErr,
 		}
 		_, err := n.ApplyAdjustment(
-			ctx, "acc", feeID, withdrawal, domain.MissingAccountReject, agentCaller,
+			ctx, NewMutationKey(), "acc", feeID, withdrawal, domain.MissingAccountReject, agentCaller,
 		)
 		if !errors.Is(err, domain.ErrLoosening) || errors.Is(err, readErr) {
 			t.Fatalf("ApplyAdjustment(%s) = %v, want ErrLoosening before any read", feeID, err)
@@ -2399,7 +2399,7 @@ func TestLocalNode_AgentAdjustmentUnderTradingRuntimeIDRefused(t *testing.T) {
 			t.Parallel()
 			n, _, _ := newFundsNode(t, funded)
 			rec, err := n.ApplyAdjustment(
-				ctx, "acc", feeID, withdrawal, domain.MissingAccountReject, caller,
+				ctx, NewMutationKey(), "acc", feeID, withdrawal, domain.MissingAccountReject, caller,
 			)
 			if err != nil || rec.Accepted == nil || rec.ExternalID != feeID {
 				t.Fatalf(
@@ -2439,7 +2439,7 @@ func TestLocalNode_AgentAdjustmentKeepsBooks(t *testing.T) {
 		unchanged := refusalKeepsRiskState(t, n, probe)
 		for name, request := range changed {
 			_, err := n.ApplyAdjustment(
-				ctx, "acc", "", request, domain.MissingAccountReject, agentCaller,
+				ctx, NewMutationKey(), "acc", "", request, domain.MissingAccountReject, agentCaller,
 			)
 			requireLoosening(t, "ApplyAdjustment("+name+")", err)
 		}
@@ -2450,7 +2450,7 @@ func TestLocalNode_AgentAdjustmentKeepsBooks(t *testing.T) {
 			"realized P&L":        books("", "5.00"),
 		} {
 			rec, err := n.ApplyAdjustment(
-				ctx, "acc", "", request, domain.MissingAccountReject, agentCaller,
+				ctx, NewMutationKey(), "acc", "", request, domain.MissingAccountReject, agentCaller,
 			)
 			if err != nil || rec.Accepted == nil {
 				t.Fatalf("ApplyAdjustment(%s at the stored value) = %+v, %v, want it accepted",
@@ -2464,7 +2464,7 @@ func TestLocalNode_AgentAdjustmentKeepsBooks(t *testing.T) {
 			n, _, eng := newFundsNode(t, stored)
 			for request, adjustment := range changed {
 				rec, err := n.ApplyAdjustment(
-					ctx, "acc", "", adjustment, domain.MissingAccountReject, caller,
+					ctx, NewMutationKey(), "acc", "", adjustment, domain.MissingAccountReject, caller,
 				)
 				if err != nil || rec.Accepted == nil {
 					t.Fatalf("ApplyAdjustment(%s) = %+v, %v, want it accepted", request, rec, err)
@@ -2491,7 +2491,7 @@ func TestLocalNode_AgentAdjustmentDecidedInsideChain(t *testing.T) {
 	eng := newFakeEngine()
 	n, probe := newLaneProbeNode(t, eng)
 	if _, err := n.CreateAccount(
-		ctx, domain.Account{Code: "acc", Currency: "USD"}, testCaller,
+		ctx, NewMutationKey(), domain.Account{Code: "acc", Currency: "USD"}, testCaller,
 	); err != nil {
 		t.Fatalf("CreateAccount(acc): %v", err)
 	}
@@ -2502,7 +2502,7 @@ func TestLocalNode_AgentAdjustmentDecidedInsideChain(t *testing.T) {
 	}
 	probe.holdBalanceRead.Store(true)
 	assertAdministrativeStoreWriteSerialized(t, eng, probe, "acc", func() error {
-		_, err := n.ApplyAdjustment(ctx, "acc", "", domain.AdjustmentRequest{
+		_, err := n.ApplyAdjustment(ctx, NewMutationKey(), "acc", "", domain.AdjustmentRequest{
 			Type: domain.AdjustmentTypeWithdrawal, Asset: "USD",
 			Balance: &domain.AdjustmentAmount{
 				Mode: domain.AdjustmentModeAbsolute, Value: "50",
@@ -2603,7 +2603,7 @@ func TestLocalNode_AgentAdjustmentFailsOnUnreadableState(t *testing.T) {
 			tc.failed.RealmStore = n.realm
 			n.realm = tc.failed
 			_, err := n.ApplyAdjustment(
-				ctx, "acc", "", tc.request, domain.MissingAccountReject, agentCaller,
+				ctx, NewMutationKey(), "acc", "", tc.request, domain.MissingAccountReject, agentCaller,
 			)
 			if !errors.Is(err, tc.want) || errors.Is(err, domain.ErrLoosening) {
 				t.Fatalf("ApplyAdjustment = %v, want %v and no loosening", err, tc.want)
@@ -2627,7 +2627,7 @@ func TestLocalNode_AgentCreateAccountRefused(t *testing.T) {
 		t.Parallel()
 		n, probe := newRebuildProbeNode(t, newResolvingEngine())
 		unchanged := refusalKeepsRiskState(t, n, probe)
-		_, err := n.CreateAccount(ctx, fresh, agentCaller)
+		_, err := n.CreateAccount(ctx, NewMutationKey(), fresh, agentCaller)
 		requireLoosening(t, "CreateAccount", err)
 		unchanged()
 	})
@@ -2635,7 +2635,7 @@ func TestLocalNode_AgentCreateAccountRefused(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			n, _ := newRebuildProbeNode(t, newResolvingEngine())
-			if _, err := n.CreateAccount(ctx, fresh, caller); err != nil {
+			if _, err := n.CreateAccount(ctx, NewMutationKey(), fresh, caller); err != nil {
 				t.Fatalf("CreateAccount: %v", err)
 			}
 			if account, ok, err := n.realm.GetAccount(ctx, "fresh"); err != nil || !ok ||
@@ -2666,19 +2666,15 @@ func TestLocalNode_AgentAutoCreateAccountRefused(t *testing.T) {
 		n *localNode, account domain.AccountID, asset string,
 	) error{
 		"order": func(n *localNode, account domain.AccountID, asset string) error {
-			_, err := n.SubmitOrder(
-				ctx, order(account, asset, false), domain.MissingAccountCreate, agentCaller,
-			)
+			_, err := n.SubmitOrder(ctx, NewMutationKey(), order(account, asset, false), domain.MissingAccountCreate, agentCaller, nil)
 			return err
 		},
 		"drop copy": func(n *localNode, account domain.AccountID, asset string) error {
-			_, err := n.SubmitOrder(
-				ctx, order(account, asset, true), domain.MissingAccountCreate, agentCaller,
-			)
+			_, err := n.SubmitOrder(ctx, NewMutationKey(), order(account, asset, true), domain.MissingAccountCreate, agentCaller, nil)
 			return err
 		},
 		"adjustment": func(n *localNode, account domain.AccountID, _ string) error {
-			_, err := n.ApplyAdjustment(ctx, account, "", domain.AdjustmentRequest{
+			_, err := n.ApplyAdjustment(ctx, NewMutationKey(), account, "", domain.AdjustmentRequest{
 				Type: domain.AdjustmentTypeWithdrawal, Asset: "USD",
 				Balance: &domain.AdjustmentAmount{
 					Mode: domain.AdjustmentModeDelta, Value: "-1",
@@ -2688,7 +2684,7 @@ func TestLocalNode_AgentAutoCreateAccountRefused(t *testing.T) {
 		},
 		"rate barrier": func(n *localNode, account domain.AccountID, _ string) error {
 			_, err := n.PutRateLimit(
-				ctx, rateLimit(domain.ScopeAccount, account, "", 10, time.Second),
+				ctx, NewMutationKey(), rateLimit(domain.ScopeAccount, account, "", 10, time.Second),
 				domain.LimitWriteReplace,
 				domain.MissingAccountCreate, agentCaller,
 			)
@@ -2701,7 +2697,7 @@ func TestLocalNode_AgentAutoCreateAccountRefused(t *testing.T) {
 				rateLimit(domain.ScopeBroker, "", "", 100, time.Second),
 			}})
 			if _, err := n.CreateAccount(
-				ctx, domain.Account{Code: "acc", Currency: "USD"}, testCaller,
+				ctx, NewMutationKey(), domain.Account{Code: "acc", Currency: "USD"}, testCaller,
 			); err != nil {
 				t.Fatalf("CreateAccount(acc): %v", err)
 			}

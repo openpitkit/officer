@@ -24,51 +24,13 @@ import (
 	"fmt"
 
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/internal/store/relational"
 )
-
-type resolvedOrderReview struct {
-	modeID     int64
-	held       bool
-	connection any
-	account    any
-	route      any
-}
 
 func resolveOrderReview(ctx context.Context, dictionaries *enumDictionaries, tx *sql.Tx,
 	order domain.ExternalID, review domain.OrderReview,
-) (resolvedOrderReview, error) {
-	modeID, err := dictionaries.id(attestationModeTable, "review mode", review.Mode)
-	if err != nil {
-		return resolvedOrderReview{}, fmt.Errorf("store: order %q review: %w", order, domain.Internal(err))
-	}
-	resolved := resolvedOrderReview{modeID: modeID, held: review.Held}
-	if review.Destination != nil {
-		destination := review.Destination
-		if err := domain.ValidateTradingDestination(*destination); err != nil {
-			return resolvedOrderReview{}, fmt.Errorf("store: order %q review destination: %w", order, err)
-		}
-		connectionID, err := resolveTradingConnectionID(ctx, tx, destination.Connection)
-		if errors.Is(err, domain.ErrNotFound) {
-			return resolvedOrderReview{}, fmt.Errorf("store: order %q review connection %q: %w", order, destination.Connection, domain.ErrInvalid)
-		}
-		if err != nil {
-			return resolvedOrderReview{}, err
-		}
-		resolved.connection, resolved.account, resolved.route = connectionID, destination.VenueAccount, destination.Route
-	}
-	return resolved, nil
-}
-
-func insertOrderReview(ctx context.Context, tx *sql.Tx,
-	orderID int64, order domain.ExternalID, review resolvedOrderReview,
-) error {
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO order_review (order_id, mode_id, held, connection_id, venue_account, route)
-		 VALUES (?, ?, ?, ?, ?, ?)`, orderID, review.modeID, review.held, review.connection, review.account, review.route,
-	); err != nil {
-		return fmt.Errorf("store: insert review for order %q: %w", order, err)
-	}
-	return nil
+) (relational.ResolvedOrderReview, error) {
+	return relational.ResolveOrderReview(ctx, dictionaries.id, tx, order, review)
 }
 
 func getOrderReview(ctx context.Context, q sqlQueryer, order domain.ExternalID) (*domain.OrderReview, error) {
@@ -103,30 +65,5 @@ func getOrderReview(ctx context.Context, q sqlQueryer, order domain.ExternalID) 
 func checkOrderReviewInvariant(ctx context.Context, dictionaries *enumDictionaries,
 	q sqlQueryer, order domain.ExternalID,
 ) error {
-	statusID, err := dictionaries.id(orderStatusTable, "order status", string(domain.OrderStatusAwaitingReview))
-	if err != nil {
-		return domain.Internal(err)
-	}
-	query := `SELECT o.external_id FROM order_record o
-	 LEFT JOIN order_review r ON r.order_id = o.id
-	 WHERE ((o.status_id = ?) <> (r.order_id IS NOT NULL))`
-	args := []any{statusID}
-	if !order.IsZero() {
-		query += ` AND o.external_id = ?`
-		args = append(args, order.Bytes())
-	}
-	query += ` LIMIT 1`
-	var raw []byte
-	err = q.QueryRowContext(ctx, query, args...).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("store: check order review invariant: %w", err)
-	}
-	id, err := domain.ExternalIDFromBytes(raw)
-	if err != nil {
-		return fmt.Errorf("store: decode review invariant order: %w", domain.Internal(err))
-	}
-	return fmt.Errorf("store: order %q status and order_review row disagree: %w", id, domain.ErrInvalid)
+	return relational.CheckOrderReviewInvariant(ctx, dictionaries.id, q, order)
 }

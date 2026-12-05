@@ -277,7 +277,7 @@ type ControlPlane interface {
 	GenerateSigningKey(ctx context.Context) (domain.SigningKey, error)
 	ImportSigningKey(ctx context.Context, material, format string) (domain.SigningKey, error)
 	ListSigningKeys(ctx context.Context) ([]domain.SigningKey, error)
-	ActivePublicKey(format string) (string, error)
+	ActivePublicKey(ctx context.Context, format string) (string, error)
 	PublicKeyByID(ctx context.Context, keyID, format string) (string, error)
 	GetNoESign(ctx context.Context) (bool, error)
 	SetNoESign(ctx context.Context, off bool) error

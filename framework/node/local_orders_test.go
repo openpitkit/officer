@@ -232,9 +232,9 @@ func TestLocalNode_HeldReviewRequiresBaseDelta(t *testing.T) {
 			ctx := context.Background()
 			var err error
 			if mode == domain.SubmitModeImmediate {
-				_, _, err = n.SubmitImmediate(ctx, order, domain.MissingAccountCreate, testCaller)
+				_, _, err = n.SubmitImmediate(ctx, NewMutationKey(), order, domain.MissingAccountCreate, testCaller, nil)
 			} else {
-				_, err = n.SubmitOrder(ctx, order, domain.MissingAccountCreate, testCaller)
+				_, err = n.SubmitOrder(ctx, NewMutationKey(), order, domain.MissingAccountCreate, testCaller, nil)
 			}
 			if err == nil || !strings.Contains(err.Error(), "no reserved quantity") {
 				t.Fatalf("held review without base delta error = %v", err)
@@ -826,7 +826,7 @@ func TestAssertFakeEffectiveCurrencyRestoresPnl(t *testing.T) {
 	eng := newFakeEngine()
 	n, _ := newTestNode(t, eng)
 	const account domain.AccountID = "probe"
-	if _, err := n.CreateAccount(ctx, domain.Account{
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
 		Code:     account,
 		Currency: "USD",
 	}, testCaller); err != nil {
@@ -1777,7 +1777,7 @@ func TestLocalNode_SubmitOrderRejectedRecordsZeroLeaves(t *testing.T) {
 	n, st := newTestNode(t, eng)
 	ctx := context.Background()
 
-	order, err := n.SubmitOrder(ctx, domain.Order{
+	order, err := n.SubmitOrder(ctx, NewMutationKey(), domain.Order{
 		Account:     "acc-1",
 		BaseAsset:   "AAPL",
 		QuoteAsset:  "USD",
@@ -1785,7 +1785,7 @@ func TestLocalNode_SubmitOrderRejectedRecordsZeroLeaves(t *testing.T) {
 		AmountKind:  domain.OrderAmountKindQuantity,
 		AmountValue: "20",
 		Price:       "100",
-	}, domain.MissingAccountCreate, testCaller)
+	}, domain.MissingAccountCreate, testCaller, nil)
 	if err != nil {
 		t.Fatalf("SubmitOrder: %v", err)
 	}
@@ -1805,7 +1805,7 @@ func TestLocalNode_SubmitOrderRejectedRecordsZeroLeaves(t *testing.T) {
 
 	// The recorded zero preserves the engine's answer. A later forced terminal
 	// no-fill report sends that pre-report value back without caller leaves.
-	if _, err := n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+	if _, err := n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 		Order:       order.ExternalID,
 		Force:       true,
 		OrderStatus: domain.OrderStatusCancelled,
@@ -1826,12 +1826,7 @@ func TestLocalNode_SubmitOrderRejectsPersistedAccountMismatchBeforeEngine(
 	t.Parallel()
 	n, eng := newPersistedAccountMismatchNode(t)
 
-	_, err := n.SubmitOrder(
-		context.Background(),
-		persistedAccountMismatchOrder(false),
-		domain.MissingAccountCreate,
-		testCaller,
-	)
+	_, err := n.SubmitOrder(context.Background(), NewMutationKey(), persistedAccountMismatchOrder(false), domain.MissingAccountCreate, testCaller, nil)
 	if err == nil || errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("SubmitOrder error = %v, want internal error", err)
 	}
@@ -1846,12 +1841,7 @@ func TestLocalNode_SubmitImmediateReservationRejectsPersistedAccountMismatchBefo
 	t.Parallel()
 	n, eng := newPersistedAccountMismatchNode(t)
 
-	_, _, err := n.SubmitImmediate(
-		context.Background(),
-		persistedAccountMismatchOrder(false),
-		domain.MissingAccountCreate,
-		testCaller,
-	)
+	_, _, err := n.SubmitImmediate(context.Background(), NewMutationKey(), persistedAccountMismatchOrder(false), domain.MissingAccountCreate, testCaller, nil)
 	if err == nil || errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("SubmitImmediate error = %v, want internal error", err)
 	}
@@ -1866,12 +1856,7 @@ func TestLocalNode_SubmitImmediateDropCopyRejectsPersistedAccountMismatchBeforeE
 	t.Parallel()
 	n, eng := newPersistedAccountMismatchNode(t)
 
-	_, _, err := n.SubmitImmediate(
-		context.Background(),
-		persistedAccountMismatchOrder(true),
-		domain.MissingAccountCreate,
-		testCaller,
-	)
+	_, _, err := n.SubmitImmediate(context.Background(), NewMutationKey(), persistedAccountMismatchOrder(true), domain.MissingAccountCreate, testCaller, nil)
 	if err == nil || errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("SubmitImmediate error = %v, want internal error", err)
 	}
@@ -1894,7 +1879,7 @@ func TestLocalNode_SubmitImmediateWithoutPriceRefusedBeforeWrite(t *testing.T) {
 			ctx := context.Background()
 			const id = domain.ExternalID("priceless-immediate")
 
-			_, _, err := n.SubmitImmediate(ctx, domain.Order{
+			_, _, err := n.SubmitImmediate(ctx, NewMutationKey(), domain.Order{
 				ExternalID:  id,
 				Account:     "fresh",
 				BaseAsset:   "AAPL",
@@ -1903,7 +1888,7 @@ func TestLocalNode_SubmitImmediateWithoutPriceRefusedBeforeWrite(t *testing.T) {
 				AmountKind:  domain.OrderAmountKindQuantity,
 				AmountValue: "2",
 				DropCopy:    dropCopy,
-			}, domain.MissingAccountCreate, testCaller)
+			}, domain.MissingAccountCreate, testCaller, nil)
 			if !errors.Is(err, domain.ErrInvalid) ||
 				domain.ValidationPointer(err) != "/price" ||
 				domain.ValidationConstraint(err) != "required" {
@@ -1951,7 +1936,7 @@ func TestLocalNode_SubmitOrderPersistsPreTradeBalances(t *testing.T) {
 	}
 	n, st := newTestNode(t, eng)
 	ctx := context.Background()
-	if _, err := n.CreateAccount(ctx, testAccount("acc-1"), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("acc-1"), testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	if err := st.UpsertBalance(ctx, domain.Balance{
@@ -1960,7 +1945,7 @@ func TestLocalNode_SubmitOrderPersistsPreTradeBalances(t *testing.T) {
 		t.Fatalf("UpsertBalance: %v", err)
 	}
 
-	order, err := n.SubmitOrder(ctx, domain.Order{
+	order, err := n.SubmitOrder(ctx, NewMutationKey(), domain.Order{
 		Account:     "acc-1",
 		BaseAsset:   "AAPL",
 		QuoteAsset:  "USD",
@@ -1968,7 +1953,7 @@ func TestLocalNode_SubmitOrderPersistsPreTradeBalances(t *testing.T) {
 		AmountKind:  domain.OrderAmountKindQuantity,
 		AmountValue: "20",
 		Price:       "100",
-	}, domain.MissingAccountCreate, testCaller)
+	}, domain.MissingAccountCreate, testCaller, nil)
 	if err != nil {
 		t.Fatalf("SubmitOrder: %v", err)
 	}
@@ -2088,11 +2073,11 @@ func TestLocalNode_SubmitImmediateNilPersistenceIsInternal(t *testing.T) {
 	var fatalErr error
 	n.fatal = func(err error) { fatalErr = err }
 	ctx := context.Background()
-	if _, err := n.CreateAccount(ctx, testAccount("acc-1"), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("acc-1"), testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 
-	_, _, err := n.SubmitImmediate(ctx, domain.Order{
+	_, _, err := n.SubmitImmediate(ctx, NewMutationKey(), domain.Order{
 		Account:     "acc-1",
 		BaseAsset:   "AAPL",
 		QuoteAsset:  "USD",
@@ -2100,7 +2085,7 @@ func TestLocalNode_SubmitImmediateNilPersistenceIsInternal(t *testing.T) {
 		AmountKind:  domain.OrderAmountKindQuantity,
 		AmountValue: "2",
 		Price:       "100",
-	}, domain.MissingAccountCreate, testCaller)
+	}, domain.MissingAccountCreate, testCaller, nil)
 	if err == nil {
 		t.Fatal("SubmitImmediate succeeded with no persistence write set")
 	}
@@ -2127,15 +2112,15 @@ func TestLocalNode_VolumeOrderRecordsEngineOpeningLeaves(t *testing.T) {
 	}}
 	n, st := newTestNode(t, eng)
 	ctx := context.Background()
-	if _, err := n.CreateAccount(ctx, testAccount("acc-1"), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("acc-1"), testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 
-	order, err := n.SubmitOrder(ctx, domain.Order{
+	order, err := n.SubmitOrder(ctx, NewMutationKey(), domain.Order{
 		Account:   "acc-1",
 		BaseAsset: "AAPL", QuoteAsset: "USD", Side: domain.OrderSideBuy,
 		AmountKind: domain.OrderAmountKindVolume, AmountValue: "500", Price: "100",
-	}, domain.MissingAccountCreate, testCaller)
+	}, domain.MissingAccountCreate, testCaller, nil)
 	if err != nil {
 		t.Fatalf("SubmitOrder: %v", err)
 	}
@@ -2143,7 +2128,7 @@ func TestLocalNode_VolumeOrderRecordsEngineOpeningLeaves(t *testing.T) {
 		t.Fatalf("volume order leaves = %q, want engine delta 5", order.Leaves)
 	}
 
-	if _, err := n.ApplyExecutionReport(ctx,
+	if _, err := n.ApplyExecutionReport(ctx, NewMutationKey(),
 		domain.ExecutionReportInput{
 			Order: order.ExternalID, FillQuantity: "2", FillPrice: "100",
 			LeavesQuantity: "3", OrderStatus: domain.OrderStatusPartiallyFilled,
@@ -2169,15 +2154,15 @@ func TestLocalNode_CancelVolumeOrderUsesPreReportLeaves(t *testing.T) {
 	}}
 	n, _ := newTestNode(t, eng)
 	ctx := context.Background()
-	if _, err := n.CreateAccount(ctx, testAccount("acc-1"), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("acc-1"), testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 
-	order, err := n.SubmitOrder(ctx, domain.Order{
+	order, err := n.SubmitOrder(ctx, NewMutationKey(), domain.Order{
 		Account:   "acc-1",
 		BaseAsset: "AAPL", QuoteAsset: "USD", Side: domain.OrderSideBuy,
 		AmountKind: domain.OrderAmountKindVolume, AmountValue: "500", Price: "100",
-	}, domain.MissingAccountCreate, testCaller)
+	}, domain.MissingAccountCreate, testCaller, nil)
 	if err != nil {
 		t.Fatalf("SubmitOrder: %v", err)
 	}
@@ -2185,7 +2170,7 @@ func TestLocalNode_CancelVolumeOrderUsesPreReportLeaves(t *testing.T) {
 		t.Fatalf("volume order leaves = %q, want engine delta 5", order.Leaves)
 	}
 
-	if _, _, err := n.CancelOrder(ctx, order.ExternalID, "0", testCaller); err != nil {
+	if _, _, err := n.CancelOrder(ctx, NewMutationKey(), order.ExternalID, "0", "", testCaller); err != nil {
 		t.Fatalf("CancelOrder: %v", err)
 	}
 	if len(eng.execReportCalls) != 1 {
@@ -2212,9 +2197,7 @@ func TestLocalNode_CancelBlockOnlyResultAuditsPreReportLeaves(t *testing.T) {
 	ctx := context.Background()
 	order := testOrder(t, st, "acc-1")
 
-	if _, _, err := n.CancelOrder(
-		ctx, order.ExternalID, "0", testCaller,
-	); err != nil {
+	if _, _, err := n.CancelOrder(ctx, NewMutationKey(), order.ExternalID, "0", "", testCaller); err != nil {
 		t.Fatalf("CancelOrder: %v", err)
 	}
 	if len(eng.execReportCalls) != 1 {
@@ -2244,13 +2227,11 @@ func TestLocalNode_SubmitImmediatePassesVolumeToEngine(t *testing.T) {
 	t.Parallel()
 	eng := newFakeEngine()
 	n, _ := newTestNode(t, eng)
-	_, result, err := n.SubmitImmediate(
-		context.Background(), domain.Order{
-			Account:   "acc-1",
-			BaseAsset: "AAPL", QuoteAsset: "USD", Side: domain.OrderSideBuy,
-			AmountKind: domain.OrderAmountKindVolume, AmountValue: "500", Price: "100",
-		}, domain.MissingAccountCreate, testCaller,
-	)
+	_, result, err := n.SubmitImmediate(context.Background(), NewMutationKey(), domain.Order{
+		Account:   "acc-1",
+		BaseAsset: "AAPL", QuoteAsset: "USD", Side: domain.OrderSideBuy,
+		AmountKind: domain.OrderAmountKindVolume, AmountValue: "500", Price: "100",
+	}, domain.MissingAccountCreate, testCaller, nil)
 	if err != nil {
 		t.Fatalf("SubmitImmediate(volume): %v", err)
 	}
@@ -2277,15 +2258,15 @@ func TestLocalNode_SubmitImmediateSeparatesTradeAndLockPrices(t *testing.T) {
 	eng.submitSettlementLockPrice = "101"
 	n, st := newTestNode(t, eng)
 	ctx := context.Background()
-	if _, err := n.CreateAccount(ctx, testAccount("acc-1"), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("acc-1"), testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 
-	order, result, err := n.SubmitImmediate(ctx, domain.Order{
+	order, result, err := n.SubmitImmediate(ctx, NewMutationKey(), domain.Order{
 		Account:   "acc-1",
 		BaseAsset: "AAPL", QuoteAsset: "USD", Side: domain.OrderSideBuy,
 		AmountKind: domain.OrderAmountKindQuantity, AmountValue: "2", Price: "99",
-	}, domain.MissingAccountCreate, testCaller)
+	}, domain.MissingAccountCreate, testCaller, nil)
 	if err != nil {
 		t.Fatalf("SubmitImmediate: %v", err)
 	}
@@ -2352,18 +2333,18 @@ func TestLocalNode_SubmitDropCopyPersistsBlockCallerAndAudit(t *testing.T) {
 	}}
 	n, st := newTestNode(t, eng)
 	ctx := context.Background()
-	if _, err := n.CreateAccount(ctx, testAccount("acc-1"), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("acc-1"), testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	caller := domain.Caller{
 		Source: domain.SourceAPI, Principal: domain.PrincipalOperator,
 	}
 	id := domain.ExternalID("drop-copy-order")
-	order, err := n.SubmitOrder(ctx, domain.Order{
+	order, err := n.SubmitOrder(ctx, NewMutationKey(), domain.Order{
 		ExternalID: id, Account: "acc-1", DropCopy: true,
 		BaseAsset: "AAPL", QuoteAsset: "USD", Side: domain.OrderSideBuy,
 		AmountKind: domain.OrderAmountKindQuantity, AmountValue: "1", Price: "100",
-	}, domain.MissingAccountCreate, caller)
+	}, domain.MissingAccountCreate, caller, nil)
 	if err != nil {
 		t.Fatalf("SubmitOrder: %v", err)
 	}
@@ -2503,12 +2484,9 @@ func TestLocalNode_SubmitOrderAndImmediateRecordDecisionAudit(t *testing.T) {
 			var err error
 			if tc.submitImmediate {
 				var result engine.ImmediateResult
-				order, result, err = n.SubmitImmediate(
-					ctx,
-					input,
-					domain.MissingAccountCreate,
-					caller,
-				)
+				var submitted OrderOutcome
+				submitted, result, err = n.SubmitImmediate(ctx, NewMutationKey(), input, domain.MissingAccountCreate, caller, nil)
+				order = submitted.Order
 				if err != nil {
 					t.Fatalf("SubmitImmediate: %v", err)
 				}
@@ -2520,12 +2498,9 @@ func TestLocalNode_SubmitOrderAndImmediateRecordDecisionAudit(t *testing.T) {
 					)
 				}
 			} else {
-				order, err = n.SubmitOrder(
-					ctx,
-					input,
-					domain.MissingAccountCreate,
-					caller,
-				)
+				var submitted OrderOutcome
+				submitted, err = n.SubmitOrder(ctx, NewMutationKey(), input, domain.MissingAccountCreate, caller, nil)
+				order = submitted.Order
 				if err != nil {
 					t.Fatalf("SubmitOrder: %v", err)
 				}
@@ -2682,9 +2657,9 @@ func TestLocalNode_SubmissionAuditPanicFatalsAfterPersistence(t *testing.T) {
 			}
 			var err error
 			if test.immediate {
-				_, _, err = n.SubmitImmediate(ctx, input, domain.MissingAccountCreate, testCaller)
+				_, _, err = n.SubmitImmediate(ctx, NewMutationKey(), input, domain.MissingAccountCreate, testCaller, nil)
 			} else {
-				_, err = n.SubmitOrder(ctx, input, domain.MissingAccountCreate, testCaller)
+				_, err = n.SubmitOrder(ctx, NewMutationKey(), input, domain.MissingAccountCreate, testCaller, nil)
 			}
 			if !errors.Is(err, cause) || !strings.Contains(err.Error(), cause.Error()) {
 				t.Fatalf("submission error = %v, want panic cause %v", err, cause)
@@ -2745,18 +2720,13 @@ func TestLocalNode_SubmitImmediateDecisionAuditFailureFatals(t *testing.T) {
 			fatalErr = err
 		},
 	)
-	_, _, err := n.SubmitImmediate(
-		ctx,
-		domain.Order{
-			Account:   "acc-1",
-			BaseAsset: "AAPL", QuoteAsset: "USD",
-			Side:        domain.OrderSideBuy,
-			AmountKind:  domain.OrderAmountKindQuantity,
-			AmountValue: "1", Price: "100",
-		},
-		domain.MissingAccountCreate,
-		testCaller,
-	)
+	_, _, err := n.SubmitImmediate(ctx, NewMutationKey(), domain.Order{
+		Account:   "acc-1",
+		BaseAsset: "AAPL", QuoteAsset: "USD",
+		Side:        domain.OrderSideBuy,
+		AmountKind:  domain.OrderAmountKindQuantity,
+		AmountValue: "1", Price: "100",
+	}, domain.MissingAccountCreate, testCaller, nil)
 	if !errors.Is(err, auditCause) {
 		t.Fatalf("SubmitImmediate error = %v, want audit cause", err)
 	}
@@ -2784,19 +2754,14 @@ func TestLocalNode_SubmitImmediateRejectWithoutReasonFailsBeforePersistence(
 	ctx := context.Background()
 	const externalID domain.ExternalID = "immediate-reject-without-reason"
 
-	_, _, err := n.SubmitImmediate(
-		ctx,
-		domain.Order{
-			Account:    "acc-1",
-			ExternalID: externalID,
-			BaseAsset:  "AAPL", QuoteAsset: "USD",
-			Side:        domain.OrderSideBuy,
-			AmountKind:  domain.OrderAmountKindQuantity,
-			AmountValue: "1", Price: "100",
-		},
-		domain.MissingAccountCreate,
-		testCaller,
-	)
+	_, _, err := n.SubmitImmediate(ctx, NewMutationKey(), domain.Order{
+		Account:    "acc-1",
+		ExternalID: externalID,
+		BaseAsset:  "AAPL", QuoteAsset: "USD",
+		Side:        domain.OrderSideBuy,
+		AmountKind:  domain.OrderAmountKindQuantity,
+		AmountValue: "1", Price: "100",
+	}, domain.MissingAccountCreate, testCaller, nil)
 	if err == nil ||
 		!strings.Contains(err.Error(), "engine rejection has no reject reason") {
 		t.Fatalf("SubmitImmediate error = %v, want missing reject reason", err)
@@ -2870,21 +2835,16 @@ func TestLocalNode_SubmitOrderReservationRejectVerdictRollsBack(
 	seedTestPrincipal(t, n)
 
 	const externalID domain.ExternalID = "reservation-reject-verdict"
-	_, err = n.SubmitOrder(
-		ctx,
-		domain.Order{
-			Account:     "acc-1",
-			ExternalID:  externalID,
-			BaseAsset:   "AAPL",
-			QuoteAsset:  "USD",
-			Side:        domain.OrderSideBuy,
-			AmountKind:  domain.OrderAmountKindQuantity,
-			AmountValue: "1",
-			Price:       "100",
-		},
-		domain.MissingAccountCreate,
-		testCaller,
-	)
+	_, err = n.SubmitOrder(ctx, NewMutationKey(), domain.Order{
+		Account:     "acc-1",
+		ExternalID:  externalID,
+		BaseAsset:   "AAPL",
+		QuoteAsset:  "USD",
+		Side:        domain.OrderSideBuy,
+		AmountKind:  domain.OrderAmountKindQuantity,
+		AmountValue: "1",
+		Price:       "100",
+	}, domain.MissingAccountCreate, testCaller, nil)
 	if err == nil ||
 		!strings.Contains(err.Error(), `unexpected reservation verdict "reject"`) {
 		t.Fatalf("SubmitOrder error = %v, want unexpected reject verdict", err)
@@ -2994,7 +2954,7 @@ func TestLocalNode_ReservationReviewFailures(t *testing.T) {
 							return attest
 						}
 					}
-					_, _, err = n.SubmitOrderWithAttestation(ctx, input, domain.MissingAccountCreate, testCaller, nil, attestFor)
+					_, _, err = n.submitOrder(ctx, input, domain.MissingAccountCreate, testCaller, nil, attestFor)
 				} else {
 					var attestFor func(domain.Order, engine.ImmediateResult) store.EventAttestor
 					if tc.storeErr == nil {
@@ -3002,7 +2962,7 @@ func TestLocalNode_ReservationReviewFailures(t *testing.T) {
 							return attest
 						}
 					}
-					_, _, err = n.SubmitImmediateWithAttestation(ctx, input, domain.MissingAccountCreate, testCaller, nil, attestFor)
+					_, _, err = n.submitImmediate(ctx, input, domain.MissingAccountCreate, testCaller, nil, attestFor)
 				}
 				if err == nil {
 					t.Fatal("submit review succeeded, want failure")
@@ -3121,7 +3081,7 @@ func TestLocalNode_ReservationReviewWaitsWithoutHold(t *testing.T) {
 			var order domain.Order
 			if tc.mode == domain.SubmitModeImmediate {
 				var result engine.ImmediateResult
-				order, result, err = n.SubmitImmediateWithAttestation(
+				order, result, err = n.submitImmediate(
 					ctx, input, domain.MissingAccountCreate, testCaller, tc.destination,
 					func(_ domain.Order, result engine.ImmediateResult) store.EventAttestor {
 						if result.Verdict != domain.VerdictReview || !reflect.DeepEqual(result.Reviews, eng.reviews) {
@@ -3135,7 +3095,7 @@ func TestLocalNode_ReservationReviewWaitsWithoutHold(t *testing.T) {
 				}
 			} else {
 				var result engine.OrderResult
-				order, result, err = n.SubmitOrderWithAttestation(
+				order, result, err = n.submitOrder(
 					ctx, input, domain.MissingAccountCreate, testCaller, tc.destination,
 					func(_ domain.Order, result engine.OrderResult) store.EventAttestor {
 						if result.Verdict != domain.VerdictReview || !reflect.DeepEqual(result.Reviews, eng.reviews) {
@@ -3219,14 +3179,14 @@ func TestLocalNode_SubmitImmediatePanelDoesNotInferAccountPnl(t *testing.T) {
 	}
 	n, st := newTestNode(t, eng)
 	ctx := context.Background()
-	if _, err := n.CreateAccount(ctx, domain.Account{
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
 		Code: "acc-1", Currency: "USD",
 	}, testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	panelCaller := testCaller
 	panelCaller.Source = domain.SourcePanel
-	order, result, err := n.SubmitImmediate(ctx, domain.Order{
+	order, result, err := n.SubmitImmediate(ctx, NewMutationKey(), domain.Order{
 		Account:     "acc-1",
 		BaseAsset:   "AAPL",
 		QuoteAsset:  "USD",
@@ -3234,7 +3194,7 @@ func TestLocalNode_SubmitImmediatePanelDoesNotInferAccountPnl(t *testing.T) {
 		AmountKind:  domain.OrderAmountKindQuantity,
 		AmountValue: "2",
 		Price:       "100",
-	}, domain.MissingAccountCreate, panelCaller)
+	}, domain.MissingAccountCreate, panelCaller, nil)
 	if err != nil {
 		t.Fatalf("SubmitImmediate: %v", err)
 	}
@@ -3263,7 +3223,7 @@ func TestLocalNode_SubmitImmediatePersistsAuthoritativeAccountPnl(t *testing.T) 
 	eng.submitAccountPnl = "12.340"
 	n, st := newTestNode(t, eng)
 	ctx := context.Background()
-	if _, err := n.CreateAccount(ctx, domain.Account{
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
 		Code:          "acc-1",
 		Currency:      "USD",
 		Pnl:           "7",
@@ -3271,7 +3231,7 @@ func TestLocalNode_SubmitImmediatePersistsAuthoritativeAccountPnl(t *testing.T) 
 	}, testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
-	_, result, err := n.SubmitImmediate(ctx, domain.Order{
+	_, result, err := n.SubmitImmediate(ctx, NewMutationKey(), domain.Order{
 		Account:     "acc-1",
 		BaseAsset:   "AAPL",
 		QuoteAsset:  "USD",
@@ -3279,7 +3239,7 @@ func TestLocalNode_SubmitImmediatePersistsAuthoritativeAccountPnl(t *testing.T) 
 		AmountKind:  domain.OrderAmountKindQuantity,
 		AmountValue: "2",
 		Price:       "100",
-	}, domain.MissingAccountCreate, testCaller)
+	}, domain.MissingAccountCreate, testCaller, nil)
 	if err != nil {
 		t.Fatalf("SubmitImmediate: %v", err)
 	}
@@ -3301,12 +3261,12 @@ func TestLocalNode_SubmitImmediatePersistsAuthoritativeAccountPnlHalt(t *testing
 	eng.submitAccountPnlHaltReason = domain.PnlHaltReasonArithmeticOverflow
 	n, st := newTestNode(t, eng)
 	ctx := context.Background()
-	if _, err := n.CreateAccount(ctx, domain.Account{
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
 		Code: "acc-1", Currency: "USD", Pnl: "7",
 	}, testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
-	_, result, err := n.SubmitImmediate(ctx, domain.Order{
+	_, result, err := n.SubmitImmediate(ctx, NewMutationKey(), domain.Order{
 		Account:     "acc-1",
 		BaseAsset:   "AAPL",
 		QuoteAsset:  "USD",
@@ -3314,7 +3274,7 @@ func TestLocalNode_SubmitImmediatePersistsAuthoritativeAccountPnlHalt(t *testing
 		AmountKind:  domain.OrderAmountKindQuantity,
 		AmountValue: "2",
 		Price:       "100",
-	}, domain.MissingAccountCreate, testCaller)
+	}, domain.MissingAccountCreate, testCaller, nil)
 	if err != nil {
 		t.Fatalf("SubmitImmediate: %v", err)
 	}
@@ -3343,12 +3303,12 @@ func TestLocalNode_SubmitImmediateLeavesAccountPnlWithoutMatchingOutcome(t *test
 	}}
 	n, st := newTestNode(t, eng)
 	ctx := context.Background()
-	if _, err := n.CreateAccount(ctx, domain.Account{
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
 		Code: "acc-1", Currency: "USD", Pnl: "7",
 	}, testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
-	_, _, err := n.SubmitImmediate(ctx, domain.Order{
+	_, _, err := n.SubmitImmediate(ctx, NewMutationKey(), domain.Order{
 		Account:     "acc-1",
 		BaseAsset:   "AAPL",
 		QuoteAsset:  "USD",
@@ -3356,7 +3316,7 @@ func TestLocalNode_SubmitImmediateLeavesAccountPnlWithoutMatchingOutcome(t *test
 		AmountKind:  domain.OrderAmountKindQuantity,
 		AmountValue: "2",
 		Price:       "100",
-	}, domain.MissingAccountCreate, testCaller)
+	}, domain.MissingAccountCreate, testCaller, nil)
 	if err != nil {
 		t.Fatalf("SubmitImmediate: %v", err)
 	}
@@ -3388,12 +3348,12 @@ func TestLocalNode_SubmitImmediateDoesNotSelectAccountPnlFromBalanceOutcomes(t *
 	}
 	n, st := newTestNode(t, eng)
 	ctx := context.Background()
-	if _, err := n.CreateAccount(ctx, domain.Account{
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
 		Code: "acc-1", Currency: "USD",
 	}, testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
-	_, _, err := n.SubmitImmediate(ctx, domain.Order{
+	_, _, err := n.SubmitImmediate(ctx, NewMutationKey(), domain.Order{
 		Account:     "acc-1",
 		BaseAsset:   "AAPL",
 		QuoteAsset:  "USD",
@@ -3401,7 +3361,7 @@ func TestLocalNode_SubmitImmediateDoesNotSelectAccountPnlFromBalanceOutcomes(t *
 		AmountKind:  domain.OrderAmountKindQuantity,
 		AmountValue: "2",
 		Price:       "100",
-	}, domain.MissingAccountCreate, testCaller)
+	}, domain.MissingAccountCreate, testCaller, nil)
 	if err != nil {
 		t.Fatalf("SubmitImmediate: %v", err)
 	}
@@ -3433,7 +3393,7 @@ func TestLocalNode_SubmitImmediateDoesNotUseEffectiveCurrencyToInferAccountPnl(t
 	}
 	n, st := newTestNode(t, eng)
 	ctx := context.Background()
-	if _, err := n.CreateAccount(ctx, domain.Account{
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
 		Code: "acc-1", Currency: "USD",
 	}, testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
@@ -3447,7 +3407,7 @@ func TestLocalNode_SubmitImmediateDoesNotUseEffectiveCurrencyToInferAccountPnl(t
 	}
 	n.engineMu.Unlock()
 
-	_, _, err := n.SubmitImmediate(ctx, domain.Order{
+	_, _, err := n.SubmitImmediate(ctx, NewMutationKey(), domain.Order{
 		Account:     "acc-1",
 		BaseAsset:   "AAPL",
 		QuoteAsset:  "USD",
@@ -3455,7 +3415,7 @@ func TestLocalNode_SubmitImmediateDoesNotUseEffectiveCurrencyToInferAccountPnl(t
 		AmountKind:  domain.OrderAmountKindQuantity,
 		AmountValue: "2",
 		Price:       "100",
-	}, domain.MissingAccountCreate, testCaller)
+	}, domain.MissingAccountCreate, testCaller, nil)
 	if err != nil {
 		t.Fatalf("SubmitImmediate: %v", err)
 	}
@@ -3500,10 +3460,10 @@ func TestLocalNode_SubmitOrderPostEngineStoreFailureFatals(t *testing.T) {
 	n := newTestNodeWithStore(t, st, eng, func(err error) {
 		fatalErr = err
 	})
-	if _, err := n.CreateAccount(ctx, testAccount("acc-1"), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("acc-1"), testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
-	_, err := n.SubmitOrder(ctx, domain.Order{
+	_, err := n.SubmitOrder(ctx, NewMutationKey(), domain.Order{
 		Account:     "acc-1",
 		BaseAsset:   "AAPL",
 		QuoteAsset:  "USD",
@@ -3511,7 +3471,7 @@ func TestLocalNode_SubmitOrderPostEngineStoreFailureFatals(t *testing.T) {
 		AmountKind:  domain.OrderAmountKindQuantity,
 		AmountValue: "20",
 		Price:       "100",
-	}, domain.MissingAccountCreate, testCaller)
+	}, domain.MissingAccountCreate, testCaller, nil)
 	if !errors.Is(err, storeErr) {
 		t.Fatalf("SubmitOrder error = %v, want store failure", err)
 	}
@@ -3554,24 +3514,20 @@ func TestLocalNode_SubmitImmediateDoesNotReadAccountDuringSubmissionApply(
 
 	n := newTestNodeWithStore(t, st, newFakeEngine(), failOnFatal(t))
 	if _, err := n.CreateAccount(
-		ctx, testAccount("acc-1"), testCaller,
+		ctx, NewMutationKey(), testAccount("acc-1"), testCaller,
 	); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 
-	order, result, err := n.SubmitImmediate(
-		ctx,
-		domain.Order{
-			Account:     "acc-1",
-			BaseAsset:   "AAPL",
-			QuoteAsset:  "USD",
-			Side:        domain.OrderSideBuy,
-			AmountKind:  domain.OrderAmountKindQuantity,
-			AmountValue: "20",
-			Price:       "100",
-		},
-		domain.MissingAccountCreate, testCaller,
-	)
+	order, result, err := n.SubmitImmediate(ctx, NewMutationKey(), domain.Order{
+		Account:     "acc-1",
+		BaseAsset:   "AAPL",
+		QuoteAsset:  "USD",
+		Side:        domain.OrderSideBuy,
+		AmountKind:  domain.OrderAmountKindQuantity,
+		AmountValue: "20",
+		Price:       "100",
+	}, domain.MissingAccountCreate, testCaller, nil)
 	if err != nil {
 		t.Fatalf("SubmitImmediate: %v", err)
 	}
@@ -3607,10 +3563,10 @@ func TestLocalNode_SubmitImmediatePostEngineStoreFailureFatals(t *testing.T) {
 	n := newTestNodeWithStore(t, st, eng, func(err error) {
 		fatalErr = err
 	})
-	if _, err := n.CreateAccount(ctx, testAccount("acc-1"), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("acc-1"), testCaller); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
-	_, _, err := n.SubmitImmediate(ctx, domain.Order{
+	_, _, err := n.SubmitImmediate(ctx, NewMutationKey(), domain.Order{
 		Account:     "acc-1",
 		BaseAsset:   "AAPL",
 		QuoteAsset:  "USD",
@@ -3618,7 +3574,7 @@ func TestLocalNode_SubmitImmediatePostEngineStoreFailureFatals(t *testing.T) {
 		AmountKind:  domain.OrderAmountKindQuantity,
 		AmountValue: "20",
 		Price:       "100",
-	}, domain.MissingAccountCreate, testCaller)
+	}, domain.MissingAccountCreate, testCaller, nil)
 	if !errors.Is(err, storeErr) {
 		t.Fatalf("SubmitImmediate error = %v, want store failure", err)
 	}
@@ -3646,7 +3602,7 @@ func TestLocalNode_SubmitOrderAutoCreatesUnknownAsset(t *testing.T) {
 	ctx := context.Background()
 	seedTestAccount(t, st, "acc-1")
 
-	order, err := n.SubmitOrder(ctx, domain.Order{
+	order, err := n.SubmitOrder(ctx, NewMutationKey(), domain.Order{
 		Account:     "acc-1",
 		BaseAsset:   "GOLD",
 		QuoteAsset:  "USD",
@@ -3654,7 +3610,7 @@ func TestLocalNode_SubmitOrderAutoCreatesUnknownAsset(t *testing.T) {
 		AmountKind:  domain.OrderAmountKindQuantity,
 		AmountValue: "2",
 		Price:       "100",
-	}, domain.MissingAccountCreate, testCaller)
+	}, domain.MissingAccountCreate, testCaller, nil)
 	if err != nil {
 		t.Fatalf("SubmitOrder: %v", err)
 	}
@@ -3732,7 +3688,7 @@ func TestLocalNode_SubmitOrderAutoCreateAssetRollbackSuccessIsInternal(t *testin
 	var fatalErr error
 	n.fatal = func(err error) { fatalErr = err }
 
-	_, submitErr := n.SubmitOrder(ctx, domain.Order{
+	_, submitErr := n.SubmitOrder(ctx, NewMutationKey(), domain.Order{
 		Account:     "acc-1",
 		BaseAsset:   "GOLD",
 		QuoteAsset:  "USD",
@@ -3740,7 +3696,7 @@ func TestLocalNode_SubmitOrderAutoCreateAssetRollbackSuccessIsInternal(t *testin
 		AmountKind:  domain.OrderAmountKindQuantity,
 		AmountValue: "2",
 		Price:       "100",
-	}, domain.MissingAccountCreate, testCaller)
+	}, domain.MissingAccountCreate, testCaller, nil)
 	if submitErr == nil {
 		t.Fatal("SubmitOrder succeeded, want asset resolver publication failure")
 	}
@@ -3774,7 +3730,7 @@ func TestLocalNode_AutoCreatedAssetAuditSurvivesRequestCancellation(t *testing.T
 	var fatalErr error
 	n.fatal = func(err error) { fatalErr = err }
 
-	if _, err := n.CreateAccount(ctx, domain.Account{
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
 		Code:     "asset-audit-cancel",
 		Currency: "GOLD",
 	}, testCaller); !errors.Is(err, context.Canceled) {
@@ -3811,7 +3767,7 @@ func TestLocalNode_SubmitOrderAutoCreatesUnknownAccount(t *testing.T) {
 	n, st := newTestNode(t, eng)
 	ctx := context.Background()
 
-	order, err := n.SubmitOrder(ctx, domain.Order{
+	order, err := n.SubmitOrder(ctx, NewMutationKey(), domain.Order{
 		Account:     "fresh",
 		BaseAsset:   "AAPL",
 		QuoteAsset:  "USD",
@@ -3819,7 +3775,7 @@ func TestLocalNode_SubmitOrderAutoCreatesUnknownAccount(t *testing.T) {
 		AmountKind:  domain.OrderAmountKindQuantity,
 		AmountValue: "2",
 		Price:       "100",
-	}, domain.MissingAccountCreate, testCaller)
+	}, domain.MissingAccountCreate, testCaller, nil)
 	if err != nil {
 		t.Fatalf("SubmitOrder: %v", err)
 	}
@@ -3854,7 +3810,7 @@ func TestLocalNode_SubmitOrderHonorsSuppliedExternalID(t *testing.T) {
 	seedTestAccount(t, st, "acc-1")
 
 	supplied := externalID(t, "supplied-order-id")
-	order, err := n.SubmitOrder(ctx, domain.Order{
+	order, err := n.SubmitOrder(ctx, NewMutationKey(), domain.Order{
 		Account:     "acc-1",
 		ExternalID:  supplied,
 		BaseAsset:   "AAPL",
@@ -3863,7 +3819,7 @@ func TestLocalNode_SubmitOrderHonorsSuppliedExternalID(t *testing.T) {
 		AmountKind:  domain.OrderAmountKindQuantity,
 		AmountValue: "20",
 		Price:       "100",
-	}, domain.MissingAccountCreate, testCaller)
+	}, domain.MissingAccountCreate, testCaller, nil)
 	if err != nil {
 		t.Fatalf("SubmitOrder: %v", err)
 	}
@@ -3888,7 +3844,7 @@ func TestLocalNode_SubmitOrderGeneratesExternalIDWhenAbsent(t *testing.T) {
 	ctx := context.Background()
 	seedTestAccount(t, st, "acc-1")
 
-	order, err := n.SubmitOrder(ctx, domain.Order{
+	order, err := n.SubmitOrder(ctx, NewMutationKey(), domain.Order{
 		Account:     "acc-1",
 		BaseAsset:   "AAPL",
 		QuoteAsset:  "USD",
@@ -3896,7 +3852,7 @@ func TestLocalNode_SubmitOrderGeneratesExternalIDWhenAbsent(t *testing.T) {
 		AmountKind:  domain.OrderAmountKindQuantity,
 		AmountValue: "20",
 		Price:       "100",
-	}, domain.MissingAccountCreate, testCaller)
+	}, domain.MissingAccountCreate, testCaller, nil)
 	if err != nil {
 		t.Fatalf("SubmitOrder: %v", err)
 	}
@@ -3931,10 +3887,10 @@ func TestLocalNode_SubmitOrderDuplicateSuppliedIDConflicts(t *testing.T) {
 			Price:       "100",
 		}
 	}
-	if _, err := n.SubmitOrder(ctx, mk(), domain.MissingAccountCreate, testCaller); err != nil {
+	if _, err := n.SubmitOrder(ctx, NewMutationKey(), mk(), domain.MissingAccountCreate, testCaller, nil); err != nil {
 		t.Fatalf("first SubmitOrder: %v", err)
 	}
-	_, err := n.SubmitOrder(ctx, mk(), domain.MissingAccountCreate, testCaller)
+	_, err := n.SubmitOrder(ctx, NewMutationKey(), mk(), domain.MissingAccountCreate, testCaller, nil)
 	if !errors.Is(err, domain.ErrAlreadyExists) {
 		t.Fatalf("duplicate supplied id error = %v, want ErrAlreadyExists", err)
 	}
@@ -3953,12 +3909,12 @@ func TestLocalNode_SubmitOrderDifferentAccountsProceedConcurrently(t *testing.T)
 	seedTestAccount(t, st, "acc-2")
 
 	submit := func(account domain.AccountID, errs chan<- error) {
-		_, err := n.SubmitOrder(ctx, domain.Order{
+		_, err := n.SubmitOrder(ctx, NewMutationKey(), domain.Order{
 			Account:   account,
 			BaseAsset: "AAPL", QuoteAsset: "USD",
 			Side: domain.OrderSideBuy, AmountKind: domain.OrderAmountKindQuantity,
 			AmountValue: "1", Price: "10",
-		}, domain.MissingAccountCreate, testCaller)
+		}, domain.MissingAccountCreate, testCaller, nil)
 		errs <- err
 	}
 	errs := make(chan error, 2)
@@ -3990,12 +3946,12 @@ func TestLocalNode_SubmitOrderSameAccountSerializes(t *testing.T) {
 	seedTestAccount(t, st, "acc-1")
 
 	submit := func(errs chan<- error) {
-		_, err := n.SubmitOrder(ctx, domain.Order{
+		_, err := n.SubmitOrder(ctx, NewMutationKey(), domain.Order{
 			Account:   "acc-1",
 			BaseAsset: "AAPL", QuoteAsset: "USD",
 			Side: domain.OrderSideBuy, AmountKind: domain.OrderAmountKindQuantity,
 			AmountValue: "1", Price: "10",
-		}, domain.MissingAccountCreate, testCaller)
+		}, domain.MissingAccountCreate, testCaller, nil)
 		errs <- err
 	}
 	errs := make(chan error, 2)
@@ -4033,18 +3989,13 @@ func occupyOrderChainLane(
 	t.Cleanup(releaseLane)
 	result := make(chan error, 1)
 	go func() {
-		_, err := n.SubmitOrder(
-			context.Background(),
-			domain.Order{
-				Account:   "acc-1",
-				BaseAsset: "AAPL", QuoteAsset: "USD",
-				Side:        domain.OrderSideBuy,
-				AmountKind:  domain.OrderAmountKindQuantity,
-				AmountValue: "1", Price: "10",
-			},
-			domain.MissingAccountCreate,
-			testCaller,
-		)
+		_, err := n.SubmitOrder(context.Background(), NewMutationKey(), domain.Order{
+			Account:   "acc-1",
+			BaseAsset: "AAPL", QuoteAsset: "USD",
+			Side:        domain.OrderSideBuy,
+			AmountKind:  domain.OrderAmountKindQuantity,
+			AmountValue: "1", Price: "10",
+		}, domain.MissingAccountCreate, testCaller, nil)
 		result <- err
 	}()
 	if account := <-entered; account != "acc-1" {
@@ -4064,18 +4015,13 @@ func TestLocalNode_SubmitOrderCancellationWhileLaneOccupied(t *testing.T) {
 	result := make(chan error, 1)
 	go func() {
 		close(started)
-		_, err := n.SubmitOrder(
-			ctx,
-			domain.Order{
-				Account:   "acc-1",
-				BaseAsset: "AAPL", QuoteAsset: "USD",
-				Side:        domain.OrderSideBuy,
-				AmountKind:  domain.OrderAmountKindQuantity,
-				AmountValue: "1", Price: "10",
-			},
-			domain.MissingAccountCreate,
-			testCaller,
-		)
+		_, err := n.SubmitOrder(ctx, NewMutationKey(), domain.Order{
+			Account:   "acc-1",
+			BaseAsset: "AAPL", QuoteAsset: "USD",
+			Side:        domain.OrderSideBuy,
+			AmountKind:  domain.OrderAmountKindQuantity,
+			AmountValue: "1", Price: "10",
+		}, domain.MissingAccountCreate, testCaller, nil)
 		result <- err
 	}()
 	<-started
@@ -4103,18 +4049,13 @@ func TestLocalNode_SubmitImmediateCancellationWhileLaneOccupied(t *testing.T) {
 	result := make(chan error, 1)
 	go func() {
 		close(started)
-		_, _, err := n.SubmitImmediate(
-			ctx,
-			domain.Order{
-				Account:   "acc-1",
-				BaseAsset: "AAPL", QuoteAsset: "USD",
-				Side:        domain.OrderSideBuy,
-				AmountKind:  domain.OrderAmountKindQuantity,
-				AmountValue: "1", Price: "10",
-			},
-			domain.MissingAccountCreate,
-			testCaller,
-		)
+		_, _, err := n.SubmitImmediate(ctx, NewMutationKey(), domain.Order{
+			Account:   "acc-1",
+			BaseAsset: "AAPL", QuoteAsset: "USD",
+			Side:        domain.OrderSideBuy,
+			AmountKind:  domain.OrderAmountKindQuantity,
+			AmountValue: "1", Price: "10",
+		}, domain.MissingAccountCreate, testCaller, nil)
 		result <- err
 	}()
 	<-started
@@ -4190,7 +4131,7 @@ func testSubmissionDecisionPhases(t *testing.T, immediate bool) {
 			n.realm = &cancellationAwareOrderRealm{RealmStore: realm}
 			t.Cleanup(func() { _ = n.Close() })
 			background := context.Background()
-			if _, err := n.CreateAccount(background, testAccount("phase-account"), testCaller); err != nil {
+			if _, err := n.CreateAccount(background, NewMutationKey(), testAccount("phase-account"), testCaller); err != nil {
 				t.Fatal(err)
 			}
 			input := domain.Order{
@@ -4228,9 +4169,13 @@ func testSubmissionDecisionPhases(t *testing.T, immediate bool) {
 			var err error
 			run := func() {
 				if immediate {
-					order, _, err = n.SubmitImmediate(ctx, input, domain.MissingAccountReject, testCaller)
+					var submitted OrderOutcome
+					submitted, _, err = n.SubmitImmediate(ctx, NewMutationKey(), input, domain.MissingAccountReject, testCaller, nil)
+					order = submitted.Order
 				} else {
-					order, err = n.SubmitOrder(ctx, input, domain.MissingAccountReject, testCaller)
+					var submitted OrderOutcome
+					submitted, err = n.SubmitOrder(ctx, NewMutationKey(), input, domain.MissingAccountReject, testCaller, nil)
+					order = submitted.Order
 				}
 			}
 			if phase == "cancelled while queued" {

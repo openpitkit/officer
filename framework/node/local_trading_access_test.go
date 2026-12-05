@@ -71,7 +71,7 @@ func TestTradingAccessNotificationCompletesOutsideNodeLocks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := n.PutTradingAccess(ctx, domain.TradingAccess{Account: "first", Connection: paper.ExternalID}, false, testCaller); err != nil {
+	if err := n.PutTradingAccess(ctx, NewMutationKey(), domain.TradingAccess{Account: "first", Connection: paper.ExternalID}, false, testCaller); err != nil {
 		t.Fatal(err)
 	}
 	entered, release := make(chan struct{}), make(chan struct{})
@@ -90,7 +90,7 @@ func TestTradingAccessNotificationCompletesOutsideNodeLocks(t *testing.T) {
 		}
 	}()
 	go func() {
-		done <- n.PutTradingAccess(ctx, domain.TradingAccess{Account: "first", Connection: live.ExternalID}, false, testCaller)
+		done <- n.PutTradingAccess(ctx, NewMutationKey(), domain.TradingAccess{Account: "first", Connection: live.ExternalID}, false, testCaller)
 	}()
 	<-entered
 	if !n.mutate.TryLock() {
@@ -124,7 +124,7 @@ func TestTradingAccessCommittedCancellationAndAuditFailureStillNotify(t *testing
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := n.PutTradingAccess(t.Context(), domain.TradingAccess{Account: "first", Connection: paper.ExternalID}, false, testCaller); err != nil {
+			if err := n.PutTradingAccess(t.Context(), NewMutationKey(), domain.TradingAccess{Account: "first", Connection: paper.ExternalID}, false, testCaller); err != nil {
 				t.Fatal(err)
 			}
 			auditErr, deliveryErr := errors.New("audit failed"), errors.New("delivery failed")
@@ -145,14 +145,14 @@ func TestTradingAccessCommittedCancellationAndAuditFailureStillNotify(t *testing
 				wrapped.auditErr = auditErr
 			}
 			n.realm = wrapped
-			err = n.PutTradingAccess(ctx, domain.TradingAccess{Account: "first", Connection: live.ExternalID}, false, testCaller)
+			err = n.PutTradingAccess(ctx, NewMutationKey(), domain.TradingAccess{Account: "first", Connection: live.ExternalID}, false, testCaller)
 			if calls != 1 || !errors.Is(err, deliveryErr) || !errors.Is(err, domain.ErrTradingAccessNotification) || errors.Is(err, context.Canceled) {
 				t.Fatalf("committed completion calls=%d error=%v", calls, err)
 			}
 			if errors.Is(err, auditErr) != auditFailure || domain.OnlyTradingAccessNotification(err) == auditFailure {
 				t.Fatalf("joined audit classification=%v", err)
 			}
-			if err := n.PutTradingAccess(t.Context(), domain.TradingAccess{Account: "first", Connection: live.ExternalID}, false, testCaller); errors.Is(err, domain.ErrTradingAccessNotification) || calls != 1 {
+			if err := n.PutTradingAccess(t.Context(), NewMutationKey(), domain.TradingAccess{Account: "first", Connection: live.ExternalID}, false, testCaller); errors.Is(err, domain.ErrTradingAccessNotification) || calls != 1 {
 				t.Fatalf("already mixed emitted another warning: calls=%d err=%v", calls, err)
 			}
 		})

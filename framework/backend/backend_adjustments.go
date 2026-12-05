@@ -23,6 +23,7 @@ import (
 
 	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/framework/node"
 	"go.openpit.dev/officer/framework/store"
 )
 
@@ -70,7 +71,7 @@ func (s *Service) ApplyAdjustment(
 		req.RealizedPnl = normalized
 	}
 	return s.node.ApplyAdjustment(
-		ctx, scopedAccount, externalID, req, scopedMissing, caller,
+		ctx, node.NewMutationKey(), scopedAccount, externalID, req, scopedMissing, caller,
 	)
 }
 
@@ -111,7 +112,7 @@ func (s *Service) SetBalanceRealizedPnl(
 		return domain.Balance{}, err
 	}
 	return s.node.SetBalanceRealizedPnl(
-		ctx,
+		ctx, node.NewMutationKey(),
 		scopedAccount,
 		asset,
 		normalized,

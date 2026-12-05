@@ -100,14 +100,14 @@ func newCoinbaseRuntimeTest(t *testing.T) *coinbaseRuntimeTest {
 	h.realm, err = st.ForRealm(ctx, domain.DefaultRealm)
 	h.must(err)
 	caller := domain.Caller{Principal: domain.PrincipalOperator, Source: domain.SourceAPI}
-	_, err = h.n.CreateAccount(ctx, domain.Account{Code: "desk", Currency: "USD"}, caller)
+	_, err = h.n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk", Currency: "USD"}, caller)
 	h.must(err)
-	_, err = h.n.CreateAsset(ctx, domain.Asset{Code: "BTC"}, caller)
+	_, err = h.n.CreateAsset(ctx, node.NewMutationKey(), domain.Asset{Code: "BTC"}, caller)
 	h.must(err)
 	for asset, amount := range map[string]string{"USD": "1000", "BTC": "10"} {
 		id, err := domain.NewExternalID()
 		h.must(err)
-		result, err := h.n.ApplyAdjustment(ctx, "desk", id, domain.AdjustmentRequest{Type: domain.AdjustmentTypeDeposit, Asset: asset, AverageEntryPrice: "1", RealizedPnl: "0", Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: amount}}, domain.MissingAccountReject, caller)
+		result, err := h.n.ApplyAdjustment(ctx, node.NewMutationKey(), "desk", id, domain.AdjustmentRequest{Type: domain.AdjustmentTypeDeposit, Asset: asset, AverageEntryPrice: "1", RealizedPnl: "0", Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: amount}}, domain.MissingAccountReject, caller)
 		h.must(err)
 		if result.Accepted == nil {
 			t.Fatal("funding rejected")
@@ -123,7 +123,7 @@ func newCoinbaseRuntimeTest(t *testing.T) *coinbaseRuntimeTest {
 	h.must(h.realm.UpsertTradingInstrument(ctx, domain.TradingInstrument{Connection: connection.ExternalID, ExternalSymbol: "BTC-USD", BaseAsset: "BTC", QuoteAsset: "USD", Enabled: true}))
 	h.must(h.realm.PutTradingAccess(ctx, domain.TradingAccess{Account: "desk", Connection: connection.ExternalID}))
 	h.dest = domain.TradingDestination{Connection: connection.ExternalID, Route: `{"timeInForce":"GTC"}`}
-	signer, err := signing.New(h.realm)
+	signer, err := signing.New(h.ctx, h.realm)
 	h.must(err)
 	h.service, err = backend.New(h.n, nil, signer, engine.LockSettlementPrice)
 	h.must(err)

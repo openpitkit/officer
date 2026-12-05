@@ -301,17 +301,17 @@ func newTradingE2E(t *testing.T, sealed bool, providers ...fwtrading.Provider) *
 		}
 		return st, nil
 	})
-	f.builder.SetNodeBuilder(func(ctx context.Context, st store.Store, fatal app.FatalShutdownHook) (node.Node, fwengine.Engine, error) {
+	f.builder.SetNodeBuilder(func(ctx context.Context, st store.Store, fatal app.FatalShutdownHook, options ...node.LocalOption) (node.Node, fwengine.Engine, error) {
 		var err error
 		f.realm, err = st.ForRealm(ctx, domain.DefaultRealm)
 		if err != nil {
 			return nil, nil, err
 		}
-		n, core, err := node.NewLocalNode(ctx, domain.DefaultRealm, st, engine.NewOpenPitEngineBuildFunc(), fatal)
+		n, core, err := node.NewLocalNode(ctx, domain.DefaultRealm, st, engine.NewOpenPitEngineBuildFunc(), fatal, options...)
 		f.core = core
 		return n, core, err
 	})
-	f.builder.SetSigningFactory(func(st store.RealmStore) (fwsigning.Service, error) { return signing.New(st) })
+	f.builder.SetSigningFactory(func(st store.RealmStore) (fwsigning.Service, error) { return signing.New(context.Background(), st) })
 	f.builder.SetServiceFactory(func(_ context.Context, n node.Node, md backend.MarketDataRuntime, rt backend.TradingRuntime, signer fwsigning.Service,
 		_ *marketdata.Registry, tools *frameworkmcp.ToolRegistry) (backend.ControlPlane, error) {
 		return backend.New(n, md, signer, engine.LockSettlementPrice, backend.WithTradingRuntime(rt), backend.WithMCPCatalogProvider(tools))

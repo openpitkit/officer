@@ -31,6 +31,7 @@ import (
 
 	"go.openpit.dev/officer/framework/domain"
 	fwstore "go.openpit.dev/officer/framework/store"
+	"go.openpit.dev/officer/internal/store/relational"
 )
 
 // seedBalanceFixtures seeds two asset and an account and returns the realm
@@ -632,7 +633,7 @@ func TestListAccountsBlockingCurrencyChangeStateKinds(t *testing.T) {
 		if err != nil {
 			t.Fatalf("db: %v", err)
 		}
-		currencyID, err := resolveAssetID(ctx, db, "USD")
+		currencyID, err := relational.ResolveAssetID(ctx, db, "USD")
 		if err != nil {
 			t.Fatalf("resolve currency: %v", err)
 		}

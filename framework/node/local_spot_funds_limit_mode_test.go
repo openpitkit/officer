@@ -196,7 +196,7 @@ func TestLocalNode_SpotFundsLimitModeWriteAppliesAuditsAndRebuilds(t *testing.T)
 		domain.SpotFundsLimitModeTrackOnly,
 		domain.SpotFundsLimitModeEnforce,
 	} {
-		if err := n.SetSpotFundsLimitMode(ctx, mode, testCaller); err != nil {
+		if err := n.SetSpotFundsLimitMode(ctx, NewMutationKey(), mode, testCaller); err != nil {
 			t.Fatalf("SetSpotFundsLimitMode(%s): %v", mode, err)
 		}
 		requireStoredSpotFundsLimitMode(t, realm, string(mode), true)
@@ -267,7 +267,7 @@ func TestLocalNode_SpotFundsLimitModeEngineErrorReverts(t *testing.T) {
 			n, realm := newTestNode(t, eng)
 			ctx := context.Background()
 			if tc.stored {
-				if err := n.SetSpotFundsLimitMode(ctx, tc.prev, testCaller); err != nil {
+				if err := n.SetSpotFundsLimitMode(ctx, NewMutationKey(), tc.prev, testCaller); err != nil {
 					t.Fatalf("set previous mode: %v", err)
 				}
 			}
@@ -278,7 +278,7 @@ func TestLocalNode_SpotFundsLimitModeEngineErrorReverts(t *testing.T) {
 				t.Fatal("failed mode write rebuilt the engine")
 				return nil, nil
 			}
-			err := n.SetSpotFundsLimitMode(ctx, tc.next, testCaller)
+			err := n.SetSpotFundsLimitMode(ctx, NewMutationKey(), tc.next, testCaller)
 			if !errors.Is(err, engineErr) {
 				t.Fatalf("SetSpotFundsLimitMode error = %v, want engine failure", err)
 			}
@@ -306,7 +306,7 @@ func TestLocalNode_SpotFundsLimitModeTightenOnly(t *testing.T) {
 	n, realm := newTestNode(t, eng)
 	ctx := context.Background()
 	before := auditRowCount(t, ctx, realm)
-	err := n.SetSpotFundsLimitMode(ctx, domain.SpotFundsLimitModeTrackOnly, agentCaller)
+	err := n.SetSpotFundsLimitMode(ctx, NewMutationKey(), domain.SpotFundsLimitModeTrackOnly, agentCaller)
 	if !errors.Is(err, domain.ErrLoosening) {
 		t.Fatalf("agent enforce -> track_only error = %v, want ErrLoosening", err)
 	}
@@ -314,10 +314,10 @@ func TestLocalNode_SpotFundsLimitModeTightenOnly(t *testing.T) {
 	if len(eng.spotFundsLimitModeCalls) != 0 || auditRowCount(t, ctx, realm) != before {
 		t.Fatal("refused loosening changed the engine or audit")
 	}
-	if err := n.SetSpotFundsLimitMode(ctx, domain.SpotFundsLimitModeTrackOnly, testCaller); err != nil {
+	if err := n.SetSpotFundsLimitMode(ctx, NewMutationKey(), domain.SpotFundsLimitModeTrackOnly, testCaller); err != nil {
 		t.Fatalf("operator set track_only: %v", err)
 	}
-	if err := n.SetSpotFundsLimitMode(ctx, domain.SpotFundsLimitModeEnforce, agentCaller); err != nil {
+	if err := n.SetSpotFundsLimitMode(ctx, NewMutationKey(), domain.SpotFundsLimitModeEnforce, agentCaller); err != nil {
 		t.Fatalf("agent track_only -> enforce: %v", err)
 	}
 	requireStoredSpotFundsLimitMode(t, realm, "enforce", true)
@@ -339,7 +339,7 @@ func TestLocalNode_SpotFundsLimitModeInvalid(t *testing.T) {
 			n, realm := newTestNode(t, eng)
 			// Validation must precede even the live-configuration gate.
 			n.restarting.Store(true)
-			err := n.SetSpotFundsLimitMode(context.Background(), mode, testCaller)
+			err := n.SetSpotFundsLimitMode(context.Background(), NewMutationKey(), mode, testCaller)
 			if !errors.Is(err, domain.ErrInvalid) || domain.ValidationPointer(err) != "/mode" {
 				t.Fatalf("invalid mode error = %v, pointer = %q; want ErrInvalid at /mode", err, domain.ValidationPointer(err))
 			}
@@ -368,14 +368,14 @@ func TestLocalNode_SpotFundsLimitModeAllTransitions(t *testing.T) {
 				eng := newFakeEngine()
 				n, realm := newTestNode(t, eng)
 				ctx := t.Context()
-				if err := n.SetSpotFundsLimitMode(ctx, prev.mode, testCaller); err != nil {
+				if err := n.SetSpotFundsLimitMode(ctx, NewMutationKey(), prev.mode, testCaller); err != nil {
 					t.Fatal(err)
 				}
 				if !reflect.DeepEqual(eng.spotFundsLimitModeCalls, []domain.SpotFundsLimitMode{prev.mode}) {
 					t.Fatalf("operator engine calls = %v, want %q", eng.spotFundsLimitModeCalls, prev.mode)
 				}
 				before := auditRowCount(t, ctx, realm)
-				err := n.SetSpotFundsLimitMode(ctx, next.mode, agentCaller)
+				err := n.SetSpotFundsLimitMode(ctx, NewMutationKey(), next.mode, agentCaller)
 				if next.rank < prev.rank {
 					if !errors.Is(err, domain.ErrLoosening) {
 						t.Fatalf("error = %v, want ErrLoosening", err)
@@ -442,7 +442,7 @@ func TestLocalNode_SpotFundsLimitModeCorruptStore(t *testing.T) {
 		t.Fatalf("seed corrupt mode: %v", err)
 	}
 	_, readErr := n.SpotFundsLimitMode(ctx)
-	writeErr := n.SetSpotFundsLimitMode(ctx, domain.SpotFundsLimitModeEnforce, testCaller)
+	writeErr := n.SetSpotFundsLimitMode(ctx, NewMutationKey(), domain.SpotFundsLimitModeEnforce, testCaller)
 	_, listErr := n.ListLimits(ctx, "")
 	for name, err := range map[string]error{"read": readErr, "write": writeErr, "list": listErr} {
 		if err == nil || errors.Is(err, domain.ErrInvalid) ||
@@ -539,7 +539,7 @@ func TestLocalNode_SpotFundsLimitModeStoreFailure(t *testing.T) {
 	eng := newFakeEngine()
 	n, realm := newTestNode(t, eng)
 	n.realm = &failSetSettingRealm{RealmStore: realm}
-	err := n.SetSpotFundsLimitMode(context.Background(), domain.SpotFundsLimitModeTrackOnly, testCaller)
+	err := n.SetSpotFundsLimitMode(context.Background(), NewMutationKey(), domain.SpotFundsLimitModeTrackOnly, testCaller)
 	if !errors.Is(err, errSetSettingStore) {
 		t.Fatalf("SetSpotFundsLimitMode error = %v, want store failure", err)
 	}
@@ -558,7 +558,7 @@ func TestLocalNode_SpotFundsLimitModeAuditFailureFatals(t *testing.T) {
 	n.realm = &failActionAuditRealm{RealmStore: realm, action: domain.AuditActionSetLimit, err: auditErr}
 	var fatalErr error
 	n.fatal = func(err error) { fatalErr = err }
-	err := n.SetSpotFundsLimitMode(context.Background(), domain.SpotFundsLimitModeTrackOnly, testCaller)
+	err := n.SetSpotFundsLimitMode(context.Background(), NewMutationKey(), domain.SpotFundsLimitModeTrackOnly, testCaller)
 	if !errors.Is(err, auditErr) || !errors.Is(fatalErr, auditErr) {
 		t.Fatalf("write error = %v, fatal error = %v; want audit failure in both", err, fatalErr)
 	}
@@ -620,7 +620,7 @@ func TestLocalNode_SpotFundsLimitModeRevertFailureFatals(t *testing.T) {
 			n.realm = &failSpotFundsLimitModeRevertRealm{RealmStore: realm, err: revertErr}
 			var fatalErr error
 			n.fatal = func(err error) { fatalErr = err }
-			err := n.SetSpotFundsLimitMode(context.Background(), domain.SpotFundsLimitModeTrackOnly, testCaller)
+			err := n.SetSpotFundsLimitMode(context.Background(), NewMutationKey(), domain.SpotFundsLimitModeTrackOnly, testCaller)
 			if !errors.Is(err, revertErr) || !errors.Is(fatalErr, revertErr) {
 				t.Fatalf("write error = %v, fatal error = %v; want revert failure in both", err, fatalErr)
 			}
@@ -701,7 +701,7 @@ func TestLocalNode_SpotFundsLimitModeFinishesAfterCancellation(t *testing.T) {
 			if failEngine {
 				eng.spotFundsLimitModeErr = engineErr
 			}
-			err := n.SetSpotFundsLimitMode(ctx, domain.SpotFundsLimitModeTrackOnly, testCaller)
+			err := n.SetSpotFundsLimitMode(ctx, NewMutationKey(), domain.SpotFundsLimitModeTrackOnly, testCaller)
 			if !errors.Is(ctx.Err(), context.Canceled) {
 				t.Fatal("engine did not cancel the caller context")
 			}
@@ -754,7 +754,7 @@ func TestLocalNode_SpotFundsLimitModeDelete(t *testing.T) {
 						}
 					}
 					before := auditRowCount(t, ctx, realm)
-					sink, err := n.DeleteLimit(ctx, spotFundsLimitModeTarget, caller)
+					sink, err := n.DeleteLimit(ctx, NewMutationKey(), spotFundsLimitModeTarget, caller)
 					if !errors.Is(err, domain.ErrInvalid) || sink != nil {
 						t.Fatalf("DeleteLimit = %v, %v; want nil sink and ErrInvalid", sink, err)
 					}

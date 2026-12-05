@@ -21,11 +21,15 @@ import (
 	"context"
 	"errors"
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/framework/node"
 )
 
 func (*fakeNode) GetTestExecutionPolicy(context.Context, domain.ExternalID) (domain.TestExecutionPolicyState, error) {
 	return domain.TestExecutionPolicyState{}, errors.New("GetTestExecutionPolicy not implemented by fakeNode")
 }
-func (*fakeNode) ReplaceTestExecutionPolicy(context.Context, domain.ExternalID, domain.TestExecutionPolicy, domain.Caller) (domain.TestExecutionPolicyState, error) {
+func (*fakeNode) ReplaceTestExecutionPolicy(
+	context.Context, node.MutationKey,
+	domain.ExternalID, domain.TestExecutionPolicy, domain.Caller,
+) (domain.TestExecutionPolicyState, error) {
 	return domain.TestExecutionPolicyState{}, errors.New("ReplaceTestExecutionPolicy not implemented by fakeNode")
 }

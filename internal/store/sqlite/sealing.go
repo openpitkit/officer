@@ -27,6 +27,7 @@ import (
 
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/secret"
+	"go.openpit.dev/officer/internal/store/relational"
 )
 
 const (
@@ -71,6 +72,14 @@ func (s *sqliteStore) openValue(table, column, rowID string, stored []byte) ([]b
 		return stored, nil
 	}
 	return s.openValueWithKey(*key, string(s.realm), table, column, rowID, stored)
+}
+
+func (s *sqliteStore) openArchivedValue(realm, table, column, row string, stored []byte) ([]byte, error) {
+	key := s.sealer.Load()
+	if key == nil {
+		return nil, errors.New("no master key configured")
+	}
+	return s.openValueWithKey(*key, realm, table, column, row, stored)
 }
 
 func (s *sqliteStore) openValueWithKey(
@@ -436,7 +445,7 @@ func readSealReport(ctx context.Context, q sqlQueryer) (SealReport, bool, error)
 	if err != nil {
 		return SealReport{}, false, fmt.Errorf("store: read seal report: %w", err)
 	}
-	at, err := parseStoredTime("seal_report.sealed_at", sealedAt)
+	at, err := relational.ParseStoredTime("seal_report.sealed_at", sealedAt)
 	if err != nil {
 		return SealReport{}, false, err
 	}

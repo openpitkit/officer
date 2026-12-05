@@ -85,6 +85,8 @@ type localNode struct {
 	pnlResetOwner         PnlResetSchedulerOwner
 	tradingAccessObserver func(context.Context, domain.Account, domain.Caller) error
 	orderReviewObserver   OrderReviewObserver
+	orderAuthorizer       OrderAuthorizer
+	orderAttestor         atomic.Pointer[OrderAttestorFactory]
 
 	mutate     sync.Mutex
 	reportMu   sync.Mutex
@@ -133,6 +135,7 @@ func NewLocalNode(
 	st store.Store,
 	build engine.BuildFunc,
 	fatal func(error),
+	options ...LocalOption,
 ) (Node, engine.Engine, error) {
 	if st == nil {
 		return nil, nil, fmt.Errorf("nil store")
@@ -152,6 +155,14 @@ func NewLocalNode(
 		build:   build,
 		realmID: realm,
 		fatal:   fatal,
+	}
+	for _, option := range options {
+		if option == nil {
+			return nil, nil, errors.New("nil local node option")
+		}
+		if err := option(n); err != nil {
+			return nil, nil, err
+		}
 	}
 	realmStore, err := st.ForRealm(ctx, realm)
 	if err != nil {
@@ -473,7 +484,7 @@ func (n *localNode) ListAccountRows(
 
 // ExportBackup returns a portable archive of this node's persisted state.
 func (n *localNode) ExportBackup(
-	ctx context.Context,
+	ctx context.Context, _ MutationKey,
 	scope backup.Scope,
 	caller domain.Caller,
 ) (backup.Archive, error) {
@@ -527,7 +538,7 @@ func effectiveRestoreScope(
 }
 
 func (n *localNode) RestoreBackup(
-	ctx context.Context,
+	ctx context.Context, _ MutationKey,
 	archive backup.Archive,
 	opts backup.RestoreOptions,
 	caller domain.Caller,
@@ -792,7 +803,7 @@ func (n *localNode) RestoreBackup(
 }
 
 func (n *localNode) ResetDatabase(
-	ctx context.Context,
+	ctx context.Context, _ MutationKey,
 	caller domain.Caller,
 ) (resetSink marketdata.Sink, resultErr error) {
 	if caller.TightenOnly() {

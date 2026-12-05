@@ -27,6 +27,7 @@ import (
 
 	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/framework/node"
 	"go.openpit.dev/officer/framework/store"
 	"go.openpit.dev/officer/internal/backoff"
 )
@@ -90,7 +91,7 @@ var publicCaller = domain.Caller{
 // it.
 type Auditor interface {
 	AppendAudit(
-		ctx context.Context, entry store.AuditEntry, caller domain.Caller,
+		ctx context.Context, mutationKey node.MutationKey, entry store.AuditEntry, caller domain.Caller,
 	) error
 }
 
@@ -865,7 +866,7 @@ func (s *Service) audit(
 	ctx context.Context, caller domain.Caller, entries ...store.AuditEntry,
 ) error {
 	for _, entry := range entries {
-		if err := s.auditor.AppendAudit(ctx, entry, caller); err != nil {
+		if err := s.auditor.AppendAudit(ctx, node.NewMutationKey(), entry, caller); err != nil {
 			return fmt.Errorf("access: audit %s: %w", entry.Action, err)
 		}
 	}

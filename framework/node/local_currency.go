@@ -37,7 +37,7 @@ import (
 // currency changes are rejected when the account has non-zero positions or
 // P&L, a halted P&L, active orders, or active limits.
 func (n *localNode) SetAccountCurrency(
-	ctx context.Context, account domain.AccountID, currency string, caller domain.Caller,
+	ctx context.Context, _ MutationKey, account domain.AccountID, currency string, caller domain.Caller,
 ) error {
 	if err := n.ensureAccountCurrencyAssetRegisteredExclusive(
 		ctx, account, currency, caller,
@@ -338,7 +338,7 @@ func (n *localNode) administrativeAsset(
 // currency is an exclusive operation, so the engine change runs in one exclusive
 // section, and the store and audit are committed in it after the engine change.
 func (n *localNode) SetGroupCurrency(
-	ctx context.Context, code string, currency string, caller domain.Caller,
+	ctx context.Context, _ MutationKey, code string, currency string, caller domain.Caller,
 ) error {
 	return n.setGroupCurrency(ctx, code, currency, caller, false)
 }
@@ -346,7 +346,7 @@ func (n *localNode) SetGroupCurrency(
 // SetDefaultGroupCurrency sets or clears the reserved default group currency
 // the same way SetGroupCurrency does.
 func (n *localNode) SetDefaultGroupCurrency(
-	ctx context.Context, currency string, caller domain.Caller,
+	ctx context.Context, _ MutationKey, currency string, caller domain.Caller,
 ) error {
 	return n.setGroupCurrency(ctx, "", currency, caller, true)
 }

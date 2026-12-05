@@ -182,14 +182,14 @@ func Register(b *frameworkapp.Builder, cfg Config) error {
 	b.SetNodeBuilder(func(
 		ctx context.Context,
 		st store.Store,
-		fatalHook frameworkapp.FatalShutdownHook,
+		fatalHook frameworkapp.FatalShutdownHook, options ...node.LocalOption,
 	) (node.Node, fwengine.Engine, error) {
 		return node.NewLocalNode(
 			ctx,
 			domain.DefaultRealm,
 			st,
 			engine.NewOpenPitEngineBuildFunc(),
-			fatalHook,
+			fatalHook, options...,
 		)
 	})
 	b.AddNodeHook(func(ctx context.Context, st store.Store, n node.Node) error {
@@ -268,7 +268,7 @@ func Register(b *frameworkapp.Builder, cfg Config) error {
 		return nil
 	})
 	b.SetSigningFactory(func(st store.RealmStore) (fwsigning.Service, error) {
-		return signing.New(st)
+		return signing.New(context.Background(), st)
 	})
 	b.SetAuthorizer(accessAuthorizer(func(ctx context.Context, caller domain.Caller, identifier string) error {
 		return accessService.Authorize(ctx, caller, identifier)
@@ -475,7 +475,7 @@ func preMigrationBackupSource(path string, n node.Node) httpapi.PreMigrationBack
 			if err != nil {
 				return err
 			}
-			return n.AppendAudit(ctx, store.AuditEntry{Action: action, Detail: detail}, caller)
+			return n.AppendAudit(ctx, node.NewMutationKey(), store.AuditEntry{Action: action, Detail: detail}, caller)
 		},
 	}
 }

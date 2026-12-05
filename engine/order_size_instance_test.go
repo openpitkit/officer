@@ -447,8 +447,7 @@ func assertOrderSizeNodeStatus(
 	t *testing.T, n node.Node, caller domain.Caller, qty string, want domain.OrderStatus,
 ) {
 	t.Helper()
-	out, err := n.SubmitOrder(context.Background(), missingAccountOrder("instance-account", qty),
-		domain.MissingAccountReject, caller)
+	out, err := n.SubmitOrder(context.Background(), node.NewMutationKey(), missingAccountOrder("instance-account", qty), domain.MissingAccountReject, caller, nil)
 	if err != nil || out.Status != want {
 		t.Fatalf("quantity %s submit = %+v, %v; want %s", qty, out, err, want)
 	}
@@ -458,14 +457,14 @@ func TestOrderSizeInstances_NodeLifecycle(t *testing.T) {
 	ctx := context.Background()
 	n, caller, builds := newOrderSizeInstanceNode(t)
 	limit := orderSize(domain.ScopeAccountUnderlyingAsset, "instance-account", "BTC", "10", "")
-	if _, err := n.PutOrderSizeLimit(ctx, limit, domain.LimitWriteReplace, domain.MissingAccountCreate, caller); err != nil {
+	if _, err := n.PutOrderSizeLimit(ctx, node.NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountCreate, caller); err != nil {
 		t.Fatal(err)
 	}
 	fundMissingAccount(t, n, caller, limit.Account)
 	assertOrderSizeNodeStatus(t, n, caller, "11", domain.OrderStatusRejected)
 	before := *builds
 	limit.Mode, limit.MaxQuantity = domain.RuleModeReviewWithoutHold, "5"
-	if sink, err := n.PutOrderSizeLimit(ctx, limit, domain.LimitWriteReplace, domain.MissingAccountReject, caller); err != nil || sink == nil || *builds != before+1 {
+	if sink, err := n.PutOrderSizeLimit(ctx, node.NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountReject, caller); err != nil || sink == nil || *builds != before+1 {
 		t.Fatalf("first review barrier: sink %T, builds %d -> %d, error %v", sink, before, *builds, err)
 	}
 	assertOrderSizeNodeStatus(t, n, caller, "6", domain.OrderStatusAwaitingReview)
@@ -473,27 +472,27 @@ func TestOrderSizeInstances_NodeLifecycle(t *testing.T) {
 	before = *builds
 	second := limit
 	second.Scope, second.Account, second.Asset = domain.ScopeUnderlyingAsset, "", "USDT"
-	if sink, err := n.PutOrderSizeLimit(ctx, second, domain.LimitWriteReplace, domain.MissingAccountReject, caller); err != nil || sink != nil || *builds != before {
+	if sink, err := n.PutOrderSizeLimit(ctx, node.NewMutationKey(), second, domain.LimitWriteReplace, domain.MissingAccountReject, caller); err != nil || sink != nil || *builds != before {
 		t.Fatalf("second review barrier: sink %T, builds %d -> %d, error %v", sink, before, *builds, err)
 	}
 	otherTarget := missingAccountOrder(limit.Account, "6")
 	otherTarget.BaseAsset, otherTarget.QuoteAsset = "USDT", "BTC"
 	otherTarget.Side = domain.OrderSideSell
-	if out, err := n.SubmitOrder(ctx, otherTarget, domain.MissingAccountReject, caller); err != nil || out.Status != domain.OrderStatusAwaitingReview {
+	if out, err := n.SubmitOrder(ctx, node.NewMutationKey(), otherTarget, domain.MissingAccountReject, caller, nil); err != nil || out.Status != domain.OrderStatusAwaitingReview {
 		t.Fatalf("second target submit = %+v, %v; want awaiting_review", out, err)
 	}
 	assertOrderSizeNodeStatus(t, n, caller, "11", domain.OrderStatusRejected)
-	if _, err := n.DeleteLimit(ctx, node.LimitTarget{
+	if _, err := n.DeleteLimit(ctx, node.NewMutationKey(), node.LimitTarget{
 		Policy: domain.PolicyOrderSizeLimit, Mode: second.Mode, Scope: second.Scope, Asset: second.Asset,
 	}, caller); err != nil || *builds != before {
 		t.Fatalf("delete non-last review: builds %d -> %d, error %v", before, *builds, err)
 	}
-	if out, err := n.SubmitOrder(ctx, otherTarget, domain.MissingAccountReject, caller); err != nil || out.Status != domain.OrderStatusCommitted {
+	if out, err := n.SubmitOrder(ctx, node.NewMutationKey(), otherTarget, domain.MissingAccountReject, caller, nil); err != nil || out.Status != domain.OrderStatusCommitted {
 		t.Fatalf("deleted review target submit = %+v, %v; want committed", out, err)
 	}
 	assertOrderSizeNodeStatus(t, n, caller, "6", domain.OrderStatusAwaitingReview)
 	assertOrderSizeNodeStatus(t, n, caller, "11", domain.OrderStatusRejected)
-	if sink, err := n.DeleteLimit(ctx, node.LimitTarget{
+	if sink, err := n.DeleteLimit(ctx, node.NewMutationKey(), node.LimitTarget{
 		Policy: domain.PolicyOrderSizeLimit, Mode: limit.Mode, Scope: limit.Scope, Account: limit.Account, Asset: limit.Asset,
 	}, caller); err != nil || sink == nil || *builds != before+1 {
 		t.Fatalf("delete last review: sink %T, builds %d -> %d, error %v", sink, before, *builds, err)
@@ -506,25 +505,25 @@ func TestOrderSizeInstances_OnlineRestoreAddsReview(t *testing.T) {
 	ctx := context.Background()
 	n, caller, builds := newOrderSizeInstanceNode(t)
 	limit := orderSize(domain.ScopeAccountUnderlyingAsset, "instance-account", "BTC", "10", "")
-	if _, err := n.PutOrderSizeLimit(ctx, limit, domain.LimitWriteReplace, domain.MissingAccountCreate, caller); err != nil {
+	if _, err := n.PutOrderSizeLimit(ctx, node.NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountCreate, caller); err != nil {
 		t.Fatal(err)
 	}
 	fundMissingAccount(t, n, caller, limit.Account)
 	limit.Mode, limit.MaxQuantity = domain.RuleModeReviewWithoutHold, "5"
-	if _, err := n.PutOrderSizeLimit(ctx, limit, domain.LimitWriteReplace, domain.MissingAccountReject, caller); err != nil {
+	if _, err := n.PutOrderSizeLimit(ctx, node.NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountReject, caller); err != nil {
 		t.Fatal(err)
 	}
-	archive, err := n.ExportBackup(ctx, backup.Scope{All: true}, caller)
+	archive, err := n.ExportBackup(ctx, node.NewMutationKey(), backup.Scope{All: true}, caller)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := n.DeleteLimit(ctx, node.LimitTarget{
+	if _, err := n.DeleteLimit(ctx, node.NewMutationKey(), node.LimitTarget{
 		Policy: domain.PolicyOrderSizeLimit, Mode: limit.Mode, Scope: limit.Scope, Account: limit.Account, Asset: limit.Asset,
 	}, caller); err != nil {
 		t.Fatal(err)
 	}
 	before := *builds
-	if summary, sink, err := n.RestoreBackup(ctx, archive, backup.RestoreOptions{
+	if summary, sink, err := n.RestoreBackup(ctx, node.NewMutationKey(), archive, backup.RestoreOptions{
 		Scope: backup.Scope{All: true}, Mode: backup.RestoreModeOverwrite,
 	}, caller); err != nil || !summary.RestartRequired || sink == nil || *builds != before+1 {
 		t.Fatalf("online restore = %+v, sink %T, builds %d -> %d, error %v", summary, sink, before, *builds, err)

@@ -66,7 +66,7 @@ func TestLocalNode_ResetPostEnginePersistenceFailureInvokesFatalShutdown(t *test
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = n.Close() })
-	if _, err := n.CreateAccount(ctx, domain.Account{Code: "desk", Currency: "USD"}, auth.SystemCaller()); err != nil {
+	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk", Currency: "USD"}, auth.SystemCaller()); err != nil {
 		t.Fatal(err)
 	}
 	seedResetPosition(t, n, "desk")
@@ -91,10 +91,10 @@ func seedResetPosition(t *testing.T, n node.Node, account domain.AccountID) {
 	t.Helper()
 	ctx := systemCtx()
 	caller := auth.SystemCaller()
-	if _, err := n.CreateAsset(ctx, domain.Asset{Code: "BTC"}, caller); err != nil {
+	if _, err := n.CreateAsset(ctx, node.NewMutationKey(), domain.Asset{Code: "BTC"}, caller); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := n.ApplyAdjustment(ctx, account, "", domain.AdjustmentRequest{Type: domain.AdjustmentTypeCorrection, Asset: "BTC", Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "2"}, AverageEntryPrice: "100"}, domain.MissingAccountReject, caller); err != nil {
+	if _, err := n.ApplyAdjustment(ctx, node.NewMutationKey(), account, "", domain.AdjustmentRequest{Type: domain.AdjustmentTypeCorrection, Asset: "BTC", Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "2"}, AverageEntryPrice: "100"}, domain.MissingAccountReject, caller); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -103,7 +103,7 @@ func TestLocalNode_ResetAndFillSerializeWithoutLostPnl(t *testing.T) {
 	n, realm := newLocalNode(t)
 	ctx := systemCtx()
 	caller := auth.SystemCaller()
-	if _, err := n.CreateAccount(ctx, domain.Account{Code: "desk", Currency: "USD"}, caller); err != nil {
+	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk", Currency: "USD"}, caller); err != nil {
 		t.Fatal(err)
 	}
 	seedResetPosition(t, n, "desk")
@@ -121,7 +121,7 @@ func TestLocalNode_ResetAndFillSerializeWithoutLostPnl(t *testing.T) {
 	go func() {
 		defer group.Done()
 		<-start
-		_, result, err := n.SubmitImmediate(ctx, domain.Order{Account: "desk", BaseAsset: "BTC", QuoteAsset: "USD", Side: domain.OrderSideSell, AmountKind: domain.OrderAmountKindQuantity, AmountValue: "1", Price: "103", DropCopy: true}, domain.MissingAccountReject, caller)
+		_, result, err := n.SubmitImmediate(ctx, node.NewMutationKey(), domain.Order{Account: "desk", BaseAsset: "BTC", QuoteAsset: "USD", Side: domain.OrderSideSell, AmountKind: domain.OrderAmountKindQuantity, AmountValue: "1", Price: "103", DropCopy: true}, domain.MissingAccountReject, caller, nil)
 		if err == nil && result.Verdict != domain.VerdictAccept {
 			err = errors.New("fill rejected")
 		}
@@ -160,7 +160,7 @@ func TestLocalNode_ResetAndFillSerializeWithoutLostPnl(t *testing.T) {
 
 func realizeResetPosition(t *testing.T, n node.Node, account domain.AccountID, price string) {
 	t.Helper()
-	order, result, err := n.SubmitImmediate(systemCtx(), domain.Order{Account: account, BaseAsset: "BTC", QuoteAsset: "USD", Side: domain.OrderSideSell, AmountKind: domain.OrderAmountKindQuantity, AmountValue: "1", Price: price, DropCopy: true}, domain.MissingAccountReject, auth.SystemCaller())
+	order, result, err := n.SubmitImmediate(systemCtx(), node.NewMutationKey(), domain.Order{Account: account, BaseAsset: "BTC", QuoteAsset: "USD", Side: domain.OrderSideSell, AmountKind: domain.OrderAmountKindQuantity, AmountValue: "1", Price: price, DropCopy: true}, domain.MissingAccountReject, auth.SystemCaller(), nil)
 	if err != nil || result.Verdict != domain.VerdictAccept || order.Status != domain.OrderStatusFilled {
 		t.Fatalf("real Engine fill = %+v %+v %v", order, result, err)
 	}
@@ -170,7 +170,7 @@ func TestLocalNode_ForceAccountPnlResetRetainsHoldingsHistoryAndLatch(t *testing
 	n, realm := newLocalNode(t)
 	ctx := systemCtx()
 	caller := auth.SystemCaller()
-	if _, err := n.CreateAccount(ctx, domain.Account{Code: "desk", Currency: "USD"}, caller); err != nil {
+	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk", Currency: "USD"}, caller); err != nil {
 		t.Fatal(err)
 	}
 	seedResetPosition(t, n, "desk")
@@ -190,7 +190,7 @@ func TestLocalNode_ForceAccountPnlResetRetainsHoldingsHistoryAndLatch(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := n.SetAccountBlocked(ctx, "desk", true, "retained risk halt", domain.MissingAccountReject, caller); err != nil {
+	if err := n.SetAccountBlocked(ctx, node.NewMutationKey(), "desk", true, "retained risk halt", domain.MissingAccountReject, caller); err != nil {
 		t.Fatal(err)
 	}
 	reset := n.(node.AccountPnlResetter)
@@ -246,7 +246,7 @@ func TestLocalNode_ForceResetUnsetAndRestoredHalt(t *testing.T) {
 	n, realm := newLocalNode(t)
 	ctx := systemCtx()
 	caller := auth.SystemCaller()
-	if _, err := n.CreateAccount(ctx, domain.Account{Code: "unset", Currency: "USD"}, caller); err != nil {
+	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "unset", Currency: "USD"}, caller); err != nil {
 		t.Fatal(err)
 	}
 	reset := n.(node.AccountPnlResetter)
@@ -259,13 +259,13 @@ func TestLocalNode_ForceResetUnsetAndRestoredHalt(t *testing.T) {
 		t.Fatalf("force unset=%+v %v", got, err)
 	}
 	scope := backup.Scope{Sections: backup.AllSections}
-	archive, err := n.ExportBackup(ctx, scope, caller)
+	archive, err := n.ExportBackup(ctx, node.NewMutationKey(), scope, caller)
 	if err != nil {
 		t.Fatal(err)
 	}
 	archive.Data.Accounts[0].Pnl = ""
 	archive.Data.Accounts[0].PnlHaltReason = domain.PnlHaltReasonMissingFx
-	if _, _, err := n.RestoreBackup(ctx, archive, backup.RestoreOptions{Mode: backup.RestoreModeReplaceAll, Scope: scope}, caller); err != nil {
+	if _, _, err := n.RestoreBackup(ctx, node.NewMutationKey(), archive, backup.RestoreOptions{Mode: backup.RestoreModeReplaceAll, Scope: scope}, caller); err != nil {
 		t.Fatal(err)
 	}
 	before, _, err = realm.GetAccount(ctx, "unset")
@@ -282,7 +282,7 @@ func TestLocalNode_ResetReceiptSurvivesRenameAndFullRestore(t *testing.T) {
 	n, realm := newLocalNode(t)
 	ctx := systemCtx()
 	caller := auth.SystemCaller()
-	if _, err := n.CreateAccount(ctx, domain.Account{Code: "desk", Currency: "USD"}, caller); err != nil {
+	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk", Currency: "USD"}, caller); err != nil {
 		t.Fatal(err)
 	}
 	seedResetPosition(t, n, "desk")
@@ -293,14 +293,14 @@ func TestLocalNode_ResetReceiptSurvivesRenameAndFullRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	realizeResetPosition(t, n, "desk", "102")
-	if _, err := n.UpdateAccount(ctx, "desk", domain.Account{Code: "renamed"}, caller); err != nil {
+	if _, err := n.UpdateAccount(ctx, node.NewMutationKey(), "desk", domain.Account{Code: "renamed"}, caller); err != nil {
 		t.Fatal(err)
 	}
 	got, err := reset.ResetAccountPnl(ctx, "renamed", runID, caller)
 	if err != nil || got.Pnl != "2" {
 		t.Fatalf("rename retry = %+v %v", got, err)
 	}
-	archive, err := n.ExportBackup(ctx, backup.Scope{Sections: backup.AllSections}, caller)
+	archive, err := n.ExportBackup(ctx, node.NewMutationKey(), backup.Scope{Sections: backup.AllSections}, caller)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,7 +308,7 @@ func TestLocalNode_ResetReceiptSurvivesRenameAndFullRestore(t *testing.T) {
 		t.Fatalf("portable receipts=%+v", archive.Data.AccountPnlResetReceipts)
 	}
 	target, _ := newLocalNode(t)
-	if _, _, err := target.RestoreBackup(ctx, archive, backup.RestoreOptions{Mode: backup.RestoreModeReplaceAll, Scope: backup.Scope{Sections: backup.AllSections}}, caller); err != nil {
+	if _, _, err := target.RestoreBackup(ctx, node.NewMutationKey(), archive, backup.RestoreOptions{Mode: backup.RestoreModeReplaceAll, Scope: backup.Scope{Sections: backup.AllSections}}, caller); err != nil {
 		t.Fatal(err)
 	}
 	got, err = target.(node.AccountPnlResetter).ResetAccountPnl(ctx, "renamed", runID, caller)

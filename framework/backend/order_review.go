@@ -28,7 +28,6 @@ import (
 	"go.openpit.dev/officer/framework/engine"
 	"go.openpit.dev/officer/framework/node"
 	fwsigning "go.openpit.dev/officer/framework/signing"
-	"go.openpit.dev/officer/framework/store"
 )
 
 // ReviewView presents the recorded review of an order awaiting a decision.
@@ -163,16 +162,12 @@ func (s *Service) decideOrderReview(
 		decideHold = s.node.ForceOrderReview
 		decideImmediate = s.node.ForceImmediateReview
 	}
-	stored, review, signer, caller, err := s.orderReviewForDecision(ctx, orderID, action)
+	stored, caller, err := s.orderReviewForDecision(ctx, orderID, action)
 	if err != nil {
 		return domain.Order{}, VenueSendResult{}, err
 	}
 	if force && !stored.Review.Held {
 		return domain.Order{}, VenueSendResult{}, fmt.Errorf("backend: order review is not held: %w", domain.ErrConflict)
-	}
-	off, keyID, err := signingMode(ctx, signer)
-	if err != nil {
-		return domain.Order{}, VenueSendResult{}, err
 	}
 	destination := stored.Review.Destination
 	if destination != nil {
@@ -191,50 +186,17 @@ func (s *Service) decideOrderReview(
 			return domain.Order{}, VenueSendResult{}, err
 		}
 	}
-	approvalID, err := newNonce()
-	if err != nil {
-		return domain.Order{}, VenueSendResult{}, err
-	}
-	var issued Attestation
-	var payload domain.ApprovalPayload
-	attestFor := func(persisted domain.Order, decision decisionPayloadInputs) store.EventAttestor {
-		// Decision payloads use the submitted draft's leaves, not the waiting
-		// order's stored leaves.
-		persisted.Leaves = ""
-		decision.mode = stored.Review.Mode
-		decision.approvalID = approvalID
-		decision.approvalRef = review.ApprovalID
-		return eventAttestor(
-			signer, off, keyID, requestType,
-			func(event domain.OrderEvent) (domain.ApprovalPayload, bool, error) {
-				eventOrder := orderForEvent(persisted, stored.Order.Account, event, caller)
-				return s.buildDecisionEventPayload(eventOrder, event, decision)
-			},
-			captureDecisionEvent(&issued, &payload),
-		)
-	}
+	var outcome node.OrderOutcome
 	var verdict domain.Verdict
 	var rejects []domain.OrderReject
 	switch stored.Review.Mode {
 	case domain.SubmitModeHold:
 		var decision engine.OrderResult
-		order, decision, err = decideHold(ctx, stored.Order.ExternalID, caller,
-			func(persisted domain.Order, submitted engine.OrderResult) store.EventAttestor {
-				return attestFor(persisted, decisionPayloadInputs{
-					verdict: submitted.Verdict, rejects: submitted.Rejects, reviews: submitted.Reviews,
-					settlementLockPrice: submitted.SettlementLockPrice,
-				})
-			})
+		outcome, decision, err = decideHold(ctx, node.NewMutationKey(), stored.Order.ExternalID, caller)
 		verdict, rejects = decision.Verdict, decision.Rejects
 	case domain.SubmitModeImmediate:
 		var decision engine.ImmediateResult
-		order, decision, err = decideImmediate(ctx, stored.Order.ExternalID, caller,
-			func(persisted domain.Order, immediate engine.ImmediateResult) store.EventAttestor {
-				return attestFor(persisted, decisionPayloadInputs{
-					verdict: immediate.Verdict, rejects: immediate.Rejects, reviews: immediate.Reviews,
-					settlementLockPrice: immediate.SettlementLockPrice, persistence: immediate.Persistence,
-				})
-			})
+		outcome, decision, err = decideImmediate(ctx, node.NewMutationKey(), stored.Order.ExternalID, caller)
 		verdict, rejects = decision.Verdict, decision.Rejects
 	default:
 		return domain.Order{}, VenueSendResult{}, fmt.Errorf("backend: order review mode %q is invalid", stored.Review.Mode)
@@ -242,6 +204,8 @@ func (s *Service) decideOrderReview(
 	if err != nil {
 		return domain.Order{}, VenueSendResult{}, err
 	}
+	order = outcome.Order
+	issued := attestationReceipt(outcome.AttestedEvent)
 	if verdict != domain.VerdictAccept && (force || verdict != domain.VerdictReject) {
 		return domain.Order{}, VenueSendResult{}, fmt.Errorf("backend: %s order review verdict %q is invalid", operation, verdict)
 	}
@@ -251,7 +215,7 @@ func (s *Service) decideOrderReview(
 	result.Approval = SignedApproval{
 		SignedApproval: issued.SignedAttestation, KeyID: issued.KeyID,
 		OrderExternalID: order.ExternalID.String(), Verdict: verdict,
-		Reasons: rejectReasons(payload, rejects), Signed: issued.Signed,
+		Reasons: rejectReasons(domain.ApprovalPayload{Verdict: verdict}, rejects), Signed: issued.Signed,
 	}
 	if destination != nil && verdict == domain.VerdictAccept {
 		result.Send = s.sendTradingOrder(ctx, order.ExternalID, *destination, redact)
@@ -273,86 +237,73 @@ func (s *Service) CancelOrderReview(
 	defer func() {
 		alertFailure, resultErr = finishOrderReviewNotifications(resultErr, finish())
 	}()
-	stored, review, signer, caller, err := s.orderReviewForDecision(ctx, orderID, "cancelled")
+	stored, caller, err := s.orderReviewForDecision(ctx, orderID, "cancelled")
 	if err != nil {
 		return domain.Order{}, Attestation{}, nil, err
 	}
-	off, keyID, err := signingMode(ctx, signer)
-	if err != nil {
-		return domain.Order{}, Attestation{}, nil, err
-	}
-	var att Attestation
-	attest := eventAttestor(
-		signer, off, keyID, domain.AttestationRequestReviewCancel,
-		func(event domain.OrderEvent) (domain.ApprovalPayload, bool, error) {
-			if event.Type != domain.OrderEventCancelled {
-				return domain.ApprovalPayload{}, false, nil
-			}
-			cancelled := orderForEvent(stored.Order, stored.Order.Account, event, caller)
-			cancelled.Status, cancelled.Leaves = domain.OrderStatusCancelled, "0"
-			payload, err := s.buildLifecyclePayload(
-				cancelled, stored.Review.Mode, domain.AttestationRequestReviewCancel,
-				"cancelled", "", review.ApprovalID,
-			)
-			return payload, err == nil, err
-		},
-		func(got Attestation, _ domain.ApprovalPayload) { att = got },
-	)
-	order, err := s.node.CancelOrderReview(ctx, stored.Order.ExternalID, caller, attest)
+	outcome, err := s.node.CancelOrderReview(ctx, node.NewMutationKey(), stored.Order.ExternalID, caller)
+	att := attestationReceipt(outcome.AttestedEvent)
 	if err != nil {
 		return domain.Order{}, Attestation{}, nil, err
 	}
 	if att.SignedAttestation == "" {
 		return domain.Order{}, Attestation{}, nil, missingAttestationError(domain.AttestationRequestReviewCancel)
 	}
-	return order, att, nil, nil
+	return outcome.Order, att, nil, nil
 }
 
 func (s *Service) orderReviewForDecision(
 	ctx context.Context, orderID, action string,
-) (domain.OrderDetail, domain.ApprovalPayload, fwsigning.Service, domain.Caller, error) {
+) (domain.OrderDetail, domain.Caller, error) {
 	id, err := domain.ParseExternalID(orderID)
 	if err != nil {
-		return domain.OrderDetail{}, domain.ApprovalPayload{}, nil, domain.Caller{}, err
+		return domain.OrderDetail{}, domain.Caller{}, err
 	}
 	caller, err := auth.CallerFromContext(ctx)
 	if err != nil {
-		return domain.OrderDetail{}, domain.ApprovalPayload{}, nil, caller, err
+		return domain.OrderDetail{}, caller, err
 	}
 	if caller.TightenOnly() {
-		return domain.OrderDetail{}, domain.ApprovalPayload{}, nil, caller, fmt.Errorf("backend: MCP caller cannot decide an order review: %w", domain.ErrForbidden)
+		return domain.OrderDetail{}, caller, fmt.Errorf("backend: MCP caller cannot decide an order review: %w", domain.ErrForbidden)
 	}
 	stored, err := s.node.GetOrder(ctx, id)
 	if err != nil {
-		return domain.OrderDetail{}, domain.ApprovalPayload{}, nil, caller, err
+		return domain.OrderDetail{}, caller, err
 	}
 	if err := s.scope.Visible(caller, stored.Order.Account); err != nil {
-		return domain.OrderDetail{}, domain.ApprovalPayload{}, nil, caller, err
+		return domain.OrderDetail{}, caller, err
 	}
+	if _, err := s.verifyWaitingReview(ctx, stored, action); err != nil {
+		return domain.OrderDetail{}, caller, err
+	}
+	return stored, caller, nil
+}
+
+func (s *Service) verifyWaitingReview(ctx context.Context, stored domain.OrderDetail, action string) (domain.ApprovalPayload, error) {
 	if err := domain.RequireOrderAwaitingReview(stored.Order.Status); err != nil {
-		return domain.OrderDetail{}, domain.ApprovalPayload{}, nil, caller, err
+		return domain.ApprovalPayload{}, err
 	}
 	if stored.Review == nil {
-		return domain.OrderDetail{}, domain.ApprovalPayload{}, nil, caller, fmt.Errorf("backend: awaiting-review order %s has no review row", id)
+		return domain.ApprovalPayload{}, fmt.Errorf("backend: awaiting-review order %s has no review row", stored.Order.ExternalID)
 	}
 	if stored.Review.Destination != nil && stored.Review.Mode != domain.SubmitModeHold {
-		return domain.OrderDetail{}, domain.ApprovalPayload{}, nil, caller, fmt.Errorf("backend: trading order %s has review mode %q instead of hold", id, stored.Review.Mode)
+		return domain.ApprovalPayload{}, fmt.Errorf("backend: trading order %s has review mode %q instead of hold", stored.Order.ExternalID, stored.Review.Mode)
 	}
-	payload, signer, err := s.verifyReviewApproval(ctx, stored, action)
+	payload, _, err := s.verifyReviewApproval(ctx, stored, action)
 	if err != nil {
-		return domain.OrderDetail{}, domain.ApprovalPayload{}, nil, caller, err
+		return domain.ApprovalPayload{}, err
 	}
 	if payload.Mode != stored.Review.Mode {
-		return domain.OrderDetail{}, domain.ApprovalPayload{}, nil, caller, fmt.Errorf("backend: recorded approval %s mode %q differs from review mode %q and cannot be %s: %w", payload.ApprovalID, payload.Mode, stored.Review.Mode, action, domain.ErrApprovalRequired)
+		return domain.ApprovalPayload{}, fmt.Errorf("backend: recorded approval %s mode %q differs from review mode %q and cannot be %s: %w", payload.ApprovalID, payload.Mode, stored.Review.Mode, action, domain.ErrApprovalRequired)
 	}
 	held, err := domain.ReviewMarksHeld(payload.Reviews)
 	if err != nil {
-		return domain.OrderDetail{}, domain.ApprovalPayload{}, nil, caller, fmt.Errorf("backend: recorded approval %s has invalid review marks for review held %t and cannot be %s: %v: %w", payload.ApprovalID, stored.Review.Held, action, err, domain.ErrApprovalRequired)
+		return domain.ApprovalPayload{}, fmt.Errorf("backend: recorded approval %s has invalid review marks for review held %t and cannot be %s: %v: %w", payload.ApprovalID, stored.Review.Held, action, err, domain.ErrApprovalRequired)
 	}
 	if held != stored.Review.Held {
-		return domain.OrderDetail{}, domain.ApprovalPayload{}, nil, caller, fmt.Errorf("backend: recorded approval %s held %t differs from review held %t and cannot be %s: %w", payload.ApprovalID, held, stored.Review.Held, action, domain.ErrApprovalRequired)
+		return domain.ApprovalPayload{}, fmt.Errorf("backend: recorded approval %s held %t differs from review held %t and cannot be %s: %w", payload.ApprovalID, held, stored.Review.Held, action, domain.ErrApprovalRequired)
 	}
-	return stored, payload, signer, caller, nil
+	return payload, nil
 }
 
 func (s *Service) verifyReviewApproval(

@@ -44,6 +44,7 @@ import (
 	"go.openpit.dev/officer/framework/secret"
 	httpx "go.openpit.dev/officer/framework/web/httpapi"
 	"go.openpit.dev/officer/internal/access"
+	"go.openpit.dev/officer/internal/store/relational"
 	sqlitedriver "modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 )
@@ -1083,8 +1084,8 @@ func assertStoredSetupState(
 			if value.got.Valid {
 				t.Errorf("stored %s = %q, want NULL", name, value.got.String)
 			}
-		} else if !value.got.Valid || value.got.String != timeStr(*value.want) {
-			t.Errorf("stored %s = %q, want %q", name, value.got.String, timeStr(*value.want))
+		} else if !value.got.Valid || value.got.String != relational.TimeString(*value.want) {
+			t.Errorf("stored %s = %q, want %q", name, value.got.String, relational.TimeString(*value.want))
 		}
 	}
 }

@@ -986,7 +986,7 @@ func (f *fakeService) ImportSigningKey(_ context.Context, _, _ string) (domain.S
 func (f *fakeService) ListSigningKeys(_ context.Context) ([]domain.SigningKey, error) {
 	return f.signingKeys, f.signingErr
 }
-func (f *fakeService) ActivePublicKey(format string) (string, error) {
+func (f *fakeService) ActivePublicKey(_ context.Context, format string) (string, error) {
 	f.activePublicKeyFormat = format
 	return f.activePublicKey, f.signingErr
 }

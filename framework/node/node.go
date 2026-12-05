@@ -27,6 +27,7 @@ package node
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"time"
 
@@ -36,6 +37,16 @@ import (
 	"go.openpit.dev/officer/framework/marketdata"
 	"go.openpit.dev/officer/framework/store"
 )
+
+// MutationKey is an opaque, nonempty string supplied by the caller for one
+// logical mutation. Retain it when retransmitting that operation. Use a fresh
+// key for a distinct operation, even if its arguments happen to be identical.
+type MutationKey string
+
+// NewMutationKey creates a fresh key for a caller starting a mutation.
+func NewMutationKey() MutationKey {
+	return MutationKey(rand.Text())
+}
 
 // Health reports the observable condition of a node: the status of its engine
 // and of its store, aggregated for the dashboard and health checks.
@@ -94,6 +105,12 @@ func (t LimitTarget) Key() (domain.LimitKey, error) {
 // Node is the execution target of one realm: an engine plus that realm's
 // store.
 //
+// Every mutating method takes a MutationKey immediately after its context.
+// On a transport retry with the same key and arguments, a remote node must
+// return the original result without applying the mutation again. Reusing the
+// key with different arguments or a different method is a conflict. The
+// in-process implementation accepts the key and executes the command directly.
+//
 // The command methods below are the node's operations; the local node runs
 // them in-process against its engine and the bound realm store. Every mutation
 // follows one protocol (see localNode): the store is the source of truth and is
@@ -125,7 +142,7 @@ type Node interface {
 	// ExportBackup returns a portable archive for the node's persisted state and
 	// audits the action.
 	ExportBackup(
-		ctx context.Context,
+		ctx context.Context, mutationKey MutationKey,
 		scope backup.Scope,
 		caller domain.Caller,
 	) (backup.Archive, error)
@@ -134,7 +151,7 @@ type Node interface {
 	// from the restored state. The returned sink belongs to the new engine when
 	// market-data runtime needs to reconnect after restore.
 	RestoreBackup(
-		ctx context.Context,
+		ctx context.Context, mutationKey MutationKey,
 		archive backup.Archive,
 		opts backup.RestoreOptions,
 		caller domain.Caller,
@@ -144,7 +161,10 @@ type Node interface {
 	// market-data service, rebuilds the live engine with a fresh service, and
 	// audits the reset in the new database. The returned sink belongs to that new
 	// service. Callers must stop every quote publisher for the duration.
-	ResetDatabase(ctx context.Context, caller domain.Caller) (marketdata.Sink, error)
+	ResetDatabase(
+		ctx context.Context, mutationKey MutationKey,
+		caller domain.Caller,
+	) (marketdata.Sink, error)
 
 	// CurrentMarketDataSink returns the current engine's quote sink and resolver.
 	// Ordinary rebuilds replace the engine-specific adapter but preserve its
@@ -162,19 +182,25 @@ type Node interface {
 	) (store.AssetListPage, error)
 
 	// CreateAsset persists a new asset and audits the action.
-	CreateAsset(ctx context.Context, asset domain.Asset, caller domain.Caller) (domain.Asset, error)
+	CreateAsset(
+		ctx context.Context, mutationKey MutationKey,
+		asset domain.Asset, caller domain.Caller,
+	) (domain.Asset, error)
 
 	// UpdateAsset replaces the asset's public code and mutable fields and audits
 	// the action. A code rename rebuilds the live engine from the renamed store
 	// snapshot and can report ErrEngineRestarting while another rebuild is in
 	// progress.
 	UpdateAsset(
-		ctx context.Context, oldCode string, asset domain.Asset, caller domain.Caller,
+		ctx context.Context, mutationKey MutationKey, oldCode string, asset domain.Asset, caller domain.Caller,
 	) (domain.Asset, error)
 
 	// DeleteAsset removes the asset, cascading dependents when force is set, and
 	// audits the action.
-	DeleteAsset(ctx context.Context, code string, force bool, caller domain.Caller) error
+	DeleteAsset(
+		ctx context.Context, mutationKey MutationKey,
+		code string, force bool, caller domain.Caller,
+	) error
 
 	// ListAssetClasses returns every persisted asset class.
 	ListAssetClasses(ctx context.Context) ([]domain.AssetClass, error)
@@ -187,30 +213,37 @@ type Node interface {
 
 	// CreateAssetClass persists a new asset class and audits the action.
 	CreateAssetClass(
-		ctx context.Context, class domain.AssetClass, caller domain.Caller,
+		ctx context.Context, mutationKey MutationKey, class domain.AssetClass, caller domain.Caller,
 	) (domain.AssetClass, error)
 
 	// UpdateAssetClass replaces the class's public code, title and notes,
 	// cascading the asset link on a code rename, and audits the action.
 	UpdateAssetClass(
-		ctx context.Context, oldCode string, class domain.AssetClass, caller domain.Caller,
+		ctx context.Context, mutationKey MutationKey,
+		oldCode string, class domain.AssetClass, caller domain.Caller,
 	) (domain.AssetClass, error)
 
 	// DeleteAssetClass removes the class, clearing the asset link when force is
 	// set, and audits the action.
-	DeleteAssetClass(ctx context.Context, code string, force bool, caller domain.Caller) error
+	DeleteAssetClass(
+		ctx context.Context, mutationKey MutationKey,
+		code string, force bool, caller domain.Caller,
+	) error
 
 	// CreateAccount persists a new account and audits the action. The account
 	// carries its public code and optional title; caller carries the attribution
 	// stamped on the audit.
 	// It returns the stored account with its engine account id populated.
-	CreateAccount(ctx context.Context, account domain.Account, caller domain.Caller) (domain.Account, error)
+	CreateAccount(
+		ctx context.Context, mutationKey MutationKey,
+		account domain.Account, caller domain.Caller,
+	) (domain.Account, error)
 
 	// SetAccountBlocked blocks or unblocks the account in the store and engine
 	// and audits the action. missing decides whether an account that does not
 	// exist yet is registered first or reported as domain.ErrAccountMissing.
 	SetAccountBlocked(
-		ctx context.Context, account domain.AccountID, blocked bool, reason string,
+		ctx context.Context, mutationKey MutationKey, account domain.AccountID, blocked bool, reason string,
 		missing domain.MissingAccountPolicy, caller domain.Caller,
 	) error
 
@@ -219,27 +252,27 @@ type Node interface {
 	// then audits the action. An empty groupCode clears membership. missing
 	// follows SetAccountBlocked.
 	SetAccountGroup(
-		ctx context.Context, account domain.AccountID, groupCode string,
+		ctx context.Context, mutationKey MutationKey, account domain.AccountID, groupCode string,
 		missing domain.MissingAccountPolicy, caller domain.Caller,
 	) error
 
 	// SetAccountCurrency sets or clears the account-level realized P&L currency.
 	SetAccountCurrency(
-		ctx context.Context, account domain.AccountID, currency string,
+		ctx context.Context, mutationKey MutationKey, account domain.AccountID, currency string,
 		caller domain.Caller,
 	) error
 
 	// SetAccountNotes replaces the account's free-form notes in the store and
 	// audits the action. Notes never reach the engine.
 	SetAccountNotes(
-		ctx context.Context, account domain.AccountID, notes string,
+		ctx context.Context, mutationKey MutationKey, account domain.AccountID, notes string,
 		caller domain.Caller,
 	) error
 
 	// UpdateAccount replaces the account's public code and display title in the
 	// store, publishes the alias change to the live resolver, and audits the action.
 	UpdateAccount(
-		ctx context.Context,
+		ctx context.Context, mutationKey MutationKey,
 		oldCode domain.AccountID,
 		account domain.Account,
 		caller domain.Caller,
@@ -248,7 +281,7 @@ type Node interface {
 	// DeleteAccount removes the account and audits the action. Destructive
 	// cascades require force.
 	DeleteAccount(
-		ctx context.Context, code domain.AccountID, force bool, caller domain.Caller,
+		ctx context.Context, mutationKey MutationKey, code domain.AccountID, force bool, caller domain.Caller,
 	) error
 
 	// GetAccountState returns the account row and the barriers whose scope has
@@ -278,7 +311,7 @@ type Node interface {
 	// registered first or reported as domain.ErrAccountMissing; a created account
 	// is published at once, so the barrier is live from this call.
 	PutRateLimit(
-		ctx context.Context, limit domain.LimitRate, write domain.LimitWrite,
+		ctx context.Context, mutationKey MutationKey, limit domain.LimitRate, write domain.LimitWrite,
 		missing domain.MissingAccountPolicy, caller domain.Caller,
 	) (marketdata.Sink, error)
 
@@ -286,7 +319,7 @@ type Node interface {
 	// reconfigures the live policy, including PutRateLimit's handling of missing.
 	// Intent errors follow PutRateLimit.
 	PutOrderSizeLimit(
-		ctx context.Context, limit domain.LimitOrderSize, write domain.LimitWrite,
+		ctx context.Context, mutationKey MutationKey, limit domain.LimitOrderSize, write domain.LimitWrite,
 		missing domain.MissingAccountPolicy, caller domain.Caller,
 	) (marketdata.Sink, error)
 
@@ -297,7 +330,7 @@ type Node interface {
 	// missing follows PutRateLimit. A replacement market-data sink is returned
 	// only when the engine was rebuilt.
 	PutPositionLimit(
-		ctx context.Context, limit domain.LimitPosition, write domain.LimitWrite,
+		ctx context.Context, mutationKey MutationKey, limit domain.LimitPosition, write domain.LimitWrite,
 		missing domain.MissingAccountPolicy, caller domain.Caller,
 	) (marketdata.Sink, error)
 
@@ -306,7 +339,7 @@ type Node interface {
 	// Intent errors follow PutRateLimit.
 	// missing follows PutRateLimit; only the account scope carries an account axis.
 	PutSpotFundsPnlBoundsLimit(
-		ctx context.Context,
+		ctx context.Context, mutationKey MutationKey,
 		limit domain.LimitSpotFundsPnlBounds,
 		write domain.LimitWrite,
 		missing domain.MissingAccountPolicy,
@@ -324,7 +357,7 @@ type Node interface {
 	// cannot switch to a less strict mode. Enforce is stricter than either
 	// review mode, and both review modes are stricter than TrackOnly.
 	SetSpotFundsLimitMode(
-		ctx context.Context, mode domain.SpotFundsLimitMode, caller domain.Caller,
+		ctx context.Context, mutationKey MutationKey, mode domain.SpotFundsLimitMode, caller domain.Caller,
 	) error
 
 	// DeleteLimit removes the addressed barrier from the store, reconfigures the
@@ -333,14 +366,14 @@ type Node interface {
 	// A tighten-only caller is refused, since removing a barrier only loosens.
 	// The permanent Spot Funds limit-mode policy cannot be deleted.
 	DeleteLimit(
-		ctx context.Context, target LimitTarget, caller domain.Caller,
+		ctx context.Context, mutationKey MutationKey, target LimitTarget, caller domain.Caller,
 	) (marketdata.Sink, error)
 
 	// CreateGroup persists a new account group (store-only; membership lives on
 	// accounts) and audits the action. It returns the stored group with its
 	// engine group id populated.
 	CreateGroup(
-		ctx context.Context, group domain.AccountGroup, caller domain.Caller,
+		ctx context.Context, mutationKey MutationKey, group domain.AccountGroup, caller domain.Caller,
 	) (domain.AccountGroup, error)
 
 	// ListGroups returns every persisted group.
@@ -359,18 +392,27 @@ type Node interface {
 	) (domain.AccountGroup, []domain.Account, bool, error)
 
 	// SetGroupNotes replaces a group's notes in the store and audits the action.
-	SetGroupNotes(ctx context.Context, code, notes string, caller domain.Caller) error
+	SetGroupNotes(
+		ctx context.Context, mutationKey MutationKey,
+		code, notes string, caller domain.Caller,
+	) error
 
 	// SetGroupCurrency sets or clears a group-level realized P&L currency.
-	SetGroupCurrency(ctx context.Context, code, currency string, caller domain.Caller) error
+	SetGroupCurrency(
+		ctx context.Context, mutationKey MutationKey,
+		code, currency string, caller domain.Caller,
+	) error
 
 	// SetDefaultGroupCurrency sets or clears the reserved default group currency.
-	SetDefaultGroupCurrency(ctx context.Context, currency string, caller domain.Caller) error
+	SetDefaultGroupCurrency(
+		ctx context.Context, mutationKey MutationKey,
+		currency string, caller domain.Caller,
+	) error
 
 	// UpdateGroup replaces the group's public code and display title in the store,
 	// publishes the alias change to the live resolver, and audits the action.
 	UpdateGroup(
-		ctx context.Context,
+		ctx context.Context, mutationKey MutationKey,
 		oldCode string,
 		group domain.AccountGroup,
 		caller domain.Caller,
@@ -379,14 +421,15 @@ type Node interface {
 	// SetGroupBlocked blocks or unblocks the group in the store and engine and
 	// audits the action.
 	SetGroupBlocked(
-		ctx context.Context, code string, blocked bool, reason string, caller domain.Caller,
+		ctx context.Context, mutationKey MutationKey,
+		code string, blocked bool, reason string, caller domain.Caller,
 	) error
 
 	// DeleteGroup removes the group, detaches its member accounts, rebuilds the
 	// live engine from the surviving rows, and audits the action. Destructive
 	// group-owned cascades require force.
 	DeleteGroup(
-		ctx context.Context, code string, force bool, caller domain.Caller,
+		ctx context.Context, mutationKey MutationKey, code string, force bool, caller domain.Caller,
 	) error
 
 	// ApplyAdjustment applies one spot-funds adjustment through the engine,
@@ -398,7 +441,7 @@ type Node interface {
 	// one. missing decides whether an account that does not exist yet is
 	// registered first or reported as domain.ErrAccountMissing.
 	ApplyAdjustment(
-		ctx context.Context, account domain.AccountID, externalID domain.ExternalID,
+		ctx context.Context, mutationKey MutationKey, account domain.AccountID, externalID domain.ExternalID,
 		req domain.AdjustmentRequest, missing domain.MissingAccountPolicy,
 		caller domain.Caller,
 	) (domain.AccountAdjustmentRecord, error)
@@ -407,7 +450,8 @@ type Node interface {
 	// for one per-(account, asset) balance row through the adjustment history
 	// path. missing follows ApplyAdjustment.
 	SetBalanceRealizedPnl(
-		ctx context.Context, account domain.AccountID, asset string, realizedPnl string,
+		ctx context.Context, mutationKey MutationKey,
+		account domain.AccountID, asset string, realizedPnl string,
 		missing domain.MissingAccountPolicy, caller domain.Caller,
 	) (domain.Balance, error)
 
@@ -444,27 +488,14 @@ type Node interface {
 	// SubmitOrder records the order, runs the engine pre-trade, persists the
 	// lifecycle events and final status, and audits the action. missing decides
 	// whether the order's account, when it does not exist yet, is registered
-	// first or reported as domain.ErrAccountMissing.
+	// first or reported as domain.ErrAccountMissing. A non-nil destination is
+	// retained for a trading order waiting for review. The configured attestor
+	// records the decision envelope in the same transaction as the event.
 	SubmitOrder(
-		ctx context.Context, o domain.Order,
+		ctx context.Context, mutationKey MutationKey, o domain.Order,
 		missing domain.MissingAccountPolicy, caller domain.Caller,
-	) (domain.Order, error)
-
-	// SubmitOrderWithAttestation runs SubmitOrder and, in the same store
-	// transaction, stamps an attestation onto each lifecycle event it records:
-	// attestFor receives the persisted order and the engine pre-trade result and
-	// returns the attestor applied to every event, so a verdict and its
-	// attestation are durable together or not at all. It returns the recorded
-	// order with the engine result. missing follows SubmitOrder. destination is
-	// recorded for a trading order waiting for review; nil denotes a gateway order.
-	SubmitOrderWithAttestation(
-		ctx context.Context,
-		o domain.Order,
-		missing domain.MissingAccountPolicy,
-		caller domain.Caller,
 		destination *domain.TradingDestination,
-		attestFor func(domain.Order, engine.OrderResult) store.EventAttestor,
-	) (domain.Order, engine.OrderResult, error)
+	) (OrderOutcome, error)
 
 	// SubmitImmediate records the order, runs the engine pre-trade and, on accept,
 	// commits and settles the fill in the same engine call at the order's own
@@ -476,46 +507,30 @@ type Node interface {
 	// decision, and on accept also the settled execution report and any engine
 	// block the fill raised. The backend separately audits approval_issued.
 	SubmitImmediate(
-		ctx context.Context, o domain.Order,
+		ctx context.Context, mutationKey MutationKey, o domain.Order,
 		missing domain.MissingAccountPolicy, caller domain.Caller,
-	) (domain.Order, engine.ImmediateResult, error)
-
-	// SubmitImmediateWithAttestation runs SubmitImmediate and, in the same store
-	// transaction, stamps an attestation onto each lifecycle and settling event
-	// it records: attestFor receives the persisted order and the engine immediate
-	// result and returns the attestor applied to every event. missing follows
-	// SubmitOrder; auditing is as for SubmitImmediate. destination is recorded for
-	// a trading order waiting for review; nil denotes a gateway order.
-	SubmitImmediateWithAttestation(
-		ctx context.Context,
-		o domain.Order,
-		missing domain.MissingAccountPolicy,
-		caller domain.Caller,
 		destination *domain.TradingDestination,
-		attestFor func(domain.Order, engine.ImmediateResult) store.EventAttestor,
-	) (domain.Order, engine.ImmediateResult, error)
+	) (OrderOutcome, engine.ImmediateResult, error)
 
 	// ConfirmOrderReview re-runs pre-trade with the confirmed flag for a waiting
 	// hold order. Accept commits the reservation and records accepted/committed
 	// events; reject records its reasons and keeps the order waiting. Both audit
 	// confirm_order_review. A repeated review verdict is an error with no write.
-	// attestFor may be nil; otherwise its attestor stamps each recorded event.
+	// The node's configured attestor stamps the decision in the write transaction.
 	// It returns the stored order and the engine decision.
 	ConfirmOrderReview(
-		ctx context.Context, order domain.ExternalID, caller domain.Caller,
-		attestFor func(domain.Order, engine.OrderResult) store.EventAttestor,
-	) (domain.Order, engine.OrderResult, error)
+		ctx context.Context, mutationKey MutationKey, order domain.ExternalID, caller domain.Caller,
+	) (OrderOutcome, engine.OrderResult, error)
 
 	// ConfirmImmediateReview re-runs pre-trade for a waiting immediate order.
 	// Accept commits and settles its fill with the same events and execution
 	// report audit as immediate submit; reject records reasons and keeps it
 	// waiting. Both audit confirm_order_review. Review is an error with no write.
-	// attestFor may be nil; otherwise its attestor stamps each recorded event.
+	// The node's configured attestor stamps the decision in the write transaction.
 	// It returns the stored order and the engine decision including settlement.
 	ConfirmImmediateReview(
-		ctx context.Context, order domain.ExternalID, caller domain.Caller,
-		attestFor func(domain.Order, engine.ImmediateResult) store.EventAttestor,
-	) (domain.Order, engine.ImmediateResult, error)
+		ctx context.Context, mutationKey MutationKey, order domain.ExternalID, caller domain.Caller,
+	) (OrderOutcome, engine.ImmediateResult, error)
 
 	// ForceOrderReview commits a held waiting order without a pre-trade call
 	// or engine operation. It preserves the hold and clears the review row.
@@ -524,11 +539,10 @@ type Node interface {
 	// internal error. A missing review row, empty lock or empty or zero
 	// reserved quantity is an explicit error.
 	// An account blocked by its own flag or its group returns domain.ErrConflict.
-	// A non-nil attestFor builds the attestor for the accepted event.
+	// The result includes the accepted event when signing is configured.
 	ForceOrderReview(
-		ctx context.Context, order domain.ExternalID, caller domain.Caller,
-		attestFor func(domain.Order, engine.OrderResult) store.EventAttestor,
-	) (domain.Order, engine.OrderResult, error)
+		ctx context.Context, mutationKey MutationKey, order domain.ExternalID, caller domain.Caller,
+	) (OrderOutcome, engine.OrderResult, error)
 
 	// ForceImmediateReview fills a held waiting order through one execution
 	// report using its stored lock and quantity, without a pre-trade call.
@@ -539,77 +553,47 @@ type Node interface {
 	// A missing review row, empty lock or empty or zero reserved quantity is
 	// an explicit error. Once the report reaches the engine, every failure
 	// is fatal and requires reconciliation.
-	// A non-nil attestFor builds the attestor for the accepted event.
+	// The result includes the accepted event when signing is configured.
 	ForceImmediateReview(
-		ctx context.Context, order domain.ExternalID, caller domain.Caller,
-		attestFor func(domain.Order, engine.ImmediateResult) store.EventAttestor,
-	) (domain.Order, engine.ImmediateResult, error)
+		ctx context.Context, mutationKey MutationKey, order domain.ExternalID, caller domain.Caller,
+	) (OrderOutcome, engine.ImmediateResult, error)
 
 	// CancelOrderReview closes a waiting order. Without a hold there is no
 	// engine operation. A held review uses an engine cancel execution report
 	// with the stored reserved quantity as remainder and the first-run lock
 	// to release the hold. Both paths clear the review row, record cancelled
-	// with zero leaves and audit cancel_order_review. A non-nil attest stamps
-	// the event atomically.
+	// with zero leaves and audit cancel_order_review. Its outcome includes
+	// the cancellation event when signing is configured.
 	// It returns the stored cancelled order.
 	CancelOrderReview(
-		ctx context.Context, order domain.ExternalID, caller domain.Caller,
-		attest store.EventAttestor,
-	) (domain.Order, error)
+		ctx context.Context, mutationKey MutationKey, order domain.ExternalID, caller domain.Caller,
+	) (OrderOutcome, error)
 
 	// ConfirmOrder adds one idempotent history event for an untouched workflow
 	// order. It never changes engine state, balances, locks, leaves, or status.
 	// Once any execution report has been recorded it returns
 	// domain.ErrExecutionReportRequired.
 	ConfirmOrder(
-		ctx context.Context, order domain.ExternalID, caller domain.Caller,
-	) (domain.Order, error)
-
-	// ConfirmOrderWithAttestation runs ConfirmOrder and stamps the attestation
-	// attest returns onto the confirmation event in the same store transaction.
-	ConfirmOrderWithAttestation(
-		ctx context.Context,
-		order domain.ExternalID,
-		caller domain.Caller,
-		attest store.EventAttestor,
-	) (domain.Order, error)
+		ctx context.Context, mutationKey MutationKey, order domain.ExternalID, caller domain.Caller,
+	) (OrderOutcome, error)
 
 	// CancelOrder synthesizes a cancellation report for an untouched workflow
 	// order using its stored lock. Caller leaves is optional and recorded when
 	// supplied. Once any execution report has been recorded it returns
 	// domain.ErrExecutionReportRequired.
 	CancelOrder(
-		ctx context.Context,
+		ctx context.Context, mutationKey MutationKey,
 		order domain.ExternalID,
-		leavesQuantity string,
+		leavesQuantity, reason string,
 		caller domain.Caller,
-	) (domain.Order, engine.ExecutionReportResult, error)
-
-	// CancelOrderWithAttestation runs CancelOrder and stamps the attestation
-	// attest returns onto the cancellation event in the same store transaction.
-	CancelOrderWithAttestation(
-		ctx context.Context,
-		order domain.ExternalID,
-		leavesQuantity string,
-		caller domain.Caller,
-		attest store.EventAttestor,
-	) (domain.Order, engine.ExecutionReportResult, error)
+	) (OrderOutcome, engine.ExecutionReportResult, error)
 
 	// ApplyExecutionReport serializes reports on the account pipeline, records the
-	// resulting order state, and audits the action.
+	// resulting order state, and audits the action. Its outcome includes the
+	// exact stamped report event when signing is configured.
 	ApplyExecutionReport(
-		ctx context.Context, in domain.ExecutionReportInput, caller domain.Caller,
-	) (engine.ExecutionReportResult, error)
-
-	// ApplyExecutionReportWithAttestation runs ApplyExecutionReport and stamps
-	// the attestation attest returns onto each report event it records, in the
-	// same store transaction as the event.
-	ApplyExecutionReportWithAttestation(
-		ctx context.Context,
-		in domain.ExecutionReportInput,
-		caller domain.Caller,
-		attest store.EventAttestor,
-	) (engine.ExecutionReportResult, error)
+		ctx context.Context, mutationKey MutationKey, in domain.ExecutionReportInput, caller domain.Caller,
+	) (ExecutionReportOutcome, error)
 
 	// PersistEventAttestation stamps the signed attestation envelope onto the
 	// order-history event addressed by its opaque external id. It is write-once:
@@ -617,7 +601,7 @@ type Node interface {
 	// clobbers the issued envelope. Signing is additive and runs after the event
 	// is already durable, so this never mutates money or status.
 	PersistEventAttestation(
-		ctx context.Context, eventID domain.ExternalID, att domain.EventAttestation,
+		ctx context.Context, mutationKey MutationKey, eventID domain.ExternalID, att domain.EventAttestation,
 	) error
 
 	// GetOrder returns the order with its events (each carrying its 1:1 signed
@@ -698,7 +682,10 @@ type Node interface {
 	// AppendAudit persists one audit row for a control-plane action that has no
 	// node mutation of its own to carry the row; a node mutation appends its own
 	// row. It stamps the entry's Actor and Source from caller.
-	AppendAudit(ctx context.Context, entry store.AuditEntry, caller domain.Caller) error
+	AppendAudit(
+		ctx context.Context, mutationKey MutationKey,
+		entry store.AuditEntry, caller domain.Caller,
+	) error
 
 	// ListMcpAccess returns the stored per-command MCP enable/disable overrides
 	// keyed by command name. MCP access is a control-plane-wide setting with no
@@ -707,7 +694,10 @@ type Node interface {
 
 	// SetMcpAccess upserts the enabled state for one MCP command. The command is
 	// validated against the catalogue by the backend before it reaches here.
-	SetMcpAccess(ctx context.Context, command string, enabled bool, caller domain.Caller) error
+	SetMcpAccess(
+		ctx context.Context, mutationKey MutationKey,
+		command string, enabled bool, caller domain.Caller,
+	) error
 
 	// Setting returns the stored value of one realm-wide setting; ok is false
 	// when no such setting exists. It is a store passthrough with no engine
@@ -722,7 +712,7 @@ type Node interface {
 	// signing configuration; domain.SettingKeySpotFundsLimitMode belongs to
 	// SetSpotFundsLimitMode and DeleteLimit), is rejected with an error wrapping
 	// domain.ErrInvalid and nothing is written or audited.
-	SetSetting(ctx context.Context, key, value string, caller domain.Caller) error
+	SetSetting(ctx context.Context, mutationKey MutationKey, key, value string, caller domain.Caller) error
 
 	// ListMarketDataInstances returns all configured market-data source instances.
 	ListMarketDataInstances(ctx context.Context) ([]domain.MarketDataInstance, error)
@@ -737,27 +727,28 @@ type Node interface {
 	// audits the action. It returns the stored instance with its external id
 	// populated. It has no engine side-effect.
 	CreateMarketDataInstance(
-		ctx context.Context, instance domain.MarketDataInstance, caller domain.Caller,
+		ctx context.Context, mutationKey MutationKey, instance domain.MarketDataInstance, caller domain.Caller,
 	) (domain.MarketDataInstance, error)
 
 	// SetMarketDataInstanceEnabled toggles one market-data source instance and
 	// audits the action. It changes persisted config only; runtime refresh is a
 	// separate concern.
 	SetMarketDataInstanceEnabled(
-		ctx context.Context, id domain.ExternalID, enabled bool, caller domain.Caller,
+		ctx context.Context, mutationKey MutationKey, id domain.ExternalID, enabled bool, caller domain.Caller,
 	) error
 
 	// UpdateMarketDataInstanceSettings replaces editable source settings and
 	// audits the action. It changes persisted config only; runtime refresh is a
 	// separate concern.
 	UpdateMarketDataInstanceSettings(
-		ctx context.Context, id domain.ExternalID, label, credentials string, caller domain.Caller,
+		ctx context.Context, mutationKey MutationKey,
+		id domain.ExternalID, label, credentials string, caller domain.Caller,
 	) error
 
 	// DeleteMarketDataInstance removes one market-data source instance and
 	// audits the action.
 	DeleteMarketDataInstance(
-		ctx context.Context, id domain.ExternalID, caller domain.Caller,
+		ctx context.Context, mutationKey MutationKey, id domain.ExternalID, caller domain.Caller,
 	) error
 
 	// ListMarketDataInstruments returns every configured instrument of an
@@ -769,19 +760,22 @@ type Node interface {
 	// UpsertMarketDataInstrument inserts or replaces one instrument mapping and
 	// audits the action. It has no engine side-effect.
 	UpsertMarketDataInstrument(
-		ctx context.Context, instrument domain.MarketDataInstrument, caller domain.Caller,
+		ctx context.Context, mutationKey MutationKey,
+		instrument domain.MarketDataInstrument, caller domain.Caller,
 	) error
 
 	// SetMarketDataInstrumentEnabled toggles one instrument mapping and audits
 	// the action.
 	SetMarketDataInstrumentEnabled(
-		ctx context.Context, instance domain.ExternalID, externalSymbol string, enabled bool, caller domain.Caller,
+		ctx context.Context, mutationKey MutationKey,
+		instance domain.ExternalID, externalSymbol string, enabled bool, caller domain.Caller,
 	) error
 
 	// DeleteMarketDataInstrument removes one instrument mapping and audits the
 	// action.
 	DeleteMarketDataInstrument(
-		ctx context.Context, instance domain.ExternalID, externalSymbol string, caller domain.Caller,
+		ctx context.Context, mutationKey MutationKey,
+		instance domain.ExternalID, externalSymbol string, caller domain.Caller,
 	) error
 
 	// CredentialsSealed reports whether credentials written now are sealed
@@ -791,38 +785,48 @@ type Node interface {
 	// CreateTradingConnection persists one connection and returns its external id.
 	// It audits the action after the store write succeeds.
 	CreateTradingConnection(
-		ctx context.Context, connection domain.TradingConnection, caller domain.Caller,
+		ctx context.Context, mutationKey MutationKey,
+		connection domain.TradingConnection, caller domain.Caller,
 	) (domain.TradingConnection, error)
 	GetTestExecutionPolicy(context.Context, domain.ExternalID) (domain.TestExecutionPolicyState, error)
-	ReplaceTestExecutionPolicy(context.Context, domain.ExternalID, domain.TestExecutionPolicy, domain.Caller) (domain.TestExecutionPolicyState, error)
+	ReplaceTestExecutionPolicy(
+		context.Context, MutationKey,
+		domain.ExternalID, domain.TestExecutionPolicy, domain.Caller,
+	) (domain.TestExecutionPolicyState, error)
 
 	// UpdateTradingConnectionSettings replaces label and credentials only.
 	// It audits the action after the store write succeeds.
 	UpdateTradingConnectionSettings(
-		ctx context.Context, id domain.ExternalID, label, credentials string, caller domain.Caller,
+		ctx context.Context, mutationKey MutationKey,
+		id domain.ExternalID, label, credentials string, caller domain.Caller,
 	) error
 
 	// SetTradingConnectionEnabled toggles whether a connection permits new sends.
 	// It audits the action after the store write succeeds.
 	SetTradingConnectionEnabled(
-		ctx context.Context, id domain.ExternalID, enabled bool, caller domain.Caller,
+		ctx context.Context, mutationKey MutationKey, id domain.ExternalID, enabled bool, caller domain.Caller,
 	) error
 
 	// UpsertTradingInstrument inserts or replaces one instrument mapping,
 	// creating a missing base or quote asset as UpsertMarketDataInstrument
 	// does. It audits the action after the store write succeeds.
 	UpsertTradingInstrument(
-		ctx context.Context, instrument domain.TradingInstrument, caller domain.Caller,
+		ctx context.Context, mutationKey MutationKey,
+		instrument domain.TradingInstrument, caller domain.Caller,
 	) error
 
 	// DeleteTradingConnection removes a connection, enabled or not, with no venue
 	// orders and no order reviews.
-	DeleteTradingConnection(ctx context.Context, id domain.ExternalID, caller domain.Caller) error
+	DeleteTradingConnection(
+		ctx context.Context, mutationKey MutationKey,
+		id domain.ExternalID, caller domain.Caller,
+	) error
 
 	// DeleteTradingInstrument removes one instrument mapping.
 	// It audits the action after the store write succeeds.
 	DeleteTradingInstrument(
-		ctx context.Context, connection domain.ExternalID, externalSymbol string, caller domain.Caller,
+		ctx context.Context, mutationKey MutationKey,
+		connection domain.ExternalID, externalSymbol string, caller domain.Caller,
 	) error
 
 	// PutTradingAccess inserts or replaces the grant of a connection to one
@@ -834,7 +838,7 @@ type Node interface {
 	// account grant while the connection holds any grant but that account's
 	// own; re-putting the same account remains allowed.
 	PutTradingAccess(
-		ctx context.Context, access domain.TradingAccess, requireFeeAccount bool,
+		ctx context.Context, mutationKey MutationKey, access domain.TradingAccess, requireFeeAccount bool,
 		caller domain.Caller,
 	) error
 
@@ -842,13 +846,13 @@ type Node interface {
 	// Clearing is refused while the connection has a group grant or more than
 	// one distinct Officer account can send through it.
 	SetTradingConnectionFeeAccount(
-		ctx context.Context, connection domain.ExternalID, account domain.AccountID,
+		ctx context.Context, mutationKey MutationKey, connection domain.ExternalID, account domain.AccountID,
 		caller domain.Caller,
 	) error
 
 	// RecordVenueFeeSkipped audits a fee that could not be applied.
 	RecordVenueFeeSkipped(
-		ctx context.Context, connection domain.ExternalID, feeID, reason string,
+		ctx context.Context, mutationKey MutationKey, connection domain.ExternalID, feeID, reason string,
 		caller domain.Caller,
 	) error
 
@@ -861,7 +865,7 @@ type Node interface {
 	// refused with domain.ErrLoosening, as the connection's venue fees would
 	// then be skipped instead of debited.
 	RemoveTradingAccess(
-		ctx context.Context, connection domain.ExternalID,
+		ctx context.Context, mutationKey MutationKey, connection domain.ExternalID,
 		account domain.AccountID, accountGroup string, requireFeeAccount bool,
 		caller domain.Caller,
 	) error
@@ -931,7 +935,7 @@ func AuditRefusal(
 ) error {
 	params["refusal"] = refusal.Error()
 	entry.Detail = domain.NewAuditDetail(code, params)
-	if err := n.AppendAudit(context.WithoutCancel(ctx), entry, caller); err != nil {
+	if err := n.AppendAudit(context.WithoutCancel(ctx), NewMutationKey(), entry, caller); err != nil {
 		return fmt.Errorf("audit refused %s (%v): %w", what, refusal, err)
 	}
 	return refusal

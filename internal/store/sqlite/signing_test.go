@@ -189,7 +189,7 @@ func TestSigningKeyRotationErasesRetiredPrivateMaterial(t *testing.T) {
 				opts = append(opts, WithMasterKey(mustStoreMasterKey(t, 0x84)))
 			}
 			st, rs := newTestStore(t, opts...)
-			svc, err := signing.New(rs)
+			svc, err := signing.New(ctx, rs)
 			if err != nil {
 				t.Fatalf("signing.New: %v", err)
 			}
@@ -211,7 +211,7 @@ func TestSigningKeyRotationErasesRetiredPrivateMaterial(t *testing.T) {
 			var envelopes []string
 			active := first
 			for _, rotate := range []string{"generate", "import"} {
-				envelope, err := svc.Sign(payload)
+				envelope, err := svc.Sign(ctx, payload)
 				if err != nil {
 					t.Fatalf("Sign before %s: %v", rotate, err)
 				}
@@ -262,11 +262,11 @@ func TestSigningKeyRotationErasesRetiredPrivateMaterial(t *testing.T) {
 					!bytes.Equal(ed25519.NewKeyFromSeed(got.PrivateKey).Public().(ed25519.PublicKey), active.PublicKey) {
 					t.Fatal("new active private material does not match its public key")
 				}
-				svc, err = signing.New(rs)
+				svc, err = signing.New(ctx, rs)
 				if err != nil {
 					t.Fatalf("reload signing service: %v", err)
 				}
-				envelope, err = svc.Sign(payload)
+				envelope, err = svc.Sign(ctx, payload)
 				if err != nil {
 					t.Fatalf("Sign after %s: %v", rotate, err)
 				}
@@ -286,7 +286,7 @@ func TestSigningKeyRotationErasesRetiredPrivateMaterial(t *testing.T) {
 			if err := rs.UpsertSigningKey(ctx, verifyOnly); err != nil {
 				t.Fatalf("activate verification-only key: %v", err)
 			}
-			if _, err := signing.New(rs); !errors.Is(err, signing.ErrNoPrivateMaterial) {
+			if _, err := signing.New(ctx, rs); !errors.Is(err, signing.ErrNoPrivateMaterial) {
 				t.Fatalf("verification-only active startup: %v, want ErrNoPrivateMaterial", err)
 			}
 		})

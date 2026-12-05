@@ -76,7 +76,7 @@ func newBackendReviewAlertTest(
 	t.Helper()
 	n, realm, _, _, _ := newIsolationNode(t)
 	order := seedHeldReviewNode(t, n, false)
-	signer, err := signing.New(realm)
+	signer, err := signing.New(t.Context(), realm)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +227,7 @@ func backendReviewAlertPaperDestination(
 		if connection.Mode != domain.TradingModePaper {
 			continue
 		}
-		if err := n.PutTradingAccess(ctx, domain.TradingAccess{
+		if err := n.PutTradingAccess(ctx, node.NewMutationKey(), domain.TradingAccess{
 			Account: account, Connection: connection.ExternalID, VenueAccount: "review-venue-account",
 		}, false, auth.SystemCaller()); err != nil {
 			t.Fatal(err)

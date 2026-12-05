@@ -71,6 +71,14 @@ when the paths `go list ./...` reports without an `internal` path element drift
 from the list. The module's `go.mod` ignore directive keeps npm's
 `web/node_modules` tree out of `go list ./...`.
 
+When calling a mutating `node.Node` method, pass a `node.MutationKey` after
+the context. Use an opaque nonempty string from the caller or create one with
+`node.NewMutationKey()` when starting the operation. If delivery fails and
+the outcome is unknown, transmit the same key and arguments on every retry.
+A remote implementation must return the original result for a repeat and
+refuse a key reused for a different operation. The built-in in-process node
+accepts the key and executes the command directly.
+
 ### Composing your own Officer
 
 `Register` fills a builder with the default composition: the SQLite store, one
@@ -152,6 +160,16 @@ factory, including one filled by `Register`. The factory owns its parts until
 it returns successfully and releases them itself on error; after success,
 `BuildOver` releases them if composition fails, joining any release error with
 the composition error, or transfers them to the App for `Close`.
+
+Order commands return the signed journal event in their outcome. The local
+host may pass `node.WithOrderAttestor(backend.NewOrderAttestor(signer))` to
+`node.NewLocalNode`. A local `NodeBuilder` forwards its options to
+`node.NewLocalNode` before wrapping the node. These options bind the default
+composition's signer. The node records the event and its signed envelope in one store
+transaction. A remote host installs its own signer and sends the resulting
+event in the command response. A host with account-scoped permissions can
+install `node.WithOrderAuthorizer` to verify its request-scoped authority
+against the stable account ID and the order assigned by the store.
 
 The dashboard is optional: leave `SetSPAFactory` unset, or pass nil to remove
 the one `Register` installed. Unmatched paths then answer the typed JSON 404.

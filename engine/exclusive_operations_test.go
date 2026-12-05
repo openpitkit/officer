@@ -27,6 +27,7 @@ import (
 
 	"go.openpit.dev/officer/framework/domain"
 	fwengine "go.openpit.dev/officer/framework/engine"
+	"go.openpit.dev/officer/framework/node"
 )
 
 // TestExclusiveOperationsBesideOrderFlow moves one account between groups and
@@ -38,12 +39,12 @@ import (
 func TestExclusiveOperationsBesideOrderFlow(t *testing.T) {
 	ctx := context.Background()
 	n, caller := newMissingAccountNode(t)
-	if err := n.SetDefaultGroupCurrency(ctx, "USDT", caller); err != nil {
+	if err := n.SetDefaultGroupCurrency(ctx, node.NewMutationKey(), "USDT", caller); err != nil {
 		t.Fatalf("SetDefaultGroupCurrency: %v", err)
 	}
 	for _, code := range []string{"grp-a", "grp-b"} {
 		if _, err := n.CreateGroup(
-			ctx, domain.AccountGroup{Code: code, Title: code}, caller,
+			ctx, node.NewMutationKey(), domain.AccountGroup{Code: code, Title: code}, caller,
 		); err != nil {
 			t.Fatalf("CreateGroup(%q): %v", code, err)
 		}
@@ -54,10 +55,7 @@ func TestExclusiveOperationsBesideOrderFlow(t *testing.T) {
 	for _, trader := range traders {
 		fundMissingAccount(t, n, caller, trader)
 		// The first order publishes the traded assets before the flow starts.
-		if _, err := n.SubmitOrder(
-			ctx, missingAccountOrder(trader, "0.01"),
-			domain.MissingAccountReject, caller,
-		); err != nil {
+		if _, err := n.SubmitOrder(ctx, node.NewMutationKey(), missingAccountOrder(trader, "0.01"), domain.MissingAccountReject, caller, nil); err != nil {
 			t.Fatalf("first SubmitOrder(%q): %v", trader, err)
 		}
 	}
@@ -76,10 +74,7 @@ func TestExclusiveOperationsBesideOrderFlow(t *testing.T) {
 					return
 				default:
 				}
-				if _, err := n.SubmitOrder(
-					ctx, missingAccountOrder(trader, "0.01"),
-					domain.MissingAccountReject, caller,
-				); err != nil {
+				if _, err := n.SubmitOrder(ctx, node.NewMutationKey(), missingAccountOrder(trader, "0.01"), domain.MissingAccountReject, caller, nil); err != nil {
 					errs <- fmt.Errorf("SubmitOrder(%q): %w", trader, err)
 					return
 				}
@@ -93,13 +88,13 @@ func TestExclusiveOperationsBesideOrderFlow(t *testing.T) {
 	for round := range rounds {
 		group := groups[round%len(groups)]
 		if err := n.SetAccountGroup(
-			ctx, mover, group, domain.MissingAccountReject, caller,
+			ctx, node.NewMutationKey(), mover, group, domain.MissingAccountReject, caller,
 		); err != nil {
 			close(stop)
 			wg.Wait()
 			t.Fatalf("round %d: SetAccountGroup(%q): %v", round, group, err)
 		}
-		if _, err := n.PutSpotFundsPnlBoundsLimit(ctx, domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject,
+		if _, err := n.PutSpotFundsPnlBoundsLimit(ctx, node.NewMutationKey(), domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject,
 			Axis:       domain.SpotFundsPnlAxisRealized,
 			Scope:      domain.ScopeAccount,
 			Account:    mover,

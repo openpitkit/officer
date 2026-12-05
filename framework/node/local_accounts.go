@@ -38,7 +38,7 @@ import (
 // identity publication. A tighten-only caller is refused with
 // domain.ErrLoosening before anything is read or written.
 func (n *localNode) CreateAccount(
-	ctx context.Context, account domain.Account, caller domain.Caller,
+	ctx context.Context, _ MutationKey, account domain.Account, caller domain.Caller,
 ) (result domain.Account, resultErr error) {
 	ctx, finish := PostCommitNotifications(ctx)
 	defer func() {
@@ -318,7 +318,7 @@ type accountBlockChainState struct {
 // decides whether a kill-switch aimed at an account Officer does not know yet
 // registers it first or is rejected.
 func (n *localNode) SetAccountBlocked(
-	ctx context.Context, account domain.AccountID, blocked bool, reason string,
+	ctx context.Context, _ MutationKey, account domain.AccountID, blocked bool, reason string,
 	missing domain.MissingAccountPolicy, caller domain.Caller,
 ) error {
 	if blocked {
@@ -660,7 +660,7 @@ func (n *localNode) auditBatch(
 
 // AppendAudit implements Node.AppendAudit.
 func (n *localNode) AppendAudit(
-	ctx context.Context, entry store.AuditEntry, caller domain.Caller,
+	ctx context.Context, _ MutationKey, entry store.AuditEntry, caller domain.Caller,
 ) error {
 	return n.audit(ctx, caller, entry)
 }
@@ -697,7 +697,7 @@ func (n *localNode) GetAccountState(
 // under the identity gate. missing decides whether an account Officer does not
 // know yet is registered before the move or rejected.
 func (n *localNode) SetAccountGroup(
-	ctx context.Context, account domain.AccountID, groupCode string,
+	ctx context.Context, _ MutationKey, account domain.AccountID, groupCode string,
 	missing domain.MissingAccountPolicy, caller domain.Caller,
 ) (resultErr error) {
 	ctx, finish := PostCommitNotifications(ctx)
@@ -985,7 +985,7 @@ func accountGroupAuditCodes(prevGroupCode, groupCode string) []string {
 // no account-lane hop is needed: it writes only the notes store row, which no
 // engine lane touches.
 func (n *localNode) SetAccountNotes(
-	ctx context.Context, account domain.AccountID, notes string, caller domain.Caller,
+	ctx context.Context, _ MutationKey, account domain.AccountID, notes string, caller domain.Caller,
 ) error {
 	if err := n.beginMutation(); err != nil {
 		return err
@@ -1023,7 +1023,7 @@ func (n *localNode) SetAccountNotes(
 // change is refused before anything changes while the account is protected
 // (see guardTightenOnlyAccountRelease); a title change alone passes.
 func (n *localNode) UpdateAccount(
-	ctx context.Context,
+	ctx context.Context, _ MutationKey,
 	oldCode domain.AccountID,
 	account domain.Account,
 	caller domain.Caller,
@@ -1115,7 +1115,7 @@ func (n *localNode) UpdateAccount(
 // guardTightenOnlyAccountRelease), and while any rate-limit barrier is
 // configured, since the engine rebuild would reset every rate-limit window.
 func (n *localNode) DeleteAccount(
-	ctx context.Context, code domain.AccountID, force bool, caller domain.Caller,
+	ctx context.Context, _ MutationKey, code domain.AccountID, force bool, caller domain.Caller,
 ) error {
 	if err := n.beginEngineRestart(); err != nil {
 		return err

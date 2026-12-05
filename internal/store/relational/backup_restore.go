@@ -15,10 +15,7 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-// Backup group of the SQLite store: the restore-side per-table insert helpers
-// used by restoreTx.run to land one archive section into the bound realm.
-
-package sqlite
+package relational
 
 import (
 	"bytes"
@@ -28,21 +25,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
-
 	"go.openpit.dev/officer/framework/backup"
 	"go.openpit.dev/officer/framework/domain"
 	fwsigning "go.openpit.dev/officer/framework/signing"
 	"go.openpit.dev/officer/framework/web/httpapi/dto"
 )
-
-// --- Restore: dictionaries --------------------------------------------------
-
-// An archive is caller-supplied data, not trusted state: it reaches the tables
-// without passing the API code-validation seam, so every restored dictionary
-// code is checked here against the same contract the live surfaces enforce.
-// Otherwise a hand-crafted archive could plant a code carrying a NUL, a
-// newline, or an unbounded length.
 
 func restoreValidationError(err error) error {
 	return domain.WithValidationPointer("", err)
@@ -108,7 +95,7 @@ func (rt *restoreTx) restoreAssets(ctx context.Context, assets []backup.Asset) e
 		if rt.skip(backup.SectionAccountsGroups, exists) {
 			continue
 		}
-		classID, err := optionalClassID(ctx, rt.tx, a.AssetClass)
+		classID, err := OptionalClassID(ctx, rt.tx, a.AssetClass)
 		if err != nil {
 			return fmt.Errorf("store: restore asset %q: %w", a.Code, err)
 		}
@@ -167,7 +154,7 @@ func (rt *restoreTx) restorePrincipals(ctx context.Context, principals []domain.
 
 // restoreGroups inserts the account groups, preserving the code. A new group
 // runs on its surrogate id (the engine group id). On overwrite of an existing
-// group the surrogate id is kept (the code is the portable handle).
+// Group the surrogate id is kept (the code is the portable handle).
 func (rt *restoreTx) restoreGroups(
 	ctx context.Context,
 	groups []backup.AccountGroup,
@@ -196,7 +183,7 @@ func (rt *restoreTx) restoreGroups(
 		if rt.skip(backup.SectionAccountsGroups, exists) {
 			continue
 		}
-		currencyID, err := nullableAssetID(ctx, rt.tx, g.Currency)
+		currencyID, err := NullableAssetID(ctx, rt.tx, g.Currency)
 		if err != nil {
 			return fmt.Errorf("store: restore group %q: %w", g.Code, err)
 		}
@@ -247,7 +234,7 @@ func (rt *restoreTx) restoreDefaultGroupCurrency(
 	if !exists && currency == "" {
 		return nil
 	}
-	currencyID, err := nullableAssetID(ctx, rt.tx, currency)
+	currencyID, err := NullableAssetID(ctx, rt.tx, currency)
 	if err != nil {
 		return fmt.Errorf("store: restore default group currency: %w", err)
 	}
@@ -271,8 +258,8 @@ func (rt *restoreTx) restoreDefaultGroupCurrency(
 }
 
 // restoreAccounts inserts the account, resolving the optional group link by
-// group code (the group is already inserted) and preserving the code. A new
-// account runs on its surrogate id (the engine account id).
+// Group code (the group is already inserted) and preserving the code. A new
+// Account runs on its surrogate id (the engine account id).
 func (rt *restoreTx) restoreAccounts(ctx context.Context, accounts []backup.Account, receipts []backup.AccountPnlResetReceipt) error {
 	byAccount := make(map[domain.AccountID][]backup.AccountPnlResetReceipt)
 	for _, receipt := range receipts {
@@ -312,11 +299,11 @@ func (rt *restoreTx) restoreAccounts(ctx context.Context, accounts []backup.Acco
 		if a.Pnl != "" && a.PnlHaltReason == "" {
 			storedPnl = a.Pnl
 		}
-		groupID, err := optionalGroupID(ctx, rt.tx, a.GroupCode)
+		groupID, err := OptionalGroupID(ctx, rt.tx, a.GroupCode)
 		if err != nil {
 			return err
 		}
-		currencyID, err := nullableAssetID(ctx, rt.tx, a.Currency)
+		currencyID, err := NullableAssetID(ctx, rt.tx, a.Currency)
 		if err != nil {
 			return fmt.Errorf("store: restore account %q: %w", a.Code, err)
 		}
@@ -366,8 +353,6 @@ func (rt *restoreTx) restoreAccounts(ctx context.Context, accounts []backup.Acco
 	return nil
 }
 
-// --- Restore: positions -----------------------------------------------------
-
 func (rt *restoreTx) restoreBalances(ctx context.Context, balances []backup.Balance) error {
 	for _, b := range balances {
 		if err := restoreValidationError(
@@ -395,11 +380,11 @@ func (rt *restoreTx) restoreBalances(ctx context.Context, balances []backup.Bala
 				)
 			}
 		}
-		accountID, err := resolveAccountID(ctx, rt.tx, b.Account)
+		accountID, err := ResolveAccountID(ctx, rt.tx, b.Account)
 		if err != nil {
 			return err
 		}
-		assetID, err := resolveAssetID(ctx, rt.tx, b.Asset)
+		assetID, err := ResolveAssetID(ctx, rt.tx, b.Asset)
 		if err != nil {
 			return err
 		}
@@ -414,26 +399,30 @@ func (rt *restoreTx) restoreBalances(ctx context.Context, balances []backup.Bala
 		if rt.skip(backup.SectionPositions, exists) {
 			continue
 		}
-		if err := requireAt("balance", b.UpdatedAt); err != nil {
+		if err := RequireAt("balance", b.UpdatedAt); err != nil {
 			return fmt.Errorf(
 				"store: restore %s balance %q/%q: %w",
 				backup.SectionPositions, b.Account, b.Asset, err,
 			)
 		}
-		available := settleOrZero(b.Available)
-		held := settleOrZero(b.Held)
-		incoming := settleOrZero(b.Incoming)
-		realizedPnl := nullablePnl(b.RealizedPnl, b.RealizedPnlHaltReason)
+		available := SettleOrZero(b.Available)
+		held := SettleOrZero(b.Held)
+		incoming := SettleOrZero(b.Incoming)
+		realizedPnl := NullablePnl(b.RealizedPnl, b.RealizedPnlHaltReason)
 		if _, err := rt.tx.ExecContext(
 			ctx,
-			`INSERT OR REPLACE INTO balance
+			`INSERT INTO balance
 			 (account_id, asset_id, available, held,
 			  incoming, realized_pnl, realized_pnl_halt_reason, average_entry_price, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+			 ON CONFLICT (account_id, asset_id) DO UPDATE SET available = excluded.available, held = excluded.held,
+			 incoming = excluded.incoming, realized_pnl = excluded.realized_pnl,
+			 realized_pnl_halt_reason = excluded.realized_pnl_halt_reason, average_entry_price = excluded.average_entry_price,
+			 updated_at = excluded.updated_at`,
 			accountID, assetID,
 			available, held, incoming, realizedPnl, b.RealizedPnlHaltReason,
 			b.AverageEntryPrice,
-			timeStr(b.UpdatedAt),
+			TimeString(b.UpdatedAt),
 		); err != nil {
 			return fmt.Errorf("store: restore balance %q/%q: %w", b.Account, b.Asset, err)
 		}
@@ -441,8 +430,6 @@ func (rt *restoreTx) restoreBalances(ctx context.Context, balances []backup.Bala
 	}
 	return nil
 }
-
-// --- Restore: limits --------------------------------------------------------
 
 func (rt *restoreTx) restoreLimits(ctx context.Context, data backup.Data) error {
 	for _, l := range data.RateLimits {
@@ -459,13 +446,13 @@ func (rt *restoreTx) restoreLimits(ctx context.Context, data backup.Data) error 
 		if err != nil {
 			return err
 		}
-		ids, err := resolveLimitKeyIDs(ctx, rt.tx, key)
+		ids, err := ResolveLimitKeyIDs(ctx, rt.tx, key)
 		if err != nil {
 			return err
 		}
-		accountID, assetID := ids.account, ids.asset
+		accountID, assetID := ids.Account, ids.Asset
 		applied, err := rt.putLimit(ctx, key, ids,
-			`INSERT INTO limit_rate (scope, account_id, asset_id, max_orders, window, mode)
+			`INSERT INTO limit_rate (scope, account_id, asset_id, max_orders, "window", mode)
 			 VALUES (?, ?, ?, ?, ?, ?)`,
 			[]any{l.Scope, accountID, assetID, int64(l.MaxOrders), l.Window.String(), l.Mode},
 		)
@@ -488,16 +475,16 @@ func (rt *restoreTx) restoreLimits(ctx context.Context, data backup.Data) error 
 		if err != nil {
 			return err
 		}
-		ids, err := resolveLimitKeyIDs(ctx, rt.tx, key)
+		ids, err := ResolveLimitKeyIDs(ctx, rt.tx, key)
 		if err != nil {
 			return err
 		}
-		accountID, assetID := ids.account, ids.asset
+		accountID, assetID := ids.Account, ids.Asset
 		applied, err := rt.putLimit(ctx, key, ids,
 			`INSERT INTO limit_order_size (scope, account_id, asset_id, max_quantity, max_notional, mode)
 			 VALUES (?, ?, ?, ?, ?, ?)`,
 			[]any{l.Scope, accountID, assetID,
-				nullableString(l.MaxQuantity), nullableString(l.MaxNotional), l.Mode},
+				NullableString(l.MaxQuantity), NullableString(l.MaxNotional), l.Mode},
 		)
 		if err != nil {
 			return err
@@ -515,11 +502,11 @@ func (rt *restoreTx) restoreLimits(ctx context.Context, data backup.Data) error 
 		if err != nil {
 			return err
 		}
-		ids, err := resolveLimitKeyIDs(ctx, rt.tx, key)
+		ids, err := ResolveLimitKeyIDs(ctx, rt.tx, key)
 		if err != nil {
 			return err
 		}
-		accountID, assetID := ids.account, ids.asset
+		accountID, assetID := ids.Account, ids.Asset
 		applied, err := rt.putLimit(ctx, key, ids,
 			`INSERT INTO limit_position (scope, account_id, asset_id, max_position, mode) VALUES (?, ?, ?, ?, ?)`,
 			[]any{l.Scope, accountID, assetID, l.MaxPosition, l.Mode},
@@ -546,11 +533,11 @@ func (rt *restoreTx) restoreLimits(ctx context.Context, data backup.Data) error 
 		if err != nil {
 			return err
 		}
-		ids, err := resolveLimitKeyIDs(ctx, rt.tx, key)
+		ids, err := ResolveLimitKeyIDs(ctx, rt.tx, key)
 		if err != nil {
 			return err
 		}
-		currencyID, err := resolveAssetID(ctx, rt.tx, l.Currency)
+		currencyID, err := ResolveAssetID(ctx, rt.tx, l.Currency)
 		if err != nil {
 			return err
 		}
@@ -562,8 +549,8 @@ func (rt *restoreTx) restoreLimits(ctx context.Context, data backup.Data) error 
 				 (axis, scope, account_id, account_group_id, currency_asset_id, lower_bound, upper_bound, mode)
 				 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 			[]any{
-				l.Axis, l.Scope, ids.account, ids.group, currencyID,
-				nullableString(l.LowerBound), nullableString(l.UpperBound), l.Mode,
+				l.Axis, l.Scope, ids.Account, ids.Group, currencyID,
+				NullableString(l.LowerBound), NullableString(l.UpperBound), l.Mode,
 			},
 		)
 		if err != nil {
@@ -585,11 +572,11 @@ func (rt *restoreTx) putLimit(
 	insertSQL string,
 	insertArgs []any,
 ) (int, error) {
-	predicate, err := limitKeyWhere(key, ids)
+	predicate, err := LimitKeyWhere(key, ids)
 	if err != nil {
 		return 0, err
 	}
-	table, where, keyArgs := predicate.table, predicate.where, predicate.args
+	table, where, keyArgs := predicate.Table, predicate.Where, predicate.Args
 	exists, err := rowExists(
 		ctx, rt.tx,
 		`SELECT 1 FROM `+table+` WHERE `+where,
@@ -613,8 +600,6 @@ func (rt *restoreTx) putLimit(
 	}
 	return 1, nil
 }
-
-// --- Restore: market data ---------------------------------------------------
 
 func (rt *restoreTx) restoreMarketData(ctx context.Context, data backup.Data) error {
 	for _, archived := range data.MarketDataInstances {
@@ -648,11 +633,13 @@ func (rt *restoreTx) restoreMarketData(ctx context.Context, data backup.Data) er
 
 		credentials, openErr := rt.openArchivedMarketDataCredentials(archived)
 		if openErr != nil {
-			slog.Error(
-				"open archived market-data credentials; restoring instance disabled",
-				"instance_id", archived.ExternalID.String(),
-				"error", openErr,
-			)
+			if rt.connector.Logger != nil {
+				rt.connector.Logger.Error(
+					"open archived market-data credentials; restoring instance disabled",
+					"instance_id", archived.ExternalID.String(),
+					"error", openErr,
+				)
+			}
 			credentials = []byte{}
 			inst = restoredMarketDataInstance(archived, "")
 			inst.Enabled = false
@@ -679,7 +666,7 @@ func (rt *restoreTx) restoreMarketData(ctx context.Context, data backup.Data) er
 				}
 			}
 		}
-		storedCredentials, err := rt.store.sealValue(
+		storedCredentials, err := rt.connector.Seal(
 			marketDataInstanceTable,
 			marketDataCredentialsColumn,
 			inst.ExternalID.String(),
@@ -738,15 +725,15 @@ func (rt *restoreTx) restoreMarketData(ctx context.Context, data backup.Data) er
 				err,
 			)
 		}
-		instanceID, err := resolveInstanceID(ctx, rt.tx, instr.Instance)
+		instanceID, err := ResolveInstanceID(ctx, rt.tx, instr.Instance)
 		if err != nil {
 			return err
 		}
-		baseID, err := resolveAssetID(ctx, rt.tx, instr.BaseAsset)
+		baseID, err := ResolveAssetID(ctx, rt.tx, instr.BaseAsset)
 		if err != nil {
 			return err
 		}
-		quoteID, err := resolveAssetID(ctx, rt.tx, instr.QuoteAsset)
+		quoteID, err := ResolveAssetID(ctx, rt.tx, instr.QuoteAsset)
 		if err != nil {
 			return err
 		}
@@ -804,15 +791,7 @@ func (rt *restoreTx) openArchivedMarketDataCredentials(
 	if rt.credentialForm == backup.CredentialFormPlaintext {
 		return append([]byte(nil), archived.Credentials...), nil
 	}
-	key := rt.store.sealer.Load()
-	if key == nil {
-		return nil, fmt.Errorf(
-			"store: open archived market-data credentials for row %q: no master key configured",
-			archived.ExternalID,
-		)
-	}
-	credentials, err := rt.store.openValueWithKey(
-		*key,
+	credentials, err := rt.connector.Open(
 		rt.sourceRealm,
 		marketDataInstanceTable,
 		marketDataCredentialsColumn,
@@ -829,8 +808,6 @@ func (rt *restoreTx) openArchivedMarketDataCredentials(
 	return credentials, nil
 }
 
-// --- Restore: trading -------------------------------------------------------
-
 func (rt *restoreTx) restoreTrading(ctx context.Context, data backup.Data) error {
 	archivedPolicies := make(map[domain.ExternalID]bool, len(data.TestExecutionPolicies))
 	for _, policy := range data.TestExecutionPolicies {
@@ -846,7 +823,7 @@ func (rt *restoreTx) restoreTrading(ctx context.Context, data backup.Data) error
 				archived.Label, domain.ErrInvalid,
 			)
 		}
-		classifier, err := rt.store.executionPolicyProviders()
+		classifier, err := rt.connector.ExecutionPolicyProviders()
 		if err != nil {
 			return err
 		}
@@ -872,11 +849,13 @@ func (rt *restoreTx) restoreTrading(ctx context.Context, data backup.Data) error
 		credentials, openErr := rt.openArchivedTradingCredentials(archived)
 		enabled := archived.Enabled
 		if openErr != nil {
-			slog.Error(
-				"open archived trading credentials; restoring connection disabled",
-				"connection_id", archived.ExternalID.String(),
-				"error", openErr,
-			)
+			if rt.connector.Logger != nil {
+				rt.connector.Logger.Error(
+					"open archived trading credentials; restoring connection disabled",
+					"connection_id", archived.ExternalID.String(),
+					"error", openErr,
+				)
+			}
 			credentials = []byte("{}")
 			enabled = false
 			rt.summary.TradingCredentialsUnavailable = append(
@@ -908,7 +887,7 @@ func (rt *restoreTx) restoreTrading(ctx context.Context, data backup.Data) error
 		}
 		var feeAccountID any
 		if connection.FeeAccount != "" {
-			resolved, err := resolveAccountID(ctx, rt.tx, connection.FeeAccount)
+			resolved, err := ResolveAccountID(ctx, rt.tx, connection.FeeAccount)
 			if err != nil {
 				if errors.Is(err, domain.ErrInvalid) {
 					return fmt.Errorf(
@@ -922,7 +901,7 @@ func (rt *restoreTx) restoreTrading(ctx context.Context, data backup.Data) error
 			}
 			feeAccountID = resolved
 		}
-		storedCredentials, err := rt.store.sealValue(
+		storedCredentials, err := rt.connector.Seal(
 			tradingConnectionTable,
 			tradingCredentialsColumn,
 			connection.ExternalID.String(),
@@ -982,9 +961,9 @@ func (rt *restoreTx) restoreTrading(ctx context.Context, data backup.Data) error
 }
 
 func (rt *restoreTx) restoreTestExecutionPolicies(ctx context.Context, data backup.Data) error {
-	realm := &realmStore{store: rt.store}
+
 	for _, archived := range data.TestExecutionPolicies {
-		state, err := decodeStoredTestExecutionPolicy(archived.Revision, string(archived.Rules))
+		state, err := DecodeStoredTestExecutionPolicy(archived.Revision, string(archived.Rules))
 		if err != nil {
 			return fmt.Errorf("store: restore test policy for connection %s: %w", archived.Connection, err)
 		}
@@ -993,7 +972,7 @@ func (rt *restoreTx) restoreTestExecutionPolicies(ctx context.Context, data back
 		if err != nil {
 			return fmt.Errorf("store: encode restored test policy for connection %s: %w", archived.Connection, err)
 		}
-		id, class, err := realm.executionPolicyConnection(ctx, rt.tx, archived.Connection)
+		id, class, err := ExecutionPolicyConnection(ctx, rt.tx, archived.Connection, rt.connector.ExecutionPolicyProviders)
 		if err != nil {
 			return err
 		}
@@ -1037,7 +1016,7 @@ func (rt *restoreTx) restoreTestExecutionPolicies(ctx context.Context, data back
 		affected[order.Connection] = true
 	}
 	for connection := range affected {
-		id, class, err := realm.executionPolicyConnection(ctx, rt.tx, connection)
+		id, class, err := ExecutionPolicyConnection(ctx, rt.tx, connection, rt.connector.ExecutionPolicyProviders)
 		if errors.Is(err, domain.ErrNotFound) {
 			return fmt.Errorf("store: restore policy validation references missing trading connection %q; include that connection in the %q section: %w",
 				connection, backup.SectionTrading, domain.ErrInvalid)
@@ -1046,7 +1025,7 @@ func (rt *restoreTx) restoreTestExecutionPolicies(ctx context.Context, data back
 			return err
 		}
 		if class {
-			if _, err := readTestExecutionPolicy(ctx, rt.tx, id, connection); err != nil {
+			if _, err := ReadTestExecutionPolicy(ctx, rt.tx, id, connection); err != nil {
 				return err
 			}
 		} else {
@@ -1088,7 +1067,7 @@ func (rt *restoreTx) restoreTradingInstruments(
 		if err != nil {
 			return err
 		}
-		baseID, err := resolveAssetID(ctx, rt.tx, instrument.BaseAsset)
+		baseID, err := ResolveAssetID(ctx, rt.tx, instrument.BaseAsset)
 		if err != nil {
 			return fmt.Errorf(
 				"store: restore trading instrument %q/%q base asset %q; "+
@@ -1097,7 +1076,7 @@ func (rt *restoreTx) restoreTradingInstruments(
 				instrument.BaseAsset, err,
 			)
 		}
-		quoteID, err := resolveAssetID(ctx, rt.tx, instrument.QuoteAsset)
+		quoteID, err := ResolveAssetID(ctx, rt.tx, instrument.QuoteAsset)
 		if err != nil {
 			return fmt.Errorf(
 				"store: restore trading instrument %q/%q quote asset %q; "+
@@ -1156,7 +1135,7 @@ func (rt *restoreTx) restoreTradingAccess(
 				access.SubjectLabel(), access.Connection, err,
 			)
 		}
-		accountID, groupID, err := resolveSubjectIDs(
+		accountID, groupID, err := ResolveSubjectIDs(
 			ctx, rt.tx, access.Account, access.AccountGroup,
 		)
 		if err != nil {
@@ -1187,7 +1166,7 @@ func (rt *restoreTx) restoreTradingAccess(
 		exists, err := rowExists(
 			ctx, rt.tx,
 			`SELECT 1 FROM trading_access
-			 WHERE connection_id = ? AND account_id IS ? AND account_group_id IS ?`,
+			 WHERE connection_id = ? AND account_id IS NOT DISTINCT FROM ? AND account_group_id IS NOT DISTINCT FROM ?`,
 			connectionID, accountID, groupID,
 		)
 		if err != nil {
@@ -1212,7 +1191,7 @@ func (rt *restoreTx) restoreTradingAccess(
 			)
 		}
 		if access.AccountGroup != "" {
-			accounts, err := tradingGroupAccounts(ctx, rt.tx, groupID)
+			accounts, err := TradingGroupAccounts(ctx, rt.tx, groupID)
 			if err != nil {
 				return err
 			}
@@ -1229,7 +1208,7 @@ func (rt *restoreTx) restoreTradingAccess(
 
 // validateTradingAccessFeeAccounts keeps the node's fee-account grant rule on
 // restore: it replays the final grants of each connection without a fee
-// account through domain.ValidateTradingAccessWithoutFeeAccount, each against
+// Account through domain.ValidateTradingAccessWithoutFeeAccount, each against
 // the grants before it, and asks the provider lookup only when the rule
 // refuses one. It reads the final table state, so a target connection or grant
 // the restore kept counts like an archived one in every mode.
@@ -1271,7 +1250,7 @@ func (rt *restoreTx) validateTradingAccessFeeAccounts(ctx context.Context) (resu
 	}
 
 	for _, connection := range connections {
-		listed, err := listTradingAccessForConnection(ctx, rt.tx, connection.id)
+		listed, err := ListTradingAccessForConnection(ctx, rt.tx, connection.id)
 		if err != nil {
 			return err
 		}
@@ -1318,7 +1297,7 @@ func (rt *restoreTx) restoreOrderReviews(ctx context.Context, reviews []backup.O
 		if archived.Mode != domain.SubmitModeHold && archived.Mode != domain.SubmitModeImmediate {
 			return fmt.Errorf("store: restore %s order review %q: unknown review mode %q: %w", backup.SectionActivityHistory, archived.Order, archived.Mode, domain.ErrInvalid)
 		}
-		orderID, err := lookupOrderID(ctx, rt.tx, archived.Order)
+		orderID, err := LookupOrderID(ctx, rt.tx, archived.Order)
 		if err != nil {
 			return fmt.Errorf("store: restore %s order review %q: %w", backup.SectionActivityHistory, archived.Order, err)
 		}
@@ -1330,7 +1309,7 @@ func (rt *restoreTx) restoreOrderReviews(ctx context.Context, reviews []backup.O
 		} else if archived.VenueAccount != "" || archived.Route != "" {
 			return fmt.Errorf("store: restore %s order review %q has destination without connection: %w", backup.SectionActivityHistory, archived.Order, domain.ErrInvalid)
 		}
-		resolved, err := resolveOrderReview(ctx, rt.dictionaries, rt.tx, archived.Order, review)
+		resolved, err := ResolveOrderReview(ctx, rt.dictionaries, rt.tx, archived.Order, review)
 		if err != nil {
 			return fmt.Errorf("store: restore %s order review %q: %w", backup.SectionActivityHistory, archived.Order, err)
 		}
@@ -1338,7 +1317,7 @@ func (rt *restoreTx) restoreOrderReviews(ctx context.Context, reviews []backup.O
 			rt.summary.AddSkipped(backup.SectionActivityHistory, 1)
 			continue
 		}
-		if err := insertOrderReview(ctx, rt.tx, orderID, archived.Order, resolved); err != nil {
+		if err := InsertOrderReview(ctx, rt.tx, orderID, archived.Order, resolved); err != nil {
 			return fmt.Errorf("store: restore %s order review %q: %w", backup.SectionActivityHistory, archived.Order, err)
 		}
 		rt.summary.AddApplied(backup.SectionActivityHistory, 1)
@@ -1405,7 +1384,7 @@ func (rt *restoreTx) restoreVenueOrders(
 			   created_at = excluded.created_at`,
 			orderID, connectionID, venueOrder.VenueAccount, venueOrder.Route,
 			venueOrder.ClientOrderID, venueOrder.SendAttempted, venueOrderID,
-			timeStr(venueOrder.CreatedAt),
+			TimeString(venueOrder.CreatedAt),
 		); err != nil {
 			return fmt.Errorf(
 				"store: restore venue-order link for order %q and connection %q: %w",
@@ -1423,16 +1402,7 @@ func (rt *restoreTx) openArchivedTradingCredentials(
 	if rt.credentialForm == backup.CredentialFormPlaintext {
 		return append([]byte(nil), archived.Credentials...), nil
 	}
-	key := rt.store.sealer.Load()
-	if key == nil {
-		return nil, fmt.Errorf(
-			"store: open archived trading credentials for row %q: "+
-				"no master key configured",
-			archived.ExternalID,
-		)
-	}
-	credentials, err := rt.store.openValueWithKey(
-		*key,
+	credentials, err := rt.connector.Open(
 		rt.sourceRealm,
 		tradingConnectionTable,
 		tradingCredentialsColumn,
@@ -1452,7 +1422,7 @@ func (rt *restoreTx) openArchivedTradingCredentials(
 func (rt *restoreTx) restoreTradingConnectionID(
 	ctx context.Context, id domain.ExternalID, owner string,
 ) (int64, error) {
-	connectionID, err := resolveTradingConnectionID(ctx, rt.tx, id)
+	connectionID, err := ResolveTradingConnectionID(ctx, rt.tx, id)
 	if errors.Is(err, domain.ErrNotFound) {
 		return 0, fmt.Errorf(
 			"store: restore %s references missing trading connection %q; "+
@@ -1466,7 +1436,7 @@ func (rt *restoreTx) restoreTradingConnectionID(
 func (rt *restoreTx) restoreVenueOrderOrderID(
 	ctx context.Context, id domain.ExternalID,
 ) (int64, error) {
-	orderID, err := lookupOrderID(ctx, rt.tx, id)
+	orderID, err := LookupOrderID(ctx, rt.tx, id)
 	if errors.Is(err, domain.ErrNotFound) {
 		return 0, fmt.Errorf(
 			"store: restore venue-order link references missing order %q; "+
@@ -1476,8 +1446,6 @@ func (rt *restoreTx) restoreVenueOrderOrderID(
 	}
 	return orderID, err
 }
-
-// --- Restore: settings ------------------------------------------------------
 
 // restoreGeneralSettings restores the MCP access overrides, the realm settings
 // and the signing keys. Signing keys are dictionary support rows referenced by
@@ -1557,12 +1525,12 @@ func (rt *restoreTx) restoreGeneralSettings(ctx context.Context, data backup.Dat
 				 SET alg = ?, public_key = ?, created_at = ?
 				 WHERE key_id = ?`,
 				key.Alg, key.PublicKey,
-				timeStr(key.CreatedAt), key.KeyID,
+				TimeString(key.CreatedAt), key.KeyID,
 			); err != nil {
 				return fmt.Errorf("store: restore signing key %q: %w", key.KeyID, err)
 			}
 		} else {
-			privateKey, err := rt.store.sealValue(
+			privateKey, err := rt.connector.Seal(
 				signingKeyTable, signingPrivateKeyColumn, key.KeyID, []byte{},
 			)
 			if err != nil {
@@ -1574,7 +1542,7 @@ func (rt *restoreTx) restoreGeneralSettings(ctx context.Context, data backup.Dat
 				 (key_id, alg, private_key, public_key, created_at, active)
 				 VALUES (?, ?, ?, ?, ?, ?)`,
 				key.KeyID, key.Alg, privateKey, key.PublicKey,
-				timeStr(key.CreatedAt), false,
+				TimeString(key.CreatedAt), false,
 			); err != nil {
 				return fmt.Errorf("store: restore signing key %q: %w", key.KeyID, err)
 			}
@@ -1615,8 +1583,6 @@ func validateRestoredSigningKey(key backup.SigningKey) error {
 	}
 	return nil
 }
-
-// --- Restore: activity history ----------------------------------------------
 
 // restoreActivity restores adjustments, orders (with approvals), order events,
 // execution reports and trades while resolving portable links. Orders land
@@ -1659,21 +1625,21 @@ func (rt *restoreTx) restoreActivity(ctx context.Context, data backup.Data) erro
 func (rt *restoreTx) restoreAdjustment(
 	ctx context.Context, rec domain.AccountAdjustmentRecord,
 ) error {
-	accountID, err := resolveAccountID(ctx, rt.tx, rec.Account)
+	accountID, err := ResolveAccountID(ctx, rt.tx, rec.Account)
 	if err != nil {
 		return err
 	}
-	assetID, err := resolveAssetID(ctx, rt.tx, rec.Asset)
+	assetID, err := ResolveAssetID(ctx, rt.tx, rec.Asset)
 	if err != nil {
 		return err
 	}
-	principalID, err := resolveOptionalPrincipalID(ctx, rt.tx, rec.Principal)
+	principalID, err := ResolveOptionalPrincipalID(ctx, rt.tx, rec.Principal)
 	if err != nil {
 		return err
 	}
 	// An archive adjustment without a known type is refused on every restore
 	// path, including one that would skip the row as already present.
-	typeID, err := adjustmentTypeID(rt.dictionaries, rec.Request.Type)
+	typeID, err := AdjustmentTypeID(rt.dictionaries, rec.Request.Type)
 	if err != nil {
 		return fmt.Errorf(
 			"store: restore %s adjustment %q type: %w",
@@ -1695,7 +1661,7 @@ func (rt *restoreTx) restoreAdjustment(
 	if err != nil {
 		return fmt.Errorf("store: restore adjustment request: %w", err)
 	}
-	outcomeJSON, err := marshalAdjustmentOutcome(rec)
+	outcomeJSON, err := MarshalAdjustmentOutcome(rec)
 	if err != nil {
 		return err
 	}
@@ -1717,7 +1683,7 @@ func (rt *restoreTx) restoreAdjustment(
 		)
 	}
 	statusID, err := rt.dictionaries.id(
-		adjustmentStatusTable, "adjustment status", string(adjustmentStatus(rec)),
+		adjustmentStatusTable, "adjustment status", string(AdjustmentStatus(rec)),
 	)
 	if err != nil {
 		return fmt.Errorf(
@@ -1727,13 +1693,18 @@ func (rt *restoreTx) restoreAdjustment(
 			err,
 		)
 	}
+	if exists {
+		if _, err := rt.tx.ExecContext(ctx, `DELETE FROM adjustment WHERE external_id = ?`, rec.ExternalID.Bytes()); err != nil {
+			return fmt.Errorf("store: replace adjustment %q: %w", rec.ExternalID, err)
+		}
+	}
 	if _, err := rt.tx.ExecContext(
 		ctx,
-		`INSERT OR REPLACE INTO adjustment
+		`INSERT INTO adjustment
 		 (external_id, account_id, asset_id, principal_id, at, source_id, status_id, type_id, request, outcome)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		rec.ExternalID.Bytes(), accountID, assetID, principalID,
-		timeStr(rec.At), sourceID, statusID, typeID,
+		TimeString(rec.At), sourceID, statusID, typeID,
 		string(reqJSON), string(outcomeJSON),
 	); err != nil {
 		return fmt.Errorf("store: restore adjustment %q: %w", rec.ExternalID, err)
@@ -1758,19 +1729,19 @@ func (rt *restoreTx) restoreOrder(ctx context.Context, rec backup.OrderRecord) e
 			)
 		}
 	}
-	accountID, err := resolveAccountID(ctx, rt.tx, o.Account)
+	accountID, err := ResolveAccountID(ctx, rt.tx, o.Account)
 	if err != nil {
 		return err
 	}
-	baseID, err := resolveAssetID(ctx, rt.tx, o.BaseAsset)
+	baseID, err := ResolveAssetID(ctx, rt.tx, o.BaseAsset)
 	if err != nil {
 		return err
 	}
-	quoteID, err := resolveAssetID(ctx, rt.tx, o.QuoteAsset)
+	quoteID, err := ResolveAssetID(ctx, rt.tx, o.QuoteAsset)
 	if err != nil {
 		return err
 	}
-	principalID, err := resolveOptionalPrincipalID(ctx, rt.tx, o.Principal)
+	principalID, err := ResolveOptionalPrincipalID(ctx, rt.tx, o.Principal)
 	if err != nil {
 		return err
 	}
@@ -1829,6 +1800,11 @@ func (rt *restoreTx) restoreOrder(ctx context.Context, rec backup.OrderRecord) e
 			err,
 		)
 	}
+	if exists && rt.mode == backup.RestoreModeReplaceAll {
+		if _, err := rt.tx.ExecContext(ctx, `DELETE FROM order_record WHERE external_id = ?`, o.ExternalID.Bytes()); err != nil {
+			return fmt.Errorf("store: replace order_record %q: %w", o.ExternalID, err)
+		}
+	}
 	if exists && rt.mode == backup.RestoreModeOverwrite {
 		if _, err := rt.tx.ExecContext(
 			ctx,
@@ -1838,28 +1814,28 @@ func (rt *restoreTx) restoreOrder(ctx context.Context, rec backup.OrderRecord) e
 			     leaves_quantity = ?, reserved_quantity = ?, price = ?,
 			     status_id = ?, drop_copy = ?, lock = ?
 			 WHERE external_id = ?`,
-			accountID, baseID, quoteID, principalID, timeStr(o.At), sourceID,
+			accountID, baseID, quoteID, principalID, TimeString(o.At), sourceID,
 			sideID, amountKindID, o.AmountValue,
 			o.Leaves, o.ReservedQuantity, o.Price,
-			statusID, o.DropCopy, nullableBlob(o.Lock), o.ExternalID.Bytes(),
+			statusID, o.DropCopy, NullableBlob(o.Lock), o.ExternalID.Bytes(),
 		); err != nil {
 			return fmt.Errorf("store: restore order %q: %w", o.ExternalID, err)
 		}
 	} else if _, err := rt.tx.ExecContext(
 		ctx,
-		`INSERT OR REPLACE INTO order_record
+		`INSERT INTO order_record
 		 (external_id, account_id, base_asset_id, quote_asset_id, principal_id,
 		  at, source_id, side_id, amount_kind_id, amount_value,
 		  leaves_quantity, reserved_quantity, price, status_id, drop_copy, lock)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		o.ExternalID.Bytes(), accountID, baseID, quoteID, principalID,
-		timeStr(o.At), sourceID, sideID, amountKindID,
+		TimeString(o.At), sourceID, sideID, amountKindID,
 		o.AmountValue, o.Leaves, o.ReservedQuantity, o.Price,
-		statusID, o.DropCopy, nullableBlob(o.Lock),
+		statusID, o.DropCopy, NullableBlob(o.Lock),
 	); err != nil {
 		return fmt.Errorf("store: restore order %q: %w", o.ExternalID, err)
 	}
-	orderID, err := lookupOrderID(ctx, rt.tx, o.ExternalID)
+	orderID, err := LookupOrderID(ctx, rt.tx, o.ExternalID)
 	if err != nil {
 		return err
 	}
@@ -1872,11 +1848,11 @@ func (rt *restoreTx) restoreOrder(ctx context.Context, rec backup.OrderRecord) e
 }
 
 func (rt *restoreTx) restoreOrderEvent(ctx context.Context, ev domain.OrderEvent) error {
-	orderID, err := lookupOrderID(ctx, rt.tx, ev.Order)
+	orderID, err := LookupOrderID(ctx, rt.tx, ev.Order)
 	if err != nil {
 		return err
 	}
-	principalID, err := resolveOptionalPrincipalID(ctx, rt.tx, ev.Principal)
+	principalID, err := ResolveOptionalPrincipalID(ctx, rt.tx, ev.Principal)
 	if err != nil {
 		return err
 	}
@@ -1919,23 +1895,28 @@ func (rt *restoreTx) restoreOrderEvent(ctx context.Context, ev domain.OrderEvent
 			err,
 		)
 	}
+	if exists && rt.mode == backup.RestoreModeReplaceAll {
+		if _, err := rt.tx.ExecContext(ctx, `DELETE FROM order_event WHERE external_id = ?`, ev.ExternalID.Bytes()); err != nil {
+			return fmt.Errorf("store: replace order_event %q: %w", ev.ExternalID, err)
+		}
+	}
 	if exists && rt.mode == backup.RestoreModeOverwrite {
 		if _, err := rt.tx.ExecContext(
 			ctx,
 			`UPDATE order_event
 			 SET order_id = ?, principal_id = ?, at = ?, type_id = ?, source_id = ?, payload = ?
 			 WHERE external_id = ?`,
-			orderID, principalID, timeStr(ev.At), typeID, sourceID,
+			orderID, principalID, TimeString(ev.At), typeID, sourceID,
 			string(payloadJSON), ev.ExternalID.Bytes(),
 		); err != nil {
 			return fmt.Errorf("store: restore order event %q: %w", ev.ExternalID, err)
 		}
 	} else if _, err := rt.tx.ExecContext(
 		ctx,
-		`INSERT OR REPLACE INTO order_event
+		`INSERT INTO order_event
 		 (external_id, order_id, principal_id, at, type_id, source_id, payload)
 		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		ev.ExternalID.Bytes(), orderID, principalID, timeStr(ev.At),
+		ev.ExternalID.Bytes(), orderID, principalID, TimeString(ev.At),
 		typeID, sourceID, string(payloadJSON),
 	); err != nil {
 		return fmt.Errorf("store: restore order event %q: %w", ev.ExternalID, err)
@@ -1951,7 +1932,7 @@ func (rt *restoreTx) restoreExecutionReport(
 	ctx context.Context,
 	report backup.ExecutionReportRecord,
 ) error {
-	orderID, err := lookupOrderID(ctx, rt.tx, report.Order)
+	orderID, err := LookupOrderID(ctx, rt.tx, report.Order)
 	if err != nil {
 		return err
 	}
@@ -1967,7 +1948,7 @@ func (rt *restoreTx) restoreExecutionReport(
 	if rt.skipMachine(backup.SectionActivityHistory, exists) {
 		return nil
 	}
-	if err := requireAt("execution report", report.At); err != nil {
+	if err := RequireAt("execution report", report.At); err != nil {
 		return fmt.Errorf(
 			"store: restore %s execution report %q: %w",
 			backup.SectionActivityHistory,
@@ -1975,12 +1956,17 @@ func (rt *restoreTx) restoreExecutionReport(
 			err,
 		)
 	}
+	if exists && rt.mode == backup.RestoreModeReplaceAll {
+		if _, err := rt.tx.ExecContext(ctx, `DELETE FROM execution_report WHERE external_id = ?`, report.ExternalID.Bytes()); err != nil {
+			return fmt.Errorf("store: replace execution_report %q: %w", report.ExternalID, err)
+		}
+	}
 	if exists && rt.mode == backup.RestoreModeOverwrite {
 		if _, err := rt.tx.ExecContext(
 			ctx,
 			`UPDATE execution_report SET order_id = ?, at = ? WHERE external_id = ?`,
 			orderID,
-			timeStr(report.At),
+			TimeString(report.At),
 			report.ExternalID.Bytes(),
 		); err != nil {
 			return fmt.Errorf(
@@ -2010,10 +1996,10 @@ func (rt *restoreTx) restoreExecutionReport(
 		}
 	} else if _, err := rt.tx.ExecContext(
 		ctx,
-		`INSERT OR REPLACE INTO execution_report (external_id, order_id, at) VALUES (?, ?, ?)`,
+		`INSERT INTO execution_report (external_id, order_id, at) VALUES (?, ?, ?)`,
 		report.ExternalID.Bytes(),
 		orderID,
-		timeStr(report.At),
+		TimeString(report.At),
 	); err != nil {
 		return fmt.Errorf(
 			"store: restore execution report %q: %w", report.ExternalID, err,
@@ -2039,7 +2025,7 @@ func (rt *restoreTx) restoreExecutionReportEvent(
 	if err != nil {
 		return fmt.Errorf("store: resolve execution report %q: %w", link.Report, err)
 	}
-	eventRowID, err := lookupOrderEventID(ctx, rt.tx, link.Event)
+	eventRowID, err := LookupOrderEventID(ctx, rt.tx, link.Event)
 	if err != nil {
 		return err
 	}
@@ -2073,7 +2059,8 @@ func (rt *restoreTx) restoreExecutionReportEvent(
 	}
 	if _, err := rt.tx.ExecContext(
 		ctx,
-		`INSERT OR REPLACE INTO execution_report_event (report_id, event_id) VALUES (?, ?)`,
+		`INSERT INTO execution_report_event (report_id, event_id) VALUES (?, ?)
+		 ON CONFLICT (event_id) DO UPDATE SET report_id = excluded.report_id`,
 		reportRowID,
 		eventRowID,
 	); err != nil {
@@ -2089,7 +2076,7 @@ func (rt *restoreTx) restoreExecutionReportEvent(
 }
 
 // restoreEventAttestation writes the event's 1:1 attestation when present. The
-// event's surrogate id is resolved after the event insert (INSERT OR REPLACE may
+// event's surrogate id is resolved after the event insert (replacement may
 // have re-keyed it), then the attestation is upserted onto it, mirroring the
 // former order-approval restore.
 func (rt *restoreTx) restoreEventAttestation(
@@ -2098,14 +2085,14 @@ func (rt *restoreTx) restoreEventAttestation(
 	if ev.Attestation == nil {
 		return nil
 	}
-	eventID, err := lookupOrderEventID(ctx, rt.tx, ev.ExternalID)
+	eventID, err := LookupOrderEventID(ctx, rt.tx, ev.ExternalID)
 	if err != nil {
 		return err
 	}
 	att := ev.Attestation
 	var signingKeyID sql.NullInt64
 	if att.KeyID != "" {
-		id, err := resolveSigningKeyID(ctx, rt.tx, att.KeyID)
+		id, err := ResolveSigningKeyID(ctx, rt.tx, att.KeyID)
 		if err != nil {
 			return err
 		}
@@ -2160,23 +2147,23 @@ func (rt *restoreTx) restoreEventAttestation(
 }
 
 func (rt *restoreTx) restoreTrade(ctx context.Context, t domain.Trade) error {
-	orderID, err := lookupOrderID(ctx, rt.tx, t.Order)
+	orderID, err := LookupOrderID(ctx, rt.tx, t.Order)
 	if err != nil {
 		return err
 	}
-	accountID, err := resolveAccountID(ctx, rt.tx, t.Account)
+	accountID, err := ResolveAccountID(ctx, rt.tx, t.Account)
 	if err != nil {
 		return err
 	}
-	baseID, err := resolveAssetID(ctx, rt.tx, t.BaseAsset)
+	baseID, err := ResolveAssetID(ctx, rt.tx, t.BaseAsset)
 	if err != nil {
 		return err
 	}
-	quoteID, err := resolveAssetID(ctx, rt.tx, t.QuoteAsset)
+	quoteID, err := ResolveAssetID(ctx, rt.tx, t.QuoteAsset)
 	if err != nil {
 		return err
 	}
-	principalID, err := resolveOptionalPrincipalID(ctx, rt.tx, t.Principal)
+	principalID, err := ResolveOptionalPrincipalID(ctx, rt.tx, t.Principal)
 	if err != nil {
 		return err
 	}
@@ -2192,7 +2179,7 @@ func (rt *restoreTx) restoreTrade(ctx context.Context, t domain.Trade) error {
 	// Validate the commission before persisting: an archived one-sided or
 	// malformed commission is failed here rather than deferred to a later read,
 	// where a single bad row breaks the CommissionSubtotals rollup.
-	if err := restoreValidationError(validateCommission(t.Commission)); err != nil {
+	if err := restoreValidationError(ValidateCommission(t.Commission)); err != nil {
 		return fmt.Errorf("store: restore trade %q: %w", t.ExternalID, err)
 	}
 	if err := requireProvenance("trade", t.Source, t.At); err != nil {
@@ -2221,16 +2208,21 @@ func (rt *restoreTx) restoreTrade(ctx context.Context, t domain.Trade) error {
 			err,
 		)
 	}
+	if exists {
+		if _, err := rt.tx.ExecContext(ctx, `DELETE FROM trade WHERE external_id = ?`, t.ExternalID.Bytes()); err != nil {
+			return fmt.Errorf("store: replace trade %q: %w", t.ExternalID, err)
+		}
+	}
 	if _, err := rt.tx.ExecContext(
 		ctx,
-		`INSERT OR REPLACE INTO trade
+		`INSERT INTO trade
 		 (external_id, order_id, account_id, base_asset_id, quote_asset_id,
 		  principal_id, at, source_id, side_id, quantity, price, lock_price,
 		  commission_amount, commission_currency, venue_trade_id)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		t.ExternalID.Bytes(), orderID, accountID, baseID, quoteID, principalID,
-		timeStr(t.At), sourceID, sideID, t.Quantity, t.Price, t.LockPrice,
-		commissionAmount(t.Commission), commissionCurrency(t.Commission), nullableString(t.VenueTradeID),
+		TimeString(t.At), sourceID, sideID, t.Quantity, t.Price, t.LockPrice,
+		CommissionAmount(t.Commission), CommissionCurrency(t.Commission), NullableString(t.VenueTradeID),
 	); err != nil {
 		return fmt.Errorf("store: restore trade %q: %w", t.ExternalID, err)
 	}
@@ -2238,12 +2230,10 @@ func (rt *restoreTx) restoreTrade(ctx context.Context, t domain.Trade) error {
 	return nil
 }
 
-// --- Restore: audit ---------------------------------------------------------
-
 func (rt *restoreTx) restoreAudit(ctx context.Context, rows []domain.AuditRow) error {
 	identitiesUnavailable := false
 	for _, row := range rows {
-		if err := restoreValidationError(validateAuditDecision(
+		if err := restoreValidationError(ValidateAuditDecision(
 			row.Action, row.OrderID, row.Verdict, row.RejectCode,
 		)); err != nil {
 			return fmt.Errorf(
@@ -2288,20 +2278,25 @@ func (rt *restoreTx) restoreAudit(ctx context.Context, rows []domain.AuditRow) e
 				err,
 			)
 		}
-		detailParams, detailFields, err := encodeAuditDetail(row.Detail)
+		detailParams, detailFields, err := EncodeAuditDetail(row.Detail)
 		if err != nil {
 			return fmt.Errorf("store: restore audit %q: %w", row.ExternalID, err)
 		}
+		if exists {
+			if _, err := rt.tx.ExecContext(ctx, `DELETE FROM audit WHERE external_id = ?`, row.ExternalID.Bytes()); err != nil {
+				return fmt.Errorf("store: replace audit %q: %w", row.ExternalID, err)
+			}
+		}
 		if _, err := rt.tx.ExecContext(
 			ctx,
-			`INSERT OR REPLACE INTO audit
+			`INSERT INTO audit
 			 (external_id, account_code, account_title, asset_code,
 			  group_code, actor_code, actor_title, at, action_id, source_id, detail,
 			  detail_code, detail_params, detail_fields, order_id, verdict, reject_code)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			row.ExternalID.Bytes(), row.Account.String(),
 			row.AccountTitle, row.Asset, row.Group, row.Actor, row.ActorTitle,
-			timeStr(row.At), actionID, sourceID, row.Detail.Text,
+			TimeString(row.At), actionID, sourceID, row.Detail.Text,
 			string(row.Detail.Code), detailParams, detailFields,
 			row.OrderID, row.Verdict, row.RejectCode,
 		); err != nil {
@@ -2313,20 +2308,9 @@ func (rt *restoreTx) restoreAudit(ctx context.Context, rows []domain.AuditRow) e
 		}
 	}
 	if identitiesUnavailable {
-		slog.Warn("restored audit target identities are unavailable; identity-restricted reads will fail")
+		if rt.connector.Logger != nil {
+			rt.connector.Logger.Warn("restored audit target identities are unavailable; identity-restricted reads will fail")
+		}
 	}
 	return nil
 }
-
-// --- Restore: replace-all prune ---------------------------------------------
-
-// prune deletes, for every section the scope includes, the in-scope rows the
-// archive does not carry, so a replace-all restore leaves each included section
-// exactly equal to the archive. It runs before any insert. Deletes follow the
-// FK ownership chain: deleting an account or asset cascades its balances,
-// adjustments, orders (and their events, trades and approval); deleting a group
-// clears the account links (SET NULL); deleting a market-data instance cascades
-// its instruments and quotes. Account-addressed sections honour the scope's
-// account/position selectors; the dictionaries asset and principal are never
-// pruned (they are shared support rows every section's foreign keys resolve
-// against, carried in full rather than as a section).

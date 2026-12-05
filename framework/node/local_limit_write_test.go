@@ -93,7 +93,7 @@ func limitWriteCases() []limitWriteCase {
 				{RateLimits: []domain.LimitRate{rateLimit(domain.ScopeAccountAsset, "intent-account", "INTENT", 20, time.Second)}},
 			},
 			put: func(ctx context.Context, n Node, value AccountLimits, write domain.LimitWrite, caller domain.Caller) (marketdata.Sink, error) {
-				return n.PutRateLimit(ctx, value.RateLimits[0], write, domain.MissingAccountCreate, caller)
+				return n.PutRateLimit(ctx, NewMutationKey(), value.RateLimits[0], write, domain.MissingAccountCreate, caller)
 			},
 		},
 		{
@@ -103,7 +103,7 @@ func limitWriteCases() []limitWriteCase {
 				{OrderSizeLimits: []domain.LimitOrderSize{{Mode: domain.RuleModeReject, Scope: domain.ScopeAccountUnderlyingAsset, Account: "intent-account", Asset: "INTENT", MaxQuantity: "20"}}},
 			},
 			put: func(ctx context.Context, n Node, value AccountLimits, write domain.LimitWrite, caller domain.Caller) (marketdata.Sink, error) {
-				return n.PutOrderSizeLimit(ctx, value.OrderSizeLimits[0], write, domain.MissingAccountCreate, caller)
+				return n.PutOrderSizeLimit(ctx, NewMutationKey(), value.OrderSizeLimits[0], write, domain.MissingAccountCreate, caller)
 			},
 		},
 		{
@@ -113,7 +113,7 @@ func limitWriteCases() []limitWriteCase {
 				{PositionLimits: []domain.LimitPosition{{Mode: domain.RuleModeReject, Scope: domain.ScopeAccountAsset, Account: "intent-account", Asset: "INTENT", MaxPosition: "20"}}},
 			},
 			put: func(ctx context.Context, n Node, value AccountLimits, write domain.LimitWrite, caller domain.Caller) (marketdata.Sink, error) {
-				return n.PutPositionLimit(ctx, value.PositionLimits[0], write, domain.MissingAccountCreate, caller)
+				return n.PutPositionLimit(ctx, NewMutationKey(), value.PositionLimits[0], write, domain.MissingAccountCreate, caller)
 			},
 		},
 	}
@@ -129,7 +129,7 @@ func limitWriteCases() []limitWriteCase {
 				{SpotFundsPnlBoundsLimits: []domain.LimitSpotFundsPnlBounds{{Mode: domain.RuleModeReject, Axis: axis, Scope: domain.ScopeAccount, Account: "intent-account", Currency: "USD", LowerBound: "-20"}}},
 			},
 			put: func(ctx context.Context, n Node, value AccountLimits, write domain.LimitWrite, caller domain.Caller) (marketdata.Sink, error) {
-				return n.PutSpotFundsPnlBoundsLimit(ctx, value.SpotFundsPnlBoundsLimits[0], write, domain.MissingAccountCreate, caller)
+				return n.PutSpotFundsPnlBoundsLimit(ctx, NewMutationKey(), value.SpotFundsPnlBoundsLimits[0], write, domain.MissingAccountCreate, caller)
 			},
 		})
 	}
@@ -370,7 +370,7 @@ func TestLocalNode_LimitAddPrecedesPnlCurrencyCheck(t *testing.T) {
 			n, probe := newLimitWriteNode(t)
 			eng := n.currentEngine().(*fakeEngine)
 			first := tc.values[0].SpotFundsPnlBoundsLimits[0]
-			if _, err := n.CreateAccount(context.Background(), domain.Account{
+			if _, err := n.CreateAccount(context.Background(), NewMutationKey(), domain.Account{
 				Code: first.Account,
 			}, testCaller); err != nil {
 				t.Fatal(err)
@@ -379,7 +379,7 @@ func TestLocalNode_LimitAddPrecedesPnlCurrencyCheck(t *testing.T) {
 			other.Currency = "EUR"
 			unchanged := refusalKeepsRiskState(t, n, probe)
 			calls := len(eng.configureCalls)
-			sink, err := n.PutSpotFundsPnlBoundsLimit(context.Background(), other,
+			sink, err := n.PutSpotFundsPnlBoundsLimit(context.Background(), NewMutationKey(), other,
 				domain.LimitWriteChange, domain.MissingAccountReject, testCaller)
 			if !errors.Is(err, domain.ErrNotFound) || errors.Is(err, domain.ErrPnlBoundCurrencyMismatch) || sink != nil {
 				t.Fatalf("missing Change in EUR = (%T, %v), want (nil, ErrNotFound)", sink, err)
@@ -388,13 +388,13 @@ func TestLocalNode_LimitAddPrecedesPnlCurrencyCheck(t *testing.T) {
 			if len(eng.configureCalls) != calls {
 				t.Fatal("missing Change configured the engine")
 			}
-			if _, err := n.PutSpotFundsPnlBoundsLimit(context.Background(), first,
+			if _, err := n.PutSpotFundsPnlBoundsLimit(context.Background(), NewMutationKey(), first,
 				domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller); err != nil {
 				t.Fatal(err)
 			}
 			unchanged = refusalKeepsRiskState(t, n, probe)
 			calls = len(eng.configureCalls)
-			sink, err = n.PutSpotFundsPnlBoundsLimit(context.Background(), other,
+			sink, err = n.PutSpotFundsPnlBoundsLimit(context.Background(), NewMutationKey(), other,
 				domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller)
 			if !errors.Is(err, domain.ErrLimitExists) || errors.Is(err, domain.ErrPnlBoundCurrencyMismatch) || sink != nil {
 				t.Fatalf("duplicate Add in EUR = %v, want ErrLimitExists", err)

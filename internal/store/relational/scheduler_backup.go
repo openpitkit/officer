@@ -15,7 +15,7 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-package sqlite
+package relational
 
 import (
 	"bytes"
@@ -24,14 +24,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"time"
-
 	"go.openpit.dev/officer/framework/backup"
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/scheduler"
+	"time"
 )
 
-func refuseRunningSchedulerJobs(ctx context.Context, q sqlQueryer) error {
+func RefuseRunningSchedulerJobs(ctx context.Context, q sqlQueryer) error {
 	var running bool
 	if err := q.QueryRowContext(ctx,
 		`SELECT EXISTS(SELECT 1 FROM scheduler_job WHERE state = 'running')`).Scan(&running); err != nil {
@@ -49,7 +48,7 @@ func (rt *restoreTx) restoreSchedulerJobs(ctx context.Context, jobs []scheduler.
 		if err := job.Validate(); err != nil {
 			return fmt.Errorf("store: restore scheduled job: %v: %w", err, domain.ErrInvalid)
 		}
-		current, err := scanSchedulerJob(rt.tx.QueryRowContext(ctx,
+		current, err := ScanSchedulerJob(rt.tx.QueryRowContext(ctx,
 			schedulerJobSelect+` WHERE j.job_id = ?`, job.ID))
 		exists := err == nil
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -59,7 +58,7 @@ func (rt *restoreTx) restoreSchedulerJobs(ctx context.Context, jobs []scheduler.
 			continue
 		}
 		if job.State == scheduler.Running {
-			interruptedSchedulerJob(&job, time.Now().UTC(), "restored an unfinished execution; effects are uncertain")
+			InterruptedSchedulerJob(&job, time.Now().UTC(), "restored an unfinished execution; effects are uncertain")
 		}
 		if job.Last != nil {
 			if err := ensureSchedulerExecution(ctx, rt.tx, *job.Last); err != nil {
@@ -70,9 +69,9 @@ func (rt *restoreTx) restoreSchedulerJobs(ctx context.Context, jobs []scheduler.
 			// Retain the receiver's revision lineage: a stale UI write from
 			// before restore must not match a source installation's revision.
 			job.Revision = current.Revision
-			err = updateSchedulerJob(ctx, rt.tx, job, "state <> 'running'", "")
+			err = UpdateSchedulerJob(ctx, rt.tx, job, "state <> 'running'", "")
 		} else {
-			err = insertSchedulerJob(ctx, rt.tx, job)
+			err = InsertSchedulerJob(ctx, rt.tx, job)
 		}
 		if err != nil {
 			return err
@@ -91,7 +90,7 @@ func ensureSchedulerExecution(ctx context.Context, q sqlReadWriter, execution sc
 		`SELECT record FROM scheduler_execution WHERE run_id = ? AND attempt = ?`,
 		execution.ID, execution.Attempt).Scan(&stored)
 	if errors.Is(err, sql.ErrNoRows) {
-		return insertSchedulerExecution(ctx, q, execution)
+		return InsertSchedulerExecution(ctx, q, execution)
 	}
 	if err != nil {
 		return err
@@ -133,7 +132,7 @@ func (rt *restoreTx) pruneSchedulerJobs(ctx context.Context, jobs []scheduler.Jo
 	for _, job := range jobs {
 		keep[job.ID] = true
 	}
-	ids, err := scanStrings(rt.tx.QueryContext(ctx, `SELECT job_id FROM scheduler_job`))
+	ids, err := ScanStrings(rt.tx.QueryContext(ctx, `SELECT job_id FROM scheduler_job`))
 	if err != nil {
 		return err
 	}
@@ -155,7 +154,7 @@ func (rt *restoreTx) pruneSchedulerExecutions(ctx context.Context, executions []
 		}
 		keep[execution.ID][execution.Attempt] = true
 	}
-	stored, err := listSchedulerExecutions(ctx, rt.tx, "")
+	stored, err := ListSchedulerExecutions(ctx, rt.tx, "")
 	if err != nil {
 		return err
 	}

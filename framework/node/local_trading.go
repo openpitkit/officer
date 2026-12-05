@@ -44,7 +44,7 @@ func (n *localNode) CredentialsSealed() bool {
 }
 
 func (n *localNode) CreateTradingConnection(
-	ctx context.Context, connection domain.TradingConnection, caller domain.Caller,
+	ctx context.Context, _ MutationKey, connection domain.TradingConnection, caller domain.Caller,
 ) (domain.TradingConnection, error) {
 	if err := n.beginMutation(); err != nil {
 		return domain.TradingConnection{}, err
@@ -69,7 +69,8 @@ func (n *localNode) CreateTradingConnection(
 }
 
 func (n *localNode) UpdateTradingConnectionSettings(
-	ctx context.Context, id domain.ExternalID, label, credentials string, caller domain.Caller,
+	ctx context.Context, _ MutationKey,
+	id domain.ExternalID, label, credentials string, caller domain.Caller,
 ) error {
 	if err := n.beginMutation(); err != nil {
 		return err
@@ -96,7 +97,7 @@ func (n *localNode) UpdateTradingConnectionSettings(
 // widens what can be sent, and the backend restarts the trading runtime after
 // it. A disable passes.
 func (n *localNode) SetTradingConnectionEnabled(
-	ctx context.Context, id domain.ExternalID, enabled bool, caller domain.Caller,
+	ctx context.Context, _ MutationKey, id domain.ExternalID, enabled bool, caller domain.Caller,
 ) error {
 	if enabled && caller.TightenOnly() {
 		return fmt.Errorf(
@@ -129,7 +130,7 @@ func (n *localNode) SetTradingConnectionEnabled(
 // Officer does not know yet is then created and audited, as a market-data
 // instrument upsert does.
 func (n *localNode) UpsertTradingInstrument(
-	ctx context.Context, instrument domain.TradingInstrument, caller domain.Caller,
+	ctx context.Context, _ MutationKey, instrument domain.TradingInstrument, caller domain.Caller,
 ) error {
 	if caller.TightenOnly() {
 		return fmt.Errorf(
@@ -175,7 +176,8 @@ func (n *localNode) UpsertTradingInstrument(
 // changes, for the reason UpsertTradingInstrument gives: a removed mapping can
 // leave a venue fee's asset unresolved, and the fee is then skipped.
 func (n *localNode) DeleteTradingInstrument(
-	ctx context.Context, connection domain.ExternalID, externalSymbol string, caller domain.Caller,
+	ctx context.Context, _ MutationKey,
+	connection domain.ExternalID, externalSymbol string, caller domain.Caller,
 ) error {
 	if caller.TightenOnly() {
 		return fmt.Errorf(
@@ -204,7 +206,10 @@ func (n *localNode) DeleteTradingInstrument(
 	return nil
 }
 
-func (n *localNode) DeleteTradingConnection(ctx context.Context, id domain.ExternalID, caller domain.Caller) error {
+func (n *localNode) DeleteTradingConnection(
+	ctx context.Context, _ MutationKey,
+	id domain.ExternalID, caller domain.Caller,
+) error {
 	if caller.TightenOnly() {
 		return fmt.Errorf("delete trading connection: %w", domain.ErrLoosening)
 	}
@@ -224,7 +229,7 @@ func (n *localNode) DeleteTradingConnection(ctx context.Context, id domain.Exter
 // PutTradingAccess refuses a tighten-only caller's grant before anything is
 // read or changed: a grant widens what its account or group may send to.
 func (n *localNode) PutTradingAccess(
-	ctx context.Context, access domain.TradingAccess, requireFeeAccount bool,
+	ctx context.Context, _ MutationKey, access domain.TradingAccess, requireFeeAccount bool,
 	caller domain.Caller,
 ) (resultErr error) {
 	ctx, finish := PostCommitNotifications(ctx)
@@ -297,7 +302,7 @@ func (n *localNode) PutTradingAccess(
 // fees are debited, and a set fee account also lets the connection take a
 // group grant or a grant to a second account.
 func (n *localNode) SetTradingConnectionFeeAccount(
-	ctx context.Context, connection domain.ExternalID, account domain.AccountID,
+	ctx context.Context, _ MutationKey, connection domain.ExternalID, account domain.AccountID,
 	caller domain.Caller,
 ) error {
 	if caller.TightenOnly() {
@@ -351,7 +356,7 @@ func (n *localNode) SetTradingConnectionFeeAccount(
 }
 
 func (n *localNode) RecordVenueFeeSkipped(
-	ctx context.Context, connection domain.ExternalID, feeID, reason string,
+	ctx context.Context, _ MutationKey, connection domain.ExternalID, feeID, reason string,
 	caller domain.Caller,
 ) error {
 	if err := n.beginMutation(); err != nil {
@@ -381,7 +386,7 @@ func (n *localNode) RecordVenueFeeSkipped(
 // are read under the mutation lock the write takes, so the check holds for the
 // write. Every other revoke passes for every caller.
 func (n *localNode) RemoveTradingAccess(
-	ctx context.Context, connection domain.ExternalID,
+	ctx context.Context, _ MutationKey, connection domain.ExternalID,
 	account domain.AccountID, accountGroup string, requireFeeAccount bool,
 	caller domain.Caller,
 ) error {

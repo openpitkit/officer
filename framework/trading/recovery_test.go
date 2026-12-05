@@ -26,6 +26,7 @@ import (
 	"testing"
 
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/framework/node"
 	"go.openpit.dev/officer/framework/trading"
 	"go.openpit.dev/officer/internal/polltest"
 )
@@ -191,7 +192,7 @@ func TestClaimReportFailure(t *testing.T) {
 					if failure == "sink-error" {
 						return claimErr
 					}
-					if _, _, err := f.n.CancelOrder(ctx, order.ExternalID, "0", testCaller); err != nil {
+					if _, _, err := f.n.CancelOrder(ctx, node.NewMutationKey(), order.ExternalID, "0", "", testCaller); err != nil {
 						return err
 					}
 				}

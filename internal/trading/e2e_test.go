@@ -196,15 +196,15 @@ func TestAlpacaRuntimeEndToEnd(t *testing.T) {
 	t.Cleanup(func() { must(closeNode()) })
 	realm, err := st.ForRealm(ctx, domain.DefaultRealm)
 	must(err)
-	signer, err := signing.New(realm)
+	signer, err := signing.New(ctx, realm)
 	must(err)
 	service, err := backend.New(n, nil, signer, engine.LockSettlementPrice)
 	must(err)
-	_, err = n.CreateAccount(ctx, domain.Account{Code: "desk", Currency: "USD"}, caller)
+	_, err = n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk", Currency: "USD"}, caller)
 	must(err)
 	fundingID, err := domain.NewExternalID()
 	must(err)
-	funding, err := n.ApplyAdjustment(ctx, "desk", fundingID, domain.AdjustmentRequest{
+	funding, err := n.ApplyAdjustment(ctx, node.NewMutationKey(), "desk", fundingID, domain.AdjustmentRequest{
 		Type:  domain.AdjustmentTypeDeposit,
 		Asset: "USD", AverageEntryPrice: "1", RealizedPnl: "0",
 		Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "1000"},
@@ -213,7 +213,7 @@ func TestAlpacaRuntimeEndToEnd(t *testing.T) {
 	if funding.Accepted == nil {
 		t.Fatalf("funding rejected: %+v", funding)
 	}
-	_, err = n.CreateAsset(ctx, domain.Asset{Code: "AAPL"}, caller)
+	_, err = n.CreateAsset(ctx, node.NewMutationKey(), domain.Asset{Code: "AAPL"}, caller)
 	must(err)
 	connection, err := realm.CreateTradingConnection(ctx, domain.TradingConnection{
 		Provider: domain.TradingProviderAlpaca, Label: "paper", Mode: domain.TradingModePaper, VenueIdentity: "paper-account",
@@ -237,7 +237,7 @@ func TestAlpacaRuntimeEndToEnd(t *testing.T) {
 				return fmt.Errorf("unexpected fee before restart")
 			},
 			func(ctx context.Context, connection domain.ExternalID, feeID, reason string) error {
-				return n.RecordVenueFeeSkipped(ctx, connection, feeID, reason, auth.SystemCaller())
+				return n.RecordVenueFeeSkipped(ctx, node.NewMutationKey(), connection, feeID, reason, auth.SystemCaller())
 			}, slog.Default())
 		must(err)
 		t.Cleanup(runtime.Stop)
@@ -380,13 +380,13 @@ func TestAlpacaRuntimeEndToEnd(t *testing.T) {
 			st, err = sqlite.New(dbPath, domain.DefaultRealm)
 			return st, err
 		})
-		builder.SetNodeBuilder(func(ctx context.Context, st store.Store, fatal app.FatalShutdownHook) (node.Node, fwengine.Engine, error) {
+		builder.SetNodeBuilder(func(ctx context.Context, st store.Store, fatal app.FatalShutdownHook, options ...node.LocalOption) (node.Node, fwengine.Engine, error) {
 			var eng fwengine.Engine
 			var err error
-			n, eng, err = node.NewLocalNode(ctx, domain.DefaultRealm, st, engine.NewOpenPitEngineBuildFunc(), fatal)
+			n, eng, err = node.NewLocalNode(ctx, domain.DefaultRealm, st, engine.NewOpenPitEngineBuildFunc(), fatal, options...)
 			return n, eng, err
 		})
-		builder.SetSigningFactory(func(st store.RealmStore) (fwsigning.Service, error) { return signing.New(st) })
+		builder.SetSigningFactory(func(st store.RealmStore) (fwsigning.Service, error) { return signing.New(context.Background(), st) })
 		builder.SetServiceFactory(func(_ context.Context, n node.Node, md backend.MarketDataRuntime, rt backend.TradingRuntime, signer fwsigning.Service,
 			_ *marketdata.Registry, _ *frameworkmcp.ToolRegistry) (backend.ControlPlane, error) {
 			return backend.New(n, md, signer, engine.LockSettlementPrice, backend.WithTradingRuntime(rt))
