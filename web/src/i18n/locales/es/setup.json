@@ -34,13 +34,7 @@
   "funds": {
     "title": "¿Comprobar los fondos antes de una orden?",
     "lead": "Officer puede rechazar una orden con fondos insuficientes, enviarla a revisión de un operador o dejarla pasar y mantener la contabilidad. Todas las demás políticas que defina se aplican en todos los modos. El modo puede cambiarse más tarde en la página Políticas.",
-    "chooseFirst": "Elija un modo para continuar.",
-    "rail": {
-      "enforce": "Activada",
-      "review_with_hold": "Revisión con retención",
-      "review_without_hold": "Revisión sin retención",
-      "track_only": "Desactivada"
-    }
+    "chooseFirst": "Elija un modo para continuar."
   },
   "encryption": {
     "title": "¿Cifrar las claves almacenadas con una clave maestra?",
@@ -56,9 +50,8 @@
     "waiting": "Esperando a que Officer vuelva con la clave…",
     "on": "El cifrado está activado. Officer cifró su base de datos.",
     "noneTitle": "Sin cifrado, quien obtenga el archivo de base de datos obtiene sus claves",
-    "noneWho": "Quién lo obtiene: cualquiera que copie el archivo o una copia de seguridad - desde este disco, una carpeta sincronizada, una imagen de disco o un portátil perdido.",
-    "noneWhat": "Qué puede hacer: negociar a través de sus conexiones de negociación, usar sus suscripciones de datos, usar los propios tokens de Officer y firmar decisiones en nombre de Officer.",
-    "noneBanner": "Mientras las claves de conexiones de negociación o de proveedores de datos se almacenen sin cifrar, se mostrará un aviso amarillo en la parte inferior del panel lateral, con un enlace a la configuración de la clave maestra.",
+    "noneConsequence": "Cualquiera que copie el archivo o una copia de seguridad - desde este disco, una carpeta sincronizada, una imagen de disco o un portátil perdido - puede negociar a través de sus conexiones de negociación, usar sus suscripciones de datos y los propios tokens de Officer, y firmar decisiones en nombre de Officer.",
+    "noneClose": "Para cifrar las claves más adelante, configure una clave maestra: mientras las claves de conexiones de negociación o de proveedores de datos se almacenen sin cifrar, un aviso amarillo en la parte inferior del panel lateral enlaza con esa configuración.",
     "noneAck": "Entiendo: mis claves se almacenan sin cifrar."
   },
   "signing": {

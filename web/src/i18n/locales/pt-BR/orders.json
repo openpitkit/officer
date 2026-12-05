@@ -355,12 +355,12 @@
       "statusHelp": {
         "submitted": "Registra a ordem como enviada à plataforma. Os campos de execução não estão disponíveis para esta situação; uma comissão informada ainda é processada pelo motor.",
         "accepted": "Registra a aceitação da ordem pela plataforma. Os campos de execução não estão disponíveis para esta situação; uma comissão informada ainda é processada pelo motor.",
-        "rejected": "Encerra a ordem como rejeitada e libera a trava pré-negociação. A trava liberada é o saldo remanescente da reserva registrada da própria ordem, não a quantidade restante informada. Os campos de execução não estão disponíveis para esta situação; uma comissão informada ainda é processada pelo motor.",
+        "rejected": "Encerra a ordem como rejeitada e libera o restante da trava pré-negociação, qualquer que seja a quantidade restante informada; uma comissão informada ainda é processada pelo motor.",
         "committed": "Registra a ordem como efetivada. Os campos de execução não estão disponíveis para esta situação; uma comissão informada ainda é processada pelo motor.",
-        "rolled_back": "Encerra a ordem como revertida e libera a trava pré-negociação. A trava liberada é o saldo remanescente da reserva registrada da própria ordem, não a quantidade restante informada. Os campos de execução não estão disponíveis para esta situação; uma comissão informada ainda é processada pelo motor.",
+        "rolled_back": "Encerra a ordem como revertida e libera o restante da trava pré-negociação, qualquer que seja a quantidade restante informada; uma comissão informada ainda é processada pelo motor.",
         "filled": "Registra uma execução e encerra a ordem. A quantidade executada e a quantidade restante são obrigatórias.",
         "partially_filled": "Registra uma execução e mantém a ordem aberta. A quantidade executada e a quantidade restante são obrigatórias.",
-        "cancelled": "Encerra a ordem e libera a trava pré-negociação. A trava liberada é o saldo remanescente da reserva registrada da própria ordem, não a quantidade restante informada. Os campos de execução não estão disponíveis para esta situação; uma comissão informada ainda é processada pelo motor."
+        "cancelled": "Encerra a ordem e libera o restante da trava pré-negociação, qualquer que seja a quantidade restante informada; uma comissão informada ainda é processada pelo motor."
       },
       "finalFill": "Execução final (encerra a ordem)",
       "force": "Forçar: ignorar a verificação que impede relatórios sobre ordens finalizadas",
@@ -401,7 +401,7 @@
         "force": "Forçar",
         "forceBusy": "Forçando…",
         "forceTitle": "Forçar esta ordem?",
-        "forceDescription": "A ordem prossegue sem controle pré-negociação. Uma ordem enviada para aguardar os relatórios de execução é efetivada e depois enviada à sua conexão de negociação ou, se não tiver nenhuma, aprovada para o solicitante. Uma ordem enviada para liquidação imediata é executada. Esta decisão não pode ser desfeita.",
+        "forceDescription": "A ordem prossegue como foi enviada, sem controle pré-negociação; esta decisão não pode ser desfeita.",
         "title": "Revisão da ordem",
         "retry": "Tentar novamente",
         "lastConfirm": "Última confirmação rejeitada",

@@ -203,12 +203,7 @@
     },
     "warning": {
       "title": "Sem token, o Officer fica aberto a tudo neste computador",
-      "who": "Quem pode usá-lo:",
-      "programs": "qualquer programa neste computador;",
-      "containers": "qualquer contêiner na rede padrão do Docker;",
-      "agents": "qualquer agente de IA com um terminal aqui - ele chama a REST API diretamente e contorna os limites que você definiu para ele no MCP.",
-      "what": "O que eles podem fazer: ler tudo, alterar e remover limites, desbloquear contas, ativar comandos de agente, excluir todos os dados e enviar ordens pelas suas conexões de negociação.",
-      "pages": "As páginas web abertas no seu navegador continuam bloqueadas nos dois modos.",
+      "consequence": "Qualquer programa neste computador, qualquer contêiner na rede padrão do Docker e qualquer agente de IA com um terminal aqui, pela REST API e contornando os limites que você definiu para ele no MCP, podem ler tudo, alterar e remover limites, desbloquear contas, ativar comandos de agente, excluir todos os dados e enviar ordens pelas suas conexões de negociação; só as páginas web do seu navegador continuam bloqueadas.",
       "close": "Para fechá-lo, escolha Token e senha e defina uma senha do painel. O Officer muda na hora, sem reiniciar.",
       "acknowledge": "Entendo: qualquer software neste computador pode controlar o Officer."
     }

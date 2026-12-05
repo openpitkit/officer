@@ -4991,8 +4991,8 @@ describe("OpenAlgo trading connections", () => {
       const key = dialog.getByLabelText("API key");
       expect(url).toHaveValue("");
       expect(wsUrl).toHaveValue("");
-      expect(url).toHaveAttribute("placeholder", "http://127.0.0.1:5000");
-      expect(wsUrl).toHaveAttribute("placeholder", "ws://127.0.0.1:8765");
+      expect(url).not.toHaveAttribute("placeholder");
+      expect(wsUrl).not.toHaveAttribute("placeholder");
       expect(url).not.toHaveAttribute("readonly");
       expect(url).toHaveAccessibleDescription(
         "The REST address identifies this connection and cannot be changed later. To use another address, create a new connection.",

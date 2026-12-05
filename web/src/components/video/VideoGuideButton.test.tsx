@@ -47,6 +47,20 @@ describe("VideoGuideButton", () => {
     expect(link.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
   });
 
+  it("draws a monochrome glyph, muted at rest and in the text colour on hover and focus", () => {
+    render(<VideoGuideButton video="stop" />);
+
+    const link = screen.getByRole("link");
+    expect(link).toHaveClass(
+      "text-muted",
+      "hover:text-text",
+      "focus-visible:text-text",
+    );
+    expect(link).not.toHaveClass("text-muted-lt");
+    expect(link).not.toHaveClass("hover:text-accent");
+    expect(link.querySelector("path")).toHaveAttribute("fill", "currentColor");
+  });
+
   it("takes the height of small controls by default, of a field or of a text link on request", () => {
     const { rerender } = render(<VideoGuideButton video="groups" />);
     expect(screen.getByRole("link")).toHaveClass(

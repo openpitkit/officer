@@ -109,7 +109,7 @@
     "description": "Agrupe activos bajo una categoría, por ejemplo criptomonedas o renta variable.",
     "codeLabel": "Código de la clase",
     "titleLabel": "Título",
-    "titlePlaceholder": "Monedas fiduciarias",
+    "titlePlaceholder": "Un nombre legible para la clase.",
     "notesLabel": "Descripción",
     "notesPlaceholder": "Una nota opcional que describe la clase.",
     "notesHint": "Se muestra junto a la clase en el diccionario.",

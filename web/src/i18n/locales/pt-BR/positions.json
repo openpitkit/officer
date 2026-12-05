@@ -38,7 +38,6 @@
     },
     "currency": {
       "label": "CCY",
-      "placeholder": "USD",
       "ariaLabel": "Moeda do patamar de {{field}}",
       "required": "Selecione a moeda em que o patamar é informado. Este valor é mantido na moeda de cada conta, portanto não pode ser comparado sem ela."
     }

@@ -355,12 +355,12 @@
       "statusHelp": {
         "submitted": "Records the order as submitted to the venue. Fill fields are not available for this status; a supplied commission is still processed by the engine.",
         "accepted": "Records venue acceptance of the order. Fill fields are not available for this status; a supplied commission is still processed by the engine.",
-        "rejected": "Closes the order as rejected and releases its pre-trade lock. The lock released is the order's own recorded reservation remainder, not the reported leaves quantity. Fill fields are not available for this status; a supplied commission is still processed by the engine.",
+        "rejected": "Closes the order as rejected and releases the rest of its pre-trade lock, whatever leaves quantity is reported; a supplied commission is still processed.",
         "committed": "Records the order as committed. Fill fields are not available for this status; a supplied commission is still processed by the engine.",
-        "rolled_back": "Closes the order as rolled back and releases its pre-trade lock. The lock released is the order's own recorded reservation remainder, not the reported leaves quantity. Fill fields are not available for this status; a supplied commission is still processed by the engine.",
+        "rolled_back": "Closes the order as rolled back and releases the rest of its pre-trade lock, whatever leaves quantity is reported; a supplied commission is still processed.",
         "filled": "Records a fill and closes the order. Fill and leaves quantity are required.",
         "partially_filled": "Records a fill and leaves the order open. Fill and leaves quantity are required.",
-        "cancelled": "Closes the order and releases its pre-trade lock. The lock released is the order's own recorded reservation remainder, not the reported leaves quantity. Fill fields are not available for this status; a supplied commission is still processed by the engine."
+        "cancelled": "Closes the order and releases the rest of its pre-trade lock, whatever leaves quantity is reported; a supplied commission is still processed."
       },
       "finalFill": "Final fill (closes the order)",
       "force": "Force: bypass the check that prevents reports on finalized orders",
@@ -401,7 +401,7 @@
         "force": "Force",
         "forceBusy": "Forcing…",
         "forceTitle": "Force this order?",
-        "forceDescription": "The order proceeds without a pre-trade check. An order submitted to wait for execution reports is committed, then sent to its trading connection, or approved for its caller when it has none. An order submitted to settle at once is filled. This decision cannot be undone.",
+        "forceDescription": "The order proceeds as submitted, without a pre-trade check; this decision cannot be undone.",
         "title": "Order review",
         "retry": "Retry",
         "lastConfirm": "Last confirmation rejected",

@@ -159,6 +159,7 @@
     "applyAdvanced": "Aplicar filtro avanzado",
     "reset": "Restablecer filtros",
     "removeAdvanced": "Quitar filtro avanzado",
+    "removeAllAdvanced": "Quitar todos los filtros avanzados",
     "remove": "Quitar filtro: {{label}}",
     "operator": "Operador",
     "value": "Valor",

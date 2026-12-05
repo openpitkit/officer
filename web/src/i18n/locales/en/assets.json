@@ -109,7 +109,7 @@
     "description": "Group assets under a category, for example crypto or equity.",
     "codeLabel": "Class code",
     "titleLabel": "Title",
-    "titlePlaceholder": "Fiat currencies",
+    "titlePlaceholder": "A readable name for the class.",
     "notesLabel": "Description",
     "notesPlaceholder": "An optional note describing the class.",
     "notesHint": "Shown alongside the class in the dictionary.",

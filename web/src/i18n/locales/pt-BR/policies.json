@@ -2,9 +2,9 @@
   "ruleMode": {
     "label": "Modo da barreira",
     "descriptions": {
-      "review_with_hold": "Uma ordem bloqueada por esta barreira aguarda a revisão de um operador com seus fundos retidos. A confirmação repete o controle pré-negociação sem uma segunda retenção. A ordem prossegue se passar pelo controle e continua aguardando com os fundos retidos se não passar. O cancelamento libera os fundos.",
+      "review_with_hold": "Uma ordem bloqueada por esta barreira aguarda a revisão de um operador com seus fundos retidos até que uma confirmação passe pelo controle pré-negociação ou a ordem seja cancelada.",
       "reject": "Uma ordem bloqueada por esta barreira é rejeitada.",
-      "review_without_hold": "Uma ordem bloqueada por esta barreira aguarda a revisão de um operador. Até a confirmação, os fundos não são retidos e a ordem não é enviada."
+      "review_without_hold": "Uma ordem bloqueada por esta barreira aguarda a revisão de um operador sem ser enviada e sem reter fundos."
     }
   },
   "spotFundsMode": {
@@ -55,9 +55,7 @@
   },
   "filter": {
     "account": "Filtrar por conta",
-    "accountPlaceholder": "acc-1",
     "asset": "Filtrar por ativo",
-    "assetPlaceholder": "AAPL",
     "policy": "Filtrar por política",
     "allPolicies": "Todas as políticas",
     "advancedDescription": "Filtre por tipo de política e por valores numéricos das barreiras. Os filtros de conta e de ativo continuam na barra de filtros, com aplicação imediata."
@@ -119,12 +117,8 @@
     "policy": "Política",
     "scope": "Escopo",
     "account": "Conta",
-    "accountPlaceholder": "acc-1",
     "accountGroup": "Grupo de contas",
-    "accountGroupPlaceholder": "desk-a",
     "asset": "Ativo",
-    "assetPlaceholder": "AAPL",
-    "currencyPlaceholder": "USD",
     "accountCurrencyHint": "A moeda é obtida da conta.",
     "accountCurrencyMissingHint": "A conta não tem moeda definida. Defina uma moeda na conta ou no seu grupo antes de adicionar um limite de P&L.",
     "pnlAccountBoundsFootnote": "É necessário pelo menos um limite de P&L.",
@@ -133,7 +127,7 @@
     "atLeastOneFootnote": "É necessário pelo menos um valor.",
     "pnlBoundsFootnote": "São necessários a moeda e pelo menos um piso ou teto de P&L.",
     "modeFootnote": "É necessário escolher um modo.",
-    "fxFailSafeNote": "Proteção contra falha de FX: uma conta sob controle de P&L é bloqueada quando falta um dado obrigatório, por exemplo uma cotação FX necessária para avaliar o P&L realizado na moeda da conta. FX só é exigido quando necessário, não para ativos que já estão na moeda da conta nem para contas fora do controle de P&L.",
+    "fxFailSafeNote": "Proteção contra falha de FX: uma cotação FX só é exigida para um ativo fora da moeda da conta e só em contas sob controle de P&L.",
     "positionFailSafeNote": "Proteção contra falha de preço: uma conta sob controle de P&L é bloqueada quando falta um dado obrigatório, por exemplo o preço atual de um ativo em carteira ou uma cotação FX necessária para avaliar a posição aberta na moeda da conta. FX só é exigido quando necessário, não para ativos que já estão na moeda da conta nem para contas fora do controle de P&L.",
     "save": "Salvar"
   },

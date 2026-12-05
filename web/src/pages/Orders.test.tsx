@@ -3849,6 +3849,9 @@ describe("Orders venue list integration", () => {
         expect(
           screen.getByRole("button", { name: "More filters 1" }),
         ).toBeInTheDocument();
+        expect(
+          screen.getByRole("button", { name: "Remove all advanced filters" }),
+        ).toBeInTheDocument();
         await user.click(screen.getAllByRole("button", { name: "Next" })[0]);
         expect(filters()?.offset).toBeGreaterThan(0);
         await user.click(
@@ -6485,7 +6488,7 @@ describe("Order review panel", () => {
     expect(
       within(confirm).getByText(/without a pre-trade check/),
     ).toHaveTextContent(
-      "The order proceeds without a pre-trade check. An order submitted to wait for execution reports is committed, then sent to its trading connection, or approved for its caller when it has none. An order submitted to settle at once is filled. This decision cannot be undone.",
+      "The order proceeds as submitted, without a pre-trade check; this decision cannot be undone.",
     );
     expect(within(confirm).getByRole("button", { name: "Force" })).toHaveClass(
       ...buttonVariants({ variant: "danger", size: null }).split(" "),

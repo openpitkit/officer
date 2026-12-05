@@ -707,7 +707,7 @@ export function LimitDialog({
                           id="limit-account"
                           value={form.account}
                           spellCheck={false}
-                          placeholder={t("dialog.accountPlaceholder")}
+                          placeholder={t("accounts:createAccount.codeLabel")}
                           disabled={isEdit}
                           suggestions={searchableAccountSuggestions}
                           onChange={(v) =>
@@ -732,7 +732,7 @@ export function LimitDialog({
                           id="limit-account-group"
                           value={form.accountGroup}
                           spellCheck={false}
-                          placeholder={t("dialog.accountGroupPlaceholder")}
+                          placeholder={t("accounts:createGroup.codeLabel")}
                           disabled={isEdit}
                           suggestions={searchableAccountGroupSuggestions}
                           onChange={(v) =>
@@ -752,7 +752,7 @@ export function LimitDialog({
                           id="limit-asset"
                           value={form.asset}
                           spellCheck={false}
-                          placeholder={t("dialog.assetPlaceholder")}
+                          placeholder={t("assets:createAsset.codeLabel")}
                           disabled={isEdit}
                           suggestions={searchableAssetSuggestions}
                           onChange={(v) =>
@@ -866,7 +866,7 @@ export function LimitDialog({
                               placeholder={
                                 pnlAccount
                                   ? undefined
-                                  : t("dialog.currencyPlaceholder")
+                                  : t("assets:createAsset.codeLabel")
                               }
                               spellCheck={false}
                               aria-invalid={

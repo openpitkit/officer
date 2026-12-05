@@ -38,7 +38,6 @@
     },
     "currency": {
       "label": "CCY",
-      "placeholder": "USD",
       "ariaLabel": "Moneda del umbral de {{field}}",
       "required": "Seleccione la moneda en la que se indica el umbral. Este valor se lleva en la moneda propia de cada cuenta, por lo que no se puede comparar sin ella."
     }

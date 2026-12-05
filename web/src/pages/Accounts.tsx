@@ -803,7 +803,7 @@ function ListFilters({
                 }
               }}
             >
-              {tc("filters.removeAdvanced")}
+              {tc("filters.removeAllAdvanced")}
             </Button>
           </>
         ) : undefined
@@ -1193,7 +1193,6 @@ export function CreateAccountDialog({
               value={code}
               autoFocus
               spellCheck={false}
-              placeholder="acc-aapl-desk"
               onChange={(e) => setCode(e.target.value)}
               onClear={() => setCode("")}
               clearLabel={ta("filters.clearField")}
@@ -1224,7 +1223,7 @@ export function CreateAccountDialog({
                     value={group}
                     onChange={setGroup}
                     suggestions={groupSuggestions}
-                    placeholder="equity-desks"
+                    placeholder={ta("createGroup.codeLabel")}
                     spellCheck={false}
                     onClear={() => setGroup("")}
                     clearLabel={ta("filters.clearField")}
@@ -1247,7 +1246,7 @@ export function CreateAccountDialog({
               onChange={setCurrency}
               suggestions={assetSuggestionResult.codes}
               disabled={busy}
-              placeholder="USD"
+              placeholder={ta("assets:createAsset.codeLabel")}
               spellCheck={false}
               onClear={() => setCurrency("")}
               clearLabel={ta("filters.clearField")}
@@ -1364,7 +1363,6 @@ function CreateGroupDialog({ onCreated }: { onCreated: () => void }) {
               value={code}
               autoFocus
               spellCheck={false}
-              placeholder="equity-desks"
               onChange={(e) => setCode(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && codeTrimmed.length > 0) {
@@ -1403,7 +1401,7 @@ function CreateGroupDialog({ onCreated }: { onCreated: () => void }) {
               onChange={setCurrency}
               suggestions={assetSuggestionResult.codes}
               disabled={busy}
-              placeholder="USD"
+              placeholder={t("assets:createAsset.codeLabel")}
               spellCheck={false}
               onClear={() => setCurrency("")}
               clearLabel={t("filters.clearField")}
@@ -2298,7 +2296,7 @@ export function AssignGroupDialog({
                 value={group}
                 onChange={setGroup}
                 suggestions={groupSuggestions}
-                placeholder="equity-desks"
+                placeholder={t("createGroup.codeLabel")}
                 autoFocus
                 spellCheck={false}
                 disabled={busy}
@@ -2395,7 +2393,7 @@ function GroupCurrencyDialog({
               onChange={setCurrency}
               suggestions={assetSuggestionResult.codes}
               disabled={busy}
-              placeholder="USD"
+              placeholder={t("assets:createAsset.codeLabel")}
               spellCheck={false}
               onClear={() => setCurrency("")}
               clearLabel={t("filters.clearField")}

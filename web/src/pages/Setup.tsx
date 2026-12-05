@@ -213,6 +213,7 @@ function Wizard({ pass }: { pass: WizardPass }) {
   const { t } = useTranslation("setup");
   const { t: tc } = useTranslation();
   const { t: ts } = useTranslation("service");
+  const { t: tp } = useTranslation("policies");
   const client = useApiClient();
   const { restartService, putLimit } = useOfficerApi();
   const admit = useStartupAdmit();
@@ -444,7 +445,9 @@ function Wizard({ pass }: { pass: WizardPass }) {
       case "accounts":
         return accounts?.mode ? ts(`accountMode.modes.${accounts.mode}`) : null;
       case "funds":
-        return fundsShown === null ? null : t(`funds.rail.${fundsShown}`);
+        return fundsShown === null
+          ? null
+          : tp(`spotFundsMode.modes.${fundsShown}.title`);
       case "encryption":
         if (ahead(index)) {
           return null;

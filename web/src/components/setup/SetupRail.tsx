@@ -92,14 +92,16 @@ export function SetupRail({
                   >
                     {passed ? <Check className="h-3 w-3" /> : index + 1}
                   </span>
-                  <span className="min-w-0 flex-1 truncate">
-                    {t(`rail.steps.${id}`)}
+                  {/* A value too long to sit beside the step name moves to
+                      a line of its own, so neither is cut. */}
+                  <span className="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-2">
+                    <span>{t(`rail.steps.${id}`)}</span>
+                    {value !== null && (
+                      <span className="ml-auto text-right text-[0.6875rem] text-muted">
+                        {value}
+                      </span>
+                    )}
                   </span>
-                  {value !== null && (
-                    <span className="max-w-[8rem] shrink-0 truncate text-[0.6875rem] text-muted">
-                      {value}
-                    </span>
-                  )}
                 </button>
               </li>
             );

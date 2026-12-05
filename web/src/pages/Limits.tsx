@@ -947,7 +947,7 @@ export function Limits() {
           <AutocompleteFilterField
             label={t("filter.account")}
             value={accountDraft}
-            placeholder={t("filter.accountPlaceholder")}
+            placeholder={t("accounts:createAccount.codeLabel")}
             suggestions={visibleAccountSuggestions}
             onChange={(value) => {
               if (accountGlobalLocked && value.trim() === "") {
@@ -972,7 +972,7 @@ export function Limits() {
         <AutocompleteFilterField
           label={t("filter.asset")}
           value={assetDraft}
-          placeholder={t("filter.assetPlaceholder")}
+          placeholder={t("assets:createAsset.codeLabel")}
           suggestions={assetSuggestions.codes}
           onChange={setAssetDraft}
           onSuggestionSelect={(value) => applyIdentityField("asset", value)}

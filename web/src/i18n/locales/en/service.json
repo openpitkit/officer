@@ -203,12 +203,7 @@
     },
     "warning": {
       "title": "Without a token, Officer is open to everything on this computer",
-      "who": "Who can use it:",
-      "programs": "any program on this computer;",
-      "containers": "any container on Docker's default network;",
-      "agents": "any AI agent with a terminal here - it calls the REST API directly and steps around the limits you set for it in MCP.",
-      "what": "What they can do: read everything, change and remove limits, unblock accounts, turn on agent commands, delete all data, send orders through your trading connections.",
-      "pages": "Web pages open in your browser stay locked out in both modes.",
+      "consequence": "Any program on this computer, any container on Docker's default network and any AI agent with a terminal here, through the REST API and past the limits you set for it in MCP, can read everything, change and remove limits, unblock accounts, turn on agent commands, delete all data and send orders through your trading connections; only web pages in your browser stay locked out.",
       "close": "To close it, choose Token and password and set a panel password. Officer switches at once, without a restart.",
       "acknowledge": "I understand: any software on this computer can control Officer."
     }

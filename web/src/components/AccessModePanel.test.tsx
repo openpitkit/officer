@@ -168,12 +168,7 @@ describe("AccessModePanel", () => {
     expect(screen.getByRole("radio", { name: "No token" })).toBeChecked();
     expect(screen.getByText(WARNING_TITLE)).toBeInTheDocument();
     for (const line of [
-      "Who can use it:",
-      "any program on this computer;",
-      "any container on Docker's default network;",
-      "any AI agent with a terminal here - it calls the REST API directly and steps around the limits you set for it in MCP.",
-      "What they can do: read everything, change and remove limits, unblock accounts, turn on agent commands, delete all data, send orders through your trading connections.",
-      "Web pages open in your browser stay locked out in both modes.",
+      "Any program on this computer, any container on Docker's default network and any AI agent with a terminal here, through the REST API and past the limits you set for it in MCP, can read everything, change and remove limits, unblock accounts, turn on agent commands, delete all data and send orders through your trading connections; only web pages in your browser stay locked out.",
       "To close it, choose Token and password and set a panel password. Officer switches at once, without a restart.",
     ]) {
       expect(screen.getByText(line)).toBeInTheDocument();

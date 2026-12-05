@@ -1288,6 +1288,29 @@ describe("Positions adjustment panel", () => {
     ).toHaveValue("600");
   });
 
+  it("shows empty balances as the empty state alone, and the draft without it", async () => {
+    const user = userEvent.setup();
+    useBalancesMock.mockReturnValue(readyPage<Balance>([]));
+    renderPositions();
+
+    expect(screen.getByText("No balances")).toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(screen.queryByText("New position")).not.toBeInTheDocument();
+
+    await user.click(
+      screen.getAllByRole("button", { name: /^adjustment$/i }).at(-1)!,
+    );
+
+    const panel = screen.getByRole("region", { name: "Adjustment" });
+    expect(screen.queryByText("No balances")).not.toBeInTheDocument();
+    expect(screen.getByRole("table")).toBeInTheDocument();
+
+    await user.click(within(panel).getByRole("button", { name: "Close" }));
+
+    expect(screen.getByText("No balances")).toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  });
+
   it("suggests known accounts and assets inside the draft panel", async () => {
     const user = userEvent.setup();
     renderPositions();
@@ -1380,6 +1403,11 @@ describe("Positions business CSV", () => {
     );
     expect(screen.getByText(/active filters/i)).toBeInTheDocument();
     expect(screen.getByText(/available: Equals 10/i)).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: "Remove all advanced filters" }),
+    );
+    expect(screen.queryByText(/available: Equals 10/i)).not.toBeInTheDocument();
   });
 
   it("maps less-than position ranges to the max query bound", async () => {
