@@ -35,7 +35,7 @@ import type { AlertList } from "./api";
 import unreadIcon from "./favicon-unread.svg?no-inline";
 import { NotificationPermissionNotice } from "./NotificationPermissionNotice";
 import type { ActionableAlert } from "./registry";
-import { Detail, summary } from "./TradingAccessAlert";
+import { mixedTradingAccess } from "./TradingAccessAlert";
 
 class BrowserNotification extends EventTarget {
   static permission: NotificationPermission;
@@ -84,7 +84,7 @@ async function openTab() {
   vi.resetModules();
   const tab = await import("./browserNotifications");
   const { registerAlertRenderer } = await import("./registry");
-  registerAlertRenderer(initial.type, { summary, Detail });
+  registerAlertRenderer(initial.type, mixedTradingAccess);
   return tab.useBrowserNotifications;
 }
 

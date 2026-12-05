@@ -21,7 +21,7 @@ import "errors"
 
 // ErrTradingAccessNotification means access was committed but its warning could
 // not be inspected, published or delivered. Retrying the mutation is not recovery.
-var ErrTradingAccessNotification = registerSentinel(errors.New("access change was saved, but its mixed paper/live warning could not be published or delivered; review current access and alerts before retrying"))
+var ErrTradingAccessNotification = registerSentinel(errors.New("access change was saved, but its trading access warning could not be published or delivered; review current access and alerts before retrying"))
 
 // TradingAccessNotificationError isolates a warning failure from independent
 // operational failures joined after an already committed administrative change.

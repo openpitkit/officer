@@ -132,3 +132,87 @@ it("does not classify an account dialog until group membership is known", () => 
   );
   expect(screen.getByRole("note")).toHaveAccessibleName(/both paper and live/);
 });
+
+it.each([
+  { surface: "account cell", groupSubject: false },
+  { surface: "account dialog", groupSubject: false },
+  { surface: "group dialog", groupSubject: true },
+])(
+  "shows the live connections note in the $surface",
+  ({ surface, groupSubject }) => {
+    const secondLive = connection("second-live", "live", [
+      { account: "desk", accountGroup: "", venueAccount: "", group: "" },
+      { account: "", accountGroup: "group", venueAccount: "", group: "" },
+    ]);
+    const show = (current: TradingSnapshot) => (
+      <I18nextProvider i18n={i18n}>
+        {surface === "account cell" ? (
+          <AccountVenueAccess
+            account="desk"
+            group="group"
+            snapshot={current}
+            onOpen={vi.fn()}
+          />
+        ) : (
+          <AccountTradingAccessWarning
+            subject={
+              groupSubject ? { accountGroup: "group" } : { account: "desk" }
+            }
+            group={groupSubject ? null : "group"}
+            snapshot={current}
+          />
+        )}
+      </I18nextProvider>
+    );
+    const groupMixedText =
+      "This group's grants give each member account access to both paper and live venue accounts, including through disabled connections. Check the destination mode before sending orders.";
+    const groupMultipleLiveText =
+      "This group's grants give each member account access to more than one live connection. Those connections share that account's balance and limits in Officer.";
+    const mixed = groupSubject
+      ? groupMixedText
+      : /This account has access to both paper and live/;
+    const multipleLive = groupSubject
+      ? groupMultipleLiveText
+      : /This account has access to more than one live connection/;
+    const { rerender } = render(show(snapshot));
+    expect(screen.getByRole("note")).toHaveAccessibleName(mixed);
+    expect(
+      screen.queryByRole("note", { name: multipleLive }),
+    ).not.toBeInTheDocument();
+    rerender(
+      show({ ...snapshot, connections: [...snapshot.connections, secondLive] }),
+    );
+    const mixedNote = screen.getByRole("note", { name: mixed });
+    const multipleLiveNote = screen.getByRole("note", { name: multipleLive });
+    expect(mixedNote).toBeVisible();
+    expect(multipleLiveNote).toBeVisible();
+    expect(mixedNote).toHaveAttribute(
+      "title",
+      mixedNote.getAttribute("aria-label"),
+    );
+    expect(multipleLiveNote).toHaveAttribute(
+      "title",
+      multipleLiveNote.getAttribute("aria-label"),
+    );
+    if (surface === "account cell") {
+      expect(mixedNote.querySelector("svg")).toHaveClass("lucide-circle-alert");
+      expect(multipleLiveNote.querySelector("svg")).toHaveClass("lucide-info");
+      expect(mixedNote).toHaveClass("text-[var(--warn)]");
+      expect(multipleLiveNote).not.toHaveClass("text-[var(--warn)]");
+    }
+    if (groupSubject) {
+      expect(screen.getByText(groupMixedText)).toBeVisible();
+      expect(screen.getByText(groupMultipleLiveText)).toBeVisible();
+    }
+    rerender(
+      show({
+        ...snapshot,
+        connections: [
+          ...snapshot.connections.filter((row) => row.mode === "live"),
+          secondLive,
+        ],
+      }),
+    );
+    expect(screen.getByRole("note")).toHaveAccessibleName(multipleLive);
+  },
+);

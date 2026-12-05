@@ -28,27 +28,30 @@ import (
 	"go.openpit.dev/officer/framework/domain"
 )
 
-const mixedTradingAccessAlert = "mixed_trading_access"
+const (
+	mixedTradingAccessAlert      = "mixed_trading_access"
+	multipleLiveConnectionsAlert = "multiple_live_connections"
+)
 
-type mixedTradingAccessPayload struct {
+type tradingAccessAlertPayload struct {
 	Account domain.AccountID `json:"account"`
 	Title   string           `json:"title"`
 }
 
-func mixedTradingAccessType(visible func(context.Context, domain.AccountID) (bool, error)) alerts.Type {
+func tradingAccessAlertType(alertType, name string, visible func(context.Context, domain.AccountID) (bool, error)) alerts.Type {
 	return alerts.Type{
-		Name:    mixedTradingAccessAlert,
-		Visible: accountAlertVisibility(visible, "mixed trading access"),
+		Name:    alertType,
+		Visible: accountAlertVisibility(visible, name),
 		Validate: func(raw json.RawMessage) error {
 			var payload struct {
 				Account *domain.AccountID `json:"account"`
 				Title   *string           `json:"title"`
 			}
 			if err := json.Unmarshal(raw, &payload); err != nil {
-				return fmt.Errorf("mixed trading access payload: %w", err)
+				return fmt.Errorf("%s payload: %w", name, err)
 			}
 			if payload.Account == nil || payload.Title == nil {
-				return fmt.Errorf("mixed trading access requires account and title")
+				return fmt.Errorf("%s requires account and title", name)
 			}
 			return domain.Internal(domain.ValidateAccountID(*payload.Account))
 		},
@@ -86,19 +89,19 @@ func validateEmptyAlertInput(raw json.RawMessage) error {
 	return nil
 }
 
-func publishMixedTradingAccess(service *alerts.Service) func(context.Context, domain.Account, domain.Caller) error {
+func publishTradingAccessAlert(service *alerts.Service, alertType string) func(context.Context, domain.Account, domain.Caller) error {
 	return func(ctx context.Context, account domain.Account, caller domain.Caller) error {
 		id, err := domain.NewExternalID()
 		if err != nil {
 			return err
 		}
-		payload, err := json.Marshal(mixedTradingAccessPayload{Account: account.Code, Title: account.Title})
+		payload, err := json.Marshal(tradingAccessAlertPayload{Account: account.Code, Title: account.Title})
 		if err != nil {
 			return err
 		}
 		// One event identity belongs to this publication. Service.Publish stores it
 		// before delivery and reports delivery failures without changing access.
-		event := alerts.Event{ID: id.String(), Type: mixedTradingAccessAlert, At: time.Now().UTC(), Source: caller.Source, Payload: payload}
+		event := alerts.Event{ID: id.String(), Type: alertType, At: time.Now().UTC(), Source: caller.Source, Payload: payload}
 		return service.Publish(auth.ContextWithCaller(ctx, caller), event)
 	}
 }

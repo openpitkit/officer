@@ -367,7 +367,7 @@ func TestMixedAlertChannelReentryAndRetainedContextOwnCompletion(t *testing.T) {
 	nestedDeliveryErr := errors.New("private nested channel failure")
 	delivered := make(map[domain.AccountID]int)
 	channel := alerts.Channel{Name: "reentrant", Deliver: func(ctx context.Context, event alerts.Event) error {
-		var payload mixedTradingAccessPayload
+		var payload tradingAccessAlertPayload
 		if err := json.Unmarshal(event.Payload, &payload); err != nil {
 			return err
 		}
@@ -461,25 +461,46 @@ func TestMixedAlertBackendDeliveryReleasesTradingLock(t *testing.T) {
 	}
 }
 
-func TestMixedAlertInstalledAccountScopeAcrossRESTAndMCP(t *testing.T) {
-	for _, mode := range []string{accountmode.ModeSingle, accountmode.ModeMulti} {
-		t.Run(mode, func(t *testing.T) {
+func TestTradingAccessAlertInstalledAccountScopeAcrossRESTAndMCP(t *testing.T) {
+	for _, test := range []struct {
+		alertType string
+		mode      string
+	}{
+		{mixedTradingAccessAlert, accountmode.ModeSingle},
+		{mixedTradingAccessAlert, accountmode.ModeMulti},
+		{multipleLiveConnectionsAlert, accountmode.ModeSingle},
+		{multipleLiveConnectionsAlert, accountmode.ModeMulti},
+	} {
+		t.Run(test.alertType+"/"+test.mode, func(t *testing.T) {
 			delivered := 0
 			app, local, realm, opened, service := mixedAlertApp(t, []alerts.Channel{{Name: "trusted", Deliver: func(context.Context, alerts.Event) error { delivered++; return nil }}})
 			handler, err := app.BuildServeHandler(nil, "/mcp")
 			if err != nil {
 				t.Fatal(err)
 			}
-			accesstest.CompleteOpen(t, handler, accountmode.Request{Mode: mode, Account: func() string {
-				if mode == accountmode.ModeSingle {
+			accesstest.CompleteOpen(t, handler, accountmode.Request{Mode: test.mode, Account: func() string {
+				if test.mode == accountmode.ModeSingle {
 					return "default"
 				}
 				return ""
 			}()}, false)
 			caller := domain.Caller{Source: domain.SourcePanel, Principal: domain.PrincipalOperator}
 			ctx := auth.ContextWithCaller(t.Context(), caller)
-			paper, live := seedMixedAlertConnections(t, realm)
-			if err := local.PutTradingAccess(ctx, node.NewMutationKey(), domain.TradingAccess{Account: "hidden", Connection: paper}, false, caller); err != nil {
+			first, second := seedMixedAlertConnections(t, realm)
+			if test.alertType == multipleLiveConnectionsAlert {
+				connection, err := realm.CreateTradingConnection(ctx, domain.TradingConnection{
+					Provider: domain.TradingProviderAlpaca, Mode: domain.TradingModeLive,
+					Label: "second-live", VenueIdentity: "second-live", Credentials: `{}`,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := realm.SetTradingConnectionFeeAccount(ctx, connection.ExternalID, "default"); err != nil {
+					t.Fatal(err)
+				}
+				first, second = second, connection.ExternalID
+			}
+			if err := local.PutTradingAccess(ctx, node.NewMutationKey(), domain.TradingAccess{Account: "hidden", Connection: first}, false, caller); err != nil {
 				t.Fatal(err)
 			}
 			archive, err := realm.ExportBackup(ctx, backup.Scope{Sections: []backup.Section{backup.SectionTrading}})
@@ -487,13 +508,16 @@ func TestMixedAlertInstalledAccountScopeAcrossRESTAndMCP(t *testing.T) {
 				t.Fatal(err)
 			}
 			archive.Manifest.Source = "test"
-			archive.Data.TradingAccess = append(archive.Data.TradingAccess, backup.TradingAccess{Account: "hidden", Connection: live})
+			archive.Data.TradingAccess = append(archive.Data.TradingAccess, backup.TradingAccess{Account: "hidden", Connection: second})
 			if _, err := app.Service().RestoreBackup(ctx, archive, backup.RestoreOptions{Scope: backup.Scope{Sections: []backup.Section{backup.SectionTrading}}, Mode: backup.RestoreModeOverwrite}); err != nil {
 				t.Fatal(err)
 			}
 			rows, err := realm.(alerts.Store).ListAlerts(ctx, domain.PrincipalOperator)
 			if err != nil || len(rows) != 1 || delivered != 1 {
 				t.Fatalf("trusted persistence/delivery rows=%+v deliveries=%d err=%v", rows, delivered, err)
+			}
+			if rows[0].Type != test.alertType {
+				t.Fatalf("stored alert type = %q, want %q", rows[0].Type, test.alertType)
 			}
 			id := rows[0].ID
 			agentCtx := auth.ContextWithCaller(t.Context(), domain.Caller{Source: domain.SourceMCP, Principal: domain.PrincipalOperator})
@@ -502,13 +526,13 @@ func TestMixedAlertInstalledAccountScopeAcrossRESTAndMCP(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := 1
-			if mode == accountmode.ModeSingle {
+			if test.mode == accountmode.ModeSingle {
 				want = 0
 			}
 			if listed.Total != want || listed.Unread != want || len(listed.Alerts) != want {
-				t.Fatalf("scoped list=%+v", listed)
+				t.Fatalf("scoped list total=%d unread=%d alerts=%d, want all %d", listed.Total, listed.Unread, len(listed.Alerts), want)
 			}
-			if mode == accountmode.ModeSingle {
+			if test.mode == accountmode.ModeSingle {
 				if _, err := service.Detail(agentCtx, id); !errors.Is(err, domain.ErrNotFound) {
 					t.Fatalf("hidden detail: %v", err)
 				}
@@ -549,7 +573,7 @@ func TestMixedAlertInstalledAccountScopeAcrossRESTAndMCP(t *testing.T) {
 			if rest.Code != 200 || strings.Contains(rest.Body.String(), "Secret desk") != (want == 1) {
 				t.Fatalf("scoped REST list=%d %s", rest.Code, rest.Body)
 			}
-			if mode == accountmode.ModeSingle {
+			if test.mode == accountmode.ModeSingle {
 				for _, test := range []struct{ method, path, body string }{{"GET", "/api/v1/alerts/" + id, ""}, {"PUT", "/api/v1/alerts/" + id + "/read", `{"read":true}`}, {"POST", "/api/v1/alerts/" + id + "/actions/acknowledge", `{"input":{}}`}} {
 					rec := request(test.method, test.path, test.body, apiToken, "")
 					if rec.Code != 404 || strings.Contains(rec.Body.String(), "hidden") || strings.Contains(rec.Body.String(), "Secret desk") {
@@ -606,7 +630,7 @@ func TestAlertRegistrationFailuresAreInternal(t *testing.T) {
 	for _, defect := range []string{"store", "type name", "validator", "actions", "duplicate type", "action name", "action validator", "handler", "channel name", "delivery", "duplicate channel"} {
 		t.Run(defect, func(t *testing.T) {
 			var st alerts.Store = storedFailureAlert{}
-			typ := mixedTradingAccessType(nil)
+			typ := tradingAccessAlertType(mixedTradingAccessAlert, "mixed trading access", nil)
 			types := []alerts.Type{typ}
 			var channels []alerts.Channel
 			switch defect {
@@ -652,7 +676,7 @@ func TestAlertInternalFailures(t *testing.T) {
 		t.Run(defect, func(t *testing.T) {
 			event := alerts.Event{ID: "event", Type: mixedTradingAccessAlert, At: time.Now().UTC(), Source: domain.SourceSystem, Payload: json.RawMessage(`{"account":"desk","title":"Desk"}`)}
 			caller := domain.Caller{Source: domain.SourcePanel, Principal: domain.PrincipalOperator}
-			typ := mixedTradingAccessType(func(context.Context, domain.AccountID) (bool, error) { return true, nil })
+			typ := tradingAccessAlertType(mixedTradingAccessAlert, "mixed trading access", func(context.Context, domain.AccountID) (bool, error) { return true, nil })
 			publish := false
 			switch defect {
 			case "stored type":
@@ -718,7 +742,7 @@ func TestAlertInternalFailures(t *testing.T) {
 
 func TestRegisteredMixedTradingAccessAlertAndAcknowledgement(t *testing.T) {
 	for _, raw := range []string{`null`, `{}`, `{"account":"desk","title":null}`, `{"account":null,"title":"Desk"}`} {
-		if err := mixedTradingAccessType(func(context.Context, domain.AccountID) (bool, error) { return true, nil }).Validate(json.RawMessage(raw)); !internalFailureAnswer(err) {
+		if err := tradingAccessAlertType(mixedTradingAccessAlert, "mixed trading access", func(context.Context, domain.AccountID) (bool, error) { return true, nil }).Validate(json.RawMessage(raw)); !internalFailureAnswer(err) {
 			t.Fatalf("invalid payload accepted: %s, %v", raw, err)
 		}
 	}
@@ -741,7 +765,7 @@ func TestRegisteredMixedTradingAccessAlertAndAcknowledgement(t *testing.T) {
 		}
 	}
 	state := realm.(alerts.Store)
-	service, err := alerts.New(state, []alerts.Type{mixedTradingAccessType(func(context.Context, domain.AccountID) (bool, error) { return true, nil })}, nil)
+	service, err := alerts.New(state, []alerts.Type{tradingAccessAlertType(mixedTradingAccessAlert, "mixed trading access", func(context.Context, domain.AccountID) (bool, error) { return true, nil })}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -750,7 +774,7 @@ func TestRegisteredMixedTradingAccessAlertAndAcknowledgement(t *testing.T) {
 		t.Fatalf("registered publication: %+v, %v", list, err)
 	}
 	event := list.Alerts[0]
-	var payload mixedTradingAccessPayload
+	var payload tradingAccessAlertPayload
 	if err := json.Unmarshal(event.Payload, &payload); err != nil || payload.Account != "desk" || payload.Title != "Desk" || event.Type != mixedTradingAccessAlert {
 		t.Fatalf("payload=%+v event=%+v err=%v", payload, event, err)
 	}
@@ -778,11 +802,61 @@ func TestRegisteredMixedTradingAccessAlertAndAcknowledgement(t *testing.T) {
 	}
 }
 
+func TestRegisteredMultipleLiveConnectionsAlert(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		provider string
+		mode     domain.TradingMode
+		want     int
+	}{
+		{"two live", domain.TradingProviderAlpaca, domain.TradingModeLive, 1},
+		{"live execution and alpaca", "execution", domain.TradingModeLive, 1},
+		{"live and paper", domain.TradingProviderAlpaca, domain.TradingModePaper, 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, local, realm, _, _ := mixedAlertApp(t, nil)
+			caller := domain.Caller{Source: domain.SourcePanel, Principal: domain.PrincipalOperator}
+			ctx := auth.ContextWithCaller(t.Context(), caller)
+			_, live := seedMixedAlertConnections(t, realm)
+			second, err := realm.CreateTradingConnection(ctx, domain.TradingConnection{
+				Provider: test.provider, Mode: test.mode, Label: "second",
+				VenueIdentity: "second", Credentials: `{}`,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, connection := range []domain.ExternalID{live, second.ExternalID} {
+				if err := local.PutTradingAccess(ctx, node.NewMutationKey(), domain.TradingAccess{Account: "hidden", Connection: connection}, false, caller); err != nil {
+					t.Fatal(err)
+				}
+			}
+			events, err := realm.(alerts.Store).ListAlerts(ctx, caller.Principal)
+			if err != nil {
+				t.Fatal(err)
+			}
+			count := 0
+			for _, event := range events {
+				if event.Type != multipleLiveConnectionsAlert {
+					continue
+				}
+				count++
+				var payload tradingAccessAlertPayload
+				if err := json.Unmarshal(event.Payload, &payload); err != nil || payload.Account != "hidden" || payload.Title != "Secret desk" {
+					t.Fatalf("multiple live connections payload = %+v, %v", payload, err)
+				}
+			}
+			if count != test.want {
+				t.Fatalf("multiple_live_connections alerts = %d, want %d", count, test.want)
+			}
+		})
+	}
+}
+
 func TestMixedTradingAccessDeliveryFailurePersistsOnePublication(t *testing.T) {
 	_, realm, _ := buildTestApp(t, nil, nil)
 	ctx := auth.ContextWithCaller(context.Background(), domain.Caller{Source: domain.SourcePanel, Principal: domain.PrincipalOperator})
 	state := realm.(alerts.Store)
-	service, err := alerts.New(state, []alerts.Type{mixedTradingAccessType(func(context.Context, domain.AccountID) (bool, error) { return true, nil })}, []alerts.Channel{{Name: "failed", Deliver: func(ctx context.Context, event alerts.Event) error {
+	service, err := alerts.New(state, []alerts.Type{tradingAccessAlertType(mixedTradingAccessAlert, "mixed trading access", func(context.Context, domain.AccountID) (bool, error) { return true, nil })}, []alerts.Channel{{Name: "failed", Deliver: func(ctx context.Context, event alerts.Event) error {
 		if _, err := state.GetAlert(ctx, event.ID, domain.PrincipalOperator); err != nil {
 			t.Fatalf("delivered before persistence: %v", err)
 		}
@@ -795,7 +869,7 @@ func TestMixedTradingAccessDeliveryFailurePersistsOnePublication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := publishMixedTradingAccess(service)(ctx, domain.Account{Code: "desk", Title: "Desk"}, caller); err == nil {
+	if err := publishTradingAccessAlert(service, mixedTradingAccessAlert)(ctx, domain.Account{Code: "desk", Title: "Desk"}, caller); err == nil {
 		t.Fatal("delivery failure hidden")
 	}
 	list, err := service.List(ctx)

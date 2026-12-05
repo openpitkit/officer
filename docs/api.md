@@ -740,6 +740,10 @@ change that first creates mixed paper/live access publishes an account-named
 warning alert. Repeated writes while already mixed do not repeat it; removing
 the mixed access and later restoring it publishes another alert. The panel
 shows a current warning beside its effective venue count and in its access dialog.
+A change that takes an account from fewer than two to at least two distinct
+live connections of any provider publishes one `multiple_live_connections`
+alert. While the account has at least two, the panel notes that they share its
+balance and limits in Officer.
 
 Execution (provider `execution`) uses the same simulator, credentials,
 order route and execution policy in paper or live mode. The send operation
@@ -749,10 +753,10 @@ codes use `execution` in place of `test`.
 Account `venueAccess` sorting orders by the effective number of distinct
 connections, combining direct and inherited grants, including disabled
 connections and deduplicating overlap. The row's `venueAccess` flag and the
-`any`/`none` filters retain their boolean meaning. Mixed-access alert reads and
-acknowledgement use the installed account scope; hidden events contribute no
-unread or total count. Delivery completes synchronously after administrative
-locks and restore runtime completion. Warning-only failures use
+`any`/`none` filters retain their boolean meaning. Reads and acknowledgement for
+both trading-access alert types use the installed account scope. Hidden events
+contribute no unread or total count. Delivery completes synchronously after
+administrative locks and restore runtime completion. Warning-only failures use
 `trading_access_notification_failed`; joined operational completion failures use
 `trading_access_completion_failed` and require service reconciliation as well.
 Acknowledging the alert records awareness and changes no access or orders.

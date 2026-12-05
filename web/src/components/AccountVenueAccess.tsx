@@ -15,7 +15,7 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-import { CircleAlert, Users } from "lucide-react";
+import { CircleAlert, Info, Users } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import type { TradingAccessSubject, TradingSnapshot } from "@/api/types";
@@ -28,7 +28,7 @@ function accountVenueAccess(
   group: string | null,
 ) {
   let paper = false;
-  let live = false;
+  const live = new Set<string>();
   let inherited = false;
   const connections = new Set<string>();
   for (const connection of snapshot.connections) {
@@ -45,12 +45,17 @@ function accountVenueAccess(
     connections.add(connection.id);
     inherited ||= !own && fromGroup;
     paper ||= connection.mode === "paper";
-    live ||= connection.mode === "live";
+    if (connection.mode === "live") live.add(connection.id);
   }
-  return { count: connections.size, mixed: paper && live, inherited };
+  return {
+    count: connections.size,
+    mixed: paper && live.size > 0,
+    multipleLive: live.size >= 2,
+    inherited,
+  };
 }
 
-/** Dialog warning uses the same effective-access summary as the account cell. */
+/** Dialog notes use the same effective-access summary as the account cell. */
 export function AccountTradingAccessWarning({
   snapshot,
   subject,
@@ -61,33 +66,65 @@ export function AccountTradingAccessWarning({
   group: string | null;
 }) {
   const { t } = useTranslation("accounts");
-  if (
-    (subject.account !== undefined && group === null) ||
-    !accountVenueAccess(snapshot, subject, group).mixed
-  )
-    return null;
+  if (subject.account !== undefined && group === null) return null;
+  const { mixed, multipleLive } = accountVenueAccess(snapshot, subject, group);
+  if (!mixed && !multipleLive) return null;
+  const subjectKey = subject.accountGroup === undefined ? "account" : "group";
   return (
-    <div className="flex items-center gap-2 text-sm">
-      <MixedTradingAccessWarning />
-      {t("mixedTradingAccess")}
-    </div>
+    <>
+      {mixed && (
+        <TradingAccessNote
+          text={t(`mixedTradingAccess.${subjectKey}`)}
+          tone="warn"
+          showText
+        />
+      )}
+      {multipleLive && (
+        <TradingAccessNote
+          text={t(`multipleLiveConnections.${subjectKey}`)}
+          tone="info"
+          showText
+        />
+      )}
+    </>
   );
 }
 
-/** Current access warning, independent of connection health and enabled state. */
-export function MixedTradingAccessWarning() {
-  const { t } = useTranslation("accounts");
-  const warning = t("mixedTradingAccess");
-  return (
+function TradingAccessNote({
+  text,
+  tone,
+  showText,
+}: {
+  text: string;
+  tone: "warn" | "info";
+  showText: boolean;
+}) {
+  const icon = (
     <span
       role="note"
       tabIndex={0}
-      title={warning}
-      aria-label={warning}
-      className="inline-flex shrink-0 text-[var(--warn)]"
+      title={text}
+      aria-label={text}
+      className={
+        tone === "warn"
+          ? "inline-flex shrink-0 text-[var(--warn)]"
+          : "inline-flex shrink-0"
+      }
     >
-      <CircleAlert size={14} aria-hidden="true" />
+      {tone === "warn" ? (
+        <CircleAlert size={14} aria-hidden="true" />
+      ) : (
+        <Info size={12} aria-hidden="true" />
+      )}
     </span>
+  );
+  return showText ? (
+    <div className="flex items-center gap-2 text-sm">
+      {icon}
+      {text}
+    </div>
+  ) : (
+    icon
   );
 }
 
@@ -119,7 +156,20 @@ export function AccountVenueAccess({
           <Users size={12} aria-hidden="true" />
         </span>
       )}
-      {summary?.mixed && <MixedTradingAccessWarning />}
+      {summary?.mixed && (
+        <TradingAccessNote
+          text={t("mixedTradingAccess.account")}
+          tone="warn"
+          showText={false}
+        />
+      )}
+      {summary?.multipleLive && (
+        <TradingAccessNote
+          text={t("multipleLiveConnections.account")}
+          tone="info"
+          showText={false}
+        />
+      )}
       <span className="ml-auto flex shrink-0">
         <VenueAccessButton title={t("venueAccessTitle")} onClick={onOpen} />
       </span>

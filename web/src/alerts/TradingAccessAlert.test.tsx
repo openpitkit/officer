@@ -21,7 +21,9 @@ import { I18nextProvider } from "react-i18next";
 import { beforeEach, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import type { ActionableAlert } from "./registry";
-import { summary, Detail } from "./TradingAccessAlert";
+import { getAlertRenderer } from "./registry";
+import { registerAlerts } from "./register";
+import { mixedTradingAccess } from "./TradingAccessAlert";
 
 const alert: ActionableAlert = {
   id: "event",
@@ -40,8 +42,12 @@ it("names the account safely and acknowledges using only the registered action",
   const resolve = vi.fn().mockResolvedValue(undefined);
   const { container } = render(
     <I18nextProvider i18n={i18n}>
-      <span>{summary(alert, i18n.t)}</span>
-      <Detail alert={alert} pending={false} resolve={resolve} />
+      <span>{mixedTradingAccess.summary(alert, i18n.t)}</span>
+      <mixedTradingAccess.Detail
+        alert={alert}
+        pending={false}
+        resolve={resolve}
+      />
     </I18nextProvider>,
   );
   expect(screen.getByText(/Paper and live access:/)).toHaveTextContent(
@@ -56,7 +62,7 @@ it("names the account safely and acknowledges using only the registered action",
 it("offers no unregistered action", () => {
   render(
     <I18nextProvider i18n={i18n}>
-      <Detail
+      <mixedTradingAccess.Detail
         alert={{ ...alert, actions: [] }}
         pending={false}
         resolve={vi.fn()}
@@ -64,4 +70,38 @@ it("offers no unregistered action", () => {
     </I18nextProvider>,
   );
   expect(screen.queryByRole("button")).not.toBeInTheDocument();
+});
+
+it("renders and acknowledges the registered live-connections alert", async () => {
+  registerAlerts();
+  const liveAlert = { ...alert, type: "multiple_live_connections" };
+  const renderer = getAlertRenderer(liveAlert.type);
+  expect(renderer).toBeDefined();
+  if (!renderer) throw new Error("Missing live-connections renderer");
+  const resolve = vi.fn().mockResolvedValue(undefined);
+  const invalid = { ...liveAlert, payload: { account: "desk" } };
+  render(
+    <I18nextProvider i18n={i18n}>
+      <renderer.Detail alert={liveAlert} pending={false} resolve={resolve} />
+      <renderer.Detail alert={invalid} pending={false} resolve={resolve} />
+    </I18nextProvider>,
+  );
+  expect(renderer.summary(liveAlert, i18n.t)).toBe(
+    "Several live connections: <script>Desk</script> (desk)",
+  );
+  expect(
+    screen.getByText(
+      /They all share this account's balance and limits in Officer/,
+    ),
+  ).toHaveTextContent(
+    "Account <script>Desk</script> (desk) now has access to more than one live connection.",
+  );
+  const invalidText =
+    "The live-connections alert has an invalid account payload.";
+  expect(renderer.summary(invalid, i18n.t)).toBe(invalidText);
+  expect(screen.getByText(invalidText)).toBeVisible();
+  await userEvent
+    .setup()
+    .click(screen.getByRole("button", { name: "Acknowledge" }));
+  expect(resolve).toHaveBeenCalledExactlyOnceWith("acknowledge", {});
 });

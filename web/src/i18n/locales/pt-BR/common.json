@@ -92,6 +92,7 @@
     "ariaLabel": "Alterar idioma"
   },
   "actions": {
+    "acknowledge": "Confirmar ciência",
     "expand": "Expandir",
     "collapse": "Recolher",
     "refresh": "Atualizar",

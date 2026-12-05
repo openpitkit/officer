@@ -243,7 +243,8 @@ func Register(b *frameworkapp.Builder, cfg Config) error {
 			return false, nil
 		}
 		alertTypes := append([]alerts.Type{
-			mixedTradingAccessType(alertAccountVisible),
+			tradingAccessAlertType(mixedTradingAccessAlert, "mixed trading access", alertAccountVisible),
+			tradingAccessAlertType(multipleLiveConnectionsAlert, "multiple live connections", alertAccountVisible),
 			orderAwaitingReviewType(alertAccountVisible, n),
 		}, cfg.AlertTypes...)
 		alertService, err = alerts.New(alertState, alertTypes, cfg.AlertChannels)
@@ -251,8 +252,13 @@ func Register(b *frameworkapp.Builder, cfg Config) error {
 			return fmt.Errorf("officer: build alert service: %w", err)
 		}
 		if host, ok := n.(node.TradingAccessObserverHost); ok {
-			if err := host.InstallTradingAccessObserver(publishMixedTradingAccess(alertService)); err != nil {
+			if err := host.InstallTradingAccessObserver(publishTradingAccessAlert(alertService, mixedTradingAccessAlert)); err != nil {
 				return fmt.Errorf("officer: attach trading access alert producer: %w", err)
+			}
+		}
+		if host, ok := n.(node.LiveConnectionsObserverHost); ok {
+			if err := host.InstallLiveConnectionsObserver(publishTradingAccessAlert(alertService, multipleLiveConnectionsAlert)); err != nil {
+				return fmt.Errorf("officer: attach multiple live connections alert producer: %w", err)
 			}
 		}
 		if host, ok := n.(node.OrderReviewObserverHost); ok {

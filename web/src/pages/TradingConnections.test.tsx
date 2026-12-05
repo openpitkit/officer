@@ -6861,7 +6861,7 @@ describe("Trading provider credential fields", () => {
       };
       const message =
         code === "trading_access_notification_failed"
-          ? "access change was saved, but its mixed paper/live warning could not be published or delivered; review current access and alerts before retrying"
+          ? "access change was saved, but its trading access warning could not be published or delivered; review current access and alerts before retrying"
           : "access change was saved, but operation completion failed; review current access, alerts and service status before retrying";
       const transport = vi.fn<typeof fetch>(async (_input, init) => {
         const body = JSON.parse(init!.body as string) as { label: string };

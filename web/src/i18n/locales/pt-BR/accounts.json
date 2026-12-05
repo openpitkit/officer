@@ -1,5 +1,12 @@
 {
-  "mixedTradingAccess": "Esta conta tem acesso a contas simuladas e reais de plataformas de negociação, incluindo acesso do grupo e conexões desativadas. Verifique o modo do destino antes de enviar ordens.",
+  "multipleLiveConnections": {
+    "account": "Esta conta tem acesso a mais de uma conexão em modo real. Elas compartilham um saldo e um conjunto de limites no Officer.",
+    "group": "Com o acesso concedido a este grupo, cada uma de suas contas pode acessar mais de uma conexão em modo real. Essas conexões compartilham o saldo e os limites dessa conta no Officer."
+  },
+  "mixedTradingAccess": {
+    "account": "Esta conta tem acesso a contas simuladas e reais de plataformas de negociação, incluindo acesso do grupo e conexões desativadas. Verifique o modo do destino antes de enviar ordens.",
+    "group": "Com o acesso concedido a este grupo, cada uma de suas contas pode acessar contas simuladas e reais de plataformas de negociação, inclusive por meio de conexões desativadas. Verifique o modo do destino antes de enviar ordens."
+  },
   "inheritedVenueAccess": "Inclui o acesso herdado do grupo da conta.",
   "page": {
     "title": "Contas",

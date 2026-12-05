@@ -79,12 +79,20 @@ disabled connections. Reads, no-op writes and changes to an already mixed accoun
 do not publish; a later transition into mixed access publishes again. Failed
 mutations and internal restore rollback do not publish.
 
+The standalone composition also registers `multiple_live_connections` with
+the same account payload and visibility. It publishes only when effective
+access crosses from fewer than two to at least two distinct live connections,
+including inherited grants and disabled connections from any provider.
+Repeated writes at or above the threshold leave the alert count unchanged.
+
 The only action is `acknowledge`, taking an empty object. It records awareness
 through the normal attributed resolution and changes no grants, connections or
 orders. The persistent current-access warning remains until access is no longer
-mixed, independently of alert acknowledgement. Custom node hosts may implement
-`node.TradingAccessObserverHost` to attach the producer; shared web defaults retain
-host-owned alerts composition.
+mixed, independently of alert acknowledgement. The note for multiple live
+connections remains while the account has at least two. Custom node hosts may
+implement `node.TradingAccessObserverHost` for the mixed producer and
+`node.LiveConnectionsObserverHost` for the multiple-live producer. Shared web
+defaults retain host-owned alerts composition.
 
 The mutation boundary serializes before/after inspection and captures transition
 identities. Synchronous publication and delivery run after all administrative
@@ -92,7 +100,7 @@ locks and reservations are released. Restore finishes trading restart, signer
 reload and manual quote publication first. Cancellation after commit or a failed
 access audit does not skip the warning. A
 publication failure reports `trading_access_notification_failed` after the access
-has been committed. All newly mixed accounts in a group change or restore are
+has been committed. All warnings triggered by a group change or restore are
 attempted even when one publication fails. There is no outbox or automatic mutation
 replay. The event ID is created once per publication; delivery failure preserves
 the stored event and its failed-channel receipts.
@@ -100,7 +108,7 @@ Independent operational failures joined with warning failures report
 `trading_access_completion_failed`, rather than warning-only guidance. The restore
 summary is retained when restore commits and warning delivery fails.
 
-The mixed-access type uses the installed control plane's exact scoped account
+Both trading-access alert types use the installed control plane's scoped account
 read, including when a host replaces the backend factory. Hidden accounts remain
 hidden to standalone token-mode MCP agents in single-account mode. A missing or
 failed visibility binding fails closed. Visible accounts and multi-account mode
@@ -127,11 +135,13 @@ a venue send. The caller receives the optional `alertFailure` member with
 is listed.
 Closing when no open alert exists is a failure, not a no-op. Custom node hosts
 may implement `node.OrderReviewObserverHost` to attach this producer, as with
-`node.TradingAccessObserverHost`; hosts without it receive no review alerts.
+`node.TradingAccessObserverHost` and `node.LiveConnectionsObserverHost`. Hosts
+without the order review capability receive no review alerts.
 
 Visibility follows the order's account through the same scoped account read as
-`mixed_trading_access`. An alert whose account was deleted is hidden from every
-reader and cannot be closed until an account with the same code exists again.
+`mixed_trading_access` and `multiple_live_connections`. An alert whose account
+was deleted is hidden from every reader and cannot be closed until an account
+with the same code exists again.
 Accepted gaps, with no reconciliation, are a crash between an order's commit
 and its alert publication or close, a restore that splits orders from alerts, an
 account or instrument cascade delete, and a race where a review decision commits

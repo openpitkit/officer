@@ -60,8 +60,11 @@ The operator prepares the following before an agent sends orders:
    Effective access includes its group grants and disabled connections. A change
    that creates mixed paper/live access publishes a warning naming the account;
    the panel also shows the current warning beside its venue-access count and
-   in its access dialog. Acknowledgement changes no grants or orders. Check the
-   destination mode before sending an order.
+   in its access dialog. A change that takes an account from fewer than two to
+   at least two live connections publishes a `multiple_live_connections` alert.
+   While it has two or more, the panel notes that they share the account's
+   balance and limits in Officer. Acknowledgement changes no grants or orders.
+   Check the destination mode before sending an order.
 2. Create a disabled connection with provider `test`, mode `paper` and empty
    credentials. Save its returned `connection.id`.
 3. Add a test execution rule for base `BTC`, quote `USD`, or use masks such as
