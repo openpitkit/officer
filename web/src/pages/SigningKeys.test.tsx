@@ -340,6 +340,6 @@ describe("SigningKeys page - loading state", () => {
     mockLoading();
     renderPage();
     // Cards are still rendered (page skeleton shows)
-    expect(screen.getByText(/Signing Keys/i)).toBeDefined();
+    expect(screen.getByText("Signing keys")).toBeDefined();
   });
 });

@@ -209,7 +209,7 @@ describe("Account page", () => {
       accountPnlReset: true,
     });
     vi.mocked(resetRealizedAccountPnl).mockResolvedValue();
-    answering(mainAccount({ pnl: "-12" }));
+    answering(mainAccount({ pnl: "-1012.00" }));
     renderAccount();
     const action = await screen.findByRole("button", {
       name: "Reset realized P&L for main",
@@ -218,7 +218,9 @@ describe("Account page", () => {
       screen.queryByRole("button", { name: "Daily P&L reset" }),
     ).not.toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Account settings" })).toBeVisible();
-    expect(screen.getByText("-12")).toHaveClass("text-[var(--pnl-neg)]");
+    expect(
+      screen.getByText("-1\u202f012.00", { normalizer: (text) => text }),
+    ).toHaveClass("text-[var(--pnl-neg)]");
     expect(resetRealizedAccountPnl).not.toHaveBeenCalled();
     await userEvent.setup().click(action);
     expect(screen.getByRole("alertdialog")).toHaveTextContent(

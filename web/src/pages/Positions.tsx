@@ -66,7 +66,7 @@ import {
   type MissingAccountPolicy,
 } from "@/framework";
 import { codeLabel, sourceLabel } from "@/i18n/codeLabel";
-import { formatDate, formatTime } from "@/i18n/format";
+import { formatDate, formatDecimal, formatTime } from "@/i18n/format";
 import type {
   Adjustment,
   AdjustmentAmount,
@@ -236,10 +236,6 @@ function SplitTime({ iso }: { iso: string }) {
   );
 }
 
-function dash(v: string | undefined): string {
-  return v && v !== "" ? v : "-";
-}
-
 /** Render a position value next to the asset it is denominated in, so a figure
  *  kept in one account's currency is never read as one in another's. An account
  *  whose currency cascade sets no tier leaves the value with no unit at all;
@@ -248,9 +244,11 @@ function dash(v: string | undefined): string {
 function DenominatedAmount({
   value,
   currency,
+  signed,
 }: {
   value: string | undefined;
   currency: string;
+  signed?: boolean;
 }) {
   const { t } = useTranslation("positions");
   if (!value || value.trim() === "") {
@@ -259,7 +257,7 @@ function DenominatedAmount({
   const unit = currency.trim();
   return (
     <span className="inline-flex items-baseline justify-end gap-1">
-      <span>{value}</span>
+      <span>{formatDecimal(value, { signed })}</span>
       {unit === "" ? (
         <span
           className="text-muted-lt"
@@ -1083,7 +1081,7 @@ function AveragePriceIntentRow({
           {invalid
             ? t("panel.invalidDecimal")
             : result
-              ? result
+              ? formatDecimal(result)
               : t("panel.noChange")}
         </p>
       </div>
@@ -1120,7 +1118,7 @@ function RealizedPnlIntentRow({
           {label}
         </p>
         <p className="nums mt-1 text-sm text-text">
-          <DenominatedAmount value={current} currency={currency} />
+          <DenominatedAmount value={current} currency={currency} signed />
         </p>
       </div>
       <div className="flex flex-col gap-y-1">
@@ -1174,7 +1172,7 @@ function RealizedPnlIntentRow({
           {invalid
             ? t("panel.invalidDecimal")
             : result
-              ? result
+              ? formatDecimal(result, { signed: true })
               : t("panel.noChange")}
         </p>
       </div>
@@ -1209,7 +1207,9 @@ function AmountIntentRow({
         <p className="text-[0.625rem] font-bold uppercase tracking-[0.07em] text-muted">
           {label}
         </p>
-        <p className="nums mt-1 text-sm text-text">{dash(current)}</p>
+        <p className="nums mt-1 text-sm text-text">
+          {current ? formatDecimal(current) : "-"}
+        </p>
       </div>
       <div className="flex flex-col gap-y-1">
         <Label htmlFor={`adjust-${id}-mode`} className="md:hidden">
@@ -1277,7 +1277,7 @@ function AmountIntentRow({
           {invalid
             ? t("panel.invalidDecimal")
             : result
-              ? result
+              ? formatDecimal(result)
               : t("panel.noChange")}
         </p>
       </div>
@@ -1977,10 +1977,12 @@ function BalanceEditRow({
             </span>
           </div>
         </TableCell>
-        <TableCell className="nums text-right text-xs">{b.available}</TableCell>
+        <TableCell className="nums text-right text-xs">
+          {formatDecimal(b.available)}
+        </TableCell>
         <TableCell className="nums text-right text-xs">
           <div className="flex items-center justify-end gap-1">
-            <span className="min-w-0 truncate">{b.held}</span>
+            <span className="min-w-0 truncate">{formatDecimal(b.held)}</span>
             {isNonZeroAmount(b.held) && (
               <span className="shrink-0">
                 <OrdersButton
@@ -1995,7 +1997,9 @@ function BalanceEditRow({
         </TableCell>
         <TableCell className="nums text-right text-xs">
           <div className="flex items-center justify-end gap-1">
-            <span className="min-w-0 truncate">{b.incoming}</span>
+            <span className="min-w-0 truncate">
+              {formatDecimal(b.incoming)}
+            </span>
             {isNonZeroAmount(b.incoming) && (
               <span className="shrink-0">
                 <OrdersButton
@@ -2034,6 +2038,7 @@ function BalanceEditRow({
             <DenominatedAmount
               value={b.realizedPnl}
               currency={b.accountCurrency}
+              signed
             />
           )}
         </TableCell>

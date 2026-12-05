@@ -244,7 +244,7 @@ describe("MarketDataCard", () => {
       ]),
     );
 
-    expect(screen.getByText("MAN/USD")).toHaveClass("text-muted");
+    expect(screen.getByText("MAN/USD")).toHaveClass("text-muted-lt");
     expect(screen.queryByText(/stale/)).not.toBeInTheDocument();
   });
 

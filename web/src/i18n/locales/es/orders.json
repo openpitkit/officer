@@ -5,7 +5,7 @@
   },
   "tradingLoadFailed": "No se pudieron cargar las conexiones de negociación: {{error}}",
   "title": "Órdenes",
-  "subtitle": "Vista del plano de datos: las órdenes que pasan por Officer, sus eventos del ciclo de vida y las operaciones resultantes. Seleccione una fila de orden para ver su cronología de eventos y sus ejecuciones.",
+  "subtitle": "Consulte las órdenes y operaciones. Seleccione una orden para ver su historial de eventos y las operaciones registradas.",
 
   "tab": {
     "orders": "Órdenes",
@@ -107,21 +107,21 @@
     "displayPrice": "Precio fijado",
     "signedIndicator": "Esta orden tiene al menos un evento firmado.",
     "columnDescriptions": {
-      "venue": "Esta columna muestra la conexión de negociación a la que está vinculada la orden: plataforma, modo y nombre de la conexión.",
-      "externalId": "Esta columna muestra el identificador inmutable proporcionado por quien llama o generado por Officer.",
-      "account": "Esta columna muestra la cuenta que envió la orden o que recibió la operación.",
-      "instrument": "Esta columna muestra los activos base y de cotización negociados en la fila.",
-      "side": "Esta columna muestra si la fila es un flujo de compra o de venta.",
-      "amount": "Esta columna muestra el importe enviado de la orden y su tipo de importe.",
-      "price": "Esta columna muestra el precio límite de la orden o el precio de ejecución de la operación.",
-      "status": "Esta columna muestra el estado actual del ciclo de vida de la orden.",
-      "source": "Esta columna muestra si la fila provino del panel, de REST, de MCP o de otro origen.",
-      "time": "Esta columna muestra cuándo se registró la orden o la operación.",
-      "order": "Esta columna vincula una operación con su orden principal.",
-      "qty": "Esta columna muestra la cantidad ejecutada del activo base.",
-      "lockPrice": "Esta columna muestra el precio fijado de la orden que se usa para inmovilizar fondos cuando difiere del de ejecución.",
-      "commission": "Esta columna muestra los totales de comisión registrados por moneda.",
-      "displayPrice": "Esta columna muestra el precio único restaurado a partir de la inmovilización del motor de riesgo."
+      "venue": "Plataforma, modo simulado o real y nombre de la conexión, si se conocen. En caso contrario, aparece el ID de la conexión. Un guion indica que no hay conexión vinculada.",
+      "externalId": "ID permanente proporcionado por el solicitante o asignado por Officer.",
+      "account": "Cuenta para la que se envió la orden o en la que se registró la operación.",
+      "instrument": "Primero se muestra el activo base y luego el activo de cotización, en el que se expresa su precio.",
+      "side": "La compra o venta se refiere al primer activo del par.",
+      "amount": "Importe indicado al enviar la orden, como cantidad del activo base o valor nocional en el activo de cotización.",
+      "price": "Precio límite de la orden o precio de ejecución de la operación, en unidades del activo de cotización por unidad del activo base. Las órdenes de mercado no tienen precio límite.",
+      "status": "Último estado registrado de la orden, como enviada, ejecutada o cancelada.",
+      "source": "Canal de origen de la orden o la operación, como el panel, la API o MCP.",
+      "time": "Hora de registro de la orden o la operación, en la zona horaria del panel.",
+      "order": "Enlace a la orden principal de la operación.",
+      "qty": "Cantidad ejecutada, en unidades del activo base.",
+      "lockPrice": "Precio utilizado para reservar fondos para la orden cuando difiere del precio de ejecución.",
+      "commission": "La comisión se muestra en el activo en el que se contabilizó. En cada orden, se suma por activo.",
+      "displayPrice": "Precio de la reserva de fondos previa a la operación cuando hay un único precio disponible."
     }
   },
 

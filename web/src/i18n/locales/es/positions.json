@@ -57,15 +57,15 @@
       "adjust": "Ajuste"
     },
     "columnDescriptions": {
-      "account": "Esta columna muestra la cuenta a la que pertenece la fila de saldo.",
-      "asset": "Esta columna muestra el activo que mantiene la cuenta.",
-      "available": "Esta columna muestra el saldo disponible de inmediato.",
-      "held": "Esta columna muestra el saldo reservado actualmente por actividad pendiente.",
-      "incoming": "Esta columna muestra el saldo entrante que todavía no se ha liquidado como disponible.",
-      "avgEntryPrice": "Esta columna muestra el precio medio de entrada guardado para el saldo, en la moneda de la cuenta.",
-      "realizedPnl": "Esta columna muestra las pérdidas y ganancias realizadas registradas para el saldo, en la moneda de la cuenta.",
-      "updated": "Esta columna muestra cuándo se actualizó por última vez la fila de saldo.",
-      "adjust": "Esta columna contiene la acción de fila para abrir un ajuste de posición."
+      "account": "Cuenta a la que corresponden los saldos disponible, retenido y entrante.",
+      "asset": "Los tres saldos se expresan en unidades de este activo.",
+      "available": "Cantidad disponible del activo para uso inmediato.",
+      "held": "Cantidad del activo retenida, ya sea como reserva para órdenes abiertas o por un ajuste de saldo.",
+      "incoming": "Cantidad entrante del activo, pendiente de recibir, incluidas las cantidades fijadas mediante un ajuste de saldo.",
+      "avgEntryPrice": "Precio medio de entrada por unidad del activo, en la moneda de la cuenta.",
+      "realizedPnl": "P&L realizado de este activo, en la moneda de la cuenta.",
+      "updated": "Hora del último cambio en el saldo.",
+      "adjust": "Acción para abrir un ajuste de posición."
     },
     "noAccountCurrencyHint": "La cuenta no define una moneda, por lo que este valor no tiene unidad.",
     "pnlHalt": {
@@ -78,7 +78,7 @@
     },
     "empty": {
       "title": "No hay saldos",
-      "hint": "Use «Ajuste» para cargar saldos de fondos al contado de una cuenta y un activo.",
+      "hint": "Use «Ajuste» para establecer los saldos iniciales de una cuenta y un activo.",
       "noMatching": "No hay saldos coincidentes",
       "noMatchingHint": "Ningún saldo coincide con los filtros actuales."
     },
@@ -145,15 +145,15 @@
       "externalId": "ID"
     },
     "columnDescriptions": {
-      "time": "Esta columna muestra cuándo se registró la solicitud de ajuste.",
-      "account": "Esta columna muestra la cuenta a la que se dirige el ajuste.",
-      "asset": "Esta columna muestra el activo al que se dirige el ajuste.",
-      "source": "Esta columna muestra si el ajuste provino del panel, de REST, de MCP o de otro origen.",
-      "type": "Esta columna muestra qué registra el ajuste: una comisión de la plataforma, un depósito, un retiro o una corrección manual.",
-      "request": "Esta columna muestra el cambio solicitado de saldo, retenido, entrante, precio medio o P&L realizado.",
-      "status": "Esta columna muestra si el ajuste se aceptó o se rechazó.",
-      "outcome": "Esta columna muestra el resultado guardado o el resumen del rechazo.",
-      "externalId": "Esta columna muestra el ID inmutable del ajuste."
+      "time": "Hora en que se registró la solicitud, incluidas las rechazadas.",
+      "account": "Cuenta cuyo saldo se solicitó modificar.",
+      "asset": "Activo cuyo saldo o P&L se solicitó modificar.",
+      "source": "Origen de la solicitud, como el panel, la API o MCP.",
+      "type": "Motivo del cambio de saldo, como una comisión de la plataforma, un depósito, un retiro o una corrección manual.",
+      "request": "Variaciones o valores de sustitución solicitados para los saldos, el precio medio de entrada o el P&L realizado.",
+      "status": "Decisión registrada sobre el ajuste. Un ajuste aceptado también puede detener el cálculo del P&L.",
+      "outcome": "Resultado registrado si se aceptó el ajuste o motivo del rechazo.",
+      "externalId": "ID permanente para localizar este ajuste en el historial."
     },
     "empty": {
       "title": "No hay ajustes",

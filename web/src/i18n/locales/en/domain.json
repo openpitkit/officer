@@ -3,9 +3,9 @@
     "rate_limit": "Rate limit",
     "order_size_limit": "Order size limit",
     "position_limit": "Position limit",
-    "spot_funds_pnl_bounds_kill_switch": "Realized P&L Kill Switch",
-    "spot_funds_unrealized_pnl_bounds_kill_switch": "Unrealized P&L Kill Switch",
-    "spot_funds_total_pnl_bounds_kill_switch": "Total P&L Kill Switch",
+    "spot_funds_pnl_bounds_kill_switch": "Realized P&L kill switch",
+    "spot_funds_unrealized_pnl_bounds_kill_switch": "Unrealized P&L kill switch",
+    "spot_funds_total_pnl_bounds_kill_switch": "Total P&L kill switch",
     "spot_funds_limit_mode": "Funds limit mode"
   },
   "scope": {
@@ -33,30 +33,30 @@
   },
   "kindHint": {
     "rate_limit": {
-      "max_orders": "integer > 0, <= 1e9",
-      "window": "Go duration, > 0, <= 24h (e.g. 1s, 500ms)"
+      "max_orders": "Order attempts per window, from 1 to 1,000,000,000",
+      "window": "Window in which order attempts are counted, greater than 0 and up to 24h (e.g. 1s, 500ms)"
     },
     "order_size_limit": {
-      "max_quantity": "positive decimal",
-      "max_notional": "positive decimal"
+      "max_quantity": "Quantity per order in units of the underlying asset, greater than 0",
+      "max_notional": "Notional per order in units of the settlement asset, greater than 0"
     },
     "position_limit": {
-      "max_position": "non-negative decimal"
+      "max_position": "Maximum long or short position including open orders, in units of the asset, at least 0"
     },
     "spot_funds_pnl_bounds_kill_switch": {
-      "currency": "asset code",
-      "lower_bound": "decimal",
-      "upper_bound": "decimal"
+      "currency": "Asset code for the currency used to measure P&L (e.g. USD)",
+      "lower_bound": "Minimum P&L allowed, in the selected currency",
+      "upper_bound": "Maximum P&L allowed, in the selected currency"
     },
     "spot_funds_unrealized_pnl_bounds_kill_switch": {
-      "currency": "asset code",
-      "lower_bound": "decimal",
-      "upper_bound": "decimal"
+      "currency": "Asset code for the currency used to measure P&L (e.g. USD)",
+      "lower_bound": "Minimum P&L allowed, in the selected currency",
+      "upper_bound": "Maximum P&L allowed, in the selected currency"
     },
     "spot_funds_total_pnl_bounds_kill_switch": {
-      "currency": "asset code",
-      "lower_bound": "decimal",
-      "upper_bound": "decimal"
+      "currency": "Asset code for the currency used to measure P&L (e.g. USD)",
+      "lower_bound": "Minimum P&L allowed, in the selected currency",
+      "upper_bound": "Maximum P&L allowed, in the selected currency"
     }
   },
   "policy": {
@@ -73,15 +73,15 @@
       "description": "Caps an account's worst-case position in one asset on both the long and short side, including open orders. A position equal to the ceiling is allowed."
     },
     "spot_funds_pnl_bounds_kill_switch": {
-      "label": "Realized Profit and Loss Kill Switch",
-      "description": "Uses engine-computed realized profit and loss (P&L) in the account currency, net of optional passed commission. If a required input is missing, for example an FX quote needed to value realized P&L in the account currency, the engine blocks accounts under P&L control because it cannot guarantee the limit. FX is required only when needed: not for assets already in the account currency and not for accounts outside P&L control."
+      "label": "Realized profit and loss kill switch",
+      "description": "Uses realized P&L in the account currency, net of any commission supplied with the trade. The engine blocks the account if it cannot calculate realized P&L because a required input is missing (an FX quote, the account currency, the position cost basis, or the initial P&L) or the calculation overflows."
     },
     "spot_funds_unrealized_pnl_bounds_kill_switch": {
-      "label": "Unrealized Profit and Loss Kill Switch",
+      "label": "Unrealized profit and loss kill switch",
       "description": "Uses engine-computed unrealized profit and loss (P&L) of the account's positions in the account currency, valued at the current market price. When P&L leaves its bounds, Reject mode rejects the next order and blocks the account. Review modes make the order wait for operator review without blocking the account."
     },
     "spot_funds_total_pnl_bounds_kill_switch": {
-      "label": "Total Profit and Loss Kill Switch",
+      "label": "Total profit and loss kill switch",
       "description": "Uses engine-computed total profit and loss (P&L) in the account currency: realized P&L plus the unrealized P&L of the account's positions at the current market price. When P&L leaves its bounds, Reject mode rejects the next order and blocks the account. Review modes make the order wait for operator review without blocking the account."
     },
     "spot_funds_limit_mode": {
@@ -92,76 +92,76 @@
   "policyField": {
     "rate_limit": {
       "max_orders": {
-        "label": "max orders",
-        "hint": "integer greater than 0"
+        "label": "Max orders",
+        "hint": "Order attempts per window, from 1 to 1,000,000,000"
       },
       "window": {
-        "label": "window",
-        "hint": "duration up to 24h, e.g. 1s, 500ms"
+        "label": "Window",
+        "hint": "Window in which order attempts are counted, greater than 0 and up to 24h (e.g. 1s, 500ms)"
       }
     },
     "order_size_limit": {
       "max_quantity": {
-        "label": "max quantity",
-        "hint": "positive decimal"
+        "label": "Max quantity",
+        "hint": "Quantity per order in units of the underlying asset, greater than 0"
       },
       "max_notional": {
-        "label": "max notional",
-        "hint": "positive decimal"
+        "label": "Max notional",
+        "hint": "Notional per order in units of the settlement asset, greater than 0"
       }
     },
     "position_limit": {
       "max_position": {
-        "label": "max position",
-        "hint": "non-negative decimal"
+        "label": "Max position",
+        "hint": "Maximum long or short position including open orders, in units of the asset, at least 0"
       }
     },
     "spot_funds_pnl_bounds_kill_switch": {
       "currency": {
-        "label": "currency",
-        "hint": "asset code, e.g. USD"
+        "label": "Currency",
+        "hint": "Asset code for the currency used to measure P&L (e.g. USD)"
       },
       "lower_bound": {
-        "label": "lower bound",
-        "hint": "decimal, e.g. -1000"
+        "label": "Lower bound",
+        "hint": "Minimum P&L allowed, in the selected currency (e.g. -1000)"
       },
       "upper_bound": {
-        "label": "upper bound",
-        "hint": "decimal, e.g. 500"
+        "label": "Upper bound",
+        "hint": "Maximum P&L allowed, in the selected currency (e.g. 500)"
       }
     },
     "spot_funds_unrealized_pnl_bounds_kill_switch": {
       "currency": {
-        "label": "currency",
-        "hint": "asset code, e.g. USD"
+        "label": "Currency",
+        "hint": "Asset code for the currency used to measure P&L (e.g. USD)"
       },
       "lower_bound": {
-        "label": "lower bound",
-        "hint": "decimal, e.g. -1000"
+        "label": "Lower bound",
+        "hint": "Minimum P&L allowed, in the selected currency (e.g. -1000)"
       },
       "upper_bound": {
-        "label": "upper bound",
-        "hint": "decimal, e.g. 500"
+        "label": "Upper bound",
+        "hint": "Maximum P&L allowed, in the selected currency (e.g. 500)"
       }
     },
     "spot_funds_total_pnl_bounds_kill_switch": {
       "currency": {
-        "label": "currency",
-        "hint": "asset code, e.g. USD"
+        "label": "Currency",
+        "hint": "Asset code for the currency used to measure P&L (e.g. USD)"
       },
       "lower_bound": {
-        "label": "lower bound",
-        "hint": "decimal, e.g. -1000"
+        "label": "Lower bound",
+        "hint": "Minimum P&L allowed, in the selected currency (e.g. -1000)"
       },
       "upper_bound": {
-        "label": "upper bound",
-        "hint": "decimal, e.g. 500"
+        "label": "Upper bound",
+        "hint": "Maximum P&L allowed, in the selected currency (e.g. 500)"
       }
     },
     "spot_funds_limit_mode": {
       "mode": {
-        "label": "mode",
-        "hint": "applies at once"
+        "label": "Mode",
+        "hint": "How to handle insufficient funds for new orders. Takes effect immediately."
       }
     }
   }

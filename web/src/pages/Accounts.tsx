@@ -3089,10 +3089,8 @@ function GroupsPanel({
           return (
             <TableRow
               key={code === DEFAULT_GROUP_CODE ? "__default__" : code}
-              className={cn(
-                isBlocked && "bg-accent-dim",
-                isSelected && "ring-1 ring-inset ring-ring",
-              )}
+              tone={isBlocked ? "danger" : undefined}
+              className={isSelected ? "ring-1 ring-inset ring-ring" : undefined}
             >
               <TableCell className="w-[14rem] font-medium">
                 {row.kind === "default" ? (
@@ -3114,7 +3112,7 @@ function GroupsPanel({
                           copiedTitle={tc("rowActions.copiedId")}
                           gap={4}
                         >
-                          <span className="text-[0.6875rem] text-accent">
+                          <span className="text-[0.6875rem] text-muted-lt">
                             {row.group.code}
                           </span>
                         </IdCell>
@@ -3498,7 +3496,7 @@ export function AccountsTable({
           return (
             <TableRow
               key={account.code}
-              className={cn(account.blocked && "bg-accent-dim")}
+              tone={account.blocked ? "danger" : undefined}
             >
               <TableCell className="w-[13rem] font-medium">
                 <div className="flex items-start gap-1">
@@ -3513,7 +3511,7 @@ export function AccountsTable({
                         copiedTitle={tc("rowActions.copiedId")}
                         gap={4}
                       >
-                        <span className="text-[0.6875rem] text-accent">
+                        <span className="text-[0.6875rem] text-muted-lt">
                           {account.code}
                         </span>
                       </IdCell>

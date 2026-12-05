@@ -554,6 +554,7 @@
     }
   },
   "display": {
+    "label": "显示：{{density}}、{{style}}",
     "density": {
       "label": "密度",
       "ariaLabel": "密度",
@@ -565,9 +566,9 @@
       "label": "风格",
       "ariaLabel": "交易风格",
       "tape": "Tape",
-      "tapeTitle": "Tape：现金、现货、外汇和组合交易台风格",
+      "tapeHint": "适用于现金、现货、外汇和组合交易台",
       "ladder": "Ladder",
-      "ladderTitle": "Ladder：期货、期权、市场深度和价格梯交易台风格"
+      "ladderHint": "适用于期货、期权和市场深度交易台"
     }
   },
   "theme": {

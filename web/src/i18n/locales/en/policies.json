@@ -33,7 +33,7 @@
     }
   },
   "title": "Policies",
-  "intro": "Relational risk-policy barriers persisted in the control plane and applied to the OpenPit engine per policy. Each row is one barrier for a target.",
+  "intro": "Set and review risk barriers for orders, positions, and P&L.",
   "addPolicy": "Add policy",
   "wikiDetails": "Details",
   "picker": {
@@ -77,12 +77,12 @@
     "values": "Values",
     "actions": "Actions",
     "columnDescriptions": {
-      "policy": "This column shows the risk policy applied by the barrier.",
-      "scope": "This column shows whether the barrier applies globally, to a group, account, asset, or combined target.",
-      "account": "This column shows the account or account group targeted by the barrier when that axis is present.",
-      "asset": "This column shows the asset or account currency targeted by the barrier when that axis is present.",
-      "values": "This column shows the configured numeric or duration values for the policy barrier.",
-      "actions": "This column contains row actions for sharing, editing, and deleting the barrier."
+      "policy": "Risk check this barrier applies, such as a rate limit, an order size limit, or a P&L kill switch.",
+      "scope": "Orders covered by the barrier. A global barrier applies across accounts and assets.",
+      "account": "Account or group covered by the barrier. A dash means the scope names neither.",
+      "asset": "Asset or account currency selected by the scope. A dash means the scope specifies neither.",
+      "values": "Values set for the barrier, such as thresholds, the order-counting window, or the mode.",
+      "actions": "Actions for sharing, editing, and deleting the barrier."
     },
     "edit": "Edit",
     "editAriaLabel": "Edit policy barrier",

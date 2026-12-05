@@ -445,7 +445,7 @@ describe("Limits order-size barrier modes", () => {
         within(dialog).getByRole("radio", { name: "Reject" }),
       ).toBeChecked();
       await user.click(within(dialog).getByRole("radio", { name: label }));
-      await user.type(within(dialog).getByLabelText("max quantity"), "20");
+      await user.type(within(dialog).getByLabelText("Max quantity"), "20");
       await user.click(
         within(dialog).getByRole("button", { name: "Add policy" }),
       );
@@ -564,7 +564,7 @@ describe("Limits order-size barrier modes", () => {
     expect(reject).toBeDisabled();
     await user.click(reject);
     expect(review).toBeChecked();
-    const quantity = within(dialog).getByLabelText("max quantity");
+    const quantity = within(dialog).getByLabelText("Max quantity");
     await user.clear(quantity);
     await user.type(quantity, "25");
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
@@ -920,7 +920,7 @@ describe("Limits identity filters", () => {
 
     renderLimits();
 
-    expect(screen.getByText("Realized P&L Kill Switch")).toBeInTheDocument();
+    expect(screen.getByText("Realized P&L kill switch")).toBeInTheDocument();
     expect(screen.getByText("desk-a")).toBeInTheDocument();
     expect(screen.getByText("USD")).toBeInTheDocument();
   });
@@ -1041,10 +1041,10 @@ describe("LimitDialog framework controls", () => {
     await user.type(within(dialog).getByLabelText("Account"), "acc-1");
     await user.type(within(dialog).getByLabelText("Asset"), "AAPL");
     await user.type(
-      within(dialog).getByLabelText("max position"),
+      within(dialog).getByLabelText("Max position"),
       "+10.000000010",
     );
-    expect(within(dialog).getByLabelText("max position")).toHaveValue(
+    expect(within(dialog).getByLabelText("Max position")).toHaveValue(
       "10.000000010",
     );
     await user.click(
@@ -1085,7 +1085,7 @@ describe("LimitDialog framework controls", () => {
     await chooseInDialog(user, dialog, 0, "Position limit");
     await user.type(within(dialog).getByLabelText("Account"), "acc-1");
     await user.type(within(dialog).getByLabelText("Asset"), "AAPL");
-    await user.type(within(dialog).getByLabelText("max position"), "10");
+    await user.type(within(dialog).getByLabelText("Max position"), "10");
     const addButton = within(dialog).getByRole("button", {
       name: "Add policy",
     });
@@ -1111,7 +1111,7 @@ describe("LimitDialog framework controls", () => {
       renderLimitDialog(null);
       const dialog = screen.getByRole("dialog");
       await chooseInDialog(user, dialog, 0, "Position limit");
-      const ceiling = within(dialog).getByLabelText("max position");
+      const ceiling = within(dialog).getByLabelText("Max position");
       await user.type(ceiling, sign);
       expect(ceiling).toHaveValue("");
       await user.type(ceiling, "10.000000010");
@@ -1122,8 +1122,8 @@ describe("LimitDialog framework controls", () => {
   );
 
   it.each([
-    ["abc", "position_limit requires max_position"],
-    ["", "position_limit requires max_position"],
+    ["abc", "Enter Max position for position_limit"],
+    ["", "Enter Max position for position_limit"],
   ])(
     "blocks invalid position ceiling %j without a request",
     async (value, message) => {
@@ -1134,9 +1134,9 @@ describe("LimitDialog framework controls", () => {
       await user.type(within(dialog).getByLabelText("Account"), "acc-1");
       await user.type(within(dialog).getByLabelText("Asset"), "AAPL");
       if (value !== "") {
-        await user.type(within(dialog).getByLabelText("max position"), value);
+        await user.type(within(dialog).getByLabelText("Max position"), value);
       }
-      expect(within(dialog).getByLabelText("max position")).toHaveValue("");
+      expect(within(dialog).getByLabelText("Max position")).toHaveValue("");
       expect(within(dialog).getByRole("alert")).toHaveTextContent(message);
       expect(
         within(dialog).getByRole("button", { name: "Add policy" }),
@@ -1205,7 +1205,7 @@ describe("LimitDialog framework controls", () => {
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByLabelText("Account")).toBeDisabled();
     expect(within(dialog).getByLabelText("Asset")).toBeDisabled();
-    const ceiling = within(dialog).getByLabelText("max position");
+    const ceiling = within(dialog).getByLabelText("Max position");
     await user.clear(ceiling);
     await user.type(ceiling, "0");
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
@@ -1267,8 +1267,8 @@ describe("LimitDialog framework controls", () => {
 
     await chooseInDialog(user, dialog, 0, "Order size limit");
 
-    const maxQuantity = within(dialog).getByLabelText("max quantity");
-    const maxNotional = within(dialog).getByLabelText("max notional");
+    const maxQuantity = within(dialog).getByLabelText("Max quantity");
+    const maxNotional = within(dialog).getByLabelText("Max notional");
     await user.type(maxQuantity, "5");
     await user.type(maxNotional, "1000");
 
@@ -1277,8 +1277,8 @@ describe("LimitDialog framework controls", () => {
       within(dialog).getByRole("option", { name: "Underlying asset" }),
     );
 
-    expect(within(dialog).getByLabelText("max quantity")).toHaveValue("5");
-    expect(within(dialog).queryByLabelText("max notional")).toBeNull();
+    expect(within(dialog).getByLabelText("Max quantity")).toHaveValue("5");
+    expect(within(dialog).queryByLabelText("Max notional")).toBeNull();
     await user.type(within(dialog).getByLabelText("Asset"), "AAPL");
     await user.click(
       within(dialog).getByRole("button", { name: "Add policy" }),
@@ -1307,20 +1307,20 @@ describe("LimitDialog framework controls", () => {
     const dialog = screen.getByRole("dialog");
 
     await chooseInDialog(user, dialog, 0, "Order size limit");
-    await user.type(within(dialog).getByLabelText("max quantity"), "5");
-    await user.type(within(dialog).getByLabelText("max notional"), "1000");
+    await user.type(within(dialog).getByLabelText("Max quantity"), "5");
+    await user.type(within(dialog).getByLabelText("Max notional"), "1000");
 
     await user.click(within(dialog).getAllByRole("combobox")[0]);
     await user.click(
       within(dialog).getByRole("option", { name: "Underlying asset" }),
     );
 
-    expect(within(dialog).queryByLabelText("max notional")).toBeNull();
+    expect(within(dialog).queryByLabelText("Max notional")).toBeNull();
 
     await user.click(within(dialog).getAllByRole("combobox")[0]);
     await user.click(within(dialog).getByRole("option", { name: "Broker" }));
 
-    expect(within(dialog).getByLabelText("max notional")).toHaveValue("1000");
+    expect(within(dialog).getByLabelText("Max notional")).toHaveValue("1000");
   });
 
   it("renders and submits only the notional cap for a settlement-asset scope", async () => {
@@ -1330,16 +1330,16 @@ describe("LimitDialog framework controls", () => {
     const dialog = screen.getByRole("dialog");
 
     await chooseInDialog(user, dialog, 0, "Order size limit");
-    await user.type(within(dialog).getByLabelText("max quantity"), "5");
-    await user.type(within(dialog).getByLabelText("max notional"), "1000");
+    await user.type(within(dialog).getByLabelText("Max quantity"), "5");
+    await user.type(within(dialog).getByLabelText("Max notional"), "1000");
 
     await user.click(within(dialog).getAllByRole("combobox")[0]);
     await user.click(
       within(dialog).getByRole("option", { name: "Settlement asset" }),
     );
 
-    expect(within(dialog).queryByLabelText("max quantity")).toBeNull();
-    expect(within(dialog).getByLabelText("max notional")).toHaveValue("1000");
+    expect(within(dialog).queryByLabelText("Max quantity")).toBeNull();
+    expect(within(dialog).getByLabelText("Max notional")).toHaveValue("1000");
     await user.type(within(dialog).getByLabelText("Asset"), "USD");
     await user.click(
       within(dialog).getByRole("button", { name: "Add policy" }),
@@ -1372,7 +1372,7 @@ describe("LimitDialog framework controls", () => {
     await user.click(screen.getAllByRole("button", { name: "Add policy" })[0]);
     const dialog = screen.getByRole("dialog");
     await chooseInDialog(user, dialog, 0, "Rate limit");
-    const maxOrders = within(dialog).getByLabelText("max orders");
+    const maxOrders = within(dialog).getByLabelText("Max orders");
     const maxOrdersControls = within(maxOrders.parentElement as HTMLElement);
 
     expect(maxOrders).toHaveAttribute("inputmode", "numeric");
@@ -1448,7 +1448,7 @@ describe("LimitDialog framework controls", () => {
       user,
       dialog,
       0,
-      "Realized Profit and Loss Kill Switch",
+      "Realized profit and loss kill switch",
     );
     await user.click(within(dialog).getAllByRole("combobox")[0]);
     await user.click(
@@ -1494,12 +1494,12 @@ describe("LimitDialog framework controls", () => {
         user,
         dialog,
         0,
-        `${label} Profit and Loss Kill Switch`,
+        `${label} profit and loss kill switch`,
       );
       const currencyValidationMessage = within(dialog).getByText(
-        `${policy} requires currency`,
+        `Enter Currency for ${policy}`,
       );
-      const currencyWithValidation = within(dialog).getByLabelText("currency");
+      const currencyWithValidation = within(dialog).getByLabelText("Currency");
       expect(currencyValidationMessage).toHaveAttribute(
         "id",
         "kind-currency-error",
@@ -1529,9 +1529,9 @@ describe("LimitDialog framework controls", () => {
       await user.click(await screen.findByRole("option", { name: "acc-usd" }));
 
       await waitFor(() =>
-        expect(within(dialog).getByLabelText("currency")).toHaveValue("USD"),
+        expect(within(dialog).getByLabelText("Currency")).toHaveValue("USD"),
       );
-      const currency = within(dialog).getByLabelText("currency");
+      const currency = within(dialog).getByLabelText("Currency");
       expect(currency).toBeDisabled();
       expect(currency).toHaveAccessibleDescription(
         "Currency is taken from the account.",
@@ -1543,7 +1543,7 @@ describe("LimitDialog framework controls", () => {
       ).toBeNull();
       await user.type(currency, "EUR");
       expect(currency).toHaveValue("USD");
-      await user.type(within(dialog).getByLabelText("lower bound"), "-100");
+      await user.type(within(dialog).getByLabelText("Lower bound"), "-100");
 
       await user.click(
         within(dialog).getByRole("button", { name: "Add policy" }),
@@ -1584,7 +1584,7 @@ describe("LimitDialog framework controls", () => {
     });
     const dialog = screen.getByRole("dialog");
     await waitFor(() =>
-      expect(within(dialog).getByLabelText("currency")).toHaveValue("JPY"),
+      expect(within(dialog).getByLabelText("Currency")).toHaveValue("JPY"),
     );
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() =>
@@ -1611,9 +1611,9 @@ describe("LimitDialog framework controls", () => {
     });
     const dialog = screen.getByRole("dialog");
     await waitFor(() =>
-      expect(within(dialog).getByLabelText("currency")).toHaveValue(""),
+      expect(within(dialog).getByLabelText("Currency")).toHaveValue(""),
     );
-    const currency = within(dialog).getByLabelText("currency");
+    const currency = within(dialog).getByLabelText("Currency");
     expect(currency).toBeDisabled();
     expect(currency).not.toHaveAttribute("placeholder");
     expect(currency).toHaveAccessibleDescription(
@@ -1633,15 +1633,15 @@ describe("LimitDialog framework controls", () => {
       await chooseInDialog(user, dialog, 0, label);
     };
 
-    await choose("Realized Profit and Loss Kill Switch");
+    await choose("Realized profit and loss kill switch");
     expect(within(dialog).getByText("Policy").parentElement).toHaveClass(
       "col-span-2",
     );
     expect(within(dialog).getByText(/^FX fail-safe:/)).toBeInTheDocument();
     expect(within(dialog).queryByText(/^Price fail-safe:/)).toBeNull();
     for (const label of [
-      "Unrealized Profit and Loss Kill Switch",
-      "Total Profit and Loss Kill Switch",
+      "Unrealized profit and loss kill switch",
+      "Total profit and loss kill switch",
     ]) {
       await choose(label);
       expect(within(dialog).getByText(/^Price fail-safe:/)).toBeInTheDocument();
@@ -1660,10 +1660,10 @@ describe("LimitDialog framework controls", () => {
       user,
       dialog,
       0,
-      "Realized Profit and Loss Kill Switch",
+      "Realized profit and loss kill switch",
     );
-    await user.type(within(dialog).getByLabelText("currency"), "US D");
-    await user.type(within(dialog).getByLabelText("lower bound"), "-100");
+    await user.type(within(dialog).getByLabelText("Currency"), "US D");
+    await user.type(within(dialog).getByLabelText("Lower bound"), "-100");
 
     expect(
       within(dialog).getByText("Asset must not contain whitespace"),
@@ -1705,15 +1705,15 @@ describe("LimitDialog framework controls", () => {
       user,
       dialog,
       0,
-      "Realized Profit and Loss Kill Switch",
+      "Realized profit and loss kill switch",
     );
     await user.click(within(dialog).getAllByRole("combobox")[0]);
     await user.click(within(dialog).getByRole("option", { name: "Account" }));
 
     const account = within(dialog).getByLabelText("Account");
     await user.type(account, "acc-new");
-    await user.type(within(dialog).getByLabelText("currency"), "USD");
-    await user.type(within(dialog).getByLabelText("lower bound"), "-100");
+    await user.type(within(dialog).getByLabelText("Currency"), "USD");
+    await user.type(within(dialog).getByLabelText("Lower bound"), "-100");
 
     await user.click(
       within(dialog).getByRole("button", { name: "Add policy" }),
@@ -1772,7 +1772,7 @@ describe("LimitDialog framework controls", () => {
     expect(within(dialog).getAllByRole("combobox")[0]).toBeDisabled();
     expect(within(dialog).getByLabelText("Account")).toBeDisabled();
     await waitFor(() =>
-      expect(within(dialog).getByLabelText("currency")).toBeDisabled(),
+      expect(within(dialog).getByLabelText("Currency")).toBeDisabled(),
     );
   });
 
@@ -1790,7 +1790,7 @@ describe("LimitDialog framework controls", () => {
 
     expect(within(dialog).getAllByRole("combobox")[0]).toBeDisabled();
     expect(within(dialog).getByLabelText("Account group")).toBeDisabled();
-    expect(within(dialog).getByLabelText("currency")).toBeEnabled();
+    expect(within(dialog).getByLabelText("Currency")).toBeEnabled();
   });
 
   it("shows the server validation error for an unknown PnL currency", async () => {
@@ -1807,10 +1807,10 @@ describe("LimitDialog framework controls", () => {
       user,
       dialog,
       0,
-      "Realized Profit and Loss Kill Switch",
+      "Realized profit and loss kill switch",
     );
-    await user.type(within(dialog).getByLabelText("currency"), "XYZ");
-    await user.type(within(dialog).getByLabelText("lower bound"), "-100");
+    await user.type(within(dialog).getByLabelText("Currency"), "XYZ");
+    await user.type(within(dialog).getByLabelText("Lower bound"), "-100");
     await user.click(
       within(dialog).getByRole("button", { name: "Add policy" }),
     );
@@ -1859,7 +1859,7 @@ describe.each<[string, Limit]>([
       values: { max_position: "10" },
     },
   ],
-  ["Realized Profit and Loss Kill Switch", groupPnlLimit],
+  ["Realized profit and loss kill switch", groupPnlLimit],
 ])("%s rule modes", (name, barrier) => {
   it("defaults a new barrier to reject", async () => {
     const user = userEvent.setup();
@@ -1987,7 +1987,9 @@ async function chooseInDialog(
     if (change) {
       await user.click(change);
     }
-    const group = option.includes("Profit and Loss") ? "P&L" : "Orders";
+    const group = option.endsWith("profit and loss kill switch")
+      ? "P&L"
+      : "Orders";
     await user.click(
       within(dialog).getByRole("button", {
         name: new RegExp(`^${group.replace("&", "\\&")}`),
@@ -2114,19 +2116,19 @@ describe("Limits with accounts shown", () => {
         accountRow.getByRole("button", { name: "Copy link (Rate limit)" }),
       ).get("account"),
     ).toBe("acc-1");
-    const groupRow = within(policyRow("Realized P&L Kill Switch"));
+    const groupRow = within(policyRow("Realized P&L kill switch"));
     expect(
       shareLinkParams(
         groupRow.getByRole("button", {
-          name: "Copy link (Realized P&L Kill Switch)",
+          name: "Copy link (Realized P&L kill switch)",
         }),
       ).get("accountGroup"),
     ).toBe("desk-a");
     expect(
-      groupRow.getByRole("button", { name: "Edit Realized P&L Kill Switch" }),
+      groupRow.getByRole("button", { name: "Edit Realized P&L kill switch" }),
     ).toBeInTheDocument();
     expect(
-      groupRow.getByRole("button", { name: "Delete Realized P&L Kill Switch" }),
+      groupRow.getByRole("button", { name: "Delete Realized P&L kill switch" }),
     ).toBeInTheDocument();
   });
 
@@ -2201,14 +2203,14 @@ describe("Limits with accounts hidden", () => {
       user,
       dialog,
       0,
-      "Realized Profit and Loss Kill Switch",
+      "Realized profit and loss kill switch",
     );
     await chooseInDialog(user, dialog, 1, "Account");
     expect(within(dialog).queryByLabelText("Account")).toBeNull();
     await waitFor(() =>
-      expect(within(dialog).getByLabelText("currency")).toHaveValue("EUR"),
+      expect(within(dialog).getByLabelText("Currency")).toHaveValue("EUR"),
     );
-    await user.type(within(dialog).getByLabelText("lower bound"), "-100");
+    await user.type(within(dialog).getByLabelText("Lower bound"), "-100");
     await user.click(
       within(dialog).getByRole("button", { name: "Add policy" }),
     );
@@ -2269,7 +2271,7 @@ describe("Limits with accounts hidden", () => {
       accountRow.getByRole("button", { name: "Edit Rate limit" }),
     ).toBeInTheDocument();
 
-    const groupRow = within(policyRow("Realized P&L Kill Switch"));
+    const groupRow = within(policyRow("Realized P&L kill switch"));
     expect(groupRow.getByText("Account group")).toBeInTheDocument();
     expect(groupRow.queryAllByRole("button")).toEqual([]);
   });
@@ -2320,7 +2322,7 @@ describe("Limits with accounts hidden", () => {
       user,
       dialog,
       0,
-      "Realized Profit and Loss Kill Switch",
+      "Realized profit and loss kill switch",
     );
     await user.click(within(dialog).getAllByRole("combobox")[0]);
     expect(
@@ -2352,8 +2354,8 @@ describe("Limits with accounts hidden", () => {
 
     const dialog = await openAddDialog(user);
     await chooseInDialog(user, dialog, 1, "Account");
-    await user.type(within(dialog).getByLabelText("max orders"), "5");
-    await user.type(within(dialog).getByLabelText("window"), "1,25");
+    await user.type(within(dialog).getByLabelText("Max orders"), "5");
+    await user.type(within(dialog).getByLabelText("Window"), "1,25");
     await user.click(
       within(dialog).getByRole("button", { name: "Add policy" }),
     );
@@ -2381,8 +2383,8 @@ describe("Limits with accounts hidden", () => {
     renderLimits();
 
     const dialog = await openAddDialog(user);
-    await user.type(within(dialog).getByLabelText("max orders"), "5");
-    await user.type(within(dialog).getByLabelText("window"), "1");
+    await user.type(within(dialog).getByLabelText("Max orders"), "5");
+    await user.type(within(dialog).getByLabelText("Window"), "1");
     await user.click(
       within(dialog).getByRole("button", { name: "Add policy" }),
     );

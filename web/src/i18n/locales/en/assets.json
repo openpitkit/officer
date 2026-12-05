@@ -19,9 +19,9 @@
     "actions": "Actions"
   },
   "columnDescriptions": {
-    "asset": "This column shows the asset code and display title.",
-    "class": "This column shows the class assigned to the asset.",
-    "actions": "This column contains row actions for filtering, navigation, sharing, and deletion."
+    "asset": "Asset code used in orders and balances, with its title.",
+    "class": "Asset class code, when a class is assigned.",
+    "actions": "Actions for filtering, navigation, sharing, and deletion."
   },
   "filters": {
     "searchLabel": "Asset search",
@@ -85,10 +85,10 @@
       "actions": "Actions"
     },
     "columnDescriptions": {
-      "class": "This column shows the asset class code and display title.",
-      "assets": "This column shows how many assets are assigned to the class.",
-      "notes": "This column shows the description stored on the asset class.",
-      "actions": "This column contains row actions for filtering, sharing, and deletion."
+      "class": "Code used to assign an asset to this class, with the class title.",
+      "assets": "Number of assets assigned to this class.",
+      "notes": "Optional description entered for the class.",
+      "actions": "Actions for filtering, sharing, and deletion."
     },
     "filters": {
       "searchLabel": "Class search",

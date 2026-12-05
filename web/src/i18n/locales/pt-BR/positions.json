@@ -57,15 +57,15 @@
       "adjust": "Ajuste"
     },
     "columnDescriptions": {
-      "account": "Esta coluna mostra a conta a que pertence a linha de saldo.",
-      "asset": "Esta coluna mostra o ativo mantido pela conta.",
-      "available": "Esta coluna mostra o saldo disponível de imediato.",
-      "held": "Esta coluna mostra o saldo atualmente reservado por atividade pendente.",
-      "incoming": "Esta coluna mostra o saldo a receber que ainda não foi liquidado como disponível.",
-      "avgEntryPrice": "Esta coluna mostra o preço médio de entrada salvo para o saldo, na moeda da conta.",
-      "realizedPnl": "Esta coluna mostra o lucro e prejuízo realizado registrado para o saldo, na moeda da conta.",
-      "updated": "Esta coluna mostra quando a linha de saldo foi atualizada pela última vez.",
-      "adjust": "Esta coluna contém a ação de linha para abrir um ajuste de posição."
+      "account": "Conta à qual pertencem os saldos disponível, retido e a receber.",
+      "asset": "Os três saldos são expressos em unidades deste ativo.",
+      "available": "Quantidade do ativo disponível para uso imediato.",
+      "held": "Quantidade do ativo retida, seja em reserva para ordens abertas ou por um ajuste de saldo.",
+      "incoming": "Quantidade do ativo registrada como saldo a receber, incluindo valores definidos por ajuste de saldo.",
+      "avgEntryPrice": "Preço médio de entrada por unidade do ativo, na moeda da conta.",
+      "realizedPnl": "P&L realizado deste ativo, na moeda da conta.",
+      "updated": "Horário da última alteração no saldo.",
+      "adjust": "Ação para abrir um ajuste de posição."
     },
     "noAccountCurrencyHint": "A conta não define uma moeda, portanto este valor não tem unidade.",
     "pnlHalt": {
@@ -78,7 +78,7 @@
     },
     "empty": {
       "title": "Nenhum saldo",
-      "hint": "Use Ajuste para carregar saldos de fundos à vista de uma conta e de um ativo.",
+      "hint": "Use “Ajuste” para definir os saldos iniciais de uma conta e um ativo.",
       "noMatching": "Nenhum saldo correspondente",
       "noMatchingHint": "Nenhum saldo corresponde aos filtros atuais."
     },
@@ -145,15 +145,15 @@
       "externalId": "ID"
     },
     "columnDescriptions": {
-      "time": "Esta coluna mostra quando a solicitação de ajuste foi registrada.",
-      "account": "Esta coluna mostra a conta visada pelo ajuste.",
-      "asset": "Esta coluna mostra o ativo visado pelo ajuste.",
-      "source": "Esta coluna mostra se o ajuste veio do painel, de REST, de MCP ou de outra origem.",
-      "type": "Esta coluna mostra o que o ajuste lança: uma taxa da plataforma, um depósito, uma retirada ou uma correção manual.",
-      "request": "Esta coluna mostra a alteração solicitada de saldo, retido, a receber, preço médio ou P&L realizado.",
-      "status": "Esta coluna mostra se o ajuste foi aceito ou rejeitado.",
-      "outcome": "Esta coluna mostra o resultado salvo ou o resumo da rejeição.",
-      "externalId": "Esta coluna mostra o ID imutável do ajuste."
+      "time": "Horário em que a solicitação foi registrada, inclusive quando rejeitada.",
+      "account": "Conta cujo saldo a solicitação pretendia alterar.",
+      "asset": "Ativo cujo saldo ou P&L a solicitação pretendia alterar.",
+      "source": "Origem da solicitação, como o painel, a API ou MCP.",
+      "type": "Motivo da alteração do saldo, como taxa da plataforma, depósito, retirada ou correção manual.",
+      "request": "Variações ou novos valores solicitados para os saldos, o preço médio de entrada ou o P&L realizado.",
+      "status": "Decisão registrada sobre o ajuste. Um ajuste aceito também pode interromper o cálculo do P&L.",
+      "outcome": "Desfecho registrado quando o ajuste foi aceito ou motivo da rejeição.",
+      "externalId": "ID permanente para localizar este ajuste no histórico."
     },
     "empty": {
       "title": "Nenhum ajuste",

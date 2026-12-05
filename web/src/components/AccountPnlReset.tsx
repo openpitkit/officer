@@ -46,11 +46,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { formatDateTime } from "@/i18n/format";
+import { formatDateTime, formatDecimal } from "@/i18n/format";
 import { pnlHaltText } from "@/i18n/codeLabel";
 
 function pnlText(pnl: string | undefined): string {
-  return pnl && pnl !== "" ? pnl : "-";
+  return pnl ? formatDecimal(pnl, { signed: true }) : "-";
 }
 
 // eslint-disable-next-line react-refresh/only-export-components -- Shared account value styling.

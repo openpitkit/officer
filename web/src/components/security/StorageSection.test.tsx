@@ -216,7 +216,7 @@ describe("StorageSection", () => {
       const signingRow = row("Decision signing");
       expect(await within(signingRow).findByText(value)).toBeInTheDocument();
       expect(
-        within(signingRow).getByRole("link", { name: "Signing Keys" }),
+        within(signingRow).getByRole("link", { name: "Signing keys" }),
       ).toHaveAttribute("href", "/signing-keys");
     },
   );
@@ -303,7 +303,7 @@ describe("StorageSection", () => {
     expect(
       screen.getByRole("link", { name: "Trading connections" }),
     ).toHaveAttribute("href", "/trading-connections");
-    expect(screen.getByRole("link", { name: "Market Data" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Market data" })).toHaveAttribute(
       "href",
       "/market-data",
     );
@@ -314,7 +314,7 @@ describe("StorageSection", () => {
       ),
     ).toBeInTheDocument();
     expect(
-      within(notice()).getByRole("link", { name: "Signing Keys" }),
+      within(notice()).getByRole("link", { name: "Signing keys" }),
     ).toHaveAttribute("href", "/signing-keys");
     // Open access holds no tokens to regenerate.
     expect(

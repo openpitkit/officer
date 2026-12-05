@@ -3,7 +3,7 @@
   "inheritedVenueAccess": "Incluye el acceso heredado del grupo de la cuenta.",
   "page": {
     "title": "Cuentas",
-    "description": "Cuentas de operador guardadas en el plano de control y aplicadas al motor. Bloquee una cuenta o un grupo para detener las órdenes mediante el interruptor de emergencia."
+    "description": "Gestione cuentas y grupos. El bloqueo de una cuenta o un grupo detiene las órdenes nuevas de las cuentas afectadas."
   },
   "account": {
     "title": "Cuenta",
@@ -99,14 +99,14 @@
       "actions": "Acciones"
     },
     "columnDescriptions": {
-      "group": "Esta columna muestra el código del grupo de cuentas y su título visible.",
-      "accounts": "Esta columna muestra cuántas cuentas pertenecen al grupo.",
-      "positions": "Esta columna muestra cuántas filas de posiciones abiertas pertenecen al grupo.",
-      "venueAccess": "Esta columna muestra si el propio grupo tiene acceso al menos a una conexión de negociación; sus cuentas obtienen ese acceso a través del grupo.",
+      "group": "Código y título visible del grupo. La fila predeterminada representa las cuentas sin grupo asignado.",
+      "accounts": "Número de cuentas del grupo. El grupo predeterminado cuenta las que no tienen un grupo asignado.",
+      "positions": "Número de registros de posición de las cuentas del grupo.",
+      "venueAccess": "Acceso concedido al grupo a una o más conexiones de negociación. Todas sus cuentas lo heredan.",
       "currency": "Moneda predeterminada de las cuentas del grupo.",
-      "status": "Esta columna muestra si el grupo está activo o bloqueado.",
-      "notes": "Esta columna muestra las notas del operador guardadas en el grupo.",
-      "actions": "Esta columna contiene las acciones de fila para filtrar, compartir, gestionar el acceso a conexiones de negociación y eliminar el grupo."
+      "status": "Las cuentas del grupo heredan su bloqueo.",
+      "notes": "Notas opcionales sobre el grupo introducidas por un operador.",
+      "actions": "Acciones para filtrar, compartir, gestionar el acceso a conexiones de negociación y eliminar el grupo."
     },
     "status": {
       "blocked": "bloqueado",
@@ -161,14 +161,14 @@
       "actions": "Acciones"
     },
     "columnDescriptions": {
-      "account": "Esta columna muestra el código de la cuenta y su título visible.",
-      "group": "Esta columna muestra el grupo asignado a la cuenta.",
+      "account": "Código de cuenta utilizado en órdenes y políticas, junto con su título visible.",
+      "group": "Código del grupo, si la cuenta pertenece a uno.",
       "currency": "Moneda de la cuenta.",
-      "pnl": "Esta columna muestra el P&L exacto de la cuenta que informa Spot Funds.",
-      "positions": "Esta columna muestra cuántas filas de posiciones se guardan para la cuenta.",
+      "pnl": "P&L realizado exacto de Spot Funds, en la moneda de la cuenta. Si se detiene el cálculo, aparece un aviso en lugar del importe.",
+      "positions": "Número de registros de posición de esta cuenta, contando todos los activos.",
       "venueAccess": "Número de conexiones de negociación a las que la cuenta tiene acceso directo o a través de su grupo, incluidas las desactivadas. Cada conexión se cuenta una sola vez.",
-      "status": "Esta columna muestra si la cuenta está activa o bloqueada.",
-      "notes": "Esta columna muestra las notas del operador guardadas en la cuenta.",
+      "status": "La cuenta puede quedar bloqueada directamente o por el bloqueo de su grupo.",
+      "notes": "Notas opcionales sobre la cuenta introducidas por un operador.",
       "actions": "Acciones de negociación, políticas, auditoría y eliminación. Las posiciones y el acceso a conexiones de negociación se abren desde sus propias columnas."
     },
     "status": {

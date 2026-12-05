@@ -358,6 +358,23 @@ describe("Audit action tones", () => {
   });
 });
 
+it.each([
+  ["panel", "Panel"],
+  ["mcp", "MCP"],
+] as const)(
+  "uses a neutral badge for the %s audit source",
+  async (source, label) => {
+    useAuditPageMock.mockReturnValue(auditPage([{ ...sampleEntry, source }]));
+    renderAudit();
+
+    const table = await screen.findByRole("table");
+    expect(within(table).getByText(label)).toHaveClass(
+      badgeVariants({ variant: "neutral" }),
+      { exact: true },
+    );
+  },
+);
+
 /** The account and group surfaces of the page, each null when absent. */
 async function accountSurfaces(accountTitle: string) {
   const table = await screen.findByRole("table");

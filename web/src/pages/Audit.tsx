@@ -114,18 +114,6 @@ function actionVariant(action: string): BadgeProps["variant"] {
   }
 }
 
-/** Source → badge variant. */
-function sourceVariant(source: string): BadgeProps["variant"] {
-  switch (source) {
-    case "panel":
-      return "accent";
-    case "mcp":
-      return "warn";
-    default:
-      return "neutral";
-  }
-}
-
 function localDateTimeToApi(value: string): string | undefined {
   if (value.trim() === "") {
     return undefined;
@@ -267,9 +255,7 @@ function AuditTable({
             )}
             <TableCell>
               {entry.source ? (
-                <Badge variant={sourceVariant(entry.source)}>
-                  {sourceLabel(entry.source)}
-                </Badge>
+                <Badge>{sourceLabel(entry.source)}</Badge>
               ) : (
                 <span className="text-xs text-muted-lt">
                   {tc("value.none")}

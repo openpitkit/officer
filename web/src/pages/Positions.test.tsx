@@ -390,7 +390,7 @@ describe("Positions video guides", () => {
     expect(screen.queryByText("No balances")).not.toBeInTheDocument();
     expect(
       screen.queryByText(
-        "Use Adjust to seed spot-funds balances for an account and asset.",
+        "Use Adjustment to set opening balances for an account and asset.",
       ),
     ).not.toBeInTheDocument();
   });
@@ -576,6 +576,45 @@ describe("Positions video guides", () => {
 });
 
 describe("Positions adjustment panel", () => {
+  it("groups current and result values while keeping adjustment inputs raw", async () => {
+    useBalancesMock.mockReturnValue(
+      readyPage<Balance>([
+        {
+          ...balance,
+          available: "5100.00",
+          held: "1200.00",
+          incoming: "1500.00",
+          averageEntryPrice: "1185.25",
+          realizedPnl: "1042.10",
+        },
+      ]),
+    );
+    renderPositions();
+    await userEvent.setup().click(
+      screen.getByRole("button", {
+        name: /open adjustment panel for bucks mcmoneyface aapl/i,
+      }),
+    );
+    const scope = within(screen.getByRole("region", { name: "Adjustment" }));
+    const exactText = { normalizer: (value: string) => value };
+    for (const value of ["5\u202f100.00", "1\u202f200.00", "1\u202f500.00"]) {
+      expect(scope.getByText(value, exactText)).toBeVisible();
+    }
+
+    for (const [label, raw, displayed] of [
+      ["Available adjustment amount", "6100.00", "6\u202f100.00"],
+      ["Held adjustment amount", "2200.00", "2\u202f200.00"],
+      ["Incoming adjustment amount", "2500.00", "2\u202f500.00"],
+      ["Average entry price (optional)", "+2185.25", "+2\u202f185.25"],
+      ["Realized P&L", "2042.10", "+2\u202f042.10"],
+    ]) {
+      const input = scope.getByLabelText(label);
+      fireEvent.change(input, { target: { value: raw } });
+      expect(input).toHaveValue(raw);
+      expect(scope.getByText(displayed, exactText)).toBeVisible();
+    }
+  });
+
   it("returns focus to the opener when the panel closes from within", async () => {
     const user = userEvent.setup();
     renderPositions();
@@ -1771,8 +1810,11 @@ describe("Positions value denomination", () => {
       readyPage<Balance>([
         {
           ...balance,
-          averageEntryPrice: "185.25",
-          realizedPnl: "42.10",
+          available: "5000.00",
+          held: "1200.00",
+          incoming: "1500.00",
+          averageEntryPrice: "1185.25",
+          realizedPnl: "1042.10",
           accountCurrency: "USD",
         },
       ]),
@@ -1781,8 +1823,17 @@ describe("Positions value denomination", () => {
 
     const row = balanceRow();
     const scope = within(row);
-    expect(scope.getByText("185.25")).toBeInTheDocument();
-    expect(scope.getByText("42.10")).toBeInTheDocument();
+    for (const value of [
+      "5\u202f000.00",
+      "1\u202f200.00",
+      "1\u202f500.00",
+      "1\u202f185.25",
+      "+1\u202f042.10",
+    ]) {
+      expect(
+        scope.getByText(value, { normalizer: (text) => text }),
+      ).toBeInTheDocument();
+    }
     // One unit label per denominated value, and it is the account currency -
     // not the position asset and not any fill's quote asset.
     expect(scope.getAllByText("USD")).toHaveLength(2);
@@ -1823,7 +1874,7 @@ describe("Positions value denomination", () => {
     renderPositions();
 
     const scope = within(balanceRow());
-    expect(scope.getByText("42.10")).toBeInTheDocument();
+    expect(scope.getByText("+42.10")).toBeInTheDocument();
     expect(scope.queryByText("USD")).not.toBeInTheDocument();
     expect(scope.getByTitle(/account sets no currency/i)).toBeInTheDocument();
   });
@@ -1850,7 +1901,7 @@ describe("Positions value denomination", () => {
       scope.getByRole("note", { name: /a required FX quote is unavailable/i }),
     ).toBeInTheDocument();
     // The halted figure is withheld, so it carries no unit to misread.
-    expect(scope.queryByText("42.10")).not.toBeInTheDocument();
+    expect(scope.queryByText("+42.10")).not.toBeInTheDocument();
     expect(scope.getByText("185.25")).toBeInTheDocument();
     expect(scope.getAllByText("USD")).toHaveLength(1);
   });

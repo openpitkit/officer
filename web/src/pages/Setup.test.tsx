@@ -1381,7 +1381,7 @@ describe("Setup", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByRole("row", {
-        name: `Signing On · key ${FINGERPRINT} Signing Keys`,
+        name: `Signing On · key ${FINGERPRINT} Signing keys`,
       }),
     ).toBeInTheDocument();
     expect(

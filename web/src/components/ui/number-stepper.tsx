@@ -147,9 +147,8 @@ export const NumberStepper = forwardRef<HTMLInputElement, NumberStepperProps>(
             inputClassName,
           )}
           onChange={(e) => {
-            const next = integerOnly
-              ? e.target.value
-              : e.target.value.replace(/,/g, ".");
+            const ungrouped = e.target.value.replace(/\u202f/g, "");
+            const next = integerOnly ? ungrouped : ungrouped.replace(/,/g, ".");
             const editable = integerOnly
               ? isUnsignedIntegerEdit(next)
               : acceptsSign

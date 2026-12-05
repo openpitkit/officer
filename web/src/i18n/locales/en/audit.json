@@ -1,6 +1,6 @@
 {
   "title": "Audit",
-  "description": "Control-plane audit log: every account and limit change, newest first. The actor, action, source, and a short human-readable summary are recorded for each operation.",
+  "description": "Review who changed accounts or limits, what they did, and when. The latest entries appear first.",
   "actions": {
     "pageSize": {
       "ariaLabel": "Page size",
@@ -42,13 +42,13 @@
     "source": "Source",
     "detail": "Detail",
     "columnDescriptions": {
-      "externalId": "This column shows the immutable audit entry ID.",
-      "time": "This column shows when the audited event was recorded.",
-      "actor": "This column shows the operator or integration that caused the event.",
-      "action": "This column shows the audited operation type.",
-      "account": "This column shows the account affected by the event when one is present.",
-      "source": "This column shows whether the event came from the panel, REST, MCP, or another source.",
-      "detail": "This column shows a short human-readable summary of the event."
+      "externalId": "Permanent ID for finding and sharing this audit entry.",
+      "time": "Time the action was logged, in the panel's display time zone.",
+      "actor": "Operator or integration responsible for the event. A dash means no actor was recorded.",
+      "action": "Action recorded in the log, such as blocking an account or updating a barrier.",
+      "account": "Affected account. A dash means the entry has no account reference.",
+      "source": "Source of the action, such as the panel, the API, MCP, or the system.",
+      "detail": "Context for the action, such as the affected group or the reason for a block."
     }
   },
   "empty": {

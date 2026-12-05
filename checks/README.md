@@ -55,6 +55,12 @@ turns out to be a rule bug - never by loosening what the rule means.
 Raw `Input` and `input` controls with `inputMode="decimal"` bypass its typed
 and pasted decimal validation and are rejected outside that shared component.
 
+`panel-id-code-neutral` keeps identifier labels in `IdCell` neutral so accent
+color signals actions. It rejects `text-accent` on direct children and allows
+it on `a`, `Link` and `button`. It misses conditional children such as
+`{cond && <span/>}`, opacity variants such as `text-accent/50` and elements
+wrapped in a fragment.
+
 `tailwind-v4-utilities` keeps vertical form spacing on flex-column gaps and
 preserves forced-colors focus outlines with `outline-hidden`. It rejects the
 earlier utility names whose behavior changed in Tailwind 4.

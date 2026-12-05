@@ -33,30 +33,30 @@
   },
   "kindHint": {
     "rate_limit": {
-      "max_orders": "整数 > 0，<= 1e9",
-      "window": "Go 时长，> 0，<= 24h（如 1s、500ms）"
+      "max_orders": "每个时间窗口内的订单提交尝试次数，取值范围为 1 至 1,000,000,000",
+      "window": "统计订单提交尝试次数的时间窗口，大于 0 且不超过 24h（例如 1s 或 500ms）"
     },
     "order_size_limit": {
-      "max_quantity": "正小数",
-      "max_notional": "正小数"
+      "max_quantity": "单笔订单的数量，以标的资产为单位，须大于 0",
+      "max_notional": "单笔订单的名义价值，以结算资产为单位，须大于 0"
     },
     "position_limit": {
-      "max_position": "非负小数"
+      "max_position": "计入未结订单后的最大多头或空头持仓，以资产为单位，最小为 0"
     },
     "spot_funds_pnl_bounds_kill_switch": {
-      "currency": "资产代码",
-      "lower_bound": "小数",
-      "upper_bound": "小数"
+      "currency": "用于计量 P&L 的货币所对应的资产代码（例如 USD）",
+      "lower_bound": "允许的最低 P&L，以所选货币计",
+      "upper_bound": "允许的最高 P&L，以所选货币计"
     },
     "spot_funds_unrealized_pnl_bounds_kill_switch": {
-      "currency": "资产代码",
-      "lower_bound": "小数",
-      "upper_bound": "小数"
+      "currency": "用于计量 P&L 的货币所对应的资产代码（例如 USD）",
+      "lower_bound": "允许的最低 P&L，以所选货币计",
+      "upper_bound": "允许的最高 P&L，以所选货币计"
     },
     "spot_funds_total_pnl_bounds_kill_switch": {
-      "currency": "资产代码",
-      "lower_bound": "小数",
-      "upper_bound": "小数"
+      "currency": "用于计量 P&L 的货币所对应的资产代码（例如 USD）",
+      "lower_bound": "允许的最低 P&L，以所选货币计",
+      "upper_bound": "允许的最高 P&L，以所选货币计"
     }
   },
   "policy": {
@@ -74,15 +74,15 @@
     },
     "spot_funds_pnl_bounds_kill_switch": {
       "label": "已实现盈亏熔断开关",
-      "description": "使用引擎在账户币种中计算的已实现盈亏（P&L），并扣除可选传入佣金。若缺少必要输入，例如用于按账户币种估值已实现 P&L 的 FX 报价，引擎会封锁处于 P&L 控制下的账户，因为无法保证限额。仅在实际需要时才要求 FX：资产已使用账户币种时不需要，未处于 P&L 控制下的账户也不需要。"
+      "description": "使用以账户货币计价的已实现 P&L。若成交记录包含佣金，则扣除该佣金。如果缺少必要数据（FX 报价、账户货币、持仓成本基础或初始 P&L）或计算超出支持的数值范围，导致无法计算已实现 P&L，引擎将封锁账户。"
     },
     "spot_funds_unrealized_pnl_bounds_kill_switch": {
       "label": "未实现盈亏熔断开关",
-      "description": "使用引擎在账户币种中按当前市场价格计算的账户持仓未实现盈亏（P&L）。P&L 超出上下限时，拒绝模式会拒绝下一笔订单并封锁账户。审核模式下，订单将等待操作员审核，账户不会因此被封锁。"
+      "description": "使用引擎在账户货币中按当前市场价格计算的账户持仓未实现盈亏（P&L）。P&L 超出上下限时，拒绝模式会拒绝下一笔订单并封锁账户。审核模式下，订单将等待操作员审核，账户不会因此被封锁。"
     },
     "spot_funds_total_pnl_bounds_kill_switch": {
       "label": "总盈亏熔断开关",
-      "description": "使用引擎在账户币种中计算的总盈亏（P&L）：已实现 P&L 加上按当前市场价格计算的账户持仓未实现 P&L。P&L 超出上下限时，拒绝模式会拒绝下一笔订单并封锁账户。审核模式下，订单将等待操作员审核，账户不会因此被封锁。"
+      "description": "使用引擎在账户货币中计算的总盈亏（P&L）：已实现 P&L 加上按当前市场价格计算的账户持仓未实现 P&L。P&L 超出上下限时，拒绝模式会拒绝下一笔订单并封锁账户。审核模式下，订单将等待操作员审核，账户不会因此被封锁。"
     },
     "spot_funds_limit_mode": {
       "label": "资金限额模式",
@@ -93,75 +93,75 @@
     "rate_limit": {
       "max_orders": {
         "label": "最大订单数",
-        "hint": "大于 0 的整数"
+        "hint": "每个时间窗口内的订单提交尝试次数，取值范围为 1 至 1,000,000,000"
       },
       "window": {
         "label": "时间窗口",
-        "hint": "时长，最长 24h，如 1s、500ms"
+        "hint": "统计订单提交尝试次数的时间窗口，大于 0 且不超过 24h（例如 1s 或 500ms）"
       }
     },
     "order_size_limit": {
       "max_quantity": {
         "label": "最大数量",
-        "hint": "正小数"
+        "hint": "单笔订单的数量，以标的资产为单位，须大于 0"
       },
       "max_notional": {
         "label": "最大名义价值",
-        "hint": "正小数"
+        "hint": "单笔订单的名义价值，以结算资产为单位，须大于 0"
       }
     },
     "position_limit": {
       "max_position": {
         "label": "最大持仓",
-        "hint": "非负小数"
+        "hint": "计入未结订单后的最大多头或空头持仓，以资产为单位，最小为 0"
       }
     },
     "spot_funds_pnl_bounds_kill_switch": {
       "currency": {
         "label": "货币",
-        "hint": "资产代码，例如 USD"
+        "hint": "用于计量 P&L 的货币所对应的资产代码（例如 USD）"
       },
       "lower_bound": {
         "label": "下限",
-        "hint": "小数，如 -1000"
+        "hint": "允许的最低 P&L，以所选货币计（例如 -1000）"
       },
       "upper_bound": {
         "label": "上限",
-        "hint": "小数，如 500"
+        "hint": "允许的最高 P&L，以所选货币计（例如 500）"
       }
     },
     "spot_funds_unrealized_pnl_bounds_kill_switch": {
       "currency": {
         "label": "货币",
-        "hint": "资产代码，例如 USD"
+        "hint": "用于计量 P&L 的货币所对应的资产代码（例如 USD）"
       },
       "lower_bound": {
         "label": "下限",
-        "hint": "小数，如 -1000"
+        "hint": "允许的最低 P&L，以所选货币计（例如 -1000）"
       },
       "upper_bound": {
         "label": "上限",
-        "hint": "小数，如 500"
+        "hint": "允许的最高 P&L，以所选货币计（例如 500）"
       }
     },
     "spot_funds_total_pnl_bounds_kill_switch": {
       "currency": {
         "label": "货币",
-        "hint": "资产代码，例如 USD"
+        "hint": "用于计量 P&L 的货币所对应的资产代码（例如 USD）"
       },
       "lower_bound": {
         "label": "下限",
-        "hint": "小数，如 -1000"
+        "hint": "允许的最低 P&L，以所选货币计（例如 -1000）"
       },
       "upper_bound": {
         "label": "上限",
-        "hint": "小数，如 500"
+        "hint": "允许的最高 P&L，以所选货币计（例如 500）"
       }
     },
     "spot_funds_limit_mode": {
       "mode": {
         "label": "模式",
-        "hint": "立即生效"
+        "hint": "决定资金不足时如何处理新订单。立即生效。"
       }
     }
   }

@@ -5,7 +5,7 @@
   },
   "tradingLoadFailed": "Não foi possível carregar as conexões de negociação: {{error}}",
   "title": "Ordens",
-  "subtitle": "Visão do plano de dados: as ordens que passam pelo Officer, seus eventos de ciclo de vida e os negócios resultantes. Selecione uma linha de ordem para ver a linha do tempo de eventos e as execuções.",
+  "subtitle": "Consulte ordens e negócios. Selecione uma ordem para ver seu histórico de eventos e registros de negócios.",
 
   "tab": {
     "orders": "Ordens",
@@ -107,21 +107,21 @@
     "displayPrice": "Preço travado",
     "signedIndicator": "Esta ordem tem pelo menos um evento assinado.",
     "columnDescriptions": {
-      "venue": "Esta coluna mostra a conexão de negociação à qual a ordem está vinculada: plataforma, modo e nome da conexão.",
-      "externalId": "Esta coluna mostra o identificador imutável fornecido pelo chamador ou gerado pelo Officer.",
-      "account": "Esta coluna mostra a conta que enviou a ordem ou recebeu o negócio.",
-      "instrument": "Esta coluna mostra os ativos base e de cotação negociados na linha.",
-      "side": "Esta coluna mostra se a linha é um fluxo de compra ou de venda.",
-      "amount": "Esta coluna mostra o montante enviado da ordem e o tipo de montante.",
-      "price": "Esta coluna mostra o preço limite da ordem ou o preço de execução do negócio.",
-      "status": "Esta coluna mostra a situação atual do ciclo de vida da ordem.",
-      "source": "Esta coluna mostra se a linha veio do painel, de REST, de MCP ou de outra origem.",
-      "time": "Esta coluna mostra quando a ordem ou o negócio foi registrado.",
-      "order": "Esta coluna vincula um negócio à ordem de origem.",
-      "qty": "Esta coluna mostra a quantidade executada do ativo base.",
-      "lockPrice": "Esta coluna mostra o preço travado da ordem usado para travar recursos quando ele difere do preço de execução.",
-      "commission": "Esta coluna mostra os totais de comissão registrados por moeda.",
-      "displayPrice": "Esta coluna mostra o preço único restaurado a partir da trava do motor de risco."
+      "venue": "Plataforma, modo simulado ou real e nome da conexão, quando conhecidos. Caso contrário, aparece o ID da conexão. Um traço indica que não há conexão vinculada.",
+      "externalId": "ID permanente fornecido pelo solicitante ou atribuído pelo Officer.",
+      "account": "Conta para a qual a ordem foi enviada ou na qual o negócio foi registrado.",
+      "instrument": "Primeiro aparece o ativo base e depois o ativo de cotação, no qual o preço é expresso.",
+      "side": "A compra ou venda se refere ao primeiro ativo do par.",
+      "amount": "Montante informado no envio da ordem, como quantidade do ativo base ou valor nocional no ativo de cotação.",
+      "price": "Preço limite da ordem ou preço de execução do negócio, em unidades do ativo de cotação por unidade do ativo base. Ordens a mercado não têm preço limite.",
+      "status": "Última situação registrada da ordem, como enviada, executada ou cancelada.",
+      "source": "Origem da ordem ou do negócio, como o painel, a API ou MCP.",
+      "time": "Horário de registro da ordem ou do negócio, no fuso horário do painel.",
+      "order": "Link para a ordem de origem do negócio.",
+      "qty": "Quantidade executada, em unidades do ativo base.",
+      "lockPrice": "Preço usado para reservar fundos para a ordem quando difere do preço de execução.",
+      "commission": "A comissão é exibida no ativo em que foi contabilizada. Em cada ordem, é totalizada por ativo.",
+      "displayPrice": "Preço da reserva de fundos antes da negociação, quando há um único preço disponível."
     }
   },
 
