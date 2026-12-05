@@ -25,7 +25,7 @@ import (
 	"io"
 	"os"
 
-	"go.openpit.dev/officer/framework/accountmode"
+	"go.openpit.dev/officer/accountmode"
 	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/backend"
 	"go.openpit.dev/officer/framework/domain"
