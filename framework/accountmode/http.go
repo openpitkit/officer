@@ -24,13 +24,16 @@ import (
 	httpx "go.openpit.dev/officer/framework/web/httpapi"
 )
 
-// Routes returns the account-mode v1 routes over cp, the running composition's
-// control plane, which runs scope: GET /account-mode answers Read with
-// State.Live and PUT /account-mode applies a Request through ApplyDuringSetup
-// under gate. A nil scope is a composition whose host replaced the service
-// factory and runs a scope of its own, which no stored choice switches: PUT
-// applies a Request through Apply, so the choice waits for the next start even
-// during setup, and State.Live stays false.
+// Routes returns the account-mode v1 routes over cp, the realm composition's
+// control plane. cp carries the realm's current account scope and no narrower
+// restriction of its own. GET /account-mode answers Read with State.Live. PUT
+// /account-mode applies a Request through ApplyDuringSetup with the realm's
+// loaded scope and the composition's setup gate.
+//
+// A nil scope is for a composition whose host replaced the service factory
+// and runs a scope of its own, which no stored choice switches. PUT then
+// uses Apply, so the choice waits for the realm's next load (in Officer, the
+// next start) even during setup, and State.Live stays false.
 func Routes(
 	cp backend.ControlPlane, scope *Scope, gate SetupGate, accountPnlReset bool,
 ) []httpx.Route {
@@ -83,8 +86,8 @@ func toStateDTO(state State, accountPnlReset bool) stateDTO {
 }
 
 // handleGetAccountMode handles GET /api/v1/account-mode: the stored mode
-// choice, what the running process enforces, and whether a choice stored now
-// takes effect at once.
+// choice, what the realm's composition enforces, and whether a choice stored
+// now takes effect at once.
 func handleGetAccountMode(
 	cp backend.ControlPlane, scope *Scope, gate SetupGate, accountPnlReset bool,
 ) http.HandlerFunc {
@@ -103,8 +106,8 @@ func handleGetAccountMode(
 }
 
 // handleSetAccountMode handles PUT /api/v1/account-mode: it stores the mode
-// choice, for the next start once setup is complete, and answers the stored
-// state.
+// choice and answers the stored state. The choice takes effect at the realm's
+// next load (in Officer, the next start) once setup is complete.
 func handleSetAccountMode(
 	cp backend.ControlPlane, scope *Scope, gate SetupGate, accountPnlReset bool,
 ) http.HandlerFunc {
