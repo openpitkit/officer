@@ -32,7 +32,7 @@ import (
 	"testing"
 	"time"
 
-	"go.openpit.dev/officer/framework/accountmode"
+	"go.openpit.dev/officer/accountmode"
 	"go.openpit.dev/officer/framework/alerts"
 	frameworkapp "go.openpit.dev/officer/framework/app"
 	"go.openpit.dev/officer/framework/auth"

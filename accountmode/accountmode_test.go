@@ -53,7 +53,7 @@ const (
 )
 
 func TestSingleAccountScopeForClient(t *testing.T) {
-	scope := singleAccount{account: desk}
+	scope := singleAccount{account: desk, inner: backend.EveryAccount{}}
 	if got := scope.Features(); got != (backend.AccountFeatures{Account: desk}) {
 		t.Fatalf("Features() = %+v, want the default account fixed", got)
 	}
@@ -103,7 +103,7 @@ func TestSingleAccountScopeForClient(t *testing.T) {
 }
 
 func TestSingleAccountScopeForSystemCaller(t *testing.T) {
-	scope := singleAccount{account: desk}
+	scope := singleAccount{account: desk, inner: backend.EveryAccount{}}
 	every := backend.EveryAccount{}
 	system := auth.SystemCaller()
 	for _, account := range []domain.AccountID{"", desk, other} {
@@ -143,7 +143,7 @@ func TestSingleAccountScopeForSystemCaller(t *testing.T) {
 // TestSingleAccountScopeReaskedWithItsAnswer re-asks the scope with its own
 // answers, as SendPaperOrder does with the account and policy it resolved.
 func TestSingleAccountScopeReaskedWithItsAnswer(t *testing.T) {
-	scope := singleAccount{account: desk}
+	scope := singleAccount{account: desk, inner: backend.EveryAccount{}}
 	account, err := scope.Account(clientCaller, "")
 	if err != nil {
 		t.Fatalf("Account: %v", err)
@@ -171,7 +171,7 @@ func TestLoadBuildsTheStoredScope(t *testing.T) {
 		{
 			"single",
 			[][2]string{{SettingKeyMode, "single:desk"}},
-			singleAccount{account: desk},
+			singleAccount{account: desk, inner: backend.EveryAccount{}},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -264,7 +264,7 @@ func TestLoadRecreatesMissingDefaultAccount(t *testing.T) {
 	n := newTestNode(t)
 	storeSettings(t, n, [2]string{SettingKeyMode, "single:desk"})
 	got, err := Load(ctx, n)
-	if err != nil || got.held() != (singleAccount{account: desk}) {
+	if err != nil || got.held() != (singleAccount{account: desk, inner: backend.EveryAccount{}}) {
 		t.Fatalf("Load = %#v, %v; want the single-account scope of desk", got, err)
 	}
 	if _, _, err := n.GetAccountState(ctx, desk); err != nil {
@@ -393,7 +393,7 @@ func TestApplyMulti(t *testing.T) {
 		n := newTestNode(t)
 		createAccounts(t, n, desk)
 		storeSettings(t, n, [2]string{SettingKeyMode, "single:desk"})
-		cp := newTestControlPlane(t, n, singleAccount{account: desk})
+		cp := newTestControlPlane(t, n, singleAccount{account: desk, inner: backend.EveryAccount{}})
 		state, err := Apply(ctx, cp, Request{Mode: ModeMulti})
 		assertState(t, state, err, ModeMulti, "", desk, true)
 		assertStored(t, n, ModeMulti, "")
@@ -467,7 +467,7 @@ func TestApplyDuringSetup(t *testing.T) {
 		state, err := ApplyDuringSetup(ctx, cp, scope, &setupGate{}, Request{Mode: ModeSingle})
 		assertState(t, state, err, ModeSingle, defaultAccount, defaultAccount, false)
 		assertStored(t, n, ModeSingle, defaultAccount)
-		if !state.Live || scope.held() != (singleAccount{account: defaultAccount}) {
+		if !state.Live || scope.held() != (singleAccount{account: defaultAccount, inner: backend.EveryAccount{}}) {
 			t.Fatalf("live %v, scope %#v; want live and the stored single account",
 				state.Live, scope.held())
 		}
@@ -692,7 +692,7 @@ func TestApplyRefusals(t *testing.T) {
 			var scope backend.AccountScope = backend.EveryAccount{}
 			if tc.running != "" {
 				storeSettings(t, n, [2]string{SettingKeyMode, "single:" + string(tc.running)})
-				scope = singleAccount{account: tc.running}
+				scope = singleAccount{account: tc.running, inner: backend.EveryAccount{}}
 			}
 			before := snapshot(t, n)
 			state, err := Apply(ctx, newTestControlPlane(t, n, scope), tc.req)
@@ -811,7 +811,7 @@ func TestSingleAccountExportRefusalsPointAtFilters(t *testing.T) {
 	ctx := clientContext()
 	n := newTestNode(t)
 	createAccounts(t, n, desk, other)
-	cp := newTestControlPlane(t, n, singleAccount{account: desk})
+	cp := newTestControlPlane(t, n, singleAccount{account: desk, inner: backend.EveryAccount{}})
 	otherAccount := businesscsv.ExportFilter{Account: other}
 	for _, tc := range []struct {
 		name    string
@@ -1044,7 +1044,7 @@ func TestSingleAccountLimitWriteAnswersStoredAccount(t *testing.T) {
 			); err != nil {
 				t.Fatalf("SetAccountCurrency: %v", err)
 			}
-			cp := newTestControlPlane(t, n, singleAccount{account: desk})
+			cp := newTestControlPlane(t, n, singleAccount{account: desk, inner: backend.EveryAccount{}})
 			got, err := tc.put(clientContext(), cp)
 			if err != nil {
 				t.Fatalf("write with omitted account: %v", err)

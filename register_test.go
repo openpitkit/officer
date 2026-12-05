@@ -53,7 +53,7 @@ import (
 	"go.openpit.dev/openpit/pretrade/policies"
 	"go.openpit.dev/openpit/reject"
 
-	"go.openpit.dev/officer/framework/accountmode"
+	"go.openpit.dev/officer/accountmode"
 	frameworkapp "go.openpit.dev/officer/framework/app"
 	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/backend"

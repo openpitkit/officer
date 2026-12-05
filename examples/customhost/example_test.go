@@ -34,7 +34,7 @@ import (
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"go.openpit.dev/officer"
-	"go.openpit.dev/officer/framework/accountmode"
+	"go.openpit.dev/officer/accountmode"
 	"go.openpit.dev/officer/framework/app"
 	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/backend"

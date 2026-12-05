@@ -22,13 +22,14 @@
 // inputs; a REST route that carries the account in its path still takes the
 // default account's code there.
 //
-// A composition calls Load each time it builds a realm's service. Load reads
-// the stored mode through that realm's node and builds the account scope the
-// composition installs for that service. Officer serves one realm and calls
-// Load once at process start. Apply stores a change that takes effect when the
-// composition next loads the realm (in Officer, at the next start). Until the
-// first-run setup is complete, ApplyDuringSetup puts a stored change into
-// effect at once.
+// Load reads the stored mode through the realm's node and builds its strategy
+// with NewStrategy over backend.EveryAccount. A composition with its own inner
+// scope, for example one that narrows the realm per caller, builds the
+// strategy with NewStrategy from the realm's effective features. Officer
+// serves one realm and calls Load once at process start. Apply stores a change
+// that takes effect when the composition next loads the realm (in Officer, at
+// the next start). Until the first-run setup is complete, ApplyDuringSetup
+// puts a stored change into effect at once.
 package accountmode
 
 import (
@@ -70,12 +71,14 @@ const defaultAccount domain.AccountID = "default"
 
 // Load reads the stored account mode through the realm's node n. Each call
 // returns an independent Scope for that realm, which the composition installs
-// when it builds the realm's service. Officer calls Load at process start for
-// its one realm. The scope answers as backend.EveryAccount when no mode is
-// chosen or the mode is ModeMulti, and as the single-account scope of the
-// stored default account when it is ModeSingle. A stored choice no load
-// accepts - an unknown mode or single-account mode without a valid account
-// code - fails the load and, in Officer, the start.
+// when it builds the realm's service. Load builds the strategy with
+// NewStrategy over backend.EveryAccount. A composition with its own inner
+// scope builds its strategy with NewStrategy from the realm's effective
+// features. Officer calls Load at process start for its one realm. The scope
+// answers as backend.EveryAccount when no mode is chosen or the mode is
+// ModeMulti, and as the single-account scope of the stored default account
+// when it is ModeSingle. An unknown stored mode or single-account mode
+// without a valid account code fails the load and, in Officer, the start.
 //
 // In single-account mode a default account that no longer exists (a backup
 // restore or a database edit removed it) is recreated through the node,
@@ -90,8 +93,12 @@ func Load(ctx context.Context, n node.Node) (*Scope, error) {
 			return nil, err
 		}
 	}
+	strategy, err := NewStrategy(features, backend.EveryAccount{})
+	if err != nil {
+		return nil, fmt.Errorf("accountmode: build strategy: %w", err)
+	}
 	scope := &Scope{}
-	scope.set(scopeOf(features))
+	scope.set(strategy)
 	return scope, nil
 }
 
@@ -120,12 +127,32 @@ func ensureDefaultAccount(
 	return nil
 }
 
-// scopeOf is the account scope that enforces features.
-func scopeOf(features backend.AccountFeatures) backend.AccountScope {
-	if features.Accounts() {
-		return backend.EveryAccount{}
+// NewStrategy returns an account scope that enforces features over inner.
+// When features.Accounts() is true (multi-account mode), it returns inner
+// itself. In single-account mode, the mode's rule runs first and then inner,
+// while the system caller goes straight to inner. Lists intersect the account
+// sets allowed by the mode and by inner.
+//
+// Inner must be a usable non-nil strategy. The constructor checks only for
+// a nil interface, so a typed nil is the caller's responsibility.
+//
+// A composition whose scope narrows a realm per caller passes it as inner.
+// Officer's Load passes backend.EveryAccount{}.
+func NewStrategy(
+	features backend.AccountFeatures, inner backend.AccountScope,
+) (backend.AccountScope, error) {
+	if inner == nil {
+		return nil, errors.New("accountmode: nil inner account scope")
 	}
-	return singleAccount{account: features.Account}
+	return scopeOf(features, inner), nil
+}
+
+// scopeOf is the account scope that enforces features over a usable inner.
+func scopeOf(features backend.AccountFeatures, inner backend.AccountScope) backend.AccountScope {
+	if features.Accounts() {
+		return inner
+	}
+	return singleAccount{account: features.Account, inner: inner}
 }
 
 // Scope is the account scope of one loaded realm. It answers as the scope of
@@ -247,21 +274,19 @@ func readStored(
 	}
 }
 
-// singleAccount is the account scope of single-account mode. A client request
-// acts on the default account alone: an omitted account is that account and
-// another one is refused, lists return only its rows and the rows of no
-// account, a resource of another account is reported as absent, account
-// groups are not accepted, and the account set cannot change. The system
-// caller (venue processing) acts on any account exactly as under
-// backend.EveryAccount.
+// singleAccount applies single-account mode before the inner scope. A client
+// acts on the default account, and lists intersect the mode's account set with
+// the inner scope's restriction. Resources owned by another account appear
+// absent. The mode refuses named groups and changes to the account set. The
+// system caller (venue processing) goes straight to the inner scope.
 type singleAccount struct {
 	account domain.AccountID
+	inner   backend.AccountScope
 }
 
 var _ backend.AccountScope = singleAccount{}
 
-// isSystem reports whether caller is the system caller, which the scope
-// answers exactly as backend.EveryAccount does.
+// isSystem reports whether caller goes straight to the inner scope.
 func isSystem(caller domain.Caller) bool {
 	return caller.Source == domain.SourceSystem
 }
@@ -271,67 +296,97 @@ func (s singleAccount) Features() backend.AccountFeatures {
 	return backend.AccountFeatures{Account: s.account}
 }
 
-// Account resolves an omitted account and the default account itself to the
-// default account, and refuses any other.
+// Account resolves an omitted or default account to the default and requires
+// the inner scope to accept it as is. The mode refuses any other client account.
 func (s singleAccount) Account(
 	caller domain.Caller, requested domain.AccountID,
 ) (domain.AccountID, error) {
 	if isSystem(caller) {
-		return backend.EveryAccount{}.Account(caller, requested)
+		return s.inner.Account(caller, requested)
 	}
 	if err := s.accepts(requested); err != nil {
 		return "", err
 	}
+	got, err := s.inner.Account(caller, s.account)
+	if err != nil {
+		return "", err
+	}
+	if got != s.account {
+		return "", errors.New("accountmode: inner account scope changed the default account")
+	}
 	return s.account, nil
 }
 
-// MissingAccount keeps a policy the client sent, which the backend validates;
-// an omitted one is reject, as the default account always exists.
+// MissingAccount keeps the client's policy for the backend to validate and
+// uses reject when the client omits it, as the default account always exists.
+// The inner scope must accept that policy as is.
 func (s singleAccount) MissingAccount(
 	caller domain.Caller, requested domain.MissingAccountPolicy,
 ) (domain.MissingAccountPolicy, error) {
 	if isSystem(caller) {
-		return backend.EveryAccount{}.MissingAccount(caller, requested)
+		return s.inner.MissingAccount(caller, requested)
 	}
-	if requested != "" {
-		return requested, nil
+	policy := requested
+	if policy == "" {
+		policy = domain.MissingAccountReject
 	}
-	return domain.MissingAccountReject, nil
+	got, err := s.inner.MissingAccount(caller, policy)
+	if err != nil {
+		return "", err
+	}
+	if got != policy {
+		return "", errors.New("accountmode: inner account scope changed the missing-account policy")
+	}
+	return policy, nil
 }
 
-// List restricts every client list to the default account and the rows of no
-// account; a list narrowed to another account is refused.
+// List refuses other named accounts and passes the original request to the
+// inner scope. It intersects that restriction with the default account and
+// returns rows of no account only if the inner scope allows them.
 func (s singleAccount) List(
 	caller domain.Caller, requested domain.AccountID,
 ) (domain.AccountRestriction, error) {
 	if isSystem(caller) {
-		return backend.EveryAccount{}.List(caller, requested)
+		return s.inner.List(caller, requested)
 	}
 	if err := s.accepts(requested); err != nil {
 		return domain.AccountRestriction{}, err
 	}
-	return domain.AccountRestriction{Account: s.account, IncludeUnowned: true}, nil
+	r, err := s.inner.List(caller, requested)
+	if err != nil {
+		return domain.AccountRestriction{}, err
+	}
+	selection := r.Selection
+	if r.Account != "" && r.Account != s.account {
+		selection = &domain.AccountSelection{}
+	}
+	return domain.AccountRestriction{
+		Account:        s.account,
+		Selection:      selection,
+		IncludeUnowned: !r.Restricted() || r.IncludeUnowned,
+	}, nil
 }
 
-// Visible shows a client the resources of the default account and of no
-// account. Any other is reported as absent, without naming its account.
+// Visible asks the inner scope about resources of the default account and of
+// no account. Other resources appear absent, without naming their account.
 func (s singleAccount) Visible(caller domain.Caller, owner domain.AccountID) error {
 	if isSystem(caller) {
-		return backend.EveryAccount{}.Visible(caller, owner)
+		return s.inner.Visible(caller, owner)
 	}
 	if owner == "" || owner == s.account {
-		return nil
+		return s.inner.Visible(caller, owner)
 	}
 	return domain.ErrNotFound
 }
 
-// Group refuses every account group a client names.
+// Group refuses every account group a client names and passes an omitted
+// group to the inner scope.
 func (s singleAccount) Group(caller domain.Caller, requested string) error {
 	if isSystem(caller) {
-		return backend.EveryAccount{}.Group(caller, requested)
+		return s.inner.Group(caller, requested)
 	}
 	if requested == "" {
-		return nil
+		return s.inner.Group(caller, requested)
 	}
 	return domain.NewValidationError(
 		"/accountGroup", "single_account_mode",
@@ -339,10 +394,11 @@ func (s singleAccount) Group(caller domain.Caller, requested string) error {
 	)
 }
 
-// ManageAccounts refuses every client change of the account set.
+// ManageAccounts refuses every client change of the account set before the
+// inner scope is consulted.
 func (s singleAccount) ManageAccounts(caller domain.Caller) error {
 	if isSystem(caller) {
-		return backend.EveryAccount{}.ManageAccounts(caller)
+		return s.inner.ManageAccounts(caller)
 	}
 	return fmt.Errorf(
 		"the account set cannot be changed in single-account mode: %w",
@@ -524,7 +580,7 @@ func ApplyDuringSetup(
 		if err != nil {
 			return err
 		}
-		scope.set(scopeOf(stored))
+		scope.set(scopeOf(stored, backend.EveryAccount{}))
 		mode := req.Mode
 		state = State{
 			Mode:     &mode,
