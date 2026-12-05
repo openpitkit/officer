@@ -31,7 +31,9 @@ export interface ActionableAlert {
 
 /** A concrete type owns its summary, payload rendering and decision controls.
  * The registered renderer must use the server-declared actions and call resolve
- * with its validated form values. Payloads render as React text, never HTML. */
+ * with its validated form values. `alert.actions` is empty while the host
+ * denies resolving alerts, so a renderer that builds its controls from it
+ * offers none. Payloads render as React text, never HTML. */
 export interface AlertRenderer {
   summary: (alert: ActionableAlert, t: TFunction) => string;
   Detail: ComponentType<{

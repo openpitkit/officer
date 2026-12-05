@@ -2210,9 +2210,9 @@ describe("Market data under a host that denies a route", () => {
     renderMarketDataPage(["market-data.list.get"]);
     // Let the page settle: the credential storage read still happens.
     await waitFor(() => expect(fetchCredentialStorageMock).toHaveBeenCalled());
-    // The one read is the pending-restart banner's own poll, outside this
-    // page's list; the page itself adds none and shows no source.
-    expect(fetchMarketDataMock).toHaveBeenCalledTimes(1);
+    // Both the page and the pending-restart banner gate their market-data
+    // read on this route, so no list read happens at all.
+    expect(fetchMarketDataMock).not.toHaveBeenCalled();
     expect(screen.queryByText("IB Gateway")).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: /^Add source/ }),
