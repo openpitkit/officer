@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"go.openpit.dev/officer/engine"
+	"go.openpit.dev/officer/framework/accountmode"
 	"go.openpit.dev/officer/framework/alerts"
 	frameworkapp "go.openpit.dev/officer/framework/app"
 	"go.openpit.dev/officer/framework/auth"
@@ -40,7 +41,6 @@ import (
 	"go.openpit.dev/officer/framework/node"
 	"go.openpit.dev/officer/framework/store"
 	httpx "go.openpit.dev/officer/framework/web/httpapi"
-	"go.openpit.dev/officer/internal/accountmode"
 )
 
 func orderReviewAlertConfig(t *testing.T, service **alerts.Service) Config {
