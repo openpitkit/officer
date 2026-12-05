@@ -25,11 +25,11 @@ import (
 	"io"
 	"os"
 
+	"go.openpit.dev/officer/framework/accountmode"
 	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/backend"
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/internal/access"
-	"go.openpit.dev/officer/internal/accountmode"
 )
 
 // InitialSetup describes explicit first-run decisions for unattended local
