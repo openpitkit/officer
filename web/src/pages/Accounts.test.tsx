@@ -969,6 +969,40 @@ describe("Trading connection access", () => {
     ).not.toBeInTheDocument();
   });
 
+  describe("under a host that denies the dialog's actions", () => {
+    const deniedBoth = (routeId: string) =>
+      routeId !== "trading.access.put" && routeId !== "trading.access.delete";
+
+    it("offers no opener on a group row or an account row when neither grant nor revoke is allowed", () => {
+      renderAccounts("/accounts?tab=groups", { auth: { can: deniedBoth } });
+      expect(
+        screen.getByRole("button", { name: "Delete equity-desks" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: VENUE_ACCESS }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("offers no opener on an account row either", () => {
+      renderAccounts("/accounts", { auth: { can: deniedBoth } });
+      expect(
+        screen.getByRole("button", { name: "Delete desk-alpha" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: VENUE_ACCESS }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("keeps the group opener while revoking is still allowed", () => {
+      renderAccounts("/accounts?tab=groups", {
+        auth: { can: (routeId) => routeId !== "trading.access.put" },
+      });
+      expect(
+        screen.getByRole("button", { name: VENUE_ACCESS }),
+      ).toBeInTheDocument();
+    });
+  });
+
   it("shows an account its own access and its group's", async () => {
     useTradingMock.mockReturnValue(ready(accessSnapshot));
     const user = userEvent.setup();

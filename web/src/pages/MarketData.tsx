@@ -101,7 +101,11 @@ import {
 } from "@/components/ui/select";
 import { codeLabel } from "@/i18n/codeLabel";
 import { formatCompactDuration, formatDateTime } from "@/i18n/format";
-import { useOfficerApi, type MarketDataSymbolSearchInput } from "@/framework";
+import {
+  useCan,
+  useOfficerApi,
+  type MarketDataSymbolSearchInput,
+} from "@/framework";
 import {
   isDecimalString,
   isOptionalPositiveDecimalString,
@@ -1827,8 +1831,10 @@ export function InstanceCard({
   } = useSymbolSearch((query) => onSearchSymbols(instance, { query }));
   const [instrumentDialogOpen, setInstrumentDialogOpen] = useState(false);
 
+  const can = useCan();
   // Some providers cannot verify symbols, so their verify controls are hidden.
-  const canVerify = instance.verifiesSymbols;
+  const canVerify =
+    instance.verifiesSymbols && can("market-data.verify-symbol.post");
 
   // Only the manual (bring-your-own) provider exposes the operator-set mark; for
   // streaming providers the price comes from the source, so the input and column
@@ -1840,7 +1846,18 @@ export function InstanceCard({
   const usesInstrumentDialog = providerUsesCustomInstrumentDialog(
     instance.provider,
   );
-  const canSearch = instance.searchesSymbols;
+  const canUpsert = can("market-data.instruments.upsert.put");
+  // An IB instrument is written, then its contract is written into the
+  // instance settings: both routes are called on that path.
+  const canWriteIBContract = !isIB || can("market-data.instances.settings.put");
+  const canAddInstrument = canUpsert && canWriteIBContract;
+  const canDeleteInstrument = can("market-data.instruments.delete");
+  const canRemoveInstrument = canDeleteInstrument && canWriteIBContract;
+  // A picked match only fills the add form, so searching needs the add form.
+  const canSearch =
+    instance.searchesSymbols &&
+    canAddInstrument &&
+    can("market-data.search-symbols.post");
   const siteUrl = providerSiteUrl(instance.provider);
   const docsUrl =
     instance.references?.docsUrl || providerDocsUrl(instance.provider);
@@ -2008,40 +2025,45 @@ export function InstanceCard({
         links={{ siteUrl, docsUrl, symbolsUrl }}
         actions={
           <>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => onToggleInstance(instance)}
-              disabled={busy}
-            >
-              {instance.enabled
-                ? t("venues:actions.disable")
-                : t("venues:actions.enable")}
-            </Button>
-            {providerHasSettings(instance.provider) && (
+            {can("market-data.instances.enabled.put") && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => onToggleInstance(instance)}
+                disabled={busy}
+              >
+                {instance.enabled
+                  ? t("venues:actions.disable")
+                  : t("venues:actions.enable")}
+              </Button>
+            )}
+            {providerHasSettings(instance.provider) &&
+              can("market-data.instances.settings.put") && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label={t("common:actions.editSettings")}
+                  title={t("common:actions.editSettings")}
+                  onClick={() => onEditSettings(instance)}
+                  disabled={busy}
+                >
+                  <Settings />
+                </Button>
+              )}
+            {can("market-data.instances.delete") && (
               <Button
                 type="button"
                 variant="ghost"
                 size="icon"
-                aria-label={t("common:actions.editSettings")}
-                title={t("common:actions.editSettings")}
-                onClick={() => onEditSettings(instance)}
+                aria-label={t("actions.deleteInstance")}
+                onClick={() => onDeleteInstance(instance)}
                 disabled={busy}
               >
-                <Settings />
+                <Trash2 />
               </Button>
             )}
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              aria-label={t("actions.deleteInstance")}
-              onClick={() => onDeleteInstance(instance)}
-              disabled={busy}
-            >
-              <Trash2 />
-            </Button>
           </>
         }
       />
@@ -2075,7 +2097,7 @@ export function InstanceCard({
             getSearchText={resolvedSymbolSearchText}
           />
         )}
-        {usesInstrumentDialog ? (
+        {!canAddInstrument ? null : usesInstrumentDialog ? (
           <div className="flex justify-end">
             <Button
               type="button"
@@ -2130,7 +2152,7 @@ export function InstanceCard({
           />
         )}
 
-        {isIB && (
+        {isIB && canAddInstrument && (
           <Dialog
             open={instrumentDialogOpen}
             onOpenChange={(next) => {
@@ -2298,7 +2320,7 @@ export function InstanceCard({
             />
           )}
           extraColumns={[
-            ...(isManual
+            ...(isManual && canUpsert
               ? [
                   {
                     id: "manualPrice",
@@ -2402,12 +2424,15 @@ export function InstanceCard({
               />
             </>
           )}
-          onToggle={(instrument) =>
-            onToggleInstrument(
-              instance,
-              instrument.externalSymbol,
-              !instrument.enabled,
-            )
+          onToggle={
+            can("market-data.instruments.enabled.put")
+              ? (instrument) =>
+                  onToggleInstrument(
+                    instance,
+                    instrument.externalSymbol,
+                    !instrument.enabled,
+                  )
+              : undefined
           }
           onVerify={
             canVerify
@@ -2417,10 +2442,13 @@ export function InstanceCard({
               : undefined
           }
           isVerifying={isVerifying}
-          onDelete={(instrument) =>
-            isIB
-              ? onDeleteIBInstrument(instance, instrument.externalSymbol)
-              : onDeleteInstrument(instance, instrument.externalSymbol)
+          onDelete={
+            canRemoveInstrument
+              ? (instrument) =>
+                  isIB
+                    ? onDeleteIBInstrument(instance, instrument.externalSymbol)
+                    : onDeleteInstrument(instance, instrument.externalSymbol)
+              : undefined
           }
         />
 
@@ -2428,9 +2456,11 @@ export function InstanceCard({
           items={instance.diagnostics}
           references={instance.references}
           busy={busy}
-          onRestart={onRestart}
-          onRemoveInstrument={(externalSymbol) =>
-            onDeleteInstrument(instance, externalSymbol)
+          onRestart={can("market-data.restart.post") ? onRestart : undefined}
+          onRemoveInstrument={
+            canDeleteInstrument
+              ? (externalSymbol) => onDeleteInstrument(instance, externalSymbol)
+              : undefined
           }
         />
       </CardContent>
@@ -2471,8 +2501,16 @@ export function MarketData() {
   );
   const { t } = useTranslation("marketData");
   const { t: tc } = useTranslation();
-  const { load, reload } = useMarketData();
-  const { load: credentialStorage } = useCredentialStorage();
+  const can = useCan();
+  const canList = can("market-data.list.get");
+  // The add dialog takes its provider catalogue and taken labels from the
+  // list, so adding a source needs that read too.
+  const canCreate = canList && can("market-data.instances.create.post");
+  const canRestart = can("market-data.restart.post");
+  const { load, reload } = useMarketData(canList);
+  const { load: credentialStorage } = useCredentialStorage(
+    can("credential-storage.get"),
+  );
   const {
     createMarketDataInstance,
     deleteMarketDataInstance,
@@ -2674,30 +2712,36 @@ export function MarketData() {
       title={t("title")}
       actions={
         <>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={restart}
-            disabled={busy}
-          >
-            <RotateCcw />
-            {tc("actions.restartFeeds")}
-          </Button>
-          <Button type="button" variant="ghost" size="sm" onClick={reload}>
-            <RefreshCw />
-            {tc("actions.refresh")}
-          </Button>
+          {canRestart && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={restart}
+              disabled={busy}
+            >
+              <RotateCcw />
+              {tc("actions.restartFeeds")}
+            </Button>
+          )}
+          {canList && (
+            <Button type="button" variant="ghost" size="sm" onClick={reload}>
+              <RefreshCw />
+              {tc("actions.refresh")}
+            </Button>
+          )}
         </>
       }
     >
       <div className="flex items-center gap-2">
         <div className="min-w-0 flex-1">
-          <AddProviderButton
-            label={t("providers.addSource")}
-            providerTypes={providerOptions.map((provider) => provider.type)}
-            onClick={() => setGuideOpen(true)}
-          />
+          {canCreate && (
+            <AddProviderButton
+              label={t("providers.addSource")}
+              providerTypes={providerOptions.map((provider) => provider.type)}
+              onClick={() => setGuideOpen(true)}
+            />
+          )}
         </div>
         {!guidePlaque && <VideoGuideButton video="prices" />}
       </div>
@@ -2758,7 +2802,9 @@ export function MarketData() {
 
       {mutationError && <ErrorBanner message={mutationError} />}
 
-      {load.state === "loading" && <TableSkeleton rows={3} cols={5} />}
+      {canList && load.state === "loading" && (
+        <TableSkeleton rows={3} cols={5} />
+      )}
       <StaleState load={load} reload={reload} />
       {load.state === "error" && (
         <ErrorState message={load.error} onRetry={reload} />

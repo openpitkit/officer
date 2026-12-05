@@ -60,10 +60,12 @@ export interface InstrumentsTableProps<Instrument extends InstrumentTableRow> {
   parentEnabled: boolean;
   parentDisabledLabel: string;
   stateAdornment?: (instrument: Instrument) => ReactNode;
-  onToggle: (instrument: Instrument) => void;
+  /** Omitted renders no enable/disable button. */
+  onToggle?: (instrument: Instrument) => void;
   onVerify?: (instrument: Instrument) => void;
   isVerifying?: (symbol: string) => boolean;
-  onDelete: (instrument: Instrument) => void;
+  /** Omitted renders no delete button. */
+  onDelete?: (instrument: Instrument) => void;
 }
 
 /** Renders instrument state and actions without owning application data. */
@@ -84,6 +86,9 @@ export function InstrumentsTable<Instrument extends InstrumentTableRow>({
   onDelete,
 }: InstrumentsTableProps<Instrument>) {
   const { t } = useTranslation("venues");
+  // The actions column exists only while at least one action is offered.
+  const hasActions =
+    onToggle !== undefined || onVerify !== undefined || onDelete !== undefined;
   return (
     <Table aria-label={ariaLabel}>
       <TableHeader>
@@ -94,7 +99,9 @@ export function InstrumentsTable<Instrument extends InstrumentTableRow>({
             <TableHead key={column.id}>{column.header}</TableHead>
           ))}
           <TableHead>{t("table.state")}</TableHead>
-          <TableHead className="text-right">{t("table.actions")}</TableHead>
+          {hasActions && (
+            <TableHead className="text-right">{t("table.actions")}</TableHead>
+          )}
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -102,7 +109,7 @@ export function InstrumentsTable<Instrument extends InstrumentTableRow>({
           <TableRow>
             <TableCell
               className="py-5 text-center text-muted"
-              colSpan={4 + (extraColumns?.length ?? 0)}
+              colSpan={3 + (hasActions ? 1 : 0) + (extraColumns?.length ?? 0)}
             >
               {t("emptyInstruments")}
             </TableCell>
@@ -153,45 +160,51 @@ export function InstrumentsTable<Instrument extends InstrumentTableRow>({
                   {stateAdornment?.(instrument)}
                 </div>
               </TableCell>
-              <TableCell>
-                <div className="flex justify-end gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => onToggle(instrument)}
-                    disabled={busy}
-                  >
-                    {instrument.enabled
-                      ? t("actions.disable")
-                      : t("actions.enable")}
-                  </Button>
-                  {onVerify && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      aria-label={t("verify.action")}
-                      onClick={() => onVerify(instrument)}
-                      disabled={
-                        busy || isVerifying?.(instrument.externalSymbol)
-                      }
-                    >
-                      <SearchCheck />
-                    </Button>
-                  )}
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    aria-label={t("actions.deleteInstrument")}
-                    onClick={() => onDelete(instrument)}
-                    disabled={busy}
-                  >
-                    <Trash2 />
-                  </Button>
-                </div>
-              </TableCell>
+              {hasActions && (
+                <TableCell>
+                  <div className="flex justify-end gap-2">
+                    {onToggle && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => onToggle(instrument)}
+                        disabled={busy}
+                      >
+                        {instrument.enabled
+                          ? t("actions.disable")
+                          : t("actions.enable")}
+                      </Button>
+                    )}
+                    {onVerify && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        aria-label={t("verify.action")}
+                        onClick={() => onVerify(instrument)}
+                        disabled={
+                          busy || isVerifying?.(instrument.externalSymbol)
+                        }
+                      >
+                        <SearchCheck />
+                      </Button>
+                    )}
+                    {onDelete && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        aria-label={t("actions.deleteInstrument")}
+                        onClick={() => onDelete(instrument)}
+                        disabled={busy}
+                      >
+                        <Trash2 />
+                      </Button>
+                    )}
+                  </div>
+                </TableCell>
+              )}
             </TableRow>
           );
         })}

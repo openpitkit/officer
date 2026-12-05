@@ -92,7 +92,8 @@ const sealedStorageLoad: LoadState<CredentialStorage> = {
   error: null,
 };
 
-function renderMarketDataPage() {
+/** Renders the page under a host that allows every route except `denied`. */
+function renderMarketDataPage(denied: string[] = []) {
   render(
     <I18nextProvider i18n={i18n}>
       <ThemeProvider storageKey="pit-test-theme" defaultMode="light">
@@ -118,6 +119,7 @@ function renderMarketDataPage() {
         updateMarketDataInstanceSettings: updateSettingsMock,
         upsertMarketDataInstrument: upsertMock,
       },
+      auth: { can: (routeId) => !denied.includes(routeId) },
     },
   );
 }
@@ -154,9 +156,11 @@ function status(instance: MarketDataInstance): MarketDataStatus {
   };
 }
 
+/** Renders a card under a host that allows every route except `denied`. */
 function renderCard(
   instance: MarketDataInstance,
   handlers: Partial<Parameters<typeof InstanceCard>[0]> = {},
+  denied: string[] = [],
 ) {
   const props = {
     instance,
@@ -183,6 +187,7 @@ function renderCard(
         <InstanceCard {...props} />
       </MemoryRouter>
     </I18nextProvider>,
+    { auth: { can: (routeId) => !denied.includes(routeId) } },
   );
   return props;
 }
@@ -2173,5 +2178,57 @@ describe("stored secret placeholder", () => {
       "placeholder",
       "",
     );
+  });
+});
+
+describe("Market data under a host that denies a route", () => {
+  const instrument = {
+    instanceId: "ib-1",
+    externalSymbol: "AAPL",
+    baseAsset: "AAPL",
+    quoteAsset: "USD",
+    manualPrice: "",
+    enabled: true,
+    syntheticInverse: false,
+    stale: false,
+  };
+
+  it("hides delete without market-data.instances.delete and keeps the toggle", () => {
+    renderCard(ibInstance(), { expanded: false }, [
+      "market-data.instances.delete",
+    ]);
+    expect(
+      screen.queryByRole("button", { name: "Delete source" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Disable" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Edit settings" }),
+    ).toBeInTheDocument();
+  });
+
+  it("does not request the list without market-data.list.get", async () => {
+    renderMarketDataPage(["market-data.list.get"]);
+    // Let the page settle: the credential storage read still happens.
+    await waitFor(() => expect(fetchCredentialStorageMock).toHaveBeenCalled());
+    // The one read is the pending-restart banner's own poll, outside this
+    // page's list; the page itself adds none and shows no source.
+    expect(fetchMarketDataMock).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("IB Gateway")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^Add source/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("offers no IB add or remove without market-data.instances.settings.put, which both write", () => {
+    renderCard(ibInstance({ instruments: [instrument] }), {}, [
+      "market-data.instances.settings.put",
+    ]);
+    expect(
+      screen.queryByRole("button", { name: "Add instrument" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Delete instrument" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("AAPL")).toBeInTheDocument();
   });
 });

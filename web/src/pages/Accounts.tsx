@@ -47,6 +47,7 @@ import type {
 } from "@/api/types";
 import { useAccountsPage } from "@/api/useAccounts";
 import { AccountVenueAccess } from "@/components/AccountVenueAccess";
+import { canOfferVenueAccess } from "@/components/venues";
 import {
   accountPnlClass,
   AccountRealizedPnl,
@@ -3318,12 +3319,14 @@ function GroupsPanel({
                         copiedTitle={tc("rowActions.copiedLink")}
                       />
                     )}
-                    {features.trading && can("trading.list.get") && (
-                      <VenueAccessButton
-                        title={t("venueAccessTitle")}
-                        onClick={() => onVenueAccess(row.group)}
-                      />
-                    )}
+                    {features.trading &&
+                      can("trading.list.get") &&
+                      canOfferVenueAccess("group", can) && (
+                        <VenueAccessButton
+                          title={t("venueAccessTitle")}
+                          onClick={() => onVenueAccess(row.group)}
+                        />
+                      )}
                     {can("groups.delete") && (
                       <DeleteButton
                         title={tc("rowActions.deleteTitle", {

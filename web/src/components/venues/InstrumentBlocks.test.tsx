@@ -572,6 +572,38 @@ describe("InstrumentsTable", () => {
       "5",
     );
   });
+  it("renders only the actions it is given and drops the actions column when it has none", () => {
+    const props = {
+      instruments: [row],
+      busy: false,
+      parentEnabled: true,
+      parentDisabledLabel: "Connection disabled",
+    };
+    const { rerender } = render(
+      <InstrumentsTable {...props} onToggle={vi.fn()} />,
+    );
+    expect(screen.getByRole("button", { name: "Disable" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Delete instrument" }),
+    ).not.toBeInTheDocument();
+    rerender(<InstrumentsTable {...props} onDelete={vi.fn()} />);
+    expect(
+      screen.queryByRole("button", { name: "Disable" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Delete instrument" }),
+    ).toBeInTheDocument();
+    rerender(<InstrumentsTable {...props} />);
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("columnheader", { name: "Actions" }),
+    ).not.toBeInTheDocument();
+    rerender(<InstrumentsTable {...props} instruments={[]} />);
+    expect(screen.getByText("No instruments configured")).toHaveAttribute(
+      "colspan",
+      "3",
+    );
+  });
   it("preserves uncontrolled cell values under their headers when extra columns reorder", async () => {
     const user = userEvent.setup();
     const columns = [

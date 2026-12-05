@@ -21,12 +21,12 @@ import type { McpCommand } from "@/api/types";
 import { usePolling, type PollingResult } from "@/api/usePolling";
 import { useOfficerApi } from "@/framework";
 
-/** Poll GET /mcp-access. */
-export function useMcpAccess(): PollingResult<McpCommand[]> {
+/** Poll GET /mcp-access; not requested while `enabled` is false. */
+export function useMcpAccess(enabled = true): PollingResult<McpCommand[]> {
   const api = useOfficerApi();
   const fetcher = useCallback(
     (signal: AbortSignal) => api.getMcpCommands(signal),
     [api],
   );
-  return usePolling(fetcher);
+  return usePolling(fetcher, undefined, undefined, enabled);
 }

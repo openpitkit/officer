@@ -64,14 +64,22 @@ function mcpUrl(): string {
 // each builder to the URL and the shown or copied token is asserted.
 type Build = (url: string, token: string | null) => string;
 
-function renderBlock(mode: AccessMode, routes: Record<string, Route> = {}) {
+/** Renders the block under a host that allows every route except `denied`. */
+function renderBlock(
+  mode: AccessMode,
+  routes: Record<string, Route> = {},
+  denied: string[] = [],
+) {
   setPanelSession(mode);
   const fetchMock = serving(routes);
   renderWithApi(
     <MemoryRouter>
       <ConnectAgent />
     </MemoryRouter>,
-    { fetch: fetchMock as unknown as typeof fetch },
+    {
+      fetch: fetchMock as unknown as typeof fetch,
+      auth: { can: (routeId) => !denied.includes(routeId) },
+    },
   );
   return fetchMock;
 }
@@ -195,6 +203,23 @@ describe("ConnectAgent", () => {
       expect(await navigator.clipboard.readText()).toBe(mcpUrl());
 
       expect(requests(fetchMock)).toEqual([TOKEN_REQUEST]);
+    });
+
+    it("requests no token and shows no token or token snippet while the host denies access.tokens.get", async () => {
+      const fetchMock = renderBlock("token", tokenRoutes(), [
+        "access.tokens.get",
+      ]);
+      await settle();
+
+      expect(requests(fetchMock)).toEqual([]);
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("group", { name: "Agent token" }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("textbox", { name: CLI }),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText(OPEN_NOTE)).not.toBeInTheDocument();
     });
 
     it.each<[string, string, Build]>([
