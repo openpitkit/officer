@@ -243,11 +243,11 @@
     "title": "Criar grupo",
     "codeLabel": "Código do grupo",
     "titleLabel": "Título de exibição (opcional)",
-    "titlePlaceholder": "Mesas de ações dos EUA",
+    "titlePlaceholder": "Um nome legível para o grupo.",
     "currencyLabel": "Moeda (opcional)",
     "currencyHint": "Sem moeda, o P&L realizado das contas deste grupo não é calculado, a menos que uma moeda de conta esteja definida.",
     "notesLabel": "Notas (opcional)",
-    "notesPlaceholder": "Contas das mesas de negociação de ações dos EUA.",
+    "notesPlaceholder": "Uma nota que descreve o grupo.",
     "notesHint": "Notas de referência - salvas somente no plano de controle, não são enviadas ao motor.",
     "cancel": "Cancelar",
     "submit": "Criar"
@@ -289,7 +289,7 @@
     "titlePrefix": "Bloquear a conta",
     "description": "O bloqueio interrompe novas ordens desta conta. O motivo é obrigatório e fica gravado no registro de auditoria.",
     "reasonLabel": "Motivo",
-    "reasonPlaceholder": "Interruptor de emergência: violação de limite de risco durante o incidente #42",
+    "reasonPlaceholder": "Por que a conta é bloqueada.",
     "cancel": "Cancelar",
     "submit": "Bloquear"
   },
@@ -305,7 +305,7 @@
     "titlePrefix": "Bloquear o grupo",
     "description": "O bloqueio interrompe novas ordens de todas as contas deste grupo. O motivo é obrigatório e fica gravado no registro de auditoria.",
     "reasonLabel": "Motivo",
-    "reasonPlaceholder": "Interruptor de emergência: violação de limite de risco durante o incidente #42",
+    "reasonPlaceholder": "Por que o grupo é bloqueado.",
     "cancel": "Cancelar",
     "submit": "Bloquear"
   },

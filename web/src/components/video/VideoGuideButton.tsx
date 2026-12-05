@@ -33,7 +33,8 @@ const SIZES = {
  * control it explains and as tall as that row's controls: `sm` beside small
  * buttons, tabs and segmented choices, `field` beside an input, `link` in a row
  * of text links. Never in the page top bar: a guide belongs to the control,
- * not to the screen.
+ * not to the screen. The glyph is muted at rest and takes the text colour on
+ * hover and focus, so it never reads as an alert.
  */
 export function VideoGuideButton({
   video,
@@ -53,7 +54,11 @@ export function VideoGuideButton({
       asChild
       variant="ghost"
       size="sm"
-      className={cn("shrink-0 px-0", SIZES[size], className)}
+      className={cn(
+        "shrink-0 px-0 text-muted hover:text-text focus-visible:text-text",
+        SIZES[size],
+        className,
+      )}
     >
       <a
         href={videoUrl(video, i18n.language)}

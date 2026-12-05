@@ -214,7 +214,7 @@ const FACTS = [
 
 /**
  * The warning of `open` access: who can use Officer and what they can do,
- * that web pages stay locked out, and how to close it. With an
+ * with web pages still locked out, in one line, then how to close it. With an
  * `acknowledgement` it ends in the checkbox a caller asks for before it
  * switches to `open`.
  */
@@ -230,14 +230,7 @@ export function OpenAccessWarning({
       icon={AlertTriangle}
       title={t("access.warning.title")}
     >
-      <p>{t("access.warning.who")}</p>
-      <ul className="list-disc flex flex-col gap-y-0.5 pl-5">
-        <li>{t("access.warning.programs")}</li>
-        <li>{t("access.warning.containers")}</li>
-        <li>{t("access.warning.agents")}</li>
-      </ul>
-      <p>{t("access.warning.what")}</p>
-      <p className="text-muted-lt">{t("access.warning.pages")}</p>
+      <p>{t("access.warning.consequence")}</p>
       <p>{t("access.warning.close")}</p>
       {acknowledgement !== undefined && (
         <Acknowledgement {...acknowledgement}>

@@ -153,9 +153,8 @@ export function EncryptionStep({
           icon={AlertTriangle}
           title={t("encryption.noneTitle")}
         >
-          <p>{t("encryption.noneWho")}</p>
-          <p>{t("encryption.noneWhat")}</p>
-          <p>{t("encryption.noneBanner")}</p>
+          <p>{t("encryption.noneConsequence")}</p>
+          <p>{t("encryption.noneClose")}</p>
           {acknowledgement !== undefined && (
             <Acknowledgement {...acknowledgement} disabled={disabled}>
               {t("encryption.noneAck")}

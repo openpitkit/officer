@@ -38,7 +38,6 @@
     },
     "currency": {
       "label": "CCY",
-      "placeholder": "USD",
       "ariaLabel": "Currency for the {{field}} threshold",
       "required": "Select the currency the threshold is given in. This value is kept in each account's own currency, so it cannot be compared without one."
     }

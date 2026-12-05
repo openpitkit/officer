@@ -874,7 +874,6 @@ function IBContractFields({
         <Input
           id={`${idPrefix}-currency`}
           value={contract.currency ?? ""}
-          placeholder="USD"
           required
           aria-describedby={currencyMissing ? currencyErrorID : undefined}
           aria-invalid={currencyMissing}
@@ -921,7 +920,6 @@ function IBContractFields({
           <Input
             id={`${idPrefix}-last-trade-date`}
             value={contract.lastTradeDateOrContractMonth ?? ""}
-            placeholder="20251219"
             onChange={(e) =>
               onChange({ lastTradeDateOrContractMonth: e.target.value })
             }
@@ -1299,7 +1297,6 @@ function ProviderSettingsFields({
             <Input
               id="md-settings-openalgo-url"
               value={draft.url}
-              placeholder="http://127.0.0.1:5000"
               onChange={(e) => set("url", e.target.value)}
               disabled={busy}
             />
@@ -1311,7 +1308,6 @@ function ProviderSettingsFields({
             <Input
               id="md-settings-openalgo-ws-url"
               value={draft.wsUrl}
-              placeholder="ws://127.0.0.1:8765"
               onChange={(e) => set("wsUrl", e.target.value)}
               disabled={busy}
             />

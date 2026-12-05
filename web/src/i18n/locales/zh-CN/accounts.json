@@ -243,11 +243,11 @@
     "title": "创建分组",
     "codeLabel": "分组代码",
     "titleLabel": "显示标题（可选）",
-    "titlePlaceholder": "美国股票交易组",
+    "titlePlaceholder": "便于识别的分组名称。",
     "currencyLabel": "货币（可选）",
     "currencyHint": "未设置货币时，除非在账户层级设置货币，否则不计算该分组内账户的已实现 P&L。",
     "notesLabel": "备注（可选）",
-    "notesPlaceholder": "归属于美国股票交易台的账户。",
+    "notesPlaceholder": "描述该分组的说明。",
     "notesHint": "参考备注 - 仅存储于控制平面，不发送至引擎。",
     "cancel": "取消",
     "submit": "创建"
@@ -289,7 +289,7 @@
     "titlePrefix": "封锁账户",
     "description": "封锁将停止该账户的新订单。必须提供原因，并将记录至审计日志。",
     "reasonLabel": "原因",
-    "reasonPlaceholder": "熔断：事件 #42 期间触发风控限制",
+    "reasonPlaceholder": "账户被封锁的原因。",
     "cancel": "取消",
     "submit": "封锁"
   },
@@ -305,7 +305,7 @@
     "titlePrefix": "封锁分组",
     "description": "封锁将停止该分组下所有账户的新订单。必须提供原因，并将记录至审计日志。",
     "reasonLabel": "原因",
-    "reasonPlaceholder": "熔断：事件 #42 期间触发风控限制",
+    "reasonPlaceholder": "分组被封锁的原因。",
     "cancel": "取消",
     "submit": "封锁"
   },

@@ -329,7 +329,7 @@ export function AccountCurrencyDialog({
               onChange={setCurrency}
               suggestions={assetSuggestionResult.codes}
               disabled={busy}
-              placeholder="USD"
+              placeholder={t("assets:createAsset.codeLabel")}
               spellCheck={false}
               onClear={() => setCurrency("")}
               clearLabel={t("filters.clearField")}

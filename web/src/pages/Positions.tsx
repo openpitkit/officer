@@ -22,6 +22,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 import type { TFunction } from "i18next";
 import {
@@ -905,7 +906,7 @@ function PositionRangeFilter({
                 id={currencyFieldId}
                 value={draft.currency}
                 spellCheck={false}
-                placeholder={t("filters.currency.placeholder")}
+                placeholder={t("assets:createAsset.codeLabel")}
                 suggestions={currencySuggestions}
                 aria-invalid={currencyMissing}
                 aria-errormessage={
@@ -1677,7 +1678,7 @@ function AdjustmentPanel({
                 id="adjust-panel-account"
                 value={account}
                 spellCheck={false}
-                placeholder="acc-1"
+                placeholder={t("accounts:createAccount.codeLabel")}
                 suggestions={mergedAccountSuggestions}
                 disabled={disabled || lockIdentity}
                 onChange={setAccount}
@@ -1694,7 +1695,7 @@ function AdjustmentPanel({
               id="adjust-panel-asset"
               value={asset}
               spellCheck={false}
-              placeholder="AAPL"
+              placeholder={t("assets:createAsset.codeLabel")}
               suggestions={mergedAssetSuggestions}
               disabled={disabled || lockIdentity}
               onChange={setAsset}
@@ -2148,6 +2149,7 @@ function BalanceDraftRow({
 
 function BalancesTable({
   balances,
+  empty,
   activeSort,
   activeOrder,
   defaultDraftAccount,
@@ -2162,6 +2164,11 @@ function BalancesTable({
   onFilterAsset,
 }: {
   balances: Balance[];
+  /**
+   * The empty state, given while no balance matches: it stands in place of the
+   * table until the draft row is opened, so the two never show together.
+   */
+  empty?: ReactNode;
   activeSort?: string;
   activeOrder?: SortOrder;
   defaultDraftAccount: string;
@@ -2185,6 +2192,10 @@ function BalancesTable({
       setOpenKey(DRAFT_ADJUSTMENT_KEY);
     }
   }, [draftOpenRequest]);
+
+  if (empty !== undefined && openKey !== DRAFT_ADJUSTMENT_KEY) {
+    return empty;
+  }
 
   return (
     <Table>
@@ -2511,7 +2522,6 @@ function AmountField({
             value={field.value}
             valueType="quantity"
             spellCheck={false}
-            placeholder="0"
             className="flex-1"
             inputClassName="h-7 text-xs"
             onChange={(value) => onChange({ ...field, value })}
@@ -2570,7 +2580,6 @@ function BoundsField({
               value={field.lower}
               min={null}
               spellCheck={false}
-              placeholder="-"
               inputClassName="h-7 text-xs"
               onChange={(lower) => onChange({ ...field, lower })}
               onClear={() => onChange({ ...field, lower: "" })}
@@ -2585,7 +2594,6 @@ function BoundsField({
               value={field.upper}
               min={null}
               spellCheck={false}
-              placeholder="-"
               inputClassName="h-7 text-xs"
               onChange={(upper) => onChange({ ...field, upper })}
               onClear={() => onChange({ ...field, upper: "" })}
@@ -2936,7 +2944,7 @@ function AdjustDialog({
                     id="adj-account"
                     value={account}
                     spellCheck={false}
-                    placeholder="acc-1"
+                    placeholder={t("accounts:createAccount.codeLabel")}
                     suggestions={mergedAccountSuggestions}
                     onChange={setAccount}
                     disabled={busy}
@@ -2951,7 +2959,7 @@ function AdjustDialog({
                   id="adj-asset"
                   value={asset}
                   spellCheck={false}
-                  placeholder="AAPL"
+                  placeholder={t("assets:createAsset.codeLabel")}
                   suggestions={mergedAssetSuggestions}
                   onChange={setAsset}
                   disabled={busy}
@@ -2999,7 +3007,6 @@ function AdjustDialog({
                 value={avgPrice}
                 valueType="price"
                 spellCheck={false}
-                placeholder="e.g. 142.50"
                 inputClassName="text-xs"
                 disabled={busy}
                 onChange={setAvgPrice}
@@ -4284,7 +4291,7 @@ export function Positions() {
                   }
                 }}
               >
-                {tc("filters.removeAdvanced")}
+                {tc("filters.removeAllAdvanced")}
               </Button>
             </>
           ) : undefined
@@ -4332,7 +4339,7 @@ export function Positions() {
           <AutocompleteFilterField
             label={t("filters.byGroup")}
             value={groupDraft}
-            placeholder="equity-desks"
+            placeholder={t("accounts:createGroup.codeLabel")}
             suggestions={visibleGroupSuggestions}
             onChange={setGroupDraft}
             onSuggestionSelect={(value) => applyIdentityField("group", value)}
@@ -4349,7 +4356,7 @@ export function Positions() {
           <AutocompleteFilterField
             label={t("filters.byAccount")}
             value={accountDraft}
-            placeholder="acc-1"
+            placeholder={t("accounts:createAccount.codeLabel")}
             suggestions={visibleAccountSuggestions}
             onChange={(value) => {
               if (accountGlobalLocked && value.trim() === "") {
@@ -4375,7 +4382,7 @@ export function Positions() {
         <AutocompleteFilterField
           label={t("filters.byAsset")}
           value={assetDraft}
-          placeholder="AAPL"
+          placeholder={t("assets:createAsset.codeLabel")}
           suggestions={assetSuggestions.codes}
           width={160}
           onChange={setAssetDraft}
@@ -4607,32 +4614,33 @@ export function Positions() {
                 balancesUnfiltered && (
                   <VideoGuideNotice videos={["whyBalances", "balances"]} />
                 )}
-              {balancesLoad.load.data.total === 0 ? (
-                <EmptyState
-                  title={
-                    balancesUnfiltered
-                      ? t("balances.empty.title")
-                      : t("balances.empty.noMatching")
-                  }
-                  hint={
-                    balancesUnfiltered
-                      ? t("balances.empty.hint")
-                      : t("balances.empty.noMatchingHint")
-                  }
-                  action={
-                    balancesUnfiltered ? (
-                      <Button size="sm" onClick={openNewAdjust}>
-                        <Plus className="h-3.5 w-3.5" />
-                        {t("actions.adjust")}
-                      </Button>
-                    ) : undefined
-                  }
-                />
-              ) : (
-                balancePager
-              )}
+              {balancesLoad.load.data.total > 0 && balancePager}
               <BalancesTable
                 balances={pagedBalances}
+                empty={
+                  balancesLoad.load.data.total === 0 ? (
+                    <EmptyState
+                      title={
+                        balancesUnfiltered
+                          ? t("balances.empty.title")
+                          : t("balances.empty.noMatching")
+                      }
+                      hint={
+                        balancesUnfiltered
+                          ? t("balances.empty.hint")
+                          : t("balances.empty.noMatchingHint")
+                      }
+                      action={
+                        balancesUnfiltered ? (
+                          <Button size="sm" onClick={openNewAdjust}>
+                            <Plus className="h-3.5 w-3.5" />
+                            {t("actions.adjust")}
+                          </Button>
+                        ) : undefined
+                      }
+                    />
+                  ) : undefined
+                }
                 activeSort={balanceSort.sort}
                 activeOrder={balanceSort.order}
                 defaultDraftAccount={accountFilter.trim()}

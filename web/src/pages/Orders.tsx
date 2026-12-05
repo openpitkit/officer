@@ -3947,6 +3947,20 @@ function OrderDetailDialog({
 // Orders table
 // ---------------------------------------------------------------------------
 
+/** A side in a table row: plain text in its buy or sell colour. */
+function SideText({ side }: { side: OrderSide }) {
+  return (
+    <span
+      className={cn(
+        "text-xs font-medium",
+        side === "buy" ? "text-buy" : "text-sell",
+      )}
+    >
+      {sideLabel(side)}
+    </span>
+  );
+}
+
 interface OrdersTableProps {
   venueLabels?: ReadonlyMap<string, string>;
   orders: Order[];
@@ -4216,9 +4230,7 @@ function OrdersTable({
               </div>
             </TableCell>
             <TableCell className="orders-side-cell">
-              <Badge variant={order.side === "buy" ? "buy" : "sell"}>
-                {sideLabel(order.side)}
-              </Badge>
+              <SideText side={order.side} />
             </TableCell>
             <TableCell className="nums text-xs">
               {amountLabel(order.amountKind, order.amountValue)}
@@ -4555,9 +4567,7 @@ function TradesTable({
               </div>
             </TableCell>
             <TableCell className="trades-side-cell">
-              <Badge variant={trade.side === "buy" ? "buy" : "sell"}>
-                {sideLabel(trade.side)}
-              </Badge>
+              <SideText side={trade.side} />
             </TableCell>
             <TableCell className="nums text-xs">
               {formatDecimal(trade.quantity)}
@@ -6562,7 +6572,7 @@ export function Orders() {
                       }
                     }}
                   >
-                    {tc("filters.removeAdvanced")}
+                    {tc("filters.removeAllAdvanced")}
                   </Button>
                 </>
               ) : undefined

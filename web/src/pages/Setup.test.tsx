@@ -341,7 +341,7 @@ describe("Setup", () => {
       expect(railStep(name)).toBeDisabled();
     }
     expect(railStep("Accounts")).toHaveTextContent("Several accounts");
-    expect(railStep("Funds check")).toHaveTextContent(/On$/);
+    expect(railStep("Funds check")).toHaveTextContent(/Check funds$/);
     expect(railStep("Encryption")).toHaveTextContent("Master key");
 
     await user.click(railStep("Encryption"));
@@ -698,7 +698,7 @@ describe("Setup", () => {
       expect(
         screen.getByText("Choose a mode to continue."),
       ).toBeInTheDocument();
-      expect(railStep("Funds check")).not.toHaveTextContent(/(On|Off)$/);
+      expect(railStep("Funds check")).toHaveTextContent(/Funds check$/);
 
       await user.click(
         screen.getByRole("radio", { name: /^Accounting without blocking/ }),
@@ -768,12 +768,12 @@ describe("Setup", () => {
     });
 
     it.each([
-      ["review_with_hold", "Review with hold", "Review with hold"],
-      ["review_without_hold", "Review without hold", "Review without hold"],
-      ["track_only", "Accounting without blocking", "Off"],
+      ["review_with_hold", "Review with hold"],
+      ["review_without_hold", "Review without hold"],
+      ["track_only", "Accounting without blocking"],
     ] as const)(
-      "shows stored %s in the rails and cards without writing it again",
-      async (mode, name, railLabel) => {
+      "shows stored %s under one name in the rails and cards without writing it again",
+      async (mode, name) => {
         const user = userEvent.setup();
         mockFundsMode(mode, true);
         const { putLimit } = renderSetup({ step: "accounts" });
@@ -781,7 +781,7 @@ describe("Setup", () => {
         await openFunds(user);
         expect(screen.getByRole("radio", { name })).toBeChecked();
         expect(railStep("Funds check")).toHaveTextContent(
-          new RegExp(`${railLabel}$`),
+          new RegExp(`${name}$`),
         );
         await user.click(next());
 
@@ -1453,7 +1453,7 @@ describe("SetupReview", () => {
       expect(railStep(name, GUIDE)).toBeEnabled();
     }
     expect(railStep("Accounts", GUIDE)).toHaveTextContent("Several accounts");
-    expect(railStep("Funds check", GUIDE)).toHaveTextContent(/On$/);
+    expect(railStep("Funds check", GUIDE)).toHaveTextContent(/Check funds$/);
     expect(railStep("Encryption", GUIDE)).toHaveTextContent("Master key");
     expect(railStep("Signing", GUIDE)).toHaveTextContent("On");
     expect(railStep("Access", GUIDE)).toHaveTextContent("No token");
@@ -1496,7 +1496,7 @@ describe("SetupReview", () => {
     const { putLimit } = renderReview("open");
 
     await heading(TITLES.welcome);
-    expect(railStep("Funds check", GUIDE)).toHaveTextContent(/On$/);
+    expect(railStep("Funds check", GUIDE)).toHaveTextContent(/Check funds$/);
     await user.click(railStep("Funds check", GUIDE));
 
     await heading(TITLES.funds);

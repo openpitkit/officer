@@ -355,12 +355,12 @@
       "statusHelp": {
         "submitted": "Registra la orden como enviada a la plataforma. Los campos de ejecución no están disponibles para este estado; el motor procesa igualmente la comisión indicada.",
         "accepted": "Registra la aceptación de la orden por la plataforma. Los campos de ejecución no están disponibles para este estado; el motor procesa igualmente la comisión indicada.",
-        "rejected": "Cierra la orden como rechazada y libera su inmovilización pre-negociación. La inmovilización liberada es el remanente de la reserva registrada de la propia orden, no la cantidad pendiente informada. Los campos de ejecución no están disponibles para este estado; el motor procesa igualmente la comisión indicada.",
+        "rejected": "Cierra la orden como rechazada y libera el resto de su inmovilización pre-negociación, sea cual sea la cantidad pendiente informada; el motor procesa igualmente la comisión indicada.",
         "committed": "Registra la orden como confirmada. Los campos de ejecución no están disponibles para este estado; el motor procesa igualmente la comisión indicada.",
-        "rolled_back": "Cierra la orden como revertida y libera su inmovilización pre-negociación. La inmovilización liberada es el remanente de la reserva registrada de la propia orden, no la cantidad pendiente informada. Los campos de ejecución no están disponibles para este estado; el motor procesa igualmente la comisión indicada.",
+        "rolled_back": "Cierra la orden como revertida y libera el resto de su inmovilización pre-negociación, sea cual sea la cantidad pendiente informada; el motor procesa igualmente la comisión indicada.",
         "filled": "Registra una ejecución y cierra la orden. La cantidad ejecutada y la cantidad pendiente son obligatorias.",
         "partially_filled": "Registra una ejecución y deja la orden abierta. La cantidad ejecutada y la cantidad pendiente son obligatorias.",
-        "cancelled": "Cierra la orden y libera su inmovilización pre-negociación. La inmovilización liberada es el remanente de la reserva registrada de la propia orden, no la cantidad pendiente informada. Los campos de ejecución no están disponibles para este estado; el motor procesa igualmente la comisión indicada."
+        "cancelled": "Cierra la orden y libera el resto de su inmovilización pre-negociación, sea cual sea la cantidad pendiente informada; el motor procesa igualmente la comisión indicada."
       },
       "finalFill": "Ejecución final (cierra la orden)",
       "force": "Forzar: omitir la comprobación que impide informes sobre órdenes finalizadas",
@@ -401,7 +401,7 @@
         "force": "Forzar",
         "forceBusy": "Forzando…",
         "forceTitle": "¿Forzar esta orden?",
-        "forceDescription": "La orden continúa sin control pre-negociación. Una orden enviada para esperar los informes de ejecución queda confirmada y después se envía a su conexión de negociación o, si no tiene ninguna, queda aprobada para el solicitante. Una orden enviada para liquidarse de inmediato se ejecuta. Esta decisión no se puede deshacer.",
+        "forceDescription": "La orden continúa tal como se envió, sin control pre-negociación; esta decisión no se puede deshacer.",
         "title": "Revisión de la orden",
         "retry": "Reintentar",
         "lastConfirm": "Última confirmación rechazada",

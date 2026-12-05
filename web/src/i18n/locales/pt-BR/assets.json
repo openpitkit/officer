@@ -109,7 +109,7 @@
     "description": "Agrupe ativos em uma categoria, por exemplo criptomoedas ou ações.",
     "codeLabel": "Código da classe",
     "titleLabel": "Título",
-    "titlePlaceholder": "Moedas fiduciárias",
+    "titlePlaceholder": "Um nome legível para a classe.",
     "notesLabel": "Descrição",
     "notesPlaceholder": "Uma nota opcional que descreve a classe.",
     "notesHint": "Exibida junto à classe no dicionário.",

@@ -34,13 +34,7 @@
   "funds": {
     "title": "Check funds before an order?",
     "lead": "Officer can refuse an order with insufficient funds, send it for operator review, or let it pass and keep the accounting. Every other policy you set applies in all modes. The mode can be changed later on the Policies page.",
-    "chooseFirst": "Choose a mode to continue.",
-    "rail": {
-      "enforce": "On",
-      "review_with_hold": "Review with hold",
-      "review_without_hold": "Review without hold",
-      "track_only": "Off"
-    }
+    "chooseFirst": "Choose a mode to continue."
   },
   "encryption": {
     "title": "Seal stored keys with a master key?",
@@ -56,9 +50,8 @@
     "waiting": "Waiting for Officer to come back with the key…",
     "on": "Encryption is on. Officer sealed its database.",
     "noneTitle": "Without encryption, whoever gets the database file gets your keys",
-    "noneWho": "Who gets it: anyone who copies the file or a backup - from this disk, a synced folder, a disk image, a lost laptop.",
-    "noneWhat": "What they can do: trade through your trading connections, use your data subscriptions, use Officer's own tokens, sign decisions in Officer's name.",
-    "noneBanner": "While keys of trading connections or data providers are stored unencrypted, a yellow notice stays at the bottom of the side panel; it leads to the master key setting.",
+    "noneConsequence": "Anyone who copies the file or a backup - from this disk, a synced folder, a disk image or a lost laptop - can trade through your trading connections, use your data subscriptions and Officer's own tokens, and sign decisions in Officer's name.",
+    "noneClose": "To seal the keys later, set a master key: while keys of trading connections or data providers are stored unencrypted, a yellow notice at the bottom of the side panel leads to that setting.",
     "noneAck": "I understand: my keys are stored unencrypted."
   },
   "signing": {

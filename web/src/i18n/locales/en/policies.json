@@ -2,9 +2,9 @@
   "ruleMode": {
     "label": "Barrier mode",
     "descriptions": {
-      "review_with_hold": "An order this barrier stops waits for operator review with its funds held. Confirming reruns pre-trade checks without a second hold. The order proceeds if it passes and keeps waiting with its hold if it fails. Canceling releases the hold.",
+      "review_with_hold": "An order this barrier stops waits for operator review with its funds held until a confirmation passes the pre-trade checks or the order is cancelled.",
       "reject": "An order this barrier stops is refused.",
-      "review_without_hold": "An order this barrier stops waits for operator review. No funds are held and the order stays unsent until confirmation."
+      "review_without_hold": "An order this barrier stops waits unsent for operator review, with no funds held."
     }
   },
   "spotFundsMode": {
@@ -55,9 +55,7 @@
   },
   "filter": {
     "account": "Filter by account",
-    "accountPlaceholder": "acc-1",
     "asset": "Filter by asset",
-    "assetPlaceholder": "AAPL",
     "policy": "Filter by policy",
     "allPolicies": "All policies",
     "advancedDescription": "Filter by policy kind and numeric barrier values. Account and asset filters stay online in the filter bar."
@@ -119,12 +117,8 @@
     "policy": "Policy",
     "scope": "Scope",
     "account": "Account",
-    "accountPlaceholder": "acc-1",
     "accountGroup": "Account group",
-    "accountGroupPlaceholder": "desk-a",
     "asset": "Asset",
-    "assetPlaceholder": "AAPL",
-    "currencyPlaceholder": "USD",
     "accountCurrencyHint": "Currency is taken from the account.",
     "accountCurrencyMissingHint": "The account has no currency. Set a currency on the account or its group before adding a P&L bound.",
     "pnlAccountBoundsFootnote": "At least one P&L bound is required.",
@@ -133,7 +127,7 @@
     "atLeastOneFootnote": "At least one value is required.",
     "pnlBoundsFootnote": "Currency and at least one P&L bound are required.",
     "modeFootnote": "A mode is required.",
-    "fxFailSafeNote": "FX fail-safe: an account under P&L control is blocked when a required input is missing, for example an FX quote needed to value realized P&L in the account currency. FX is required only when needed, not for assets already in the account currency and not for accounts outside P&L control.",
+    "fxFailSafeNote": "FX fail-safe: an FX quote is required only for an asset outside the account currency, and only on accounts under P&L control.",
     "positionFailSafeNote": "Price fail-safe: an account under P&L control is blocked when a required input is missing, for example the current price of a held asset or an FX quote needed to value the open position in the account currency. FX is required only when needed, not for assets already in the account currency and not for accounts outside P&L control.",
     "save": "Save"
   },

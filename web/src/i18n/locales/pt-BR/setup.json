@@ -34,13 +34,7 @@
   "funds": {
     "title": "Verificar os fundos antes de uma ordem?",
     "lead": "O Officer pode recusar uma ordem com fundos insuficientes, encaminhá-la para revisão por um operador ou deixá-la passar e manter a contabilidade. Todas as demais políticas que você definir se aplicam em todos os modos. O modo pode ser alterado depois na página Políticas.",
-    "chooseFirst": "Escolha um modo para continuar.",
-    "rail": {
-      "enforce": "Ativada",
-      "review_with_hold": "Revisão com retenção",
-      "review_without_hold": "Revisão sem retenção",
-      "track_only": "Desativada"
-    }
+    "chooseFirst": "Escolha um modo para continuar."
   },
   "encryption": {
     "title": "Criptografar as chaves armazenadas com uma chave mestra?",
@@ -56,9 +50,8 @@
     "waiting": "Aguardando o Officer voltar com a chave…",
     "on": "A criptografia está ativada. O Officer criptografou o banco de dados.",
     "noneTitle": "Sem criptografia, quem obtiver o arquivo do banco de dados obtém as suas chaves",
-    "noneWho": "Quem o obtém: qualquer pessoa que copie o arquivo ou uma cópia de segurança - deste disco, de uma pasta sincronizada, de uma imagem de disco, de um notebook perdido.",
-    "noneWhat": "O que ela pode fazer: negociar pelas suas conexões de negociação, usar as suas assinaturas de dados, usar os próprios tokens do Officer e assinar decisões em nome do Officer.",
-    "noneBanner": "Enquanto as chaves de conexões de negociação ou de provedores de dados estiverem armazenadas sem criptografia, um aviso amarelo permanecerá na parte inferior do painel lateral, com um link para a configuração da chave mestra.",
+    "noneConsequence": "Qualquer pessoa que copie o arquivo ou uma cópia de segurança - deste disco, de uma pasta sincronizada, de uma imagem de disco ou de um notebook perdido - pode negociar pelas suas conexões de negociação, usar as suas assinaturas de dados e os próprios tokens do Officer e assinar decisões em nome do Officer.",
+    "noneClose": "Para criptografar as chaves depois, configure uma chave mestra: enquanto as chaves de conexões de negociação ou de provedores de dados estiverem armazenadas sem criptografia, um aviso amarelo na parte inferior do painel lateral leva a essa configuração.",
     "noneAck": "Entendo: minhas chaves estão armazenadas sem criptografia."
   },
   "signing": {

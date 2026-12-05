@@ -294,7 +294,11 @@ export function NumberRangeFilter({
       />
       <NumberStepper
         value={minValue}
-        placeholder={single ? "Value" : "Min"}
+        placeholder={
+          single
+            ? t("filters.placeholders.value")
+            : t("filters.placeholders.min")
+        }
         min={integerOnly ? "0" : null}
         integerOnly={integerOnly}
         className={wrapperClass}
@@ -308,7 +312,7 @@ export function NumberRangeFilter({
       {!single && (
         <NumberStepper
           value={maxValue}
-          placeholder="Max"
+          placeholder={t("filters.placeholders.max")}
           min={integerOnly ? "0" : null}
           integerOnly={integerOnly}
           className={wrapperClass}

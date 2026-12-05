@@ -3232,6 +3232,9 @@ describe("Accounts business CSV", () => {
     expect(
       screen.getAllByRole("button", { name: /Remove advanced filter/i }).length,
     ).toBeGreaterThan(0);
+    expect(
+      screen.getByRole("button", { name: "Remove all advanced filters" }),
+    ).toBeInTheDocument();
     await user.click(
       screen.getByRole("button", { name: /clear all filters/i }),
     );

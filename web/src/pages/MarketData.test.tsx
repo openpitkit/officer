@@ -1980,9 +1980,9 @@ describe("OpenAlgo market data", () => {
     const key = dialog.getByLabelText("API key");
     const create = dialog.getByRole("button", { name: "Create" });
     expect(rest).toHaveValue("");
-    expect(rest).toHaveAttribute("placeholder", url);
+    expect(rest).not.toHaveAttribute("placeholder");
     expect(websocket).toHaveValue("");
-    expect(websocket).toHaveAttribute("placeholder", wsUrl);
+    expect(websocket).not.toHaveAttribute("placeholder");
     expect(key).toHaveAttribute("type", "password");
     expect(
       dialog.queryByText(i18n.t("trading:settings.openalgo.addressKeyHint"), {

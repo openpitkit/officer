@@ -207,7 +207,6 @@ function CreateAssetDialog({
               value={code}
               autoFocus
               spellCheck={false}
-              placeholder="USD"
               onChange={(e) => setCode(e.target.value)}
               onClear={() => setCode("")}
               clearLabel={t("filters.clearField")}
@@ -242,7 +241,7 @@ function CreateAssetDialog({
                 value={assetClass}
                 onChange={setAssetClass}
                 suggestions={classSuggestions}
-                placeholder="fiat"
+                placeholder={t("createClass.codeLabel")}
                 spellCheck={false}
                 disabled={busy}
                 onClear={() => setAssetClass("")}
@@ -343,7 +342,6 @@ function CreateClassDialog({ onCreated }: { onCreated: () => void }) {
               value={code}
               autoFocus
               spellCheck={false}
-              placeholder="fiat"
               onChange={(e) => setCode(e.target.value)}
               onClear={() => setCode("")}
               clearLabel={t("filters.clearField")}
@@ -523,7 +521,7 @@ function EditAssetDialog({
                 value={assetClass}
                 onChange={setAssetClass}
                 suggestions={classSuggestions}
-                placeholder="fiat"
+                placeholder={t("createClass.codeLabel")}
                 spellCheck={false}
                 disabled={busy}
                 onClear={() => setAssetClass("")}

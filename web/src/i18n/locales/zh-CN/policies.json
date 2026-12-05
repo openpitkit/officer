@@ -2,9 +2,9 @@
   "ruleMode": {
     "label": "屏障模式",
     "descriptions": {
-      "review_with_hold": "此屏障拦截的订单会在资金已预留的状态下等待操作员审核。确认时会重新执行交易前检查，且不会再次预留资金。通过检查后订单继续处理，否则订单继续等待，资金保持预留。取消订单会释放预留资金。",
+      "review_with_hold": "此屏障拦截的订单会在资金已预留的状态下等待操作员审核，直到确认时通过交易前检查或订单被取消。",
       "reject": "此屏障拦截的订单会被拒绝。",
-      "review_without_hold": "此屏障拦截的订单会等待操作员审核。确认前不会预留资金或发送订单。"
+      "review_without_hold": "此屏障拦截的订单会等待操作员审核，期间不发送订单，也不预留资金。"
     }
   },
   "spotFundsMode": {
@@ -52,9 +52,7 @@
   },
   "filter": {
     "account": "按账户筛选",
-    "accountPlaceholder": "acc-1",
     "asset": "按资产筛选",
-    "assetPlaceholder": "AAPL",
     "policy": "按策略筛选",
     "allPolicies": "所有策略",
     "advancedDescription": "按策略类型和数值屏障值筛选。账户和资产筛选器保留在筛选栏中在线运行。"
@@ -116,12 +114,8 @@
     "policy": "策略",
     "scope": "范围",
     "account": "账户",
-    "accountPlaceholder": "acc-1",
     "accountGroup": "账户组",
-    "accountGroupPlaceholder": "desk-a",
     "asset": "资产",
-    "assetPlaceholder": "AAPL",
-    "currencyPlaceholder": "USD",
     "accountCurrencyHint": "币种取自账户。",
     "accountCurrencyMissingHint": "账户未设置币种。添加 P&L 限额前，请为账户或其组设置币种。",
     "pnlAccountBoundsFootnote": "至少需要设置一个 P&L 限额。",
@@ -130,7 +124,7 @@
     "atLeastOneFootnote": "至少需填写一个参数值。",
     "pnlBoundsFootnote": "必须填写货币和至少一个 P&L 边界。",
     "modeFootnote": "必须选择模式。",
-    "fxFailSafeNote": "FX 故障安全模式：处于 P&L 控制下的账户在缺少必要输入时会被封锁，例如缺少用于按账户货币估值已实现 P&L 的 FX 报价。仅在实际需要时才要求 FX：资产已使用账户货币时不需要，未处于 P&L 控制下的账户也不需要。",
+    "fxFailSafeNote": "FX 故障安全模式：仅当资产不以账户货币计价时才需要 FX 报价，且仅限处于 P&L 控制下的账户。",
     "positionFailSafeNote": "价格故障安全模式：处于 P&L 控制下的账户在缺少必要输入时会被封锁，例如缺少所持资产的当前价格，或缺少用于按账户货币估值未平仓持仓的 FX 报价。仅在实际需要时才要求 FX：资产已使用账户货币时不需要，未处于 P&L 控制下的账户也不需要。",
     "save": "保存"
   },

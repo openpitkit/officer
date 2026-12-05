@@ -780,7 +780,6 @@ type TradingSettingField = {
   key: string;
   labelKey: string;
   kind: "text" | "port" | "optionalInt64";
-  placeholder?: string;
   placeholderKey?: string;
   hint?: { create?: string; settings: string };
   fixed?: boolean;
@@ -807,7 +806,6 @@ const TRADING_PROVIDER_SETTING_FIELDS = new Map<string, TradingSettingField[]>([
         key: "url",
         labelKey: "settings.openalgo.url",
         kind: "text",
-        placeholder: "http://127.0.0.1:5000",
         fixed: true,
         hint: {
           create: "settings.openalgo.urlCreateHint",
@@ -818,7 +816,6 @@ const TRADING_PROVIDER_SETTING_FIELDS = new Map<string, TradingSettingField[]>([
         key: "wsUrl",
         labelKey: "settings.openalgo.wsUrl",
         kind: "text",
-        placeholder: "ws://127.0.0.1:8765",
         hint: { settings: "settings.openalgo.addressKeyHint" },
       },
     ],
@@ -929,9 +926,7 @@ function ConnectionSettingFields({
                 id={fieldId}
                 value={draft[field.key]}
                 placeholder={
-                  field.placeholderKey
-                    ? t(field.placeholderKey)
-                    : field.placeholder
+                  field.placeholderKey ? t(field.placeholderKey) : undefined
                 }
                 readOnly={existing && field.fixed}
                 aria-describedby={hint ? `${fieldId}-hint` : undefined}
@@ -948,9 +943,7 @@ function ConnectionSettingFields({
                 max={field.kind === "port" ? 65535 : undefined}
                 value={draft[field.key]}
                 placeholder={
-                  field.placeholderKey
-                    ? t(field.placeholderKey)
-                    : field.placeholder
+                  field.placeholderKey ? t(field.placeholderKey) : undefined
                 }
                 onChange={(value) => onChange({ [field.key]: value })}
                 disabled={busy}

@@ -38,7 +38,6 @@
     },
     "currency": {
       "label": "CCY",
-      "placeholder": "USD",
       "ariaLabel": "「{{field}}」阈值的货币",
       "required": "请选择阈值所使用的货币。该数值以各账户自身的货币记账，缺少货币便无法比较。"
     }
