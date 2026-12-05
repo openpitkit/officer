@@ -400,12 +400,12 @@ func handleCancelOrder(svc backend.ControlPlane) http.HandlerFunc {
 }
 
 // handleDecideOrderReview handles POST /api/v1/orders/{id}/review/confirm and
-// POST /api/v1/orders/{id}/review/force. The decide function is the backend's
-// confirm or force decision. It writes the shared decision response: the order,
-// its signed decision, and venueSend for an accepted trading order.
+// POST /api/v1/orders/{id}/review/force. It calls the backend's confirm or
+// force method at request time and writes the order, its signed decision, and
+// venueSend for an accepted trading order.
 func handleDecideOrderReview(
 	svc backend.ControlPlane,
-	decide func(context.Context, string) (domain.Order, backend.VenueSendResult, error),
+	decide func(backend.ControlPlane, context.Context, string) (domain.Order, backend.VenueSendResult, error),
 ) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		orderID, err := httpx.PathOrderExternalID(r)
@@ -413,7 +413,7 @@ func handleDecideOrderReview(
 			httpx.WriteBadRequestProblem(w, err.Error(), "url_encoding")
 			return
 		}
-		order, result, err := decide(r.Context(), orderID)
+		order, result, err := decide(svc, r.Context(), orderID)
 		if err != nil {
 			httpx.WriteErr(w, err)
 			return

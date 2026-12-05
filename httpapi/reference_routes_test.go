@@ -22,6 +22,7 @@ import (
 	"slices"
 	"testing"
 
+	"go.openpit.dev/officer/framework/backend"
 	httpx "go.openpit.dev/officer/framework/web/httpapi"
 )
 
@@ -71,5 +72,82 @@ func TestReferenceRoutesExcludeRuntimeAndListSurfaces(t *testing.T) {
 	RegisterListRoutes(registry, nil)
 	if len(registry.Routes()) != len(want)+11 {
 		t.Fatal("reference registration changed existing list routes")
+	}
+}
+
+func TestRouteSubsetsWithNilService(t *testing.T) {
+	subsets := []struct {
+		name     string
+		register func(*httpx.RouteRegistry, backend.ControlPlane)
+		want     []string
+	}{
+		{
+			name:     "orders",
+			register: RegisterOrderRoutes,
+			want: []string{
+				"orders.check.post",
+				"orders.get",
+				"orders.events.reproduction.get",
+				"orders.execution-reports.post",
+				"orders.confirm.post",
+				"orders.cancel.post",
+			},
+		},
+		{
+			name:     "order-review",
+			register: RegisterOrderReviewRoutes,
+			want: []string{
+				"orders.review.confirm.post",
+				"orders.review.force.post",
+				"orders.review.cancel.post",
+			},
+		},
+		{
+			name:     "limits",
+			register: RegisterLimitRoutes,
+			want: []string{
+				"limits.rate.post",
+				"limits.rate.put",
+				"limits.order-size.post",
+				"limits.order-size.put",
+				"limits.position.post",
+				"limits.position.put",
+				"limits.spot-funds-pnl-bounds.post",
+				"limits.spot-funds-pnl-bounds.put",
+				"limits.spot-funds-unrealized-pnl-bounds.post",
+				"limits.spot-funds-unrealized-pnl-bounds.put",
+				"limits.spot-funds-total-pnl-bounds.post",
+				"limits.spot-funds-total-pnl-bounds.put",
+				"limits.spot-funds-limit-mode.get",
+				"limits.spot-funds-limit-mode.put",
+				"limits.delete",
+			},
+		},
+		{
+			name:     "adjustments",
+			register: RegisterAdjustmentRoutes,
+			want:     []string{"accounts.adjustments.apply.post"},
+		},
+	}
+	for _, subset := range subsets {
+		t.Run(subset.name, func(t *testing.T) {
+			registry := &httpx.RouteRegistry{}
+			subset.register(registry, nil)
+			var got []string
+			for _, route := range registry.Routes() {
+				got = append(got, route.ID)
+			}
+			if !slices.Equal(got, subset.want) {
+				t.Fatalf("route IDs = %v; want %v", got, subset.want)
+			}
+		})
+	}
+
+	registry := &httpx.RouteRegistry{}
+	for _, subset := range subsets {
+		subset.register(registry, nil)
+	}
+	if got := len(registry.Routes()); got != 25 {
+		t.Fatalf("combined route count = %d; want 25", got)
 	}
 }
