@@ -58,6 +58,7 @@ import { Page } from "@/components/Page";
 import { ErrorState, StaleState, TableSkeleton } from "@/components/PageStates";
 import { StatRow } from "@/components/StatRow";
 import { Button } from "@/components/ui/button";
+import { useCan } from "@/framework";
 import { accountScope } from "@/lib/accountScope";
 import { absoluteAppUrl } from "@/lib/shareLink";
 import { AccountManagementSettings } from "@/components/AccountManagementSettings";
@@ -87,7 +88,9 @@ function AccountSettings({
   const { t } = useTranslation("accounts");
   const { t: tc } = useTranslation("common");
   const [dialog, setDialog] = useState<AccountDialog | null>(null);
-  const trading = useTrading();
+  const can = useCan();
+  const canTrading = can("trading.list.get");
+  const trading = useTrading(canTrading);
   const navigate = useNavigate();
   const managementUnavailable = !accountScope().showsAccounts;
   const managementHint = managementUnavailable
@@ -129,15 +132,17 @@ function AccountSettings({
                     })}
                     copiedTitle={tc("rowActions.copiedId")}
                   />
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={managementUnavailable}
-                    title={managementHint}
-                    onClick={() => setDialog("identity")}
-                  >
-                    {t("accounts.actions.editTitle")}
-                  </Button>
+                  {can("accounts.update.put") && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={managementUnavailable}
+                      title={managementHint}
+                      onClick={() => setDialog("identity")}
+                    >
+                      {t("accounts.actions.editTitle")}
+                    </Button>
+                  )}
                 </span>
               }
             />
@@ -149,15 +154,17 @@ function AccountSettings({
                   <span className="nums">
                     {account.group || t("accounts.groupCell.noGroup")}
                   </span>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={managementUnavailable}
-                    title={managementHint}
-                    onClick={() => setDialog("group")}
-                  >
-                    {t("accounts.groupCell.editTitle")}
-                  </Button>
+                  {can("accounts.group.put") && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={managementUnavailable}
+                      title={managementHint}
+                      onClick={() => setDialog("group")}
+                    >
+                      {t("accounts.groupCell.editTitle")}
+                    </Button>
+                  )}
                 </span>
               }
             />
@@ -183,13 +190,15 @@ function AccountSettings({
                   <span className="nums">
                     <EffectiveCurrency account={account} />
                   </span>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setDialog("currency")}
-                  >
-                    {t("accounts.actions.editCurrencyTitle")}
-                  </Button>
+                  {can("accounts.currency.put") && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setDialog("currency")}
+                    >
+                      {t("accounts.actions.editCurrencyTitle")}
+                    </Button>
+                  )}
                 </span>
               }
             />
@@ -207,20 +216,22 @@ function AccountSettings({
                 </span>
               }
             />
-            <StatRow
-              label={t("accounts.columns.venueAccess")}
-              mono={false}
-              value={
-                <AccountVenueAccess
-                  account={account.code}
-                  group={account.group}
-                  snapshot={
-                    trading.load.state === "ready" ? trading.load.data : null
-                  }
-                  onOpen={() => setDialog("venues")}
-                />
-              }
-            />
+            {canTrading && (
+              <StatRow
+                label={t("accounts.columns.venueAccess")}
+                mono={false}
+                value={
+                  <AccountVenueAccess
+                    account={account.code}
+                    group={account.group}
+                    snapshot={
+                      trading.load.state === "ready" ? trading.load.data : null
+                    }
+                    onOpen={() => setDialog("venues")}
+                  />
+                }
+              />
+            )}
             <StatRow
               label={t("accounts.columns.status")}
               mono={false}
@@ -234,23 +245,25 @@ function AccountSettings({
                       title={t("accounts.actions.viewBlockDetails")}
                     />
                   )}
-                  {account.accountBlocked ? (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setDialog("unblock")}
-                    >
-                      {t("accounts.actions.unblock")}
-                    </Button>
-                  ) : (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setDialog("block")}
-                    >
-                      {t("accounts.actions.block")}
-                    </Button>
-                  )}
+                  {account.accountBlocked
+                    ? can("accounts.unblock.post") && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setDialog("unblock")}
+                        >
+                          {t("accounts.actions.unblock")}
+                        </Button>
+                      )
+                    : can("accounts.block.post") && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setDialog("block")}
+                        >
+                          {t("accounts.actions.block")}
+                        </Button>
+                      )}
                 </span>
               }
             />
@@ -263,14 +276,16 @@ function AccountSettings({
                   <span className="min-w-0 whitespace-pre-wrap break-words">
                     {account.notes || "-"}
                   </span>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="shrink-0"
-                    onClick={() => setDialog("notes")}
-                  >
-                    {t("accounts.actions.editNotesTitle")}
-                  </Button>
+                  {can("accounts.notes.put") && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="shrink-0"
+                      onClick={() => setDialog("notes")}
+                    >
+                      {t("accounts.actions.editNotesTitle")}
+                    </Button>
+                  )}
                 </span>
               }
             />
@@ -294,15 +309,19 @@ function AccountSettings({
                     href={absoluteAppUrl(accountPath("audit"))}
                     onClick={() => go("audit")}
                   />
-                  <DeleteButton
-                    disabled={managementUnavailable}
-                    title={
-                      managementHint
-                        ? `${tc("rowActions.deleteTitle", { entity: account.code })}: ${managementHint}`
-                        : tc("rowActions.deleteTitle", { entity: account.code })
-                    }
-                    onClick={() => setDialog("delete")}
-                  />
+                  {can("accounts.delete") && (
+                    <DeleteButton
+                      disabled={managementUnavailable}
+                      title={
+                        managementHint
+                          ? `${tc("rowActions.deleteTitle", { entity: account.code })}: ${managementHint}`
+                          : tc("rowActions.deleteTitle", {
+                              entity: account.code,
+                            })
+                      }
+                      onClick={() => setDialog("delete")}
+                    />
+                  )}
                 </RowActions>
               }
             />
@@ -396,7 +415,8 @@ export function Account() {
   const code = accountScope().account;
   // A list row, not GET /accounts/{code}: only list rows carry the position
   // count the currency dialog warns about.
-  const { load, reload } = useAccounts({ code, codeMatch: "exact" });
+  const canList = useCan()("accounts.list.get");
+  const { load, reload } = useAccounts({ code, codeMatch: "exact" }, canList);
   const account =
     load.state === "ready"
       ? load.data.find((row) => row.code === code)
@@ -404,33 +424,37 @@ export function Account() {
 
   return (
     <Page title={t("account.title")}>
-      <Tabs defaultValue="account">
+      <Tabs defaultValue={canList ? "account" : "settings"}>
         <TabsList>
-          <TabsTrigger value="account">{t("account.title")}</TabsTrigger>
+          {canList && (
+            <TabsTrigger value="account">{t("account.title")}</TabsTrigger>
+          )}
           <TabsTrigger value="settings">{t("tabs.settings")}</TabsTrigger>
         </TabsList>
         <TabsContent value="settings" className="mt-6">
           <AccountManagementSettings />
         </TabsContent>
-        <TabsContent value="account" className="mt-6">
-          {load.state === "loading" && <TableSkeleton rows={2} cols={2} />}
-          <StaleState load={load} reload={reload} />
-          {load.state === "error" && (
-            <ErrorState message={load.error} onRetry={reload} />
-          )}
-          {load.state === "ready" &&
-            (account === undefined ? (
-              <Notice
-                tone="warn"
-                icon={AlertTriangle}
-                title={t("account.missing.title")}
-              >
-                <p>{t("account.missing.detail")}</p>
-              </Notice>
-            ) : (
-              <AccountSettings account={account} onChanged={reload} />
-            ))}
-        </TabsContent>
+        {canList && (
+          <TabsContent value="account" className="mt-6">
+            {load.state === "loading" && <TableSkeleton rows={2} cols={2} />}
+            <StaleState load={load} reload={reload} />
+            {load.state === "error" && (
+              <ErrorState message={load.error} onRetry={reload} />
+            )}
+            {load.state === "ready" &&
+              (account === undefined ? (
+                <Notice
+                  tone="warn"
+                  icon={AlertTriangle}
+                  title={t("account.missing.title")}
+                >
+                  <p>{t("account.missing.detail")}</p>
+                </Notice>
+              ) : (
+                <AccountSettings account={account} onChanged={reload} />
+              ))}
+          </TabsContent>
+        )}
       </Tabs>
     </Page>
   );

@@ -39,6 +39,7 @@ import {
   answeringAccountMode,
   jsonResponse,
   renderWithApi,
+  type RenderWithApiOptions,
 } from "@/test/apiClient";
 
 const runningMulti: AccountModeState["features"] = {
@@ -102,11 +103,13 @@ function renderChoice(
     answer,
     loadError = null,
     disabled = false,
+    auth,
   }: {
     accounts?: string[];
     answer?: Response;
     loadError?: string | null;
     disabled?: boolean;
+    auth?: RenderWithApiOptions["auth"];
   } = {},
 ) {
   // A clone per request, so every save reads the same answer afresh.
@@ -124,6 +127,7 @@ function renderChoice(
     {
       fetch: fetchMock as unknown as typeof fetch,
       api: { fetchAccounts },
+      auth,
     },
   );
   return { fetchMock, fetchAccounts, restart, onSaved };
@@ -661,5 +665,30 @@ describe("AccountModePanel", () => {
         { mode: "single", account: "main" },
       ]);
     });
+  });
+});
+
+describe("AccountModeChoice split rights", () => {
+  it("shows the stored mode but no change control when account-mode.put is denied", () => {
+    renderChoice(storedMulti, {
+      accounts: ["main"],
+      auth: { can: (id) => id !== "account-mode.put" },
+    });
+
+    expect(screen.getByText("Saved mode")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "One account" })).toBeNull();
+  });
+
+  it("does not offer a save that restarts Officer when service.restart.post is denied", async () => {
+    const user = userEvent.setup();
+    renderChoice(storedMulti, {
+      accounts: ["main"],
+      auth: { can: (id) => id !== "service.restart.post" },
+    });
+
+    await choose(user, "One account");
+    await screen.findByText("Officer acts on the account main only.");
+    expect(saveButton()).toBeDisabled();
   });
 });

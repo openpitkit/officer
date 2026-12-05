@@ -19,25 +19,28 @@ import { useTranslation } from "react-i18next";
 import { useAccountMode } from "@/api/accountMode";
 import { AccountModePanel } from "@/components/AccountModeChoice";
 import { AccountPnlResetSchedule } from "@/components/AccountPnlReset";
-import { useOfficerApi } from "@/framework";
+import { useCan, useOfficerApi } from "@/framework";
 import { accountScope } from "@/lib/accountScope";
 
 /** Account mode and the host's optional daily P&L reset settings. */
 export function AccountManagementSettings() {
   const { t } = useTranslation("service");
-  const poll = useAccountMode();
+  const canRead = useCan()("account-mode.get");
+  const poll = useAccountMode(canRead);
   const { restartService } = useOfficerApi();
   return (
     <div className="flex w-full max-w-xl flex-col gap-y-6">
-      <section className="flex flex-col gap-y-4">
-        <h2 className="text-sm font-medium">{t("accountMode.title")}</h2>
-        <AccountModePanel
-          poll={poll}
-          restart={restartService}
-          disabled={false}
-          onSaved={poll.reload}
-        />
-      </section>
+      {canRead && (
+        <section className="flex flex-col gap-y-4">
+          <h2 className="text-sm font-medium">{t("accountMode.title")}</h2>
+          <AccountModePanel
+            poll={poll}
+            restart={restartService}
+            disabled={false}
+            onSaved={poll.reload}
+          />
+        </section>
+      )}
       {accountScope().accountPnlReset && <AccountPnlResetSchedule />}
     </div>
   );

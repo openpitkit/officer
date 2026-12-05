@@ -22,7 +22,6 @@ import {
   renderWithApi as render,
   type RenderWithApiOptions,
 } from "@/test/apiClient";
-import { openReferencePageFeatures } from "@/lib/referencePageFeatures";
 import { registerOfficerDefaults } from "@/register";
 import { I18nextProvider } from "react-i18next";
 import { MemoryRouter } from "react-router-dom";
@@ -242,11 +241,9 @@ describe("Assets", () => {
       auth: {
         visibility: limitedAccountVisibility,
         hasPermission: () => false,
-      },
-      referencePageFeatures: {
-        ...openReferencePageFeatures,
-        classes: { permission: "classes.read" },
-        manage: { permission: "assets.write" },
+        can: (id) =>
+          id !== "asset_classes.list.get" &&
+          !/^(assets|asset_classes)\.(create|update|delete)\b/.test(id),
       },
       api: { fetchAssetClasses, fetchAssetClassesPage },
     });
@@ -624,5 +621,41 @@ describe("Assets classes tab", () => {
     // Filtering switches back to the Assets tab, narrowed to the crypto class.
     expect(screen.getByText("Bitcoin")).toBeInTheDocument();
     expect(screen.queryByText("Apple Inc.")).not.toBeInTheDocument();
+  });
+});
+
+describe("Assets split rights", () => {
+  const without = (denied: string) => ({
+    auth: { can: (id: string) => id !== denied },
+  });
+
+  it("hides delete when assets.delete.delete is denied and keeps edit", () => {
+    renderAssets("/assets", without("assets.delete.delete"));
+
+    expect(screen.queryByRole("button", { name: "Delete BTC" })).toBeNull();
+    expect(
+      screen.getAllByRole("button", { name: "Edit asset" })[0],
+    ).toBeInTheDocument();
+  });
+
+  it("hides the assets tab and does not request assets when assets.list.get is denied", async () => {
+    const fetchAssets = vi.fn().mockResolvedValue([]);
+    const fetchAssetsPage = vi.fn().mockResolvedValue({ items: [], total: 0 });
+    const actual =
+      await vi.importActual<typeof import("@/api/useAssets")>(
+        "@/api/useAssets",
+      );
+    useAssetsMock.mockImplementation(actual.useAssets);
+    renderAssets("/assets", {
+      ...without("assets.list.get"),
+      api: { fetchAssets, fetchAssetsPage },
+    });
+
+    expect(screen.queryByRole("button", { name: /^assets$/i })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: /^classes$/i }),
+    ).toBeInTheDocument();
+    expect(fetchAssetsPage).not.toHaveBeenCalled();
+    expect(fetchAssets).not.toHaveBeenCalled();
   });
 });

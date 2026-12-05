@@ -15,7 +15,7 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-import { useOfficerApi } from "@/framework";
+import { useCan, useOfficerApi } from "@/framework";
 import { useCodeSuggestions } from "@/lib/useCodeSuggestions";
 
 /** Account codes starting with the debounced query. `failed` is true after a
@@ -26,5 +26,10 @@ export function useAccountCodeSuggestions(
   enabled: boolean,
 ): { codes: string[]; failed: boolean } {
   const { fetchAccounts } = useOfficerApi();
-  return useCodeSuggestions(query.trim(), enabled, fetchAccounts);
+  const can = useCan();
+  return useCodeSuggestions(
+    query.trim(),
+    enabled && can("accounts.list.get"),
+    fetchAccounts,
+  );
 }

@@ -45,6 +45,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { useCan } from "@/framework";
 import { useTablePageSizes } from "@/lib/tablePageSize";
 
 /** Controls for a zero-based page, with an optional known total. */
@@ -272,9 +273,10 @@ export function CsvTransferMenu({
   }[];
 }) {
   const { t } = useTranslation("common");
+  const canExport = useCan()("business-csv.export.post");
   const exportItems = exports ?? [];
   const [exportIndex, setExportIndex] = useState<number | null>(null);
-  if (exportItems.length === 0) {
+  if (exportItems.length === 0 || !canExport) {
     return null;
   }
   return (

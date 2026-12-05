@@ -28,7 +28,6 @@ import {
   renderWithApi as render,
   type RenderWithApiOptions,
 } from "@/test/apiClient";
-import { openReferencePageFeatures } from "@/lib/referencePageFeatures";
 import { registerOfficerDefaults } from "@/register";
 import { useState } from "react";
 import { I18nextProvider } from "react-i18next";
@@ -271,7 +270,10 @@ const groups: Group[] = [
   },
 ];
 
-function renderDialog(onCreated = vi.fn()) {
+function renderDialog(
+  onCreated = vi.fn(),
+  options: Pick<RenderWithApiOptions, "auth"> = {},
+) {
   render(
     <I18nextProvider i18n={i18n}>
       <CreateAccountDialog
@@ -280,6 +282,7 @@ function renderDialog(onCreated = vi.fn()) {
       />
     </I18nextProvider>,
     {
+      ...options,
       api: {
         createAccount: createAccountMock,
         setAccountGroup: setAccountGroupMock,
@@ -3141,11 +3144,11 @@ describe("Accounts business CSV", () => {
       auth: {
         visibility: limitedAccountVisibility,
         hasPermission: (right) => right === "orders.read",
-      },
-      referencePageFeatures: {
-        ...openReferencePageFeatures,
-        groups: { permission: "groups.read" },
-        manage: { permission: "accounts.write" },
+        can: (id) =>
+          id !== "groups.list.get" &&
+          !/^(accounts|groups)\.(create|update|delete|block|unblock|notes|currency|group|default)\b/.test(
+            id,
+          ),
       },
       api: { fetchGroupsPage },
     });
@@ -3767,5 +3770,58 @@ describe("Accounts share filter set", () => {
         expect.objectContaining({ code: "equity" }),
       ),
     );
+  });
+});
+
+describe("Accounts split rights", () => {
+  const without = (denied: string) => ({
+    auth: { can: (id: string) => id !== denied },
+  });
+
+  it("hides delete when accounts.delete is denied and keeps edit", () => {
+    renderAccounts("/accounts", without("accounts.delete"));
+
+    expect(
+      screen.queryByRole("button", { name: "Delete desk-alpha" }),
+    ).toBeNull();
+    expect(
+      screen.getAllByRole("button", { name: "Edit account" })[0],
+    ).toBeInTheDocument();
+  });
+
+  it("hides the group input of a new account when accounts.group.put is denied", async () => {
+    const user = userEvent.setup();
+    createAccountMock.mockResolvedValue({ ...accounts[0], code: "acc-new" });
+    renderDialog(vi.fn(), without("accounts.group.put"));
+
+    await user.click(screen.getByRole("button", { name: /new account/i }));
+    await user.type(screen.getByLabelText(/account code/i), "acc-new");
+    expect(screen.queryByRole("combobox", { name: /group/i })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /^create$/i }));
+
+    await waitFor(() => {
+      expect(createAccountMock).toHaveBeenCalledWith("acc-new", "", "");
+    });
+    expect(setAccountGroupMock).not.toHaveBeenCalled();
+  });
+
+  it("hides the groups tab and does not request groups when groups.list.get is denied", async () => {
+    const fetchGroupsPage = vi.fn().mockResolvedValue({ items: [], total: 0 });
+    const actual =
+      await vi.importActual<typeof import("@/api/useGroups")>(
+        "@/api/useGroups",
+      );
+    useGroupsMock.mockImplementation(actual.useGroupsPage);
+    renderAccounts("/accounts?tab=groups", {
+      ...without("groups.list.get"),
+      api: { fetchGroupsPage },
+    });
+
+    expect(screen.queryByRole("button", { name: /^groups$/i })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: /^accounts$/i }),
+    ).toBeInTheDocument();
+    expect(fetchGroupsPage).not.toHaveBeenCalled();
+    expect(fetchGroupsMock).not.toHaveBeenCalled();
   });
 });

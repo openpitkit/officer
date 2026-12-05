@@ -52,7 +52,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { useApiClient, useOfficerApi } from "@/framework";
+import { useApiClient, useCan, useOfficerApi } from "@/framework";
 import { holdingScopeReload } from "@/lib/accountScope";
 import { useAccountCodeSuggestions } from "@/lib/useAccountCodeSuggestions";
 
@@ -158,6 +158,10 @@ export function AccountModeChoice({
   const { t: tc } = useTranslation();
   const client = useApiClient();
   const { fetchAccounts } = useOfficerApi();
+  const can = useCan();
+  const canChange = can("account-mode.put");
+  const canRestart = can("service.restart.post");
+  const canListAccounts = can("accounts.list.get");
   const pickerId = useId();
   const state = load.data;
   const { features } = state;
@@ -172,7 +176,8 @@ export function AccountModeChoice({
   const [error, setError] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<"saved" | "restarting" | null>(null);
 
-  const listNeeded = choice === "single" && features.accounts;
+  const listNeeded =
+    canChange && canListAccounts && choice === "single" && features.accounts;
   const several =
     listNeeded && accounts.state === "ready" && accounts.data.length > 1;
   const suggestions = useAccountCodeSuggestions(picked, several);
@@ -183,6 +188,7 @@ export function AccountModeChoice({
   const canSave =
     request !== null &&
     (!isStored(request, state) || state.restartRequired) &&
+    (canRestart || !restarts(request, features, state.live)) &&
     !blocked;
 
   useEffect(() => {
@@ -251,7 +257,7 @@ export function AccountModeChoice({
       setError(errMessage(err));
     } finally {
       setBusy(false);
-      setConfirming(confirm);
+      setConfirming(confirm && canRestart);
     }
   };
 
@@ -301,13 +307,15 @@ export function AccountModeChoice({
           <span>{t("accountMode.restarting")}</span>
           <CompactStaleState load={load} />
         </div>
-      ) : (
+      ) : canChange ? (
         <div className="flex flex-col gap-y-3">
           <Segmented
             ariaLabel={t("accountMode.title")}
             value={choice ?? undefined}
             options={[
-              { value: "single", label: t("accountMode.modes.single") },
+              ...(features.accounts && !canListAccounts
+                ? []
+                : [{ value: "single", label: t("accountMode.modes.single") }]),
               { value: "multi", label: t("accountMode.modes.multi") },
             ]}
             onChange={choose}
@@ -389,7 +397,7 @@ export function AccountModeChoice({
             </>
           )}
         </div>
-      )}
+      ) : null}
 
       {error !== null && <ErrorBanner message={error} />}
 

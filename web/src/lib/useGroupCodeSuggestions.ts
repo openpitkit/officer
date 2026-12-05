@@ -15,7 +15,7 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-import { useOfficerApi } from "@/framework";
+import { useCan, useOfficerApi } from "@/framework";
 import { useCodeSuggestions } from "@/lib/useCodeSuggestions";
 
 /** Account group codes starting with the debounced query. `failed` is true
@@ -26,5 +26,10 @@ export function useGroupCodeSuggestions(
   enabled: boolean,
 ): { codes: string[]; failed: boolean } {
   const { fetchGroups } = useOfficerApi();
-  return useCodeSuggestions(query.trim(), enabled, fetchGroups);
+  const can = useCan();
+  return useCodeSuggestions(
+    query.trim(),
+    enabled && can("groups.list.get"),
+    fetchGroups,
+  );
 }

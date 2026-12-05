@@ -145,11 +145,13 @@ export async function putAccountMode(
 }
 
 /** Poll GET /account-mode. */
-export function useAccountMode(): PollingResult<AccountModeState> {
+export function useAccountMode(
+  enabled = true,
+): PollingResult<AccountModeState> {
   const client = useApiClient();
   const fetcher = useCallback(
     (signal: AbortSignal) => fetchAccountMode(client, signal),
     [client],
   );
-  return usePolling(fetcher);
+  return usePolling(fetcher, 5000, undefined, enabled);
 }
