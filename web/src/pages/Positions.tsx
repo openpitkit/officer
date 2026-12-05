@@ -61,6 +61,7 @@ import {
   ShareLinkButton,
   SortableHeader,
   TimeRangeFilter,
+  useCan,
   useOfficerApi,
   type GlobalAdjustmentsFilter,
   type MissingAccountPolicy,
@@ -442,10 +443,12 @@ function mergeCodeSuggestions(...groups: string[][]): string[] {
  *  rather than from the whole asset dictionary. */
 function useAccountCurrencySuggestions(enabled: boolean): string[] {
   const { fetchAccounts } = useOfficerApi();
+  const can = useCan();
+  const allowed = can("accounts.list.get");
   const [suggestions, setSuggestions] = useState<string[]>([]);
 
   useEffect(() => {
-    if (!enabled) {
+    if (!enabled || !allowed) {
       return;
     }
     const controller = new AbortController();
@@ -470,7 +473,7 @@ function useAccountCurrencySuggestions(enabled: boolean): string[] {
         }
       });
     return () => controller.abort();
-  }, [enabled, fetchAccounts]);
+  }, [allowed, enabled, fetchAccounts]);
 
   return suggestions;
 }
@@ -938,9 +941,9 @@ function PositionRangeFilter({
 // ---------------------------------------------------------------------------
 
 /** The balance table's column count: the account column shows only while
- *  accounts are shown. */
-function balanceTableCols(): number {
-  return accountScope().showsAccounts ? 9 : 8;
+ *  accounts are shown, the adjustment column only when adjusting is allowed. */
+function balanceTableCols(canAdjust: boolean): number {
+  return (accountScope().showsAccounts ? 8 : 7) + (canAdjust ? 1 : 0);
 }
 const DRAFT_ADJUSTMENT_KEY = "__draft__";
 
@@ -1917,6 +1920,9 @@ function BalanceEditRow({
   const { t } = useTranslation("positions");
   const { t: tc } = useTranslation("common");
   const navigate = useNavigate();
+  const can = useCan();
+  const canAdjust = can("accounts.adjustments.apply.post");
+  const canShowHistory = can("adjustments.list.get");
   const { showsAccounts } = accountScope();
   const b = balance;
   const haltText = pnlHaltText(t, b.realizedPnlHaltReason);
@@ -1936,8 +1942,13 @@ function BalanceEditRow({
           pre-filtered by account + asset. The adjust control below stops
           propagation so it stays a distinct, explicit action. */}
       <TableRow
-        className={cn("cursor-pointer", expanded && "bg-accent-dim")}
-        onClick={() => onShowHistory(b.account, b.asset)}
+        className={cn(
+          canShowHistory && "cursor-pointer",
+          expanded && "bg-accent-dim",
+        )}
+        onClick={
+          canShowHistory ? () => onShowHistory(b.account, b.asset) : undefined
+        }
       >
         {showsAccounts && (
           <TableCell className="nums text-xs">
@@ -2045,27 +2056,29 @@ function BalanceEditRow({
         <TableCell className="text-xs text-muted-lt">
           <SplitTime iso={b.updatedAt} />
         </TableCell>
-        <TableCell className="text-right">
-          <RowActions align="flex-end">
-            <ActionButton
-              icon="edit"
-              title={t(
-                showsAccounts
-                  ? "panel.openAriaLabel"
-                  : "panel.openAriaLabelUnnamed",
-                { account: b.account, asset: b.asset },
-              )}
-              active={expanded}
-              onClick={() => {
-                onToggle();
-              }}
-            />
-          </RowActions>
-        </TableCell>
+        {canAdjust && (
+          <TableCell className="text-right">
+            <RowActions align="flex-end">
+              <ActionButton
+                icon="edit"
+                title={t(
+                  showsAccounts
+                    ? "panel.openAriaLabel"
+                    : "panel.openAriaLabelUnnamed",
+                  { account: b.account, asset: b.asset },
+                )}
+                active={expanded}
+                onClick={() => {
+                  onToggle();
+                }}
+              />
+            </RowActions>
+          </TableCell>
+        )}
       </TableRow>
-      {expanded && (
+      {expanded && canAdjust && (
         <TableRow className="hover:bg-transparent">
-          <TableCell colSpan={balanceTableCols()} className="p-0">
+          <TableCell colSpan={balanceTableCols(canAdjust)} className="p-0">
             <AdjustmentPanel
               balance={b}
               initialAccount={b.account}
@@ -2104,6 +2117,11 @@ function BalanceDraftRow({
   onApplied: () => void;
 }) {
   const { t } = useTranslation("positions");
+  const can = useCan();
+
+  if (!can("accounts.adjustments.apply.post")) {
+    return null;
+  }
 
   return (
     <>
@@ -2112,7 +2130,7 @@ function BalanceDraftRow({
       >
         <TableCell
           className="text-xs italic text-muted-lt"
-          colSpan={balanceTableCols() - 1}
+          colSpan={balanceTableCols(true) - 1}
         >
           {t("inline.newPosition")}
         </TableCell>
@@ -2129,7 +2147,7 @@ function BalanceDraftRow({
       </TableRow>
       {expanded && (
         <TableRow className="hover:bg-transparent">
-          <TableCell colSpan={balanceTableCols()} className="p-0">
+          <TableCell colSpan={balanceTableCols(true)} className="p-0">
             <AdjustmentPanel
               initialAccount={defaultAccount}
               initialAsset={defaultAsset}
@@ -2177,6 +2195,7 @@ function BalancesTable({
 }) {
   const { t } = useTranslation("positions");
   const { showsAccounts } = accountScope();
+  const canAdjust = useCan()("accounts.adjustments.apply.post");
   const [openKey, setOpenKey] = useState<string | null>(null);
 
   useEffect(() => {
@@ -2295,14 +2314,16 @@ function BalancesTable({
               }
             />
           </TableHead>
-          <TableHead className="text-right">
-            <ColumnHeader
-              align="right"
-              description={t("balances.columnDescriptions.adjust")}
-            >
-              {t("balances.columns.adjust")}
-            </ColumnHeader>
-          </TableHead>
+          {canAdjust && (
+            <TableHead className="text-right">
+              <ColumnHeader
+                align="right"
+                description={t("balances.columnDescriptions.adjust")}
+              >
+                {t("balances.columns.adjust")}
+              </ColumnHeader>
+            </TableHead>
+          )}
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -3211,6 +3232,7 @@ function HistoryRow({
 }) {
   const { t } = useTranslation("positions");
   const { t: tc } = useTranslation();
+  const canAdjust = useCan()("accounts.adjustments.apply.post");
   const { showsAccounts } = accountScope();
   const isRejected = !!adj.rejected;
   const isAccepted = !!adj.accepted && !isRejected;
@@ -3322,10 +3344,12 @@ function HistoryRow({
       </TableCell>
       <TableCell className="text-right">
         <RowActions align="flex-end">
-          <CloneButton
-            title={tc("rowActions.cloneTitle", { entity: adj.id })}
-            onClick={() => onClone(adj)}
-          />
+          {canAdjust && (
+            <CloneButton
+              title={tc("rowActions.cloneTitle", { entity: adj.id })}
+              onClick={() => onClone(adj)}
+            />
+          )}
         </RowActions>
       </TableCell>
     </TableRow>
@@ -3378,6 +3402,12 @@ export function Positions() {
   const { t } = useTranslation("positions");
   const { t: tc } = useTranslation("common");
   const { fetchAccounts, fetchAdjustmentsPage, fetchGroups } = useOfficerApi();
+  const can = useCan();
+  const canBalances = can("balances.list.get");
+  const canHistory = can("adjustments.list.get");
+  const canAdjust = can("accounts.adjustments.apply.post");
+  const canListAccounts = can("accounts.list.get");
+  const canListGroups = can("groups.list.get");
   const [searchParams] = useSearchParams();
   const globalAccountFilter = useGlobalAccountFilter();
   const { showsAccounts } = accountScope();
@@ -3391,7 +3421,18 @@ export function Positions() {
   const initialTab: PositionsTab =
     searchParams.get("tab") === "history" ? "history" : "positions";
 
-  const [tab, setTab] = useState<PositionsTab>(initialTab);
+  const tabAllowed: Record<PositionsTab, boolean> = {
+    positions: canBalances,
+    history: canHistory,
+  };
+  const [selectedTab, setTab] = useState<PositionsTab>(initialTab);
+  // A tab whose list the host denies is not shown; the page falls to the
+  // other one.
+  const tab: PositionsTab = tabAllowed[selectedTab]
+    ? selectedTab
+    : selectedTab === "positions"
+      ? "history"
+      : "positions";
   const [accountFilter, setAccountFilter] = useState(initialAccount);
   const [groupFilter, setGroupFilter] = useState(initialGroup);
   const [assetFilter, setAssetFilter] = useState(initialAsset);
@@ -3593,7 +3634,7 @@ export function Positions() {
     deferredAsset,
     deferredGroup,
   ]);
-  const balancesLoad = useBalancesPage(balanceListFilters);
+  const balancesLoad = useBalancesPage(balanceListFilters, canBalances);
   const balancesUnfiltered =
     balanceListFilters.account === undefined &&
     balanceListFilters.groupCode === undefined &&
@@ -3633,7 +3674,7 @@ export function Positions() {
     limit: historySize,
     offset: historyPage * historySize,
   };
-  const adjustmentsLoad = useAdjustmentsPage(historyFilters);
+  const adjustmentsLoad = useAdjustmentsPage(historyFilters, canHistory);
   const historyUnfiltered =
     historyFilters.id === undefined &&
     historyFilters.account === undefined &&
@@ -3655,7 +3696,7 @@ export function Positions() {
 
   useEffect(() => {
     const query = deferredAccountDraft.trim();
-    if (query === "") {
+    if (query === "" || !canListAccounts) {
       return;
     }
     const controller = new AbortController();
@@ -3681,11 +3722,11 @@ export function Positions() {
         }
       });
     return () => controller.abort();
-  }, [deferredAccountDraft, fetchAccounts]);
+  }, [canListAccounts, deferredAccountDraft, fetchAccounts]);
 
   useEffect(() => {
     const query = deferredGroupDraft.trim();
-    if (query === "") {
+    if (query === "" || !canListGroups) {
       return;
     }
     const controller = new AbortController();
@@ -3709,7 +3750,7 @@ export function Positions() {
         }
       });
     return () => controller.abort();
-  }, [deferredGroupDraft, fetchGroups]);
+  }, [canListGroups, deferredGroupDraft, fetchGroups]);
 
   const openNewAdjust = () => {
     setDraftOpenRequest((current) => current + 1);
@@ -4224,35 +4265,39 @@ export function Positions() {
                 : adjustmentsLoad.load.state === "loading"
             }
           />
-          {tab === "positions" ? (
-            <>
-              <CsvTransferMenu
-                exports={[
-                  {
-                    entity: "positions",
-                    filters: positionCsvFilters,
-                    label: t("actions.exportCsv"),
-                  },
-                ]}
-              />
-              <Button size="sm" onClick={openNewAdjust}>
-                <Plus className="h-3.5 w-3.5" />
-                {t("actions.adjust")}
-              </Button>
-            </>
-          ) : (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => void exportHistory()}
-              disabled={historyExportBusy || unknownTypeParam}
-            >
-              <Download className="h-3.5 w-3.5" />
-              {historyExportBusy
-                ? t("actions.historyExporting")
-                : t("actions.exportHistoryCsv")}
-            </Button>
-          )}
+          {tab === "positions"
+            ? canBalances && (
+                <>
+                  <CsvTransferMenu
+                    exports={[
+                      {
+                        entity: "positions",
+                        filters: positionCsvFilters,
+                        label: t("actions.exportCsv"),
+                      },
+                    ]}
+                  />
+                  {canAdjust && (
+                    <Button size="sm" onClick={openNewAdjust}>
+                      <Plus className="h-3.5 w-3.5" />
+                      {t("actions.adjust")}
+                    </Button>
+                  )}
+                </>
+              )
+            : canHistory && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void exportHistory()}
+                  disabled={historyExportBusy || unknownTypeParam}
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  {historyExportBusy
+                    ? t("actions.historyExporting")
+                    : t("actions.exportHistoryCsv")}
+                </Button>
+              )}
         </>
       }
     >
@@ -4563,25 +4608,29 @@ export function Positions() {
         </Dialog>
       )}
 
-      <div className="flex w-fit gap-1 rounded-card border border-border bg-surface-2 p-1">
-        {(["positions", "history"] as PositionsTab[]).map((tabId) => (
-          <button
-            key={tabId}
-            type="button"
-            onClick={() => setTab(tabId)}
-            className={[
-              "rounded-badge px-3 py-1 text-xs font-medium transition-colors duration-[180ms]",
-              tab === tabId
-                ? "bg-accent-dim text-accent"
-                : "text-muted-lt hover:bg-surface-hover hover:text-text",
-            ].join(" ")}
-          >
-            {t(`tabs.${tabId}`)}
-          </button>
-        ))}
-      </div>
+      {(canBalances || canHistory) && (
+        <div className="flex w-fit gap-1 rounded-card border border-border bg-surface-2 p-1">
+          {(["positions", "history"] as PositionsTab[])
+            .filter((tabId) => tabAllowed[tabId])
+            .map((tabId) => (
+              <button
+                key={tabId}
+                type="button"
+                onClick={() => setTab(tabId)}
+                className={[
+                  "rounded-badge px-3 py-1 text-xs font-medium transition-colors duration-[180ms]",
+                  tab === tabId
+                    ? "bg-accent-dim text-accent"
+                    : "text-muted-lt hover:bg-surface-hover hover:text-text",
+                ].join(" ")}
+              >
+                {t(`tabs.${tabId}`)}
+              </button>
+            ))}
+        </div>
+      )}
 
-      {tab === "positions" && (
+      {tab === "positions" && canBalances && (
         <>
           <div className="flex items-center gap-2">
             <Coins className="h-3.5 w-3.5 text-muted" />
@@ -4591,7 +4640,7 @@ export function Positions() {
           </div>
 
           {balancesLoad.load.state === "loading" && (
-            <TableSkeleton cols={balanceTableCols()} />
+            <TableSkeleton cols={balanceTableCols(canAdjust)} />
           )}
           <StaleState {...balancesLoad} />
           {balancesLoad.load.state === "error" && (
@@ -4620,7 +4669,7 @@ export function Positions() {
                       : t("balances.empty.noMatchingHint")
                   }
                   action={
-                    balancesUnfiltered ? (
+                    balancesUnfiltered && canAdjust ? (
                       <Button size="sm" onClick={openNewAdjust}>
                         <Plus className="h-3.5 w-3.5" />
                         {t("actions.adjust")}
@@ -4661,7 +4710,7 @@ export function Positions() {
         </>
       )}
 
-      {tab === "history" && (
+      {tab === "history" && canHistory && (
         <>
           <p className="text-[0.6875rem] uppercase tracking-[0.07em] text-muted">
             {t("history.sectionLabel")}

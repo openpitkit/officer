@@ -2405,3 +2405,187 @@ describe("Limits with accounts hidden", () => {
     );
   });
 });
+
+describe("Limits under split host rights", () => {
+  const denying = (denied: string) => ({
+    can: (routeId: string) => routeId !== denied,
+  });
+
+  it("hides delete but keeps edit when limits.delete is denied", () => {
+    useLimitsMock.mockReturnValue(readyPage([accountRateLimit("desk-a")]));
+    renderLimits("/policies", { auth: denying("limits.delete") });
+
+    expect(
+      screen.getByRole("button", { name: "Edit Rate limit" }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Delete Rate limit" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("hides edit of a policy whose put route is denied but keeps delete", () => {
+    useLimitsMock.mockReturnValue(readyPage([accountRateLimit("desk-a")]));
+    renderLimits("/policies", { auth: denying("limits.rate.put") });
+
+    expect(
+      screen.queryByRole("button", { name: "Edit Rate limit" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Delete Rate limit" }),
+    ).toBeVisible();
+  });
+
+  it("keeps the add opener while one policy may still be added", () => {
+    renderLimits("/policies", { auth: denying("limits.rate.post") });
+
+    expect(
+      screen.getAllByRole("button", { name: "Add policy" })[0],
+    ).toBeVisible();
+  });
+
+  it("offers only the policies whose post route is allowed in the add dialog", async () => {
+    const user = userEvent.setup();
+    renderLimits("/policies", { auth: denying("limits.rate.post") });
+
+    await user.click(screen.getAllByRole("button", { name: "Add policy" })[0]);
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: /^Orders/ }));
+
+    expect(
+      within(dialog).getByRole("button", { name: /^Order size limit/ }),
+    ).toBeVisible();
+    expect(
+      within(dialog).queryByRole("button", { name: /^Rate limit/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("offers no add opener when every policy write is denied", () => {
+    const writes = [
+      "limits.rate.post",
+      "limits.order-size.post",
+      "limits.position.post",
+      "limits.spot-funds-pnl-bounds.post",
+      "limits.spot-funds-unrealized-pnl-bounds.post",
+      "limits.spot-funds-total-pnl-bounds.post",
+    ];
+    renderLimits("/policies", {
+      auth: { can: (routeId: string) => !writes.includes(routeId) },
+    });
+
+    expect(
+      screen.queryByRole("button", { name: "Add policy" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("neither requests nor shows the list when limits.list.get is denied", async () => {
+    const { useLimitsPage: useActualLimitsPage } =
+      await vi.importActual<typeof import("@/api/useLimits")>(
+        "@/api/useLimits",
+      );
+    useLimitsMock.mockImplementation(useActualLimitsPage);
+    const fetchPoliciesPage = vi
+      .fn()
+      .mockResolvedValue({ items: [], total: 0 });
+    renderLimits("/policies", {
+      api: { fetchPoliciesPage, deleteLimit: deleteLimitMock },
+      auth: denying("limits.list.get"),
+    });
+
+    await waitFor(() => expect(useLimitsMock).toHaveBeenCalled());
+    expect(fetchPoliciesPage).not.toHaveBeenCalled();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(screen.queryByText("No policies")).not.toBeInTheDocument();
+  });
+
+  it("does not render listed rows when limits.list.get is denied", () => {
+    useLimitsMock.mockReturnValue(readyPage([accountRateLimit("desk-a")]));
+    renderLimits("/policies", { auth: denying("limits.list.get") });
+
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Edit Rate limit" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("neither requests nor shows the funds mode warning when limits.spot-funds-limit-mode.get is denied", () => {
+    answerFundsMode("track_only", ["desk-a"]);
+    useLimitsMock.mockReturnValue(readyPage([accountRateLimit("desk-a")]));
+    renderLimits("/policies", {
+      auth: denying("limits.spot-funds-limit-mode.get"),
+    });
+
+    expect(useSpotFundsModeMock.mock.calls.at(-1)?.[0]).toBe(false);
+    expect(
+      screen.queryByText("P&L bounds block accounts without a currency"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("table")).toBeVisible();
+  });
+
+  it("does not search accounts from the dialog when accounts.list.get is denied", async () => {
+    const user = userEvent.setup();
+    renderLimits("/policies", { auth: denying("accounts.list.get") });
+
+    await user.click(screen.getAllByRole("button", { name: "Add policy" })[0]);
+    const dialog = screen.getByRole("dialog");
+    await chooseInDialog(user, dialog, 0, "Order size limit");
+    await user.click(within(dialog).getAllByRole("combobox")[0]);
+    await user.click(
+      within(dialog).getByRole("option", {
+        name: "Account + underlying asset",
+      }),
+    );
+    const account = within(dialog).getByLabelText("Account");
+    await user.type(account, "acc");
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+
+    expect(account).toHaveValue("acc");
+    expect(fetchAccountsMock).not.toHaveBeenCalled();
+  });
+
+  it("does not search groups from the dialog when groups.list.get is denied", async () => {
+    const user = userEvent.setup();
+    renderLimits("/policies", {
+      includeGroupsApi: true,
+      auth: denying("groups.list.get"),
+    });
+
+    await user.click(screen.getAllByRole("button", { name: "Add policy" })[0]);
+    const dialog = screen.getByRole("dialog");
+    await chooseInDialog(
+      user,
+      dialog,
+      0,
+      "Realized profit and loss kill switch",
+    );
+    await user.click(within(dialog).getAllByRole("combobox")[0]);
+    await user.click(
+      within(dialog).getByRole("option", { name: "Account group" }),
+    );
+    const accountGroup = within(dialog).getByLabelText("Account group");
+    await user.type(accountGroup, "desk");
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+
+    expect(accountGroup).toHaveValue("desk");
+    expect(fetchGroupsMock).not.toHaveBeenCalled();
+  });
+
+  it("does not search accounts or groups when their list routes are denied", async () => {
+    const user = userEvent.setup();
+    renderLimits("/policies", {
+      includeGroupsApi: true,
+      auth: {
+        can: (routeId: string) =>
+          !routeId.endsWith(".list.get") || routeId === "limits.list.get",
+      },
+    });
+
+    await user.type(screen.getByLabelText("Filter by account"), "desk");
+    expect(screen.getByLabelText("Filter by account")).toHaveValue("desk");
+    expect(fetchAccountsMock).not.toHaveBeenCalled();
+    expect(fetchGroupsMock).not.toHaveBeenCalled();
+  });
+});

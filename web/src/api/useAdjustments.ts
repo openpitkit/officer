@@ -21,9 +21,11 @@ import type { Adjustment, PagedResult } from "@/api/types";
 import { usePolling, type PollingResult } from "@/api/usePolling";
 import { type GlobalAdjustmentsFilter, useOfficerApi } from "@/framework";
 
-/** Poll GET /adjustments with server-side total and offset paging. */
+/** Poll GET /adjustments with server-side total and offset paging; not
+ *  requested while `enabled` is false. */
 export function useAdjustmentsPage(
   filter: GlobalAdjustmentsFilter = {},
+  enabled = true,
 ): PollingResult<PagedResult<Adjustment>> {
   const api = useOfficerApi();
   const filterKey = JSON.stringify(filter);
@@ -33,7 +35,7 @@ export function useAdjustmentsPage(
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [api, filterKey],
   );
-  return usePolling(fetcher, 5000, filterKey);
+  return usePolling(fetcher, 5000, filterKey, enabled);
 }
 
 /** Poll GET /adjustments, optionally filtered by account and/or source. */

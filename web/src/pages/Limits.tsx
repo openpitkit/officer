@@ -92,6 +92,7 @@ import {
   RowActions,
   ShareLinkButton,
   SortableHeader,
+  useCan,
   useOfficerApi,
 } from "@/framework";
 import {
@@ -119,7 +120,11 @@ import {
   useGlobalAccountToggle,
 } from "@/lib/globalAccountFilter";
 import { useAssetCodeSuggestions } from "@/lib/useAssetCodeSuggestions";
-import { LimitDialog } from "@/pages/LimitDialog";
+import {
+  LimitDialog,
+  canAddAnyPolicy,
+  canWriteLimit,
+} from "@/pages/LimitDialog";
 
 const ALL = "all";
 const SCOPE_COLUMN_CLASS = "w-[var(--policies-scope-column-width)]";
@@ -371,6 +376,8 @@ function PoliciesTable({
 }) {
   const { t } = useTranslation("policies");
   const { t: tc } = useTranslation();
+  const can = useCan();
+  const canDelete = can("limits.delete");
   const { showsAccounts } = accountScope();
   return (
     <Table>
@@ -536,13 +543,15 @@ function PoliciesTable({
                       })}
                       copiedTitle={tc("rowActions.copiedLink")}
                     />
-                    <EditButton
-                      title={tc("rowActions.editTitle", {
-                        entity: policyLabel(tc, limit.policy),
-                      })}
-                      onClick={() => onEdit(limit)}
-                    />
-                    {limit.policy !== "spot_funds_limit_mode" && (
+                    {canWriteLimit(can, limit.policy, "put") && (
+                      <EditButton
+                        title={tc("rowActions.editTitle", {
+                          entity: policyLabel(tc, limit.policy),
+                        })}
+                        onClick={() => onEdit(limit)}
+                      />
+                    )}
+                    {limit.policy !== "spot_funds_limit_mode" && canDelete && (
                       <DeleteButton
                         title={tc("rowActions.deleteTitle", {
                           entity: policyLabel(tc, limit.policy),
@@ -562,7 +571,13 @@ function PoliciesTable({
 }
 
 export function Limits() {
-  const spotFundsMode = useSpotFundsLimitMode();
+  const can = useCan();
+  const canList = can("limits.list.get");
+  const canReadMode = can("limits.spot-funds-limit-mode.get");
+  const canListAccounts = can("accounts.list.get");
+  const canListGroups = can("groups.list.get");
+  const canAdd = canAddAnyPolicy(can);
+  const spotFundsMode = useSpotFundsLimitMode(canReadMode);
   const { t } = useTranslation("policies");
   const { t: tc } = useTranslation();
   const officerApi = useOfficerApi();
@@ -757,7 +772,7 @@ export function Limits() {
 
   useEffect(() => {
     const query = deferredAccountDraft.trim();
-    if (query === "") {
+    if (query === "" || !canListAccounts) {
       return;
     }
     const controller = new AbortController();
@@ -778,10 +793,10 @@ export function Limits() {
         }
       });
     return () => controller.abort();
-  }, [deferredAccountDraft, fetchAccounts]);
+  }, [canListAccounts, deferredAccountDraft, fetchAccounts]);
 
   useEffect(() => {
-    if (!showsAccounts || typeof fetchGroups !== "function") {
+    if (!showsAccounts || !canListGroups || typeof fetchGroups !== "function") {
       return;
     }
     const controller = new AbortController();
@@ -799,7 +814,7 @@ export function Limits() {
         }
       });
     return () => controller.abort();
-  }, [fetchGroups, showsAccounts]);
+  }, [canListGroups, fetchGroups, showsAccounts]);
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<Limit | null>(null);
@@ -915,17 +930,21 @@ export function Limits() {
               t("pagination.pageSize.rowCount", { count })
             }
           />
-          <RefreshButton onClick={reload} busy={load.state === "loading"} />
-          <Button size="sm" onClick={openAdd}>
-            <Plus className="h-3.5 w-3.5" />
-            {t("addPolicy")}
-          </Button>
+          {canList && (
+            <RefreshButton onClick={reload} busy={load.state === "loading"} />
+          )}
+          {canAdd && (
+            <Button size="sm" onClick={openAdd}>
+              <Plus className="h-3.5 w-3.5" />
+              {t("addPolicy")}
+            </Button>
+          )}
         </>
       }
     >
       <p className="text-xs text-muted-lt">{t("intro")}</p>
 
-      <SpotFundsCurrencyWarning poll={spotFundsMode} />
+      {canReadMode && <SpotFundsCurrencyWarning poll={spotFundsMode} />}
 
       <FilterBar
         active={hasActiveFilters}
@@ -1021,79 +1040,85 @@ export function Limits() {
 
       <PolicyDescription policy={policyFilter} />
 
-      {load.state === "loading" && (
-        <TableSkeleton cols={showsAccounts ? 6 : 5} />
-      )}
-      <StaleState load={load} reload={reload} />
-      {load.state === "error" && (
-        <ErrorState message={load.error} onRetry={reload} />
-      )}
-      {load.state === "ready" &&
-        load.error === null &&
-        !hasActiveFilters &&
-        (total === 0 ||
-          (total === 1 &&
-            rows.length === 1 &&
-            rows[0].policy === "spot_funds_limit_mode")) && (
-          <VideoGuideNotice videos={["size", "rate", "pnl"]} />
-        )}
-      {load.state === "ready" &&
-        (total === 0 ? (
-          <EmptyState
-            title={
-              hasActiveFilters ? t("empty.noMatching") : t("empty.noPolicies")
-            }
-            hint={
-              hasActiveFilters
-                ? t(
-                    showsAccounts
-                      ? "empty.noMatchingHint"
-                      : "empty.noMatchingHintUnnamed",
+      {canList && (
+        <>
+          {load.state === "loading" && (
+            <TableSkeleton cols={showsAccounts ? 6 : 5} />
+          )}
+          <StaleState load={load} reload={reload} />
+          {load.state === "error" && (
+            <ErrorState message={load.error} onRetry={reload} />
+          )}
+          {load.state === "ready" &&
+            load.error === null &&
+            !hasActiveFilters &&
+            (total === 0 ||
+              (total === 1 &&
+                rows.length === 1 &&
+                rows[0].policy === "spot_funds_limit_mode")) && (
+              <VideoGuideNotice videos={["size", "rate", "pnl"]} />
+            )}
+          {load.state === "ready" &&
+            (total === 0 ? (
+              <EmptyState
+                title={
+                  hasActiveFilters
+                    ? t("empty.noMatching")
+                    : t("empty.noPolicies")
+                }
+                hint={
+                  hasActiveFilters
+                    ? t(
+                        showsAccounts
+                          ? "empty.noMatchingHint"
+                          : "empty.noMatchingHintUnnamed",
+                      )
+                    : t("empty.noPoliciesHint")
+                }
+                action={
+                  hasActiveFilters || !canAdd ? undefined : (
+                    <Button size="sm" onClick={openAdd}>
+                      <Plus className="h-3.5 w-3.5" />
+                      {t("addPolicy")}
+                    </Button>
                   )
-                : t("empty.noPoliciesHint")
-            }
-            action={
-              hasActiveFilters ? undefined : (
-                <Button size="sm" onClick={openAdd}>
-                  <Plus className="h-3.5 w-3.5" />
-                  {t("addPolicy")}
-                </Button>
-              )
-            }
-          />
-        ) : (
-          <>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs text-muted-lt">
-                {t("pagination.summary", {
-                  from: shownFrom,
-                  to: shownTo,
-                  total,
-                })}
-              </span>
-              {pager}
-            </div>
-            <PoliciesTable
-              limits={rows}
-              activeSort={sort.sort}
-              activeOrder={sort.order}
-              onSortChange={onSortChange}
-              onFilterAccount={(account) => {
-                setAccountDraft(account);
-                setAccountFilter(account);
-                setPage(0);
-              }}
-              onFilterAsset={(asset) => {
-                setAssetDraft(asset);
-                setAssetFilter(asset);
-                setPage(0);
-              }}
-              onEdit={openEdit}
-              onDelete={setDeleteTarget}
-            />
-            {pager}
-          </>
-        ))}
+                }
+              />
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs text-muted-lt">
+                    {t("pagination.summary", {
+                      from: shownFrom,
+                      to: shownTo,
+                      total,
+                    })}
+                  </span>
+                  {pager}
+                </div>
+                <PoliciesTable
+                  limits={rows}
+                  activeSort={sort.sort}
+                  activeOrder={sort.order}
+                  onSortChange={onSortChange}
+                  onFilterAccount={(account) => {
+                    setAccountDraft(account);
+                    setAccountFilter(account);
+                    setPage(0);
+                  }}
+                  onFilterAsset={(asset) => {
+                    setAssetDraft(asset);
+                    setAssetFilter(asset);
+                    setPage(0);
+                  }}
+                  onEdit={openEdit}
+                  onDelete={setDeleteTarget}
+                />
+                {pager}
+              </>
+            ))}
+        </>
+      )}
 
       <LimitDialog
         open={dialogOpen}
