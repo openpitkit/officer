@@ -41,6 +41,8 @@ is a command or under `internal/`, and cannot be imported:
 - `mcptools` - the MCP tool set (`RegisterTools`).
 - `engine` - the OpenPit engine adapter (`NewOpenPitEngineBuildFunc`).
 - `signing` - the Ed25519 approval signer.
+- `framework/accountmode` - a realm's account mode, its single-account scope,
+  and the `/account-mode` routes.
 - `framework/app` - the `Builder` of a composition and the `App` it builds.
 - `framework/auth` - the request caller in the context, and `CallerResolver`.
 - `framework/backend` - the control-plane service behind REST and MCP.

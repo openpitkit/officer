@@ -189,6 +189,76 @@ func TestLoadBuildsTheStoredScope(t *testing.T) {
 	}
 }
 
+func TestRealmsInOneProcessKeepTheirOwnMode(t *testing.T) {
+	ctx := clientContext()
+	realmA := newRealmTestNode(t, "realm-a")
+	createAccounts(t, realmA, other)
+	storeSettings(t, realmA, [2]string{SettingKeyMode, ModeMulti})
+	realmB := newRealmTestNode(t, "realm-b")
+	createAccounts(t, realmB, desk)
+	storeSettings(t, realmB, [2]string{SettingKeyMode, "single:desk"})
+
+	scopeA, err := Load(ctx, realmA)
+	if err != nil {
+		t.Fatalf("Load(realm-a): %v", err)
+	}
+	if got := scopeA.Features(); got != (backend.AccountFeatures{}) {
+		t.Fatalf("Load(realm-a) features = %#v, want every account", got)
+	}
+	scopeB, err := Load(ctx, realmB)
+	if err != nil {
+		t.Fatalf("Load(realm-b): %v", err)
+	}
+	if got := scopeB.Features(); got != (backend.AccountFeatures{Account: desk}) {
+		t.Fatalf("Load(realm-b) features = %#v, want the single-account features of desk", got)
+	}
+
+	cpA := newTestControlPlane(t, realmA, scopeA)
+	state, err := Apply(ctx, cpA, Request{Mode: ModeSingle, Account: string(other)})
+	assertState(t, state, err, ModeSingle, other, "", true)
+	assertStored(t, realmA, ModeSingle, other)
+	if got := scopeA.Features(); got != (backend.AccountFeatures{}) {
+		t.Fatalf("realm-a features after Apply = %#v, want every account", got)
+	}
+	if got := scopeB.Features(); got != (backend.AccountFeatures{Account: desk}) {
+		t.Fatalf("realm-b features after Apply on realm-a = %#v, want the single-account features of desk", got)
+	}
+	assertStored(t, realmB, ModeSingle, desk)
+
+	reloadedA, err := Load(ctx, realmA)
+	if err != nil {
+		t.Fatalf("reload realm-a: %v", err)
+	}
+	if got := reloadedA.Features(); got != (backend.AccountFeatures{Account: other}) {
+		t.Fatalf("reloaded realm-a features = %#v, want the single-account features of other", got)
+	}
+	reloadedB, err := Load(ctx, realmB)
+	if err != nil {
+		t.Fatalf("reload realm-b: %v", err)
+	}
+	if got := reloadedB.Features(); got != (backend.AccountFeatures{Account: desk}) {
+		t.Fatalf("reloaded realm-b features = %#v, want the single-account features of desk", got)
+	}
+
+	cpB := newTestControlPlane(t, realmB, scopeB)
+	state, err = ApplyDuringSetup(ctx, cpB, scopeB, &setupGate{}, Request{Mode: ModeMulti})
+	assertState(t, state, err, ModeMulti, "", "", false)
+	if got := scopeB.Features(); got != (backend.AccountFeatures{}) {
+		t.Fatalf("realm-b features after its live switch = %#v, want every account", got)
+	}
+	assertStored(t, realmB, ModeMulti, "")
+	if got := scopeA.Features(); got != (backend.AccountFeatures{}) {
+		t.Fatalf("original realm-a features after realm-b live switch = %#v, want every account", got)
+	}
+	if got := reloadedA.Features(); got != (backend.AccountFeatures{Account: other}) {
+		t.Fatalf("reloaded realm-a features after realm-b live switch = %#v, want the single-account features of other", got)
+	}
+	assertStored(t, realmA, ModeSingle, other)
+	if rows := auditRows(t, realmA, domain.AuditActionCreateAccount); len(rows) != 1 || rows[0].Account != other {
+		t.Fatalf("realm-a create_account audit rows = %+v, want only the seeded one for other", rows)
+	}
+}
+
 func TestLoadRecreatesMissingDefaultAccount(t *testing.T) {
 	ctx := context.Background()
 	n := newTestNode(t)
@@ -855,8 +925,13 @@ func clientContext() context.Context {
 // database.
 func newTestNode(t *testing.T) node.Node {
 	t.Helper()
+	return newRealmTestNode(t, domain.DefaultRealm)
+}
+
+func newRealmTestNode(t *testing.T, realm domain.RealmID) node.Node {
+	t.Helper()
 	ctx := context.Background()
-	st, err := sqlite.New(filepath.Join(t.TempDir(), "officer.db"), domain.DefaultRealm)
+	st, err := sqlite.New(filepath.Join(t.TempDir(), "officer.db"), realm)
 	if err != nil {
 		t.Fatalf("sqlite.New: %v", err)
 	}
@@ -868,7 +943,7 @@ func newTestNode(t *testing.T) node.Node {
 		t.Fatalf("Migrate: %v", err)
 	}
 	n, _, err := node.NewLocalNode(
-		ctx, domain.DefaultRealm, st, engine.NewOpenPitEngineBuildFunc(),
+		ctx, realm, st, engine.NewOpenPitEngineBuildFunc(),
 		func(err error) { t.Errorf("unexpected fatal shutdown: %v", err) },
 	)
 	if err != nil {
