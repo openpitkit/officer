@@ -434,12 +434,12 @@ func RegisterTools(reg *frameworkmcp.ToolRegistry, src frameworkmcp.Source) {
 	), reportFillHandler)
 	registerTool(reg, descriptor("send_paper_order", "Send paper order",
 		"Check, hold and send an order to a paper venue. Returns the approval and "+
-			"acknowledged, refused or unknown send outcome. Mutating, protected and "+
-			"disabled by default. send_live_order is the live counterpart. Returns "+
-			"optional alertFailure (step and message) when the order succeeded "+
-			"but its alert failed.",
+			"acknowledged, refused or unknown send outcome. Mutating and enabled by "+
+			"default; the operator can disable it. send_live_order is the live "+
+			"counterpart. Returns optional alertFailure (step and message) when "+
+			"the order succeeded but its alert failed.",
 		"Check, hold and send an order to a paper venue.",
-		true, true, true, false), sendVenueOrderHandler(frameworkmcp.Source.SendPaperOrder))
+		true, false, true, true), sendVenueOrderHandler(frameworkmcp.Source.SendPaperOrder))
 	registerTool(reg, descriptor("send_live_order", "Send live order",
 		"Check, hold and send an order to a live venue, with real money. Returns "+
 			"the approval and acknowledged, refused or unknown send outcome. "+

@@ -382,10 +382,10 @@ func TestServerToolSnapshot(t *testing.T) {
 			name        string
 			description string
 		}{name: "send_paper_order", description: "Check, hold and send an order to a paper venue. Returns the approval and " +
-			"acknowledged, refused or unknown send outcome. Mutating, protected and " +
-			"disabled by default. send_live_order is the live counterpart. Returns " +
-			"optional alertFailure (step and message) when the order succeeded " +
-			"but its alert failed."},
+			"acknowledged, refused or unknown send outcome. Mutating and enabled by " +
+			"default; the operator can disable it. send_live_order is the live " +
+			"counterpart. Returns optional alertFailure (step and message) when " +
+			"the order succeeded but its alert failed."},
 		struct {
 			name        string
 			description string

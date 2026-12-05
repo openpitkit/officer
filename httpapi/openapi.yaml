@@ -4324,7 +4324,8 @@ paths:
         designed but not yet built, with its metadata - whether it is
         implemented included - and its current effective enabled state. A
         command with no stored override resolves to its catalogue default
-        (read-only commands on, mutating commands off).
+        (read-only commands and send_paper_order on, the other mutating
+        commands off).
       tags: [mcp-access]
       responses:
         "200":

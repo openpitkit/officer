@@ -250,16 +250,16 @@ Using either policy operation on a venue connection answers
 
 ## Step by step over MCP
 
-The operator enables `set_test_execution_policy` and `send_paper_order` by name.
-Both mutate state and ship disabled. Call
-`PUT /mcp-access/set_test_execution_policy` and
-`PUT /mcp-access/send_paper_order`, each with this body:
+The operator enables `set_test_execution_policy` by name; it mutates state and
+ships disabled. `send_paper_order` ships enabled; an operator who turned it off
+enables it the same way. Call `PUT /mcp-access/set_test_execution_policy` with
+this body:
 
 ```json
 {"enabled": true}
 ```
 
-Both calls answer `200`. By default, the MCP `grant_trading_access` tool returns
+The call answers `200`. By default, the MCP `grant_trading_access` tool returns
 a tool error saying it is disabled by the operator in the Pit Officer panel.
 Even when enabled, it returns `loosening_refused`; the operator grants access
 during setup. See

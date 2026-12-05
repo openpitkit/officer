@@ -307,7 +307,7 @@ func TestCatalogParity(t *testing.T) {
 	}
 
 	want = append(want,
-		catalog.CatalogCommand{Name: "send_paper_order", Title: "Send paper order", AgentDescription: "Check, hold and send an order to a paper venue.", Mutating: true, Protective: true, Implemented: true, DefaultEnabled: false},
+		catalog.CatalogCommand{Name: "send_paper_order", Title: "Send paper order", AgentDescription: "Check, hold and send an order to a paper venue.", Mutating: true, Protective: false, Implemented: true, DefaultEnabled: true},
 		catalog.CatalogCommand{Name: "send_live_order", Title: "Send live order", AgentDescription: "Check, hold and send an order to a live venue, with real money.", Mutating: true, Protective: true, Implemented: true, DefaultEnabled: false},
 		catalog.CatalogCommand{Name: "get_trading", Title: "Get trading", AgentDescription: "Read trading providers and connections.", Mutating: false, Protective: false, Implemented: true, DefaultEnabled: true},
 		catalog.CatalogCommand{Name: "get_credential_storage", Title: "Get credential storage", AgentDescription: "Read whether stored credentials are sealed and which hold plaintext keys.", Mutating: false, Protective: false, Implemented: true, DefaultEnabled: true},
