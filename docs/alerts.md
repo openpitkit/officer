@@ -175,6 +175,12 @@ single-line `title` (1-120 Unicode code points) and optional plain `text`
 source and `agent_message` type. At most 20 agent messages may be open.
 Acknowledge one before sending another. Acknowledgement has no trading effect.
 
+A successful call returns the server-assigned `id`. If Officer stored the
+message but could not confirm delivery and its receipts, the result also
+contains `status: "delivery_unconfirmed"`. Resending would create a new
+message. If storage cannot be confirmed, the tool reports an error with the
+attempted ID and `persistence_unknown`. Do not automatically resend it.
+
 Host channels must keep the AI-agent attribution visible in every summary
 and detail, including notifications. Agent titles and bodies are unverified
 plain text and must never be rendered as markup or links. Neither surface accepts a caller principal parameter.
