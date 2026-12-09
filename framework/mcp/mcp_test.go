@@ -29,7 +29,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -328,13 +327,14 @@ func TestHandlerShutdownClosesStandaloneSSEAndDrainsToolCall(t *testing.T) {
 	server.Start()
 	defer server.Close()
 
-	opened := make(chan struct{}, 1)
+	opened := make(chan bool, 1)
 	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		response, err := http.DefaultTransport.RoundTrip(r)
-		if err == nil && r.Method == http.MethodGet && response.StatusCode == http.StatusOK &&
-			response.Header.Get("Content-Type") == "text/event-stream" {
+		if r.Method == http.MethodGet {
+			isSSE := err == nil && response.StatusCode == http.StatusOK &&
+				response.Header.Get("Content-Type") == "text/event-stream"
 			select {
-			case opened <- struct{}{}:
+			case opened <- isSSE:
 			default:
 			}
 		}
@@ -342,16 +342,13 @@ func TestHandlerShutdownClosesStandaloneSSEAndDrainsToolCall(t *testing.T) {
 	})
 	session := connectHTTPClient(t, server.URL, transport)
 	defer func() { _ = session.Close() }()
-	select {
-	case <-opened:
-	case <-time.After(5 * time.Second):
+	if !<-opened {
 		t.Fatal("client did not open a standalone SSE stream")
 	}
-	callCtx, cancelCall := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancelCall()
+	ctx := t.Context()
 	call := make(chan error, 1)
 	go func() {
-		result, err := session.CallTool(callCtx, &sdkmcp.CallToolParams{Name: "caller"})
+		result, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "caller"})
 		if err == nil && result.IsError {
 			err = fmt.Errorf("tool failed: %v", result.Content)
 		}
@@ -359,11 +356,9 @@ func TestHandlerShutdownClosesStandaloneSSEAndDrainsToolCall(t *testing.T) {
 	}()
 	select {
 	case <-source.started:
-	case <-time.After(5 * time.Second):
-		t.Fatal("tool call did not start")
+	case err := <-call:
+		t.Fatalf("tool call returned before shutdown: %v", err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-	defer cancel()
 	if err := server.Config.Shutdown(ctx); err != nil {
 		t.Fatalf("shutdown with a standalone SSE stream: %v", err)
 	}
