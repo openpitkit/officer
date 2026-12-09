@@ -377,6 +377,13 @@ var clientDataAllowlist = []clientDataAllow{
 	{
 		Surface: driftBackup,
 		Entity:  "accounts",
+		Field:   "accounts.Archived",
+		Kind:    "optional-sentinel",
+		Why:     "accounts with open reservations stay active, acc-archived covers the archived state",
+	},
+	{
+		Surface: driftBackup,
+		Entity:  "accounts",
 		Field:   "accounts.Pnl",
 		Kind:    "optional-sentinel",
 		Why:     "a halted account carries no P&L number; the pair is covered by separate sentinel accounts",
@@ -822,10 +829,13 @@ var businessCSVEntityContracts = []businessCSVEntityContract{
 		keyValues:  []string{"acc-1"},
 		// A halted account carries no P&L number and an account with a number
 		// is not halted, so the two columns are covered by one row each.
-		omitColumns: []string{"pnl_halt_reason"},
+		omitColumns: []string{"pnl_halt_reason", "archived"},
 		extraRows: []csvSentinelRow{{
+			keyValues:   []string{"acc-archived"},
+			omitColumns: []string{"pnl_halt_reason"},
+		}, {
 			keyValues:   []string{"acc-halted"},
-			omitColumns: []string{"pnl"},
+			omitColumns: []string{"pnl", "archived"},
 		}},
 	},
 	{
@@ -1004,6 +1014,7 @@ var schemaClientTables = map[string]schemaSurfaceSpec{
 			"block_policy":      "BlockPolicy",
 			"block_code":        "BlockCode",
 			"block_details":     "BlockDetails",
+			"archived":          "Archived",
 		},
 		businessCSV: map[string]string{
 			"code":              "code",
@@ -1018,6 +1029,7 @@ var schemaClientTables = map[string]schemaSurfaceSpec{
 			"block_policy":      "",
 			"block_code":        "",
 			"block_details":     "",
+			"archived":          "archived",
 		},
 	},
 	"balance": {
@@ -1740,7 +1752,7 @@ func seedClientDataDriftRealm(
 	// accumulator has no numeric value, so the store writes pnl = NULL whenever
 	// a halt reason is set. One account cannot carry both sentinels, so the
 	// pair is split across two accounts and each surface covers the union.
-	if _, err := rs.CreateAccount(ctx, domain.Account{
+	sentinelAccount := domain.Account{
 		Code:         "acc-1",
 		Title:        "Account Sentinel",
 		Currency:     "USD",
@@ -1752,9 +1764,15 @@ func seedClientDataDriftRealm(
 		BlockCode:    domain.RejectCodePnlKillSwitchTriggered,
 		BlockDetails: "account block details sentinel",
 		Blocked:      true,
-	}); err != nil {
+	}
+	if _, err := rs.CreateAccount(ctx, sentinelAccount); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
+	sentinelAccount.Code = "acc-archived"
+	if _, err := rs.CreateAccount(ctx, sentinelAccount); err != nil {
+		t.Fatalf("CreateAccount archived: %v", err)
+	}
+	must(t, "archive sentinel", rs.SetAccountArchived(ctx, sentinelAccount.Code, true))
 	if _, err := rs.CreateAccount(ctx, domain.Account{
 		Code:          "acc-halted",
 		Title:         "Halted Account Sentinel",

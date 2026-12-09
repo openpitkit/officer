@@ -261,6 +261,8 @@ type Manifest struct {
 // target connector assigns a fresh, collision-free engine id on restore while
 // this code is preserved.
 type Account struct {
+	// Archived excludes the account from hydration independently of Blocked.
+	Archived bool `json:"archived,omitempty"`
 	// Code is the immutable, operator-chosen account code.
 	Code string `json:"code"`
 	// Title is the mutable display name; may be empty.

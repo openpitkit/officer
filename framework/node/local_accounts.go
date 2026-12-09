@@ -355,6 +355,9 @@ func (n *localNode) SetAccountBlocked(
 	if !ok {
 		return fmt.Errorf("account %q: %w", account, domain.ErrNotFound)
 	}
+	if err := previous.RequireActive(); err != nil {
+		return err
+	}
 	source, err := eng.AccountID(account)
 	if err != nil {
 		return err
@@ -737,6 +740,9 @@ func (n *localNode) SetAccountGroup(
 	if !ok {
 		return fmt.Errorf("account %q: %w", account, domain.ErrNotFound)
 	}
+	if err := previous.RequireActive(); err != nil {
+		return err
+	}
 	if previous.GroupCode == groupCode {
 		return nil
 	}
@@ -1044,6 +1050,9 @@ func (n *localNode) UpdateAccount(
 		return domain.Account{},
 			fmt.Errorf("account %q: %w", oldCode, domain.ErrNotFound)
 	}
+	if err := prev.RequireActive(); err != nil {
+		return domain.Account{}, err
+	}
 	if account.Code != prev.Code {
 		if err := n.guardTightenOnlyAccountRelease(ctx, prev, caller); err != nil {
 			return domain.Account{},
@@ -1235,27 +1244,31 @@ func (n *localNode) guardTightenOnlyAccountRelease(
 func snapshotWithoutAccount(
 	snapshot engine.Snapshot, account domain.AccountID,
 ) engine.Snapshot {
+	return filterSnapshotAccounts(snapshot, func(code domain.AccountID) bool { return code == account })
+}
+
+func filterSnapshotAccounts(snapshot engine.Snapshot, exclude func(domain.AccountID) bool) engine.Snapshot {
 	snapshot.Accounts = slices.DeleteFunc(snapshot.Accounts, func(row domain.Account) bool {
-		return row.Code == account
+		return exclude(row.Code)
 	})
 	snapshot.Balances = slices.DeleteFunc(snapshot.Balances, func(row domain.Balance) bool {
-		return row.Account == account
+		return exclude(row.Account)
 	})
 	snapshot.RateLimits = slices.DeleteFunc(
 		snapshot.RateLimits,
-		func(row domain.LimitRate) bool { return row.Account == account },
+		func(row domain.LimitRate) bool { return exclude(row.Account) },
 	)
 	snapshot.OrderSizeLimits = slices.DeleteFunc(
 		snapshot.OrderSizeLimits,
-		func(row domain.LimitOrderSize) bool { return row.Account == account },
+		func(row domain.LimitOrderSize) bool { return exclude(row.Account) },
 	)
 	snapshot.PositionLimits = slices.DeleteFunc(
 		snapshot.PositionLimits,
-		func(row domain.LimitPosition) bool { return row.Account == account },
+		func(row domain.LimitPosition) bool { return exclude(row.Account) },
 	)
 	snapshot.SpotFundsPnlBoundsLimits = slices.DeleteFunc(
 		snapshot.SpotFundsPnlBoundsLimits,
-		func(row domain.LimitSpotFundsPnlBounds) bool { return row.Account == account },
+		func(row domain.LimitSpotFundsPnlBounds) bool { return exclude(row.Account) },
 	)
 	return snapshot
 }

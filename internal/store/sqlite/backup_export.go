@@ -114,6 +114,7 @@ func (r *realmStore) exportAccounts(ctx context.Context) ([]backup.Account, erro
 			BlockPolicy:   a.BlockPolicy,
 			BlockCode:     a.BlockCode,
 			BlockDetails:  a.BlockDetails,
+			Archived:      a.Archived,
 			Blocked:       a.Blocked,
 		})
 	}

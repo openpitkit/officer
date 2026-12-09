@@ -8588,11 +8588,15 @@ components:
 
     Account:
       type: object
-      required: [code, title, pnl, pnlHaltReason, group, currency, effectiveCurrency, currencyOrigin, currencyCascade, notes, positionCount, blocked, blockReason, blockSource, accountBlocked, accountBlockReason, groupBlocked, groupBlockReason]
+      required: [code, title, status, pnl, pnlHaltReason, group, currency, effectiveCurrency, currencyOrigin, currencyCascade, notes, positionCount, blocked, blockReason, blockSource, accountBlocked, accountBlockReason, groupBlocked, groupBlockReason]
       properties:
         code:
           type: string
           description: Account public code.
+        status:
+          type: string
+          enum: [active, archived]
+          description: Only active accounts participate in trading. This status is independent of blocking.
         title:
           type: string
           description: Mutable display name.
@@ -8652,8 +8656,8 @@ components:
           description: >-
             Effective kill-switch state: the account's own block OR the block of
             the group it belongs to. The engine rejects every order from a
-            member of a blocked group before any policy runs, so this is the
-            answer to "can this account trade right now".
+            member of a blocked group before any policy runs. An archived account
+            cannot trade even if its kill switch is clear.
         blockReason:
           type: string
           description: >-
@@ -8666,7 +8670,7 @@ components:
           description: >-
             Tier the effective block came from. `account` when the account
             carries its own block (it wins attribution over a group block),
-            `group` when only its group is blocked, `none` when it can trade.
+            `group` when only its group is blocked, `none` when neither is blocked.
         accountBlocked:
           type: boolean
           description: >-

@@ -249,6 +249,9 @@ func (n *localNode) ensureAccountCurrencyAssetRegisteredExclusive(
 	if !ok {
 		return fmt.Errorf("account %q: %w", account, domain.ErrNotFound)
 	}
+	if err := previous.RequireActive(); err != nil {
+		return err
+	}
 	if previous.Currency == currency {
 		return nil
 	}

@@ -101,7 +101,7 @@ func readOrderAccount(
 	if !ok {
 		return domain.Account{}, fmt.Errorf("read account block state: account %q: %w", code, domain.ErrNotFound)
 	}
-	return account, nil
+	return account, account.RequireActive()
 }
 
 func beginOrderSubmission(

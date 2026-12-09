@@ -417,7 +417,7 @@
       },
       "accounts": {
         "description": "Una cuenta por fila.",
-        "columns": "code,title,group_code,currency,pnl,pnl_halt_reason,notes,blocked,block_reason"
+        "columns": "code,title,group_code,currency,pnl,pnl_halt_reason,notes,blocked,block_reason,archived"
       },
       "positions": {
         "description": "Una posición de fondos al contado por fila.",

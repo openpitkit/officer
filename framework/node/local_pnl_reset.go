@@ -123,6 +123,9 @@ func (n *localNode) ResetAccountPnl(ctx context.Context, code domain.AccountID, 
 	if !found {
 		return domain.Account{}, domain.NewAccountMissingError(code)
 	}
+	if err := identity.RequireActive(); err != nil {
+		return domain.Account{}, err
+	}
 	var result domain.Account
 	_, applied, err := n.runAccountRuntimeChain(ctx, eng, identity,
 		"reset account realized pnl", nil, &accountRuntimePnl{

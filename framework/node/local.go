@@ -412,13 +412,22 @@ func (n *localNode) loadSnapshot(
 		Balances:                 balances,
 		SpotFundsLimitMode:       spotFundsLimitMode,
 	}
-	barriers := len(rateLimits) + len(orderSizeLimits) + len(positionLimits) + len(spotFundsPnlBoundsLimits)
+	archived := make(map[domain.AccountID]bool)
+	for _, account := range accounts {
+		if account.Archived {
+			archived[account.Code] = true
+		}
+	}
+	if len(archived) != 0 {
+		snap = filterSnapshotAccounts(snap, func(code domain.AccountID) bool { return archived[code] })
+	}
+	barriers := len(snap.RateLimits) + len(snap.OrderSizeLimits) + len(snap.PositionLimits) + len(snap.SpotFundsPnlBoundsLimits)
 	counts := domain.NewAuditDetail(domain.AuditDetailHydrate, domain.AuditDetailParams{
 		"assets":   strconv.Itoa(len(assets)),
-		"accounts": strconv.Itoa(len(accounts)),
+		"accounts": strconv.Itoa(len(snap.Accounts)),
 		"barriers": strconv.Itoa(barriers),
 		"groups":   strconv.Itoa(len(groups)),
-		"balances": strconv.Itoa(len(balances)),
+		"balances": strconv.Itoa(len(snap.Balances)),
 	})
 	return snap, counts, nil
 }

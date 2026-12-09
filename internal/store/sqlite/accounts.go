@@ -1121,7 +1121,7 @@ func scanGroupRow(row *sql.Row) (domain.AccountGroup, error) {
 // surrogate group id never leaves the store.
 const accountSelect = `
 SELECT a.id, a.code, a.title, a.pnl, a.pnl_halt_reason, ac.code, g.code, gc.code, dc.code,
-       a.notes, a.blocked, a.block_reason, a.block_policy, a.block_code, a.block_details
+       a.notes, a.blocked, a.block_reason, a.block_policy, a.block_code, a.block_details, a.archived
 FROM account a
 LEFT JOIN asset ac ON ac.id = a.currency_asset_id
 LEFT JOIN account_group g ON g.id = a.group_id
@@ -1135,6 +1135,9 @@ LEFT JOIN asset dc ON dc.id = dg.currency_asset_id`
 func (r *realmStore) CreateAccount(
 	ctx context.Context, account domain.Account,
 ) (created domain.Account, err error) {
+	if account.Archived {
+		return domain.Account{}, fmt.Errorf("new account must be active: %w", domain.ErrInvalid)
+	}
 	if account.Blocked {
 		if account.BlockCode == "" {
 			if err := domain.ValidateBlockReason(account.BlockReason); err != nil {
@@ -1301,7 +1304,7 @@ GROUP BY a.id` + having
 	queryArgs := append([]any{}, args...)
 	query := `
 SELECT a.id, a.code, a.title, a.pnl, a.pnl_halt_reason, ac.code, g.code, gc.code, dc.code,
-       a.notes, a.blocked, a.block_reason, a.block_policy, a.block_code, a.block_details,
+       a.notes, a.blocked, a.block_reason, a.block_policy, a.block_code, a.block_details, a.archived,
        COUNT(b.asset_id) AS position_count,
        ` + accountVenueLinks.exists() + ` AS venue_access
 ` + from + accountListOrderBy(filter.Sort)
@@ -1323,6 +1326,32 @@ SELECT a.id, a.code, a.title, a.pnl, a.pnl_halt_reason, ac.code, g.code, gc.code
 		return fwstore.AccountListPage{}, fmt.Errorf("store: finish account read: %w", err)
 	}
 	return fwstore.AccountListPage{Rows: result, Total: total}, nil
+}
+
+// SetAccountArchived checks outstanding obligations in the same transaction.
+func (r *realmStore) SetAccountArchived(ctx context.Context, code domain.AccountID, archived bool) (err error) {
+	db, err := r.db()
+	if err != nil {
+		return err
+	}
+	tx, err := beginTx(ctx, db, nil)
+	if err != nil {
+		return fmt.Errorf("store: begin account status change: %w", err)
+	}
+	defer rollbackTransaction(ctx, &err, tx)
+	res, err := tx.ExecContext(ctx, `UPDATE account SET archived = ? WHERE code = ?`, archived, code.String())
+	if err != nil {
+		return fmt.Errorf("store: update account status: %w", err)
+	}
+	if err := notFoundIfNoRows(res, "account", code.String()); err != nil {
+		return err
+	}
+	if archived {
+		if err := relational.CheckArchivedAccounts(ctx, tx); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // SetAccountBlocked applies an operator-authored reason-only block or clears an
@@ -1691,7 +1720,7 @@ func scanAccountListRow(rows *sql.Rows) (fwstore.AccountListRow, error) {
 		&engineID, &account.Code, &account.Title, &pnl, &account.PnlHaltReason, &currency,
 		&groupCode, &groupCurrency, &defaultCurrency,
 		&account.Notes, &account.Blocked, &account.BlockReason,
-		&account.BlockPolicy, &account.BlockCode, &account.BlockDetails,
+		&account.BlockPolicy, &account.BlockCode, &account.BlockDetails, &account.Archived,
 		&positionCount, &venueAccess,
 	); err != nil {
 		return fwstore.AccountListRow{}, fmt.Errorf("store: scan account row: %w", err)
@@ -1719,7 +1748,7 @@ func scanAccount(rows *sql.Rows) (domain.Account, error) {
 		&engineID, &account.Code, &account.Title, &pnl, &account.PnlHaltReason, &currency,
 		&groupCode, &groupCurrency, &defaultCurrency,
 		&account.Notes, &account.Blocked, &account.BlockReason,
-		&account.BlockPolicy, &account.BlockCode, &account.BlockDetails,
+		&account.BlockPolicy, &account.BlockCode, &account.BlockDetails, &account.Archived,
 	); err != nil {
 		return domain.Account{}, fmt.Errorf("store: scan account: %w", err)
 	}
@@ -1983,7 +2012,7 @@ func scanAccountRow(row *sql.Row) (domain.Account, error) {
 		&engineID, &account.Code, &account.Title, &pnl, &account.PnlHaltReason, &currency,
 		&groupCode, &groupCurrency, &defaultCurrency,
 		&account.Notes, &account.Blocked, &account.BlockReason,
-		&account.BlockPolicy, &account.BlockCode, &account.BlockDetails,
+		&account.BlockPolicy, &account.BlockCode, &account.BlockDetails, &account.Archived,
 	); err != nil {
 		return domain.Account{}, err
 	}

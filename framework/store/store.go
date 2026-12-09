@@ -1683,6 +1683,10 @@ type RealmStore interface {
 	// counts, the venue access flag, and total count before paging.
 	ListAccountRows(ctx context.Context, filter AccountListFilter) (AccountListPage, error)
 
+	// SetAccountArchived changes administrative status without altering the block.
+	// An archive with outstanding obligations returns domain.ErrConflict.
+	SetAccountArchived(ctx context.Context, code domain.AccountID, archived bool) error
+
 	// SetAccountBlocked applies an operator-authored reason-only block or clears
 	// an account block. Re-blocking replaces an operator reason and returns
 	// domain.ErrConflict for a typed cause; unblocking clears the reason and all

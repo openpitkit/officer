@@ -77,7 +77,7 @@ func accountsFixture() *accountsSource {
 }
 
 // storedAccountBody is the REST account body of accountsFixture's stored row.
-const storedAccountBody = `{"account":{"code":"desk-2","title":"Desk two","pnl":"",` +
+const storedAccountBody = `{"account":{"status":"active","code":"desk-2","title":"Desk two","pnl":"",` +
 	`"pnlHaltReason":"","group":"desks","currency":"USD","effectiveCurrency":"USD",` +
 	`"currencyOrigin":"account","currencyCascade":{"account":"USD","group":"EUR",` +
 	`"default":"USD"},"notes":"","positionCount":0,"blockReason":"desk halt",` +

@@ -601,6 +601,9 @@ func (n *localNode) spotFundsPnlAccountCurrency(
 		return "", "",
 			fmt.Errorf("read account for spot funds pnl bounds: %w", err)
 	}
+	if err := stored.RequireActive(); err != nil {
+		return "", "", err
+	}
 	groupCode, currency = stored.GroupCode, stored.EffectiveCurrency
 	if !ok {
 		groupCode, currency = "", ""

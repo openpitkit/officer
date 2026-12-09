@@ -89,6 +89,7 @@ type getAccountStateOutput struct {
 }
 
 type accountDTO struct {
+	Status             string `json:"status"`
 	Code               string `json:"code"`
 	Title              string `json:"title"`
 	BlockReason        string `json:"blockReason"`

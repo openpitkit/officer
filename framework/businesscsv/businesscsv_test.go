@@ -58,8 +58,8 @@ func TestEncodeBusinessEntities(t *testing.T) {
 					Currency: "USD", Pnl: "12.5", Notes: "note",
 				}}, businesscsv.DelimiterComma)
 			},
-			wantHeader: "code,title,group_code,currency,pnl,pnl_halt_reason,notes,blocked,block_reason",
-			wantRow:    "acc-1,Account 1,desk-a,USD,12.5,,note,false,",
+			wantHeader: "code,title,group_code,currency,pnl,pnl_halt_reason,notes,blocked,block_reason,archived",
+			wantRow:    "acc-1,Account 1,desk-a,USD,12.5,,note,false,,false",
 		},
 		{
 			name: "positions",

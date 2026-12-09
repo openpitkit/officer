@@ -77,7 +77,7 @@ var (
 	groupHeader   = []string{"code", "title", "currency", "notes", "blocked", "block_reason"}
 	accountHeader = []string{
 		"code", "title", "group_code", "currency", "pnl", "pnl_halt_reason", "notes", "blocked",
-		"block_reason",
+		"block_reason", "archived",
 	}
 	positionHeader = []string{
 		"account_code", "asset", "available", "held", "incoming",
@@ -145,7 +145,7 @@ func EncodeAccounts(rows []domain.Account, delimiter Delimiter) ([]byte, error) 
 	for _, row := range rows {
 		out = append(out, []string{
 			row.Code.String(), row.Title, row.GroupCode, row.Currency,
-			row.Pnl, string(row.PnlHaltReason), row.Notes, formatBool(row.Blocked), row.BlockReason,
+			row.Pnl, string(row.PnlHaltReason), row.Notes, formatBool(row.Blocked), row.BlockReason, formatBool(row.Archived),
 		})
 	}
 	return writeCSV(out, delimiter)

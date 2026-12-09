@@ -141,6 +141,9 @@ func (task allAccountPnlReset) Run(ctx context.Context, run scheduler.Run) (json
 	result := PnlResetResult{Accounts: make([]AccountResetOutcome, 0, len(accounts))}
 	var failures []error
 	for _, account := range accounts {
+		if account.Archived {
+			continue
+		}
 		_, err := r.host.ResetAccountPnl(auth.ContextWithCaller(ctx, auth.SystemCaller()), account.Code, run.ID, auth.SystemCaller())
 		outcome := AccountResetOutcome{Account: account.Code}
 		if err != nil {

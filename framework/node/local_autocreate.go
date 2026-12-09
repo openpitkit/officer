@@ -51,10 +51,10 @@ func guardTightenOnlyAccountCreation(
 func (n *localNode) ensureAutoCreatedAccount(
 	ctx context.Context, id domain.AccountID, operation string, caller domain.Caller,
 ) error {
-	if _, ok, err := n.realm.GetAccount(ctx, id); err != nil {
+	if account, ok, err := n.realm.GetAccount(ctx, id); err != nil {
 		return fmt.Errorf("read account for %s: %w", operation, err)
 	} else if ok {
-		return nil
+		return account.RequireActive()
 	}
 	if err := domain.ValidateAccountID(id); err != nil {
 		return err
@@ -134,12 +134,13 @@ func (n *localNode) ensureAccount(
 	case domain.MissingAccountCreate:
 		return n.ensureAutoCreatedAccount(ctx, id, operation, caller)
 	case domain.MissingAccountReject:
-		if _, ok, err := n.realm.GetAccount(ctx, id); err != nil {
+		if account, ok, err := n.realm.GetAccount(ctx, id); err != nil {
 			return fmt.Errorf("read account for %s: %w", operation, err)
 		} else if !ok {
 			return domain.NewAccountMissingError(id)
+		} else {
+			return account.RequireActive()
 		}
-		return nil
 	default:
 		return domain.ValidateMissingAccountPolicy(missing)
 	}
@@ -238,12 +239,17 @@ func (n *localNode) ensureAccountAndAssetsRegisteredExclusive(
 	if err := domain.ValidateAccountID(id); err != nil {
 		return err
 	}
-	_, accountExists, err := n.realm.GetAccount(ctx, id)
+	account, accountExists, err := n.realm.GetAccount(ctx, id)
 	if err != nil {
 		return fmt.Errorf("read account for auto-create check: %w", err)
 	}
 	if !accountExists && missing == domain.MissingAccountReject {
 		return domain.NewAccountMissingError(id)
+	}
+	if accountExists {
+		if err := account.RequireActive(); err != nil {
+			return err
+		}
 	}
 	needed := !accountExists
 	for _, code := range assets {

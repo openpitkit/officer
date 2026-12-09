@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 
 	"go.openpit.dev/openpit/accountadjustment"
@@ -115,8 +116,33 @@ func (n *localNode) captureRestoreRuntimeSnapshot(
 		assets:              make(map[string]domain.Asset, len(assets)),
 		groups:              make(map[string]domain.AccountGroup, len(groups)),
 	}
+	archived := make(map[domain.AccountID]bool)
 	for _, account := range accounts {
+		if account.Archived {
+			archived[account.Code] = true
+			continue
+		}
 		snapshot.accounts[account.Code] = account
+	}
+	if len(archived) > 0 {
+		// The caller also receives the complete archive for compensation.
+		// Keep its slices intact when selecting live engine rows.
+		data := &snapshot.data
+		active := filterSnapshotAccounts(engine.Snapshot{
+			RateLimits:               slices.Clone(data.RateLimits),
+			OrderSizeLimits:          slices.Clone(data.OrderSizeLimits),
+			PositionLimits:           slices.Clone(data.PositionLimits),
+			SpotFundsPnlBoundsLimits: data.SpotFundsPnlBounds(),
+		}, func(code domain.AccountID) bool { return archived[code] })
+		data.RateLimits = active.RateLimits
+		data.OrderSizeLimits = active.OrderSizeLimits
+		data.PositionLimits = active.PositionLimits
+		if err := data.SetSpotFundsPnlBounds(active.SpotFundsPnlBoundsLimits); err != nil {
+			return restoreRuntimeSnapshot{}, backup.Archive{}, err
+		}
+		data.Balances = slices.DeleteFunc(slices.Clone(data.Balances), func(row backup.Balance) bool {
+			return archived[row.Account]
+		})
 	}
 	for _, asset := range assets {
 		snapshot.assets[asset.Code] = asset

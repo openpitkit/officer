@@ -584,6 +584,22 @@ type AccountRestriction struct {
 	Selection *AccountSelection `json:",omitempty"`
 }
 
+// Status reports the administrative state independently of the risk block.
+func (a Account) Status() string {
+	if a.Archived {
+		return "archived"
+	}
+	return "active"
+}
+
+// RequireActive rejects runtime operations on an account outside the engine.
+func (a Account) RequireActive() error {
+	if a.Archived {
+		return fmt.Errorf("account %q is archived: %w", a.Code, ErrConflict)
+	}
+	return nil
+}
+
 // Account is the control-plane view of an engine account: a dictionary entity
 // addressed by its public Code, displayed under a mutable Title, and run on the
 // engine under EngineAccountID. The surrogate key never appears here.
@@ -634,6 +650,8 @@ type Account struct {
 	// BlockDetails is the engine's case-specific block detail. It is empty for
 	// operator-authored blocks and while the account is not blocked.
 	BlockDetails string
+	// Archived keeps this account in history and out of the running engine.
+	Archived bool
 	// EngineAccountID is the integer id the engine runs this account on: the
 	// account row's surrogate id. It is internal and never serialized on the wire
 	// (json:"-"); zero means unassigned. The engine layer consumes it on read

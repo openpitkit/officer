@@ -1460,6 +1460,86 @@ func TestBackupRestorePreservesGroupCurrencies(t *testing.T) {
 	}
 }
 
+func TestAccountArchivePreservesBlocksAndBackups(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	_, src := newRealmStore(t, domain.DefaultRealm)
+	for _, blocked := range []bool{false, true} {
+		for _, archived := range []bool{false, true} {
+			code := domain.AccountID(fmt.Sprintf("desk-%t-%t", blocked, archived))
+			account := domain.Account{Code: code, Blocked: blocked}
+			if blocked {
+				account.BlockReason = "operator halt"
+			}
+			if _, err := src.CreateAccount(ctx, account); err != nil {
+				t.Fatal(err)
+			}
+			if err := src.SetAccountArchived(ctx, code, archived); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	archive, err := src.ExportBackup(ctx, backup.Scope{All: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []backup.RestoreMode{backup.RestoreModeReplaceAll, backup.RestoreModeInsertMissing, backup.RestoreModeOverwrite} {
+		_, dst := newRealmStore(t, domain.DefaultRealm)
+		if _, err := dst.RestoreBackup(ctx, archive, backup.RestoreOptions{Scope: backup.Scope{All: true}, Mode: mode}); err != nil {
+			t.Fatalf("restore %s: %v", mode, err)
+		}
+		rows, err := dst.ListAccounts(ctx)
+		if err != nil || len(rows) != 4 {
+			t.Fatalf("restore %s: accounts %v, %v", mode, rows, err)
+		}
+		for _, row := range rows {
+			if row.Code.String() != fmt.Sprintf("desk-%t-%t", row.Blocked, row.Archived) ||
+				row.Blocked != (row.BlockReason == "operator halt") {
+				t.Fatalf("restored account %s: %+v", mode, row)
+			}
+			if err := dst.SetAccountArchived(ctx, row.Code, false); err != nil {
+				t.Fatal(err)
+			}
+			current, found, err := dst.GetAccount(ctx, row.Code)
+			if err != nil || !found || current.Archived || current.Blocked != row.Blocked || current.BlockReason != row.BlockReason {
+				t.Fatalf("return to service: %+v, %v", current, err)
+			}
+		}
+	}
+}
+
+func TestAccountArchiveRejectsObligations(t *testing.T) {
+	t.Parallel()
+	for _, field := range []string{"held", "incoming", "order"} {
+		ctx, rs := seedOrderFixtures(t)
+		archive, err := rs.ExportBackup(ctx, backup.Scope{All: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		archive.Data.Accounts[0].Archived = true
+		switch field {
+		case "held":
+			seedBalance(t, ctx, rs, "acc-1", "USD", "2", "0.01", "0", "0")
+		case "incoming":
+			seedBalance(t, ctx, rs, "acc-1", "USD", "2", "0.00", "0.01", "0")
+		case "order":
+			if _, err := rs.CreateOrder(ctx, sampleOrder()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := rs.SetAccountArchived(ctx, "acc-1", true); !errors.Is(err, domain.ErrConflict) {
+			t.Fatalf("%s archive: %v", field, err)
+		}
+		if _, err := rs.RestoreBackup(ctx, archive, backup.RestoreOptions{Scope: backup.Scope{All: true}, Mode: backup.RestoreModeOverwrite}); !errors.Is(err, domain.ErrConflict) {
+			t.Fatalf("%s restore: %v", field, err)
+		}
+		row, ok, err := rs.GetAccount(ctx, "acc-1")
+		if err != nil || !ok || row.Archived {
+			t.Fatalf("%s changed despite refusal: %+v, %v", field, row, err)
+		}
+	}
+}
+
 func TestBackupRestorePreservesAccountCurrency(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

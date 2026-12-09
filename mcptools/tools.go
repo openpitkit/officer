@@ -836,10 +836,11 @@ type cancelOutput struct {
 
 // accountDTO mirrors the HTTP account shape for the block state: blocked,
 // blockReason and blockSource are EFFECTIVE (the account's own block joined
-// with its group's), so an agent reading only blocked learns whether the
-// account can trade right now; the per-tier fields carry the two independent
+// with its group's). Trading also requires active administrative status.
+// The per-tier fields carry the two independent
 // underlying blocks.
 type accountDTO struct {
+	Status             string `json:"status"`
 	Code               string `json:"code"`
 	Title              string `json:"title"`
 	Group              string `json:"group"`
@@ -925,6 +926,7 @@ type checkOrderBlockDTO struct {
 
 func toAccountDTO(a domain.Account, block domain.AccountBlockState) accountDTO {
 	return accountDTO{
+		Status:             a.Status(),
 		Code:               string(a.Code),
 		Title:              a.Title,
 		Group:              a.GroupCode,

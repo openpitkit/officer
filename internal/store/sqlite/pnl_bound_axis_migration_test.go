@@ -78,6 +78,7 @@ func pnlBoundV1Fixture(t *testing.T) string {
 		INSERT INTO limit_spot_funds_pnl_bound (scope, currency_asset_id, upper_bound)
 		VALUES ('account_group', (SELECT id FROM asset WHERE code = 'USD'), '500');
 		DELETE FROM schema_migration WHERE version > 1;
+		ALTER TABLE account DROP COLUMN archived;
 		DROP TABLE order_review;
 		DROP TABLE scheduler_job;
 		DROP TABLE account_pnl_reset_receipt;

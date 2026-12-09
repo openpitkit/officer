@@ -78,10 +78,10 @@ func ToBalanceDTO(b domain.Balance) BalanceDTO {
 // The engine account id and the store surrogate id are never serialized.
 //
 // The blocked/blockReason/blockSource triple is the EFFECTIVE kill-switch
-// state: the account's own block joined with its group's, so a consumer that
-// reads only blocked gets the answer to "can this account trade right now".
+// state of the account and its group. Trading also requires active status.
 // The per-tier fields carry the two independent underlying blocks.
 type AccountDTO struct {
+	Status            string             `json:"status"`
 	Code              string             `json:"code"`
 	Title             string             `json:"title"`
 	Pnl               string             `json:"pnl"`
@@ -120,6 +120,7 @@ type CurrencyCascadeDTO struct {
 // read; the account row alone carries only the account's own latched flag.
 func ToAccountDTO(a domain.Account, block domain.AccountBlockState) AccountDTO {
 	return AccountDTO{
+		Status:            a.Status(),
 		Code:              string(a.Code),
 		Title:             a.Title,
 		Pnl:               a.Pnl,

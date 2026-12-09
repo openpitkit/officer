@@ -69,7 +69,7 @@ func (n *localNode) SpotFundsLimitMode(ctx context.Context) (domain.SpotFundsLim
 	state := domain.SpotFundsLimitModeState{Mode: mode, Stored: stored}
 	var candidates []domain.AccountID
 	for _, account := range accounts {
-		if account.EffectiveCurrency == "" {
+		if !account.Archived && account.EffectiveCurrency == "" {
 			candidates = append(candidates, account.Code)
 		}
 	}

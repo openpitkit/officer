@@ -496,8 +496,8 @@ func TestMigrateAppliesSchemaAndForeignKeys(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SchemaVersion: %v", err)
 	}
-	if version != 3 {
-		t.Fatalf("schema version = %d, want 3", version)
+	if version != 4 {
+		t.Fatalf("schema version = %d, want 4", version)
 	}
 
 	// Foreign-key enforcement must be ON: inserting an account whose group link
@@ -986,7 +986,7 @@ func TestMigrateCurrentDatabaseRestarts(t *testing.T) {
 func assertMigrationBookkeeping(t *testing.T, store *sqliteStore) {
 	t.Helper()
 	for table, want := range map[string]int{
-		"schema_migration": 3, // Schema, P&L-bound axis, audit target identities.
+		"schema_migration": 4, // Schema, P&L-bound axis, audit identities, account archives.
 		appMigrationTable:  1,
 	} {
 		var rows int

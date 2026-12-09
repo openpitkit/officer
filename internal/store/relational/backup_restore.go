@@ -320,10 +320,10 @@ func (rt *restoreTx) restoreAccounts(ctx context.Context, accounts []backup.Acco
 				`UPDATE account
 				 SET title = ?, group_id = ?, currency_asset_id = ?, pnl = ?, pnl_halt_reason = ?,
 				     notes = ?, blocked = ?, block_reason = ?, block_policy = ?, block_code = ?,
-				     block_details = ?
+				     block_details = ?, archived = ?
 				 WHERE code = ?`,
 				a.Title, groupID, currencyID, storedPnl, a.PnlHaltReason, a.Notes, a.Blocked,
-				a.BlockReason, a.BlockPolicy, a.BlockCode, a.BlockDetails, a.Code,
+				a.BlockReason, a.BlockPolicy, a.BlockCode, a.BlockDetails, a.Archived, a.Code,
 			); err != nil {
 				return fmt.Errorf("store: restore account %q: %w", a.Code, err)
 			}
@@ -331,10 +331,10 @@ func (rt *restoreTx) restoreAccounts(ctx context.Context, accounts []backup.Acco
 			ctx,
 			`INSERT INTO account
 			 (code, title, group_id, currency_asset_id, pnl, pnl_halt_reason, notes, blocked,
-			  block_reason, block_policy, block_code, block_details)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			  block_reason, block_policy, block_code, block_details, archived)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			a.Code, a.Title, groupID, currencyID, storedPnl, a.PnlHaltReason, a.Notes, a.Blocked,
-			a.BlockReason, a.BlockPolicy, a.BlockCode, a.BlockDetails,
+			a.BlockReason, a.BlockPolicy, a.BlockCode, a.BlockDetails, a.Archived,
 		); err != nil {
 			return fmt.Errorf("store: restore account %q: %w", a.Code, err)
 		}
