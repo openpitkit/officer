@@ -603,9 +603,12 @@ func balanceListFilterFromQuery(q url.Values) (store.BalanceListFilter, error) {
 		filter.GroupCode = &groupCode
 	}
 	if err := filter.Validate(); err != nil {
-		return store.BalanceListFilter{}, domain.NewValidationError(
-			"/realizedPnlCurrency", "required", err.Error(),
-		)
+		if errors.Is(err, store.ErrCurrencyRequired) {
+			return store.BalanceListFilter{}, domain.NewValidationError(
+				"/realizedPnlCurrency", "required", err.Error(),
+			)
+		}
+		return store.BalanceListFilter{}, err
 	}
 	return filter, nil
 }

@@ -235,6 +235,25 @@ func ExactTextMatcher(value string) TextMatcher {
 	}
 }
 
+// ExactLiteral returns the sole nonempty fragment of a fully anchored matcher,
+// or an empty string when the matcher names no single value.
+func (m TextMatcher) ExactLiteral() string {
+	if !m.AnchorStart || !m.AnchorEnd {
+		return ""
+	}
+	var literal string
+	for _, fragment := range m.Fragments {
+		if fragment == "" {
+			continue
+		}
+		if literal != "" {
+			return ""
+		}
+		literal = fragment
+	}
+	return literal
+}
+
 // StatusFilter narrows rows by blocked state.
 type StatusFilter string
 
@@ -777,6 +796,11 @@ type OrderListPage struct {
 // in the account currency instead, which varies per row, so each carries the
 // currency its own bounds are expressed in.
 type BalanceListFilter struct {
+	// ScopeExactAccount treats an exact Account match as a named account
+	// for the scope's List decision. Otherwise Account only filters rows
+	// within the scope's restriction.
+	ScopeExactAccount bool
+
 	// IncludeUnrealizedPnl asks the node to value the served rows at read
 	// time. The store ignores it; it affects no query, sort or page.
 	IncludeUnrealizedPnl     bool
@@ -802,7 +826,7 @@ type BalanceListFilter struct {
 	Restriction domain.AccountRestriction
 }
 
-// Validate reports whether every denominated threshold names its currency.
+// Validate checks the balance list bounds, denominations, sort and page.
 func (f BalanceListFilter) Validate() error {
 	if err := f.AverageEntryPrice.Validate("averageEntryPrice"); err != nil {
 		return err
@@ -814,7 +838,33 @@ func (f BalanceListFilter) Validate() error {
 		f.IncludeHaltedRealizedPnl) && f.RealizedPnl.Currency == "" {
 		return fmt.Errorf("realizedPnl: %w", ErrCurrencyRequired)
 	}
-	return nil
+	for _, field := range []struct {
+		name   string
+		bounds DecimalRangeFilter
+	}{
+		{"available", f.Available},
+		{"held", f.Held},
+		{"incoming", f.Incoming},
+		{"averageEntryPrice", f.AverageEntryPrice.Range},
+		{"realizedPnl", f.RealizedPnl.Range},
+	} {
+		if err := field.bounds.Validate(field.name); err != nil {
+			return err
+		}
+	}
+	if err := f.Sort.Validate(BalanceSortKeys()); err != nil {
+		return err
+	}
+	if err := f.UpdatedAt.Validate("updatedAt"); err != nil {
+		return err
+	}
+	if err := f.Account.Validate("account"); err != nil {
+		return err
+	}
+	if err := f.Asset.Validate("asset"); err != nil {
+		return err
+	}
+	return f.Page.Validate()
 }
 
 // BalanceSortKeys returns the supported balance row sort columns.

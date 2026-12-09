@@ -59,6 +59,8 @@ func TestOpenAPIListTextBoundsContract(t *testing.T) {
 		{boundsTrades, "account", "exact", true},
 		{boundsTrades, "baseAsset", "exact", true},
 		{boundsTrades, "quoteAsset", "exact", true},
+		{boundsBalances, "account", "exact", true},
+		{boundsBalances, "asset", "exact", true},
 		// These lists do not bound their text filters today; bounding one
 		// must also document it on that list's parameter.
 		{boundsList{path: "/api/v1/assets"}, "code", "search", false},
@@ -332,7 +334,7 @@ func openAPIParameterField(t *testing.T, block, field string) string {
 	return ""
 }
 
-// The order, trade, account and group lists hold their filters to the core
+// The order, trade, balance, account and group lists hold their filters to the core
 // list-filter bounds through the filter's Validate: a value outside them
 // answers 422 validation before the service reads the list, and a value at
 // them reads as before.
@@ -372,6 +374,9 @@ var (
 	}}
 	boundsTrades = boundsList{"/api/v1/trades", func(svc *fakeService) bool {
 		return svc.tradeListCalls != 0
+	}}
+	boundsBalances = boundsList{"/api/v1/balances", func(svc *fakeService) bool {
+		return !reflect.DeepEqual(svc.balanceFilter, store.BalanceListFilter{})
 	}}
 	// The account and group reads record their filter, which always carries
 	// the default page limit, so a zero filter means the read never ran.
@@ -422,6 +427,16 @@ func TestListBoundsRejectBeforeRead(t *testing.T) {
 		detail  string
 		pointer string
 	}{
+		{
+			name: "balances/held", list: boundsBalances,
+			query:  "heldMode=gte&heldMin=1e29",
+			detail: `held.min: "1e29" is outside the engine decimal range: invalid`,
+		},
+		{
+			name: "balances/average-entry-price", list: boundsBalances,
+			query:  "averageEntryPriceMode=eq&averageEntryPriceMin=1e29&averageEntryPriceCurrency=USD",
+			detail: `averageEntryPrice.equal: "1e29" is outside the engine decimal range: invalid`,
+		},
 		{
 			name: "orders/amount", list: boundsOrders,
 			query:  "amountMode=gte&amountMin=1e2147483647",
@@ -606,6 +621,18 @@ func TestListBoundsAcceptAtBounds(t *testing.T) {
 		query string
 		check func(t *testing.T, svc *fakeService)
 	}{
+		{
+			name: "balances", list: boundsBalances,
+			query: "asset=" + mostRunes + "&heldMode=gte&heldMin=" + engineDecimalMax +
+				"&averageEntryPriceMode=eq&averageEntryPriceMin=0&averageEntryPriceCurrency=USD",
+			check: func(t *testing.T, svc *fakeService) {
+				filter := svc.balanceFilter
+				if filter.Asset.Fragments[0] != mostRunes || *filter.Held.Min != engineDecimalMax ||
+					*filter.AverageEntryPrice.Range.Equal != "0" || filter.AverageEntryPrice.Currency != "USD" {
+					t.Fatalf("balance filter = %+v", filter)
+				}
+			},
+		},
 		{
 			name: "orders", list: boundsOrders,
 			query: "baseAsset=" + mostRunes + "&amountMode=lte&amountMax=" + engineDecimalMax +

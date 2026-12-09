@@ -245,19 +245,6 @@ func TestListAccountMatchersByAccountFeatures(t *testing.T) {
 					map[string]any{"account": map[string]any{
 						"fragments": []string{string(scopeClientAccount)}, "anchorStart": true, "anchorEnd": true,
 					}})
-				if tool.name == "list_balances" && mode.name == "one account" {
-					if !result.IsError || !strings.HasPrefix(textContent(result.Content), "forbidden:") || strings.Contains(textContent(result.Content), scopeClientAccount.String()) {
-						t.Fatalf("out-of-scope balance response: %+v", result)
-					}
-					// An unrestricted text search still goes through the account scope.
-					result = callTool[map[string]any](t, frameworkmcp.SourceFor(svc), tool.name, map[string]any{"account": map[string]any{"fragments": []string{string(scopeClientAccount)}}})
-					requireNotToolError(t, result.IsError)
-					account, restriction := tool.filter(fn)
-					if !slices.Equal(account.Fragments, []string{scopeClientAccount.String()}) || account.AnchorStart || account.AnchorEnd || restriction != mode.restriction {
-						t.Fatalf("matcher=%+v restriction=%+v", account, restriction)
-					}
-					return
-				}
 				requireNotToolError(t, result.IsError)
 				account, restriction := tool.filter(fn)
 				want := store.ExactTextMatcher(scopeClientAccount.String())
