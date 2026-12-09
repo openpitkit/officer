@@ -15,16 +15,15 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-import {
-  AlignJustify,
-  Rows2,
-  Rows3,
-  SlidersHorizontal,
-  type LucideIcon,
-} from "lucide-react";
-import { useId } from "react";
+import { AlignJustify, Palette, Rows2, Rows3 } from "lucide-react";
+import { useContext, useId, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
+import {
+  Segmented,
+  type SegmentedOption,
+} from "@/components/data/FilterOperators";
+import { TopBarCompactLevel } from "@/components/topbar-context";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -32,7 +31,6 @@ import {
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
@@ -42,107 +40,150 @@ import {
 } from "@/theme/display-context";
 import { cn } from "@/lib/utils";
 
-const DENSITY_OPTIONS: {
-  value: DensityMode;
-  icon: LucideIcon;
-}[] = [
+const DENSITIES = [
   { value: "comfortable", icon: Rows2 },
   { value: "compact", icon: Rows3 },
   { value: "terminal", icon: AlignJustify },
-];
+] as const;
 
-const TRADE_STYLE_OPTIONS: {
-  value: TradeStyle;
-  hintKey: string;
-  swatchClassName: string;
-}[] = [
-  {
-    value: "tape",
-    hintKey: "display.tradeStyle.tapeHint",
-    swatchClassName: "bg-[#3fb950]",
-  },
-  {
-    value: "ladder",
-    hintKey: "display.tradeStyle.ladderHint",
-    swatchClassName: "bg-[#4d9fff]",
-  },
-];
+const STYLES = [
+  { value: "tape", color: "bg-[#3fb950]" },
+  { value: "ladder", color: "bg-[#4d9fff]" },
+] as const;
+
+function DisplayGroup<Value extends string>({
+  kind,
+  label,
+  heading,
+  options,
+  value,
+  onChange,
+}: {
+  kind: "density" | "trade-style";
+  label: string;
+  heading?: ReactNode;
+  options: SegmentedOption<Value>[];
+  value: Value;
+  onChange: (value: Value) => void;
+}) {
+  const level = useContext(TopBarCompactLevel);
+  const id = useId();
+  return (
+    <>
+      <div
+        className={`flex items-center gap-[var(--dens-control-gap)] ${kind}-row`}
+      >
+        {heading}
+        <Segmented
+          ariaLabel={label}
+          options={options}
+          value={value}
+          onChange={onChange}
+        />
+      </div>
+      <div className={`display-switch-menu ${kind}-menu`}>
+        <DropdownMenu key={level}>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="outline"
+              size="icon"
+              aria-label={label}
+              aria-describedby={id}
+              title={label}
+            >
+              {options
+                .filter((option) => option.value === value)
+                .map((option) => (
+                  <span key={option.value} className="inline-flex">
+                    {option.icon}
+                    <span id={id} className="sr-only">
+                      {option.label}
+                    </span>
+                  </span>
+                ))}
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuLabel>{label}</DropdownMenuLabel>
+            <DropdownMenuRadioGroup aria-label={label} value={value}>
+              {options.map((option) => (
+                <DropdownMenuRadioItem
+                  key={option.value}
+                  value={option.value}
+                  onSelect={() => onChange(option.value)}
+                  aria-labelledby={`${id}-${option.value}`}
+                  aria-describedby={
+                    option.title && `${id}-${option.value}-hint`
+                  }
+                >
+                  {option.icon}
+                  <span className="flex flex-col">
+                    <span id={`${id}-${option.value}`}>{option.label}</span>
+                    {option.title && (
+                      <span
+                        id={`${id}-${option.value}-hint`}
+                        className="text-[0.6875rem] text-muted-lt"
+                      >
+                        {option.title}
+                      </span>
+                    )}
+                  </span>
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    </>
+  );
+}
 
 export function DisplaySwitches({ className }: { className?: string }) {
   const { t } = useTranslation();
-  const tradeStyleId = useId();
   const { density, tradeStyle, setDensity, setTradeStyle } =
     useDisplayPreferences();
-  const label = t("display.label", {
-    density: t(`display.density.${density}`),
-    style: t(`display.tradeStyle.${tradeStyle}`),
-  });
-
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="outline"
-          size="icon"
-          className={cn("shrink-0", className)}
-          aria-label={label}
-          title={label}
-        >
-          <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="max-w-[calc(100vw-1rem)]">
-        <DropdownMenuRadioGroup
-          aria-label={t("display.density.ariaLabel")}
-          value={density}
-        >
-          <DropdownMenuLabel>{t("display.density.label")}</DropdownMenuLabel>
-          {DENSITY_OPTIONS.map(({ value, icon: Icon }) => (
-            <DropdownMenuRadioItem
-              key={value}
-              value={value}
-              onSelect={() => setDensity(value)}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              <span>{t(`display.density.${value}`)}</span>
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuRadioGroup
-          aria-label={t("display.tradeStyle.ariaLabel")}
-          value={tradeStyle}
-        >
-          <DropdownMenuLabel>{t("display.tradeStyle.label")}</DropdownMenuLabel>
-          {TRADE_STYLE_OPTIONS.map(({ value, hintKey, swatchClassName }) => {
-            const labelId = `${tradeStyleId}-${value}-label`;
-            const hintId = `${tradeStyleId}-${value}-hint`;
-            return (
-              <DropdownMenuRadioItem
-                key={value}
-                value={value}
-                onSelect={() => setTradeStyle(value)}
-                aria-labelledby={labelId}
-                aria-describedby={hintId}
-              >
-                <span
-                  aria-hidden="true"
-                  className={cn(
-                    "h-[var(--dens-swatch)] w-[var(--dens-swatch)] shrink-0 rounded-[2px] shadow-[0_0_0_1px_var(--tag-border)]",
-                    swatchClassName,
-                  )}
-                />
-                <span className="flex min-w-0 flex-col">
-                  <span id={labelId}>{t(`display.tradeStyle.${value}`)}</span>
-                  <span id={hintId} className="text-[0.6875rem] text-muted-lt">
-                    {t(hintKey)}
-                  </span>
-                </span>
-              </DropdownMenuRadioItem>
-            );
-          })}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <div className={cn("flex shrink-0 items-center gap-2", className)}>
+      <DisplayGroup<DensityMode>
+        kind="density"
+        label={t("display.density.ariaLabel")}
+        value={density}
+        onChange={setDensity}
+        options={DENSITIES.map(({ value, icon: Icon }) => ({
+          value,
+          label: t(`display.density.${value}`),
+          icon: <Icon className="size-4" aria-hidden="true" />,
+        }))}
+      />
+      <DisplayGroup<TradeStyle>
+        kind="trade-style"
+        label={t("display.tradeStyle.ariaLabel")}
+        heading={
+          <span className="inline-flex items-center gap-[var(--dens-control-gap)] text-[length:var(--dens-control-fz)] font-bold uppercase text-muted">
+            <Palette
+              className="size-[var(--dens-control-icon)]"
+              aria-hidden="true"
+            />
+            {t("display.tradeStyle.label")}
+          </span>
+        }
+        value={tradeStyle}
+        onChange={setTradeStyle}
+        options={STYLES.map(({ value, color }) => ({
+          value,
+          label: t(`display.tradeStyle.${value}`),
+          title: t(`display.tradeStyle.${value}Hint`),
+          icon: (
+            <span
+              aria-hidden="true"
+              className={cn(
+                "size-[var(--dens-swatch)] rounded-[2px] shadow-[0_0_0_1px_var(--tag-border)]",
+                color,
+              )}
+            />
+          ),
+        }))}
+      />
+    </div>
   );
 }

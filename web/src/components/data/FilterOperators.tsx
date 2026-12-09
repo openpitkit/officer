@@ -16,7 +16,7 @@
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
 import { useEffect, useRef } from "react";
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
@@ -93,33 +93,35 @@ export function FilterOperatorSelect({
   );
 }
 
-export interface SegmentedOption {
-  value: string;
+export interface SegmentedOption<Value extends string = string> {
+  value: Value;
   label: string;
+  icon?: ReactNode;
+  title?: string;
   /** Disable this option. */
   disabled?: boolean;
 }
 
-export interface SegmentedProps {
+export interface SegmentedProps<Value extends string = string> {
   /** Disable every option. */
   disabled?: boolean;
   /** Accessible name for the group of options. */
   ariaLabel?: string;
-  options: SegmentedOption[];
-  value?: string;
-  onChange?: (value: string) => void;
+  options: SegmentedOption<Value>[];
+  value?: Value;
+  onChange?: (value: Value) => void;
   style?: CSSProperties;
 }
 
 /** Inline segmented control for short facets. */
-export function Segmented({
+export function Segmented<Value extends string = string>({
   options,
   value,
   onChange,
   style,
   disabled,
   ariaLabel,
-}: SegmentedProps) {
+}: SegmentedProps<Value>) {
   return (
     <div
       className="inline-flex h-8 overflow-hidden rounded-card border border-border bg-bg"
@@ -145,8 +147,10 @@ export function Segmented({
             )}
             onClick={() => onChange?.(option.value)}
             aria-pressed={active}
+            title={option.title}
             disabled={disabled || option.disabled}
           >
+            {option.icon}
             {option.label}
           </Button>
         );
