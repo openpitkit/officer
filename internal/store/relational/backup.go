@@ -27,6 +27,7 @@ import (
 // restoreTx carries the in-flight restore transaction, the mode and the running
 // per-section summary so the per-table insert helpers stay small.
 type restoreTx struct {
+	statusChanges                     []domain.Account
 	restoredOrders                    map[domain.ExternalID]bool
 	connector                         Connector
 	tx                                Tx
@@ -137,5 +138,5 @@ func (rt *restoreTx) run(ctx context.Context, scope backup.Scope, data backup.Da
 	if err := CheckOrderReviewInvariant(ctx, rt.dictionaries, rt.tx, ""); err != nil {
 		return fmt.Errorf("store: restore %s: %w", backup.SectionActivityHistory, err)
 	}
-	return CheckArchivedAccounts(ctx, rt.tx, rt.tradingProviderRequiresFeeAccount)
+	return CheckArchivedAccounts(ctx, rt.tx, "", rt.tradingProviderRequiresFeeAccount)
 }

@@ -46,6 +46,7 @@
       "multi": "Несколько счетов"
     },
     "singleAccount": "Один счёт: {{account}}",
+    "archivedAccount": "Счёт {{account}} в архиве. Активируйте его перед выбором режима одного счёта.",
     "onlyAccount": "Officer работает только со счётом {{account}}.",
     "createsAccount": "Счетов ещё нет: Officer создаст счёт {{account}} и будет работать только с ним.",
     "otherAccounts": {

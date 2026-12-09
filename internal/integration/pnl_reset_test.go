@@ -242,6 +242,85 @@ func TestLocalNode_ForceAccountPnlResetRetainsHoldingsHistoryAndLatch(t *testing
 	}
 }
 
+func TestArchivedScheduledReset(t *testing.T) {
+	for _, state := range []string{"unset", "halted", "realized"} {
+		t.Run(state, func(t *testing.T) {
+			ctx := systemCtx()
+			n, r := newLocalNode(t)
+			caller := auth.SystemCaller()
+			key := node.NewMutationKey()
+			if _, err := n.CreateAccount(ctx, key, domain.Account{Code: "desk", Currency: "USD"}, caller); err != nil {
+				t.Fatal(err)
+			}
+			if state == "realized" {
+				seedResetPosition(t, n, "desk")
+				realizeResetPosition(t, n, "desk", "93")
+			}
+			if state == "halted" {
+				scope := backup.Scope{Sections: backup.AllSections}
+				archive, err := n.ExportBackup(ctx, key, scope, caller)
+				if err != nil {
+					t.Fatal(err)
+				}
+				archive.Data.Accounts[0].PnlHaltReason = domain.PnlHaltReasonMissingFx
+				if _, _, err := n.RestoreBackup(ctx, key, archive, backup.RestoreOptions{Mode: backup.RestoreModeReplaceAll, Scope: scope}, caller); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := n.SetAccountArchived(ctx, key, "desk", node.AccountStatusChange{Archived: true}, caller); err != nil {
+				t.Fatal(err)
+			}
+			if err := n.SetAccountBlocked(ctx, key, "desk", true, "risk", domain.MissingAccountReject, caller); err != nil {
+				t.Fatal(err)
+			}
+			reset := n.(node.AccountPnlResetter)
+			if _, err := reset.ResetAccountPnl(ctx, "desk", "", caller); !errors.Is(err, domain.ErrConflict) {
+				t.Fatalf("manual archived reset: %v", err)
+			}
+			run := "job:2030-01-01T09:00:00.000000000Z"
+			for range 2 {
+				row, err := reset.ResetAccountPnl(ctx, "desk", run, caller)
+				if err != nil || row.Pnl != "0" || row.PnlHaltReason != "" || !row.Archived || !row.Blocked || row.BlockReason != "risk" {
+					t.Fatalf("archived reset: %+v %v", row, err)
+				}
+			}
+			if _, err := n.SetAccountArchived(ctx, key, "desk", node.AccountStatusChange{Archived: false}, caller); err != nil {
+				t.Fatal(err)
+			}
+			row, _, err := r.GetAccount(ctx, "desk")
+			if err != nil || row.Archived || !row.Blocked || row.Pnl != "0" {
+				t.Fatalf("reactivated: %+v %v", row, err)
+			}
+			if state == "realized" {
+				if err := n.SetAccountBlocked(ctx, key, "desk", false, "", domain.MissingAccountReject, caller); err != nil {
+					t.Fatal(err)
+				}
+				realizeResetPosition(t, n, "desk", "102")
+				row, err := reset.ResetAccountPnl(ctx, "desk", run, caller)
+				if err != nil || row.Pnl != "2" {
+					t.Fatalf("post-reactivation retry: %+v %v", row, err)
+				}
+			}
+			rows, err := r.ListAudit(ctx, 100)
+			if err != nil {
+				t.Fatal(err)
+			}
+			count := 0
+			for _, row := range rows {
+				if row.Action == domain.AuditActionResetAccountPnl {
+					count++
+					if state == "halted" && row.Detail.Code != domain.AuditDetailResetAccountPnlPreviousHalt {
+						t.Fatalf("halt audit: %+v", row)
+					}
+				}
+			}
+			if count != 1 {
+				t.Fatalf("reset audit count=%d", count)
+			}
+		})
+	}
+}
+
 func TestLocalNode_ForceResetUnsetAndRestoredHalt(t *testing.T) {
 	n, realm := newLocalNode(t)
 	ctx := systemCtx()

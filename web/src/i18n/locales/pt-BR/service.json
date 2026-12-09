@@ -46,6 +46,7 @@
       "multi": "Várias contas"
     },
     "singleAccount": "Uma conta: {{account}}",
+    "archivedAccount": "A conta {{account}} está arquivada. Reative-a antes de selecionar o modo de conta única.",
     "onlyAccount": "O Officer atua somente na conta {{account}}.",
     "createsAccount": "Ainda não existe nenhuma conta: o Officer cria a conta {{account}} e atua somente nela.",
     "otherAccounts": {

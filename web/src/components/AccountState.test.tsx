@@ -26,13 +26,22 @@ beforeEach(async () => {
 });
 
 describe("AccountStatusBadge", () => {
+  it.each([true, false])(
+    "keeps the archived badge with blocked=%s",
+    (blocked) => {
+      render(<AccountStatusBadge status="archived" blocked={blocked} />);
+      expect(screen.getByText("archived")).toBeVisible();
+      expect(screen.queryByText("active")).toBeNull();
+      expect(Boolean(screen.queryByText("blocked"))).toBe(blocked);
+    },
+  );
   it.each([
     { blocked: true, label: "blocked", tone: "danger" },
     { blocked: false, label: "active", tone: "ok" },
   ])(
     "shows $label in the $tone tone when blocked is $blocked",
     ({ blocked, label, tone }) => {
-      render(<AccountStatusBadge blocked={blocked} />);
+      render(<AccountStatusBadge status="active" blocked={blocked} />);
 
       const badge = screen.getByText(label);
       expect(badge).toHaveClass(

@@ -2890,7 +2890,7 @@ function CurrencyCell({
   noneLabel?: string;
   /** The route the edit calls; the button shows only when it is allowed. */
   editRoute: RouteId;
-  onEdit: () => void;
+  onEdit?: () => void;
 }) {
   const can = useCan();
   return (
@@ -2909,7 +2909,7 @@ function CurrencyCell({
           <AccountCurrencyOriginIcon origin={origin} />
         </span>
       )}
-      {can(editRoute) && (
+      {onEdit && can(editRoute) && (
         <EditButton
           size={28}
           style={{ marginLeft: "auto" }}
@@ -3494,6 +3494,7 @@ export function AccountsTable({
       <TableBody>
         {accounts.map((account) => {
           const title = account.title;
+          const active = account.status === "active";
           return (
             <TableRow
               key={account.code}
@@ -3529,7 +3530,7 @@ export function AccountsTable({
                     )}
                   </span>
                   <span className="ml-auto flex shrink-0 items-center">
-                    {can("accounts.update.put") && (
+                    {active && can("accounts.update.put") && (
                       <EditButton
                         size={28}
                         onClick={() => onEditAccount(account)}
@@ -3574,7 +3575,7 @@ export function AccountsTable({
                           onClick={() => onFilterGroup(account.group)}
                         />
                       )}
-                    {can("accounts.group.put") && (
+                    {active && can("accounts.group.put") && (
                       <EditButton
                         size={28}
                         onClick={() => onAssignGroup(account)}
@@ -3597,7 +3598,7 @@ export function AccountsTable({
                   editTitle={t("accounts.actions.editCurrencyTitle")}
                   editRoute="accounts.currency.put"
                   noneLabel={t("accounts.currencyCell.none")}
-                  onEdit={() => onEditCurrency(account)}
+                  onEdit={active ? () => onEditCurrency(account) : undefined}
                 />
               </TableCell>
 
@@ -3609,7 +3610,9 @@ export function AccountsTable({
               >
                 <AccountRealizedPnl
                   account={account}
-                  onReset={onResetPnl ? () => onResetPnl(account) : undefined}
+                  onReset={
+                    active && onResetPnl ? () => onResetPnl(account) : undefined
+                  }
                 />
               </TableCell>
 
@@ -3648,9 +3651,10 @@ export function AccountsTable({
                 title={account.blockReason || undefined}
               >
                 <div className="flex items-center gap-1">
-                  {/* The badge reports the effective state - what the engine
-                        does with the account's orders right now. */}
-                  <AccountStatusBadge blocked={account.blocked} />
+                  <AccountStatusBadge
+                    status={account.status}
+                    blocked={account.blocked}
+                  />
                   <div className="accounts-status-action-area">
                     {account.blocked && (
                       <ActionButton

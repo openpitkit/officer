@@ -209,6 +209,9 @@ func (n *localNode) ApplyAdjustment(
 		return domain.AccountAdjustmentRecord{}, err
 	}
 	defer done()
+	if err := n.rejectArchivedAccount(ctx, account); err != nil {
+		return domain.AccountAdjustmentRecord{}, err
+	}
 	source, err := eng.AccountID(account)
 	if err != nil {
 		return domain.AccountAdjustmentRecord{}, err

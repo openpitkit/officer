@@ -314,9 +314,17 @@ function normalizeAccount(v: unknown): Account {
   const o = isObject(v) ? v : {};
   const code = asString(pick(o, "code", "Code", "id", "Id", "ID"));
   const title = asString(pick(o, "title", "Title"));
+  const status = pick(o, "status", "Status");
+  if (status !== "active" && status !== "archived") {
+    throw new ApiError(
+      "Invalid account status in the API response",
+      "internal",
+    );
+  }
   const cascadeValue = pick(o, "currencyCascade", "CurrencyCascade");
   const cascade = isObject(cascadeValue) ? cascadeValue : {};
   return {
+    status,
     code,
     title,
     currency: asString(pick(o, "currency", "Currency")),

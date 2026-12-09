@@ -307,17 +307,19 @@ func (rt *restoreTx) restoreAccounts(ctx context.Context, accounts []backup.Acco
 		if err != nil {
 			return fmt.Errorf("store: restore account %q: %w", a.Code, err)
 		}
-		exists, err := rowExists(ctx, rt.tx, `SELECT 1 FROM account WHERE code = ?`, a.Code)
-		if err != nil {
-			return err
+		account := domain.Account{Code: domain.AccountID(a.Code), Title: a.Title}
+		err = rt.tx.QueryRowContext(ctx,
+			`SELECT id, archived FROM account WHERE code = ?`, a.Code,
+		).Scan(&account.EngineAccountID, &account.Archived)
+		exists := err == nil
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("store: inspect restored account %q: %w", a.Code, err)
 		}
 		if rt.skip(backup.SectionAccountsGroups, exists) {
 			continue
 		}
 		if exists {
-			if _, err := rt.tx.ExecContext(
-				ctx,
-				`UPDATE account
+			if _, err := rt.tx.ExecContext(ctx, `UPDATE account
 				 SET title = ?, group_id = ?, currency_asset_id = ?, pnl = ?, pnl_halt_reason = ?,
 				     notes = ?, blocked = ?, block_reason = ?, block_policy = ?, block_code = ?,
 				     block_details = ?, archived = ?
@@ -326,6 +328,12 @@ func (rt *restoreTx) restoreAccounts(ctx context.Context, accounts []backup.Acco
 				a.BlockReason, a.BlockPolicy, a.BlockCode, a.BlockDetails, a.Archived, a.Code,
 			); err != nil {
 				return fmt.Errorf("store: restore account %q: %w", a.Code, err)
+			}
+			// PrepareRestore admits one row per code. The update preserves
+			// its original identity and writes its final status.
+			if account.Archived != a.Archived {
+				account.Archived = a.Archived
+				rt.statusChanges = append(rt.statusChanges, account)
 			}
 		} else if _, err := rt.tx.ExecContext(
 			ctx,

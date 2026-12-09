@@ -236,6 +236,9 @@ func (n *localNode) applyExecutionReport(
 	if err := n.requireExecutionReportIDAvailable(ctx, in.ExternalID); err != nil {
 		return engine.ExecutionReportResult{}, err
 	}
+	if err := n.rejectArchivedAccount(ctx, account); err != nil {
+		return engine.ExecutionReportResult{}, err
+	}
 	source, err := eng.AccountID(account)
 	if err != nil {
 		return engine.ExecutionReportResult{}, err
@@ -510,6 +513,9 @@ func (n *localNode) recordWorkflowExecutionReport(
 	}
 	defer done()
 	if err := n.requireExecutionReportIDAvailable(ctx, in.ExternalID); err != nil {
+		return engine.ExecutionReportResult{}, err
+	}
+	if err := n.rejectArchivedAccount(ctx, account); err != nil {
 		return engine.ExecutionReportResult{}, err
 	}
 	source, err := eng.AccountID(account)
@@ -797,6 +803,9 @@ func (n *localNode) CheckOrder(
 ) (domain.CheckResult, error) {
 	eng, done := n.beginLaneRead()
 	defer done()
+	if err := n.rejectArchivedAccount(ctx, probe.Account); err != nil {
+		return domain.CheckResult{}, err
+	}
 	source, err := eng.CheckOrderModel(probe)
 	if err != nil {
 		return domain.CheckResult{}, err

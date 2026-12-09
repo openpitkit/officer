@@ -227,7 +227,7 @@ func TestServerToolSnapshot(t *testing.T) {
 		},
 		{
 			name: "update_account",
-			description: "Change an account's code and title; the title replaces the " +
+			description: "Archived accounts refuse edits with conflict. Change an account's code and title; the title replaces the " +
 				"stored one and an empty title clears it. A code change is refused with " +
 				"loosening_refused when the account is blocked, when it is in a blocked " +
 				"group or in a group with a group-scoped Spot Funds P&L bound, or when " +
@@ -237,11 +237,11 @@ func TestServerToolSnapshot(t *testing.T) {
 		},
 		{
 			name:        "set_account_status",
-			description: "Change an account's administrative status without changing its kill switch. An agent may archive an idle account but cannot reactivate it. Mutates Officer control-plane config. Protected and disabled by default.",
+			description: "Change an account's administrative status without changing its kill switch. Archival conflicts with unfinished orders, reservations, explicit or implicit fee duties and single-account defaults. Any stored rate limit prevents an agent from changing status. Requesting active always returns loosening_refused to an agent, even when already active. Mutates Officer control-plane config. Protected and disabled by default.",
 		},
 		{
 			name: "delete_account",
-			description: "Delete an account. An account with dependent rows is refused " +
+			description: "Delete an account. An archived account returns loosening_refused even with force. An account with dependent rows is refused " +
 				"with has_dependents unless force deletes them with it; a trading " +
 				"connection's fee account is refused with conflict, even with force. " +
 				"The delete is refused with loosening_refused, even with force, when " +

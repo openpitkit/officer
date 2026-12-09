@@ -251,15 +251,35 @@ kill-switch state. Officer excludes it from engine startup and rejects new
 orders against it. Reactivation loads the retained balances and limits.
 A blocked account stays blocked throughout both transitions.
 
-Finish outstanding orders and release reservations before archiving.
-Move fee duties to another account, including any implicit destination
-for unlinked fees. A status change returns HTTP 409 while a rate limit is
-configured because rebuilding the engine would reset the live windows.
-Actual transitions emit `update_account` with detail code `archive_account`
-or `reactivate_account`. Repeating the current status changes nothing.
+Finish outstanding orders and release held and incoming balances before
+archiving. Move explicit and implicit fee duties to another account. The
+current and saved single-account defaults cannot be archived. Single-account
+mode cannot select an archived account, including during restore.
 
-The protected MCP tool `set_account_status` requires its own grant.
-An agent may archive an idle account. Only an operator may reactivate it.
+While archived, an account cannot submit orders (including immediate and
+drop-copy orders), run order checks, process execution reports, receive
+balance or realized P&L adjustments, or reset P&L manually. Changing its code,
+title, group or currency (including clearing it), adding or replacing its
+barriers, and making it an explicit or implicit fee destination also fail
+with HTTP 409. Notes, block management and removal of stored barriers remain
+available. Unblocking does not reactivate an account. Scheduled P&L resets
+still apply to its stored balance of realized P&L.
+
+An operator's status change rebuilds the engine and resets rate-limit windows
+for all accounts, including other accounts. An online restore that rebuilds
+the engine has the same cost. A restore checks the resulting account mode,
+obligations and fee duties before committing. Each actual transition of an
+existing account, including during restore, emits `update_account` with detail
+code `archive_account` or `reactivate_account`. Unchanged and skipped rows emit
+no transition.
+
+The protected MCP tool `set_account_status` requires its own grant. An agent
+can archive an idle account only when no rate limit is stored, including on
+archived accounts. Repeating `archived` is a no-op. Requesting `active` always
+returns `loosening_refused` for an agent, even when already active. An agent
+cannot delete an archived account. A tighten-only restore cannot reactivate
+an account or change its status with rate limits present before or after
+restore.
 
 ## Realized account P&L reset
 
@@ -572,6 +592,11 @@ answers any code its REST operation documents - most often `validation`,
 `currency_change_blocked`, `terminal_order`, `venue_order_managed` or the
 retryable `engine_restarting` - except that the default group `-` given as
 `group` is refused with `validation`, where REST answers `reserved_group`.
+
+Setting or clearing an archived account's currency returns HTTP 409
+`conflict` with the standard error code and message. A refusal due to
+economic state returns HTTP 409 `currency_change_blocked` with the currency
+field, path, constraint and target.
 
 A REST `currency_change_blocked` error also carries `reasons` when the guard
 reports blocking facts. Each fact names the affected `account` and its `kind`:
@@ -912,7 +937,9 @@ an asset on rate, order-size and position limits on these paths:
 
 Both return the stored barrier, with `201 Created` for POST and `200 OK` for PUT.
 A POST to an existing key returns `409` with code `limit_exists` and leaves the
-barrier intact. Use PUT to edit the barrier.
+barrier intact. Use PUT to edit the barrier. POST and PUT both return
+`409` with code `conflict` for an archived account, including all three
+Spot Funds P&L bounds.
 
 Every body above accepts `mode` with one of the values `reject`,
 `review_without_hold` or `review_with_hold`. An absent or empty mode means
@@ -1069,7 +1096,10 @@ none named, the one existing account, or a new account `default` when there is
 none. Several accounts without one named are refused with 422 with constraint
 `required` at pointer `/account`, and a running single-account mode accepts
 only its own account (409 `accounts_not_managed`: put `multi` into effect
-first). A database reset or a backup restore that changes the stored choice is
+first). An archived account, named or selected automatically, is refused
+with 409 `conflict`. If a restore removed the running default, selecting it
+again cancels a pending switch. Officer recreates it at startup.
+A database reset or a backup restore that changes the stored choice is
 reported by `restartRequired` too.
 
 While the mode runs:

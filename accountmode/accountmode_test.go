@@ -32,6 +32,7 @@ import (
 	"go.openpit.dev/officer/engine"
 	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/backend"
+	"go.openpit.dev/officer/framework/backup"
 	"go.openpit.dev/officer/framework/businesscsv"
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/node"
@@ -259,6 +260,104 @@ func TestRealmsInOneProcessKeepTheirOwnMode(t *testing.T) {
 	}
 }
 
+func TestLoadRequiresAccountModeHost(t *testing.T) {
+	decorated := struct{ node.Node }{newTestNode(t)}
+	if _, err := Load(t.Context(), decorated); err == nil || !strings.Contains(err.Error(), "AccountModeHost") {
+		t.Fatalf("load without AccountModeHost: %v", err)
+	}
+}
+
+func TestArchivedSingleDefault(t *testing.T) {
+	ctx := clientContext()
+	n := newTestNode(t)
+	createAccounts(t, n, desk)
+	caller := auth.SystemCaller()
+	key := node.NewMutationKey()
+	set := func(archived bool) error {
+		_, err := n.SetAccountArchived(ctx, key, desk, node.AccountStatusChange{Archived: archived}, caller)
+		return err
+	}
+	refused := func(err error) {
+		t.Helper()
+		if !errors.Is(err, domain.ErrConflict) || !strings.Contains(err.Error(), "desk") || !strings.Contains(err.Error(), "single-account") {
+			t.Fatalf("single-account refusal: %v", err)
+		}
+	}
+	if err := set(true); err != nil {
+		t.Fatal(err)
+	}
+	cp := newTestControlPlane(t, n, backend.EveryAccount{})
+	for _, code := range []string{"desk", ""} {
+		_, err := Apply(ctx, cp, Request{Mode: ModeSingle, Account: code})
+		refused(err)
+	}
+	storeSettings(t, n, [2]string{SettingKeyMode, "single:desk"})
+	_, err := Load(ctx, n)
+	refused(err)
+	if err := set(false); err != nil {
+		t.Fatal(err)
+	}
+	scope, err := Load(ctx, n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storeSettings(t, n, [2]string{SettingKeyMode, ModeMulti})
+	refused(set(true))
+	if scope.Features().Account != desk {
+		t.Fatal("running default changed")
+	}
+}
+
+func TestArchiveSavedModeAndPartialRestore(t *testing.T) {
+	ctx := clientContext()
+	n := newTestNode(t)
+	createAccounts(t, n, desk)
+	scope, err := Load(ctx, n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp := newTestControlPlane(t, n, scope)
+	if _, err := Apply(ctx, cp, Request{Mode: ModeSingle, Account: "desk"}); err != nil {
+		t.Fatal(err)
+	}
+	key := node.NewMutationKey()
+	caller := auth.SystemCaller()
+	set := func() error {
+		_, err := n.SetAccountArchived(ctx, key, desk, node.AccountStatusChange{Archived: true}, caller)
+		return err
+	}
+	if err := set(); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("archive saved default: %v", err)
+	}
+	archive, err := n.ExportBackup(ctx, key, backup.Scope{All: true}, caller)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive.Data.Accounts[0].Archived = true
+	restore := func(section backup.Section) {
+		t.Helper()
+		_, _, err := n.RestoreBackup(ctx, key, archive, backup.RestoreOptions{Mode: backup.RestoreModeOverwrite, Scope: backup.Scope{Sections: []backup.Section{section}}}, caller)
+		if !errors.Is(err, domain.ErrConflict) || !strings.Contains(err.Error(), "desk") {
+			t.Fatalf("restore %s: %v", section, err)
+		}
+	}
+	restore(backup.SectionAccountsGroups)
+	if row, _, err := n.GetAccountState(ctx, desk); err != nil || row.Archived {
+		t.Fatalf("refused restore committed: %+v %v", row, err)
+	}
+	if _, err := Apply(ctx, cp, Request{Mode: ModeMulti}); err != nil {
+		t.Fatal(err)
+	}
+	if err := set(); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.SetSetting(ctx, key, SettingKeyMode, "single:desk", caller); !errors.Is(err, domain.ErrConflict) || !strings.Contains(err.Error(), "desk") {
+		t.Fatalf("save archived default: %v", err)
+	}
+	restore(backup.SectionGeneralSettings)
+	assertStored(t, n, ModeMulti, "")
+}
+
 func TestLoadRecreatesMissingDefaultAccount(t *testing.T) {
 	ctx := context.Background()
 	n := newTestNode(t)
@@ -380,6 +479,18 @@ func TestReadReportsStoredChoice(t *testing.T) {
 	}
 }
 
+func TestReselectMissingRunningDefault(t *testing.T) {
+	ctx := clientContext()
+	n := newTestNode(t)
+	cp := newTestControlPlane(t, n, singleAccount{account: desk, inner: backend.EveryAccount{}})
+	if _, err := Apply(ctx, cp, Request{Mode: ModeMulti}); err != nil {
+		t.Fatal(err)
+	}
+	state, err := Apply(ctx, cp, Request{Mode: ModeSingle})
+	assertState(t, state, err, ModeSingle, desk, desk, false)
+	assertStored(t, n, ModeSingle, desk)
+}
+
 func TestApplyMulti(t *testing.T) {
 	ctx := clientContext()
 	t.Run("running multi", func(t *testing.T) {
@@ -393,7 +504,15 @@ func TestApplyMulti(t *testing.T) {
 		n := newTestNode(t)
 		createAccounts(t, n, desk)
 		storeSettings(t, n, [2]string{SettingKeyMode, "single:desk"})
-		cp := newTestControlPlane(t, n, singleAccount{account: desk, inner: backend.EveryAccount{}})
+		scope := singleAccount{account: desk, inner: backend.EveryAccount{}}
+		cp := newTestControlPlane(t, n, scope)
+		err := cp.SetAccountStatus(ctx, desk, domain.AccountStatusArchived)
+		if !errors.Is(err, domain.ErrAccountsNotManaged) {
+			t.Fatalf("SetAccountStatus = %v, want ErrAccountsNotManaged", err)
+		}
+		if !strings.Contains(err.Error(), `"desk"`) || !strings.Contains(err.Error(), "single-account mode") {
+			t.Fatalf("SetAccountStatus = %v, want account and mode", err)
+		}
 		state, err := Apply(ctx, cp, Request{Mode: ModeMulti})
 		assertState(t, state, err, ModeMulti, "", desk, true)
 		assertStored(t, n, ModeMulti, "")

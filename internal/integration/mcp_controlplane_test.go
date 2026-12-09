@@ -26,9 +26,12 @@ import (
 	"testing"
 	"time"
 
+	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/backend"
+	"go.openpit.dev/officer/framework/backup"
 	"go.openpit.dev/officer/framework/domain"
 	frameworkmcp "go.openpit.dev/officer/framework/mcp"
+	"go.openpit.dev/officer/framework/node"
 	httpx "go.openpit.dev/officer/framework/web/httpapi"
 )
 
@@ -341,25 +344,200 @@ func TestDeleteGroupToolRefusesBlockedGroup(t *testing.T) {
 	requireGone(t, "group open", err)
 }
 
-func TestArchiveDoesNotResetLiveRateWindows(t *testing.T) {
+func TestArchiveLazyFeeLookup(t *testing.T) {
 	t.Parallel()
 	ctx := systemCtx()
-	service, _ := controlPlaneTools(t)
-	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk"}); err != nil {
+	n, realm := newLocalNode(t)
+	svc := newOfficerService(t, n, nil, nil)
+	for _, code := range []domain.AccountID{"desk", "other"} {
+		if _, err := svc.CreateAccount(ctx, domain.Account{Code: code}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	connection, err := realm.CreateTradingConnection(ctx, domain.TradingConnection{
+		Provider: domain.TradingProviderAlpaca, Label: "Alpaca paper", Mode: domain.TradingModePaper,
+		VenueIdentity: "venue-account-1", Credentials: `{"key":"secret"}`})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.PutRateLimit(ctx, domain.LimitRate{
-		Mode: domain.RuleModeReject, Scope: domain.ScopeBroker, Window: time.Minute, MaxOrders: 1,
-	}, domain.LimitWriteAdd, domain.MissingAccountReject); err != nil {
+	if err := realm.PutTradingAccess(ctx, domain.TradingAccess{Account: "desk", Connection: connection.ExternalID}); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.SetAccountStatus(ctx, "desk", "archived"); !errors.Is(err, domain.ErrConflict) {
-		t.Fatalf("archive with an active rate policy: %v", err)
+	if err := svc.SetAccountStatus(ctx, "other", "archived"); err != nil {
+		t.Fatalf("unrelated account needs runtime: %v", err)
 	}
-	account, _, err := service.GetAccountState(ctx, "desk")
-	if err != nil || account.Archived || account.Blocked {
-		t.Fatalf("after refusal: %+v, %v", account, err)
+	if err := svc.SetAccountStatus(ctx, "desk", "archived"); !errors.Is(err, domain.ErrNotImplemented) {
+		t.Fatalf("missing runtime: %v", err)
 	}
+}
+
+func TestArchiveRateWindowsAndAdministration(t *testing.T) {
+	t.Parallel()
+	ctx := systemCtx()
+	agent := auth.ContextWithCaller(ctx, domain.Caller{Source: domain.SourceMCP, Principal: domain.PrincipalOperator})
+	svc, _ := controlPlaneTools(t)
+	for _, code := range []domain.AccountID{"desk", "live"} {
+		if _, err := svc.CreateAccount(ctx, domain.Account{Code: code}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := svc.SetAccountStatus(ctx, "desk", " archived "); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("invalid status: %v", err)
+	}
+	rate := domain.LimitRate{Mode: domain.RuleModeReject, Scope: domain.ScopeAccount, Account: "desk", Window: time.Minute, MaxOrders: 1}
+	if _, err := svc.PutRateLimit(ctx, rate, domain.LimitWriteAdd, domain.MissingAccountReject); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SetAccountStatus(agent, "desk", "archived"); !errors.Is(err, domain.ErrLoosening) {
+		t.Fatalf("agent with live rate: %v", err)
+	}
+	if err := svc.SetAccountStatus(ctx, "desk", "archived"); err != nil {
+		t.Fatalf("operator archive: %v", err)
+	}
+	if err := svc.SetAccountStatus(agent, "live", "archived"); !errors.Is(err, domain.ErrLoosening) {
+		t.Fatalf("agent with only archived rate: %v", err)
+	}
+	if err := svc.SetAccountStatus(agent, "live", "active"); !errors.Is(err, domain.ErrLoosening) {
+		t.Fatalf("agent repeats active: %v", err)
+	}
+	overview, err := svc.Overview(ctx, time.Time{})
+	if err != nil || overview.Counts.Accounts != 2 || overview.Counts.AccountsActive != 1 {
+		t.Fatalf("overview: %+v %v", overview.Counts, err)
+	}
+	if err := svc.SetAccountStatus(ctx, "desk", "active"); err != nil {
+		t.Fatalf("operator reactivation with own rate: %v", err)
+	}
+	if err := svc.SetAccountStatus(ctx, "desk", "archived"); err != nil {
+		t.Fatal(err)
+	}
+	rate.Account = "live"
+	if _, err := svc.PutRateLimit(ctx, rate, domain.LimitWriteAdd, domain.MissingAccountReject); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DeleteLimit(ctx, node.LimitTarget{Policy: domain.PolicyRateLimit, Mode: rate.Mode, Scope: rate.Scope, Account: "desk"}); err != nil {
+		t.Fatalf("delete archived limit: %v", err)
+	}
+	account, limits, err := svc.GetAccountState(ctx, "desk")
+	if err != nil || !account.Archived || account.Blocked || len(limits.RateLimits) != 0 {
+		t.Fatalf("after delete: %+v %+v %v", account, limits, err)
+	}
+	rows, err := svc.ListAudit(ctx, 1)
+	if err != nil || len(rows) != 1 || rows[0].Action != domain.AuditActionDeleteLimit || rows[0].Account != "desk" {
+		t.Fatalf("delete audit: %+v %v", rows, err)
+	}
+}
+
+func TestArchiveRestoreAccountIdentity(t *testing.T) {
+	t.Parallel()
+	for _, code := range []domain.AccountID{"desk", "new"} {
+		t.Run(code.String(), func(t *testing.T) {
+			ctx := systemCtx()
+			n, realm := newLocalNode(t)
+			key, caller := node.NewMutationKey(), auth.SystemCaller()
+			if _, err := n.CreateAccount(ctx, key, domain.Account{Code: "desk"}, caller); err != nil {
+				t.Fatal(err)
+			}
+			scope := backup.Scope{Sections: []backup.Section{backup.SectionAccountsGroups}}
+			archive, err := n.ExportBackup(ctx, key, scope, caller)
+			if err != nil {
+				t.Fatal(err)
+			}
+			opts := backup.RestoreOptions{Scope: scope, Mode: backup.RestoreModeOverwrite}
+			archive.Data.Accounts = []backup.Account{{Code: code.String(), Archived: true}, {Code: code.String()}}
+			if _, _, err := n.RestoreBackup(ctx, key, archive, opts, caller); !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), code.String()) {
+				t.Errorf("duplicate account %q: %v", code, err)
+			}
+			if code == "new" {
+				archive.Data.Accounts = archive.Data.Accounts[:1]
+				if _, _, err := n.RestoreBackup(ctx, key, archive, opts, caller); err != nil {
+					t.Fatal(err)
+				}
+			}
+			row, ok, err := realm.GetAccount(ctx, code)
+			if err != nil || !ok || row.Archived != (code == "new") {
+				t.Fatalf("restored account: %+v %v", row, err)
+			}
+			rows, err := realm.ListAudit(ctx, 100)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, row := range rows {
+				if row.Detail.Code == domain.AuditDetailArchiveAccount || row.Detail.Code == domain.AuditDetailReactivateAccount {
+					t.Errorf("unexpected transition: %s %s", row.Account, row.Detail.Code)
+				}
+			}
+		})
+	}
+}
+
+func TestArchiveRestoreAuthorityAndAudit(t *testing.T) {
+	t.Parallel()
+	ctx := systemCtx()
+	n, realm := newLocalNode(t)
+	caller := auth.SystemCaller()
+	agent := domain.Caller{Source: domain.SourceMCP, Principal: domain.PrincipalOperator}
+	key := node.NewMutationKey()
+	if _, err := n.CreateAccount(ctx, key, domain.Account{Code: "desk"}, caller); err != nil {
+		t.Fatal(err)
+	}
+	scope := backup.Scope{Sections: []backup.Section{backup.SectionAccountsGroups, backup.SectionRiskLimits}}
+	archive, err := n.ExportBackup(ctx, key, scope, caller)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restore := func(who domain.Caller, mode backup.RestoreMode, archived bool, want error) {
+		t.Helper()
+		archive.Data.Accounts[0].Archived = archived
+		if _, _, err := n.RestoreBackup(ctx, key, archive, backup.RestoreOptions{Scope: scope, Mode: mode}, who); !errors.Is(err, want) {
+			t.Fatalf("restore archived=%t as %s: %v want %v", archived, who.Source, err, want)
+		}
+	}
+	check := func(archived bool, want int) {
+		t.Helper()
+		account, ok, err := realm.GetAccount(ctx, "desk")
+		if err != nil || !ok || account.Archived != archived {
+			t.Fatalf("restore state: %+v %v", account, err)
+		}
+		rows, err := realm.ListAudit(ctx, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var changes []domain.AuditRow
+		for _, row := range rows {
+			if row.Action == domain.AuditActionUpdateAccount && row.Account == "desk" {
+				changes = append(changes, row)
+			}
+		}
+		if len(changes) != want {
+			t.Fatalf("status audit count = %d, want %d", len(changes), want)
+		}
+		for i, row := range changes {
+			if (want-i)%2 == 1 && row.Detail.Code != domain.AuditDetailArchiveAccount || (want-i)%2 == 0 && row.Detail.Code != domain.AuditDetailReactivateAccount {
+				t.Fatalf("audit direction: %+v", row)
+			}
+		}
+	}
+	restore(agent, backup.RestoreModeOverwrite, true, nil)
+	check(true, 1)
+	restore(agent, backup.RestoreModeOverwrite, false, domain.ErrLoosening)
+	check(true, 1)
+	restore(agent, backup.RestoreModeInsertMissing, false, nil)
+	restore(caller, backup.RestoreModeOverwrite, true, nil)
+	check(true, 1)
+	restore(caller, backup.RestoreModeOverwrite, false, nil)
+	check(false, 2)
+	rate := domain.LimitRate{Mode: domain.RuleModeReject, Scope: domain.ScopeBroker, Window: time.Minute, MaxOrders: 1}
+	archive.Data.RateLimits = []domain.LimitRate{rate}
+	restore(agent, backup.RestoreModeOverwrite, true, domain.ErrLoosening)
+	check(false, 2)
+	archive.Data.RateLimits = nil
+	if _, err := n.PutRateLimit(ctx, key, rate, domain.LimitWriteAdd, domain.MissingAccountReject, caller); err != nil {
+		t.Fatal(err)
+	}
+	restore(agent, backup.RestoreModeReplaceAll, true, domain.ErrLoosening)
+	check(false, 2)
+	restore(caller, backup.RestoreModeOverwrite, true, nil)
+	check(true, 3)
 }
 
 func TestAgentCannotReactivateAccount(t *testing.T) {

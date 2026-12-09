@@ -36,7 +36,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -44,6 +43,7 @@ import (
 	"go.openpit.dev/officer/framework/backend"
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/node"
+	"go.openpit.dev/officer/internal/store/relational/modesetting"
 )
 
 // The realm setting that holds the account mode, and the modes.
@@ -53,17 +53,17 @@ const (
 	// One value keeps the mode and its account in one write, so no reader and
 	// no other writer ever sees one without the other. It is absent until a
 	// mode is chosen, which behaves as ModeMulti.
-	SettingKeyMode = "account_mode"
+	SettingKeyMode = modesetting.Key
 
 	// ModeSingle fixes every client request to the default account.
-	ModeSingle = "single"
+	ModeSingle = modesetting.Single
 	// ModeMulti lets clients see and choose every account and group.
-	ModeMulti = "multi"
+	ModeMulti = modesetting.Multi
 )
 
 // singlePrefix opens a stored ModeSingle choice; the default account's code
 // follows it.
-const singlePrefix = ModeSingle + ":"
+const singlePrefix = modesetting.Prefix
 
 // defaultAccount is the code of the account Apply creates when single-account
 // mode is chosen while no account exists.
@@ -83,7 +83,12 @@ const defaultAccount domain.AccountID = "default"
 // In single-account mode a default account that no longer exists (a backup
 // restore or a database edit removed it) is recreated through the node,
 // audited as a system action. Nothing else is ever created implicitly.
+// The node must implement node.AccountModeHost to protect both defaults.
 func Load(ctx context.Context, n node.Node) (*Scope, error) {
+	host, ok := n.(node.AccountModeHost)
+	if !ok {
+		return nil, fmt.Errorf("accountmode: node must implement node.AccountModeHost")
+	}
 	_, features, err := readStored(ctx, n)
 	if err != nil {
 		return nil, err
@@ -99,6 +104,14 @@ func Load(ctx context.Context, n node.Node) (*Scope, error) {
 	}
 	scope := &Scope{}
 	scope.set(strategy)
+	if err := host.SetAccountModeGuard(node.AccountModeGuard{
+		Key:             SettingKeyMode,
+		Default:         modesetting.Default,
+		Current:         func() domain.AccountID { return scope.Features().Account },
+		ArchivedDefault: modesetting.ArchivedDefault,
+	}); err != nil {
+		return nil, err
+	}
 	return scope, nil
 }
 
@@ -107,7 +120,11 @@ func Load(ctx context.Context, n node.Node) (*Scope, error) {
 func ensureDefaultAccount(
 	ctx context.Context, n node.Node, account domain.AccountID,
 ) error {
-	if _, _, err := n.GetAccountState(ctx, account); err != nil {
+	row, _, err := n.GetAccountState(ctx, account)
+	if err == nil && row.Archived {
+		return modesetting.ArchivedDefault(account)
+	}
+	if err != nil {
 		if !errors.Is(err, domain.ErrNotFound) {
 			return fmt.Errorf(
 				"accountmode: read default account %q: %w", account, err,
@@ -250,28 +267,15 @@ func readStored(
 	if !chosen {
 		return State{}, backend.AccountFeatures{}, nil
 	}
-	account, single := strings.CutPrefix(value, singlePrefix)
-	switch {
-	case value == ModeMulti:
-		mode := ModeMulti
-		return State{Mode: &mode}, backend.AccountFeatures{}, nil
-	case single:
-		// The cause is kept as text: a stored setting is not a client's
-		// invalid input.
-		if err := domain.ValidateAccountID(domain.AccountID(account)); err != nil {
-			return State{}, backend.AccountFeatures{}, fmt.Errorf(
-				"accountmode: setting %s does not hold the default account "+
-					"single-account mode needs: %v", SettingKeyMode, err,
-			)
-		}
-		mode := ModeSingle
-		return State{Mode: &mode, Account: account},
-			backend.AccountFeatures{Account: domain.AccountID(account)}, nil
-	default:
-		return State{}, backend.AccountFeatures{}, fmt.Errorf(
-			"accountmode: setting %s holds unknown mode %q", SettingKeyMode, value,
-		)
+	account, err := modesetting.Default(value)
+	if err != nil {
+		return State{}, backend.AccountFeatures{}, err
 	}
+	mode := ModeMulti
+	if account != "" {
+		mode = ModeSingle
+	}
+	return State{Mode: &mode, Account: account.String()}, backend.AccountFeatures{Account: account}, nil
 }
 
 // singleAccount applies single-account mode before the inner scope. A client
@@ -618,7 +622,8 @@ func live(scope *Scope, gate SetupGate) (bool, error) {
 func singleModeAccount(
 	ctx context.Context, cp backend.ControlPlane, requested domain.AccountID,
 ) (domain.AccountID, error) {
-	if running := cp.AccountFeatures(); !running.Accounts() {
+	running := cp.AccountFeatures()
+	if !running.Accounts() {
 		if requested != "" && requested != running.Account {
 			return "", fmt.Errorf(
 				"single-account mode runs with its default account: to choose "+
@@ -626,14 +631,22 @@ func singleModeAccount(
 				domain.ErrAccountsNotManaged,
 			)
 		}
-		return running.Account, nil
+		requested = running.Account
 	}
 	if requested != "" {
-		if _, _, err := cp.GetAccountState(ctx, requested); err != nil {
+		row, _, err := cp.GetAccountState(ctx, requested)
+		if err != nil {
 			if errors.Is(err, domain.ErrNotFound) {
+				if !running.Accounts() {
+					// Load recreates a running default removed by restore.
+					return requested, nil
+				}
 				return "", domain.NewAccountMissingError(requested)
 			}
 			return "", err
+		}
+		if row.Archived {
+			return "", modesetting.ArchivedDefault(requested)
 		}
 		return requested, nil
 	}
@@ -651,6 +664,9 @@ func singleModeAccount(
 		}
 		return created.Code, nil
 	case 1:
+		if accounts[0].Archived {
+			return "", modesetting.ArchivedDefault(accounts[0].Code)
+		}
 		return accounts[0].Code, nil
 	default:
 		return "", domain.NewValidationError(

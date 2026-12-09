@@ -93,6 +93,21 @@ type AuditEntry struct {
 	Source domain.Source
 }
 
+// AccountStatusAudit records a transition using the destination identity.
+func AccountStatusAudit(account domain.Account, archived bool) AuditEntry {
+	detail := domain.AuditDetailReactivateAccount
+	if archived {
+		detail = domain.AuditDetailArchiveAccount
+	}
+	return AuditEntry{
+		Action:          domain.AuditActionUpdateAccount,
+		AccountIdentity: account.EngineAccountID,
+		Account:         account.Code,
+		AccountTitle:    account.Title,
+		Detail:          domain.NewAuditDetail(detail, domain.AuditDetailParams{"account": account.Code.String()}),
+	}
+}
+
 // EventAttestor signs or intentionally skips one just-appended order event
 // before the surrounding store transaction commits.
 type EventAttestor func(

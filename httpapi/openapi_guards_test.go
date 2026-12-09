@@ -84,6 +84,48 @@ func TestOpenAPIAssetRegistration(t *testing.T) {
 	}
 }
 
+func TestOpenAPIArchivedConflicts(t *testing.T) {
+	spec := string(openapiSpec)
+	responses, ok := openAPIComponents(strings.Split(spec, "\n"), "responses")
+	if !ok {
+		t.Fatal("OpenAPI responses are missing")
+	}
+	operations := make(map[string]string)
+	for _, op := range openAPIOperations(spec) {
+		operations[op.Method+" "+op.Path] = strings.Join(op.Lines, "\n")
+	}
+	check := func(route, response string, required ...string) {
+		t.Helper()
+		ref := "        \"409\":\n          $ref: \"#/components/responses/" + response + "\""
+		if !strings.Contains(operations[route], ref) {
+			t.Errorf("%s: missing 409 %s", route, response)
+		}
+		body := responses[response]
+		for _, part := range append(required, "`conflict`", "#/components/schemas/Error") {
+			if !strings.Contains(body, part) {
+				t.Errorf("%s: 409 missing %s", route, part)
+			}
+		}
+	}
+	const group = "PUT /accounts/{code}/group"
+	if !strings.Contains(operations[group], "archived account returns 409 `conflict`") {
+		t.Errorf("%s: missing archived account refusal", group)
+	}
+	check(group, "AccountGroupConflictError", "`currency_change_blocked`", "`accounts_not_managed`",
+		"anyOf:", "#/components/schemas/CurrencyChangeBlockedError")
+	check("PUT /accounts/{code}/currency", "CurrencyChangeBlockedOrArchivedError",
+		"anyOf:", "#/components/schemas/CurrencyChangeBlockedError")
+	check("PUT /account-mode", "AccountSetConflictError", "`accounts_not_managed`", "an archived account")
+	for _, path := range []string{"rate", "order-size", "position"} {
+		check("POST /limits/"+path, "LimitExistsError", "`limit_exists`")
+	}
+	for _, axis := range []string{"", "unrealized-", "total-"} {
+		path := "/limits/spot-funds-" + axis + "pnl-bounds"
+		check("POST "+path, "LimitExistsOrPnlBoundCurrencyMismatchError", "`limit_exists`", "pnl_bound_currency_mismatch")
+		check("PUT "+path, "PnlBoundCurrencyMismatchError", "pnl_bound_currency_mismatch")
+	}
+}
+
 func TestOpenAPIOrderSizeModesContract(t *testing.T) {
 	spec := string(openapiSpec)
 	lines := strings.Split(spec, "\n")

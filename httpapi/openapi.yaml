@@ -223,6 +223,11 @@ paths:
         The trading runtime stops before restore and restarts afterwards,
         after both success and failure.
         Trading scope restrictions are described by BackupScope.
+        A rebuild resets rate-limit windows for all accounts. An operator can
+        restore account status with rate limits. A tighten-only caller cannot
+        reactivate accounts or change status with rate limits before or after
+        restore. The resulting single-account default cannot be archived.
+        Each changed status is audited after history import, before commit.
         A release build refuses the archive it would restore (archiveFile when
         non-empty, otherwise archive) if marked nonRelease, with 422
         non_release_archive before decoding its data. Such disposable archives
@@ -1447,7 +1452,11 @@ paths:
       description: >
         Keeps the account, history and kill-switch state. Outstanding orders,
         reservations and fee duties prevent archival. Reactivation restores the
-        account in the engine. A configured rate limit prevents either change.
+        account in the engine. The running and saved single-account defaults
+        cannot be archived. An operator's status change rebuilds the engine
+        and resets rate-limit windows on all accounts, including other accounts.
+        Requesting active as an agent is refused even if already active. An
+        agent cannot change status while any stored rate limit exists.
       tags: [accounts]
       requestBody:
         required: true
@@ -1486,6 +1495,8 @@ paths:
           $ref: "#/components/responses/NotFoundError"
         "409":
           $ref: "#/components/responses/ConflictError"
+        "501":
+          $ref: "#/components/responses/NotImplementedError"
         "500":
           $ref: "#/components/responses/InternalError"
         "503":
@@ -1499,7 +1510,8 @@ paths:
       summary: Set (or clear) account group membership
       description: >
         Assigns the account to a group. Pass an empty string to clear group
-        membership. The move returns 409 `currency_change_blocked` when it would
+        membership. An archived account returns 409 `conflict`.
+        The move returns 409 `currency_change_blocked` when it would
         alter the account's effective currency while the account has any
         non-zero balance, position, cost-basis, or P&L value. An account with a
         currency of its own resolves through no group tier, so its membership
@@ -1544,7 +1556,7 @@ paths:
         "404":
           $ref: "#/components/responses/AccountMissingOrNotFoundError"
         "409":
-          $ref: "#/components/responses/CurrencyChangeBlockedOrAccountsNotManagedError"
+          $ref: "#/components/responses/AccountGroupConflictError"
         "500":
           $ref: "#/components/responses/InternalError"
         "503":
@@ -1559,8 +1571,9 @@ paths:
       description: >
         Sets the account-level currency asset code. Pass an empty string to clear
         the account tier and inherit from group/default tiers. Changing the
-        effective currency returns 409 when the account has any non-zero balance,
-        position, cost-basis, or P&L value.
+        effective currency returns 409 `currency_change_blocked` when the account
+        has any non-zero balance, position, cost-basis, or P&L value. Setting
+        or clearing currency on an archived account returns 409 `conflict`.
       tags: [accounts]
       parameters:
         - $ref: "#/components/parameters/MissingAssetOptional"
@@ -1598,7 +1611,7 @@ paths:
         "404":
           $ref: "#/components/responses/CurrencyAssetMissingError"
         "409":
-          $ref: "#/components/responses/CurrencyChangeBlockedError"
+          $ref: "#/components/responses/CurrencyChangeBlockedOrArchivedError"
         "422":
           $ref: "#/components/responses/ValidationError"
         "500":
@@ -2340,6 +2353,8 @@ paths:
           $ref: "#/components/responses/UnsupportedMediaTypeError"
         "404":
           $ref: "#/components/responses/WriteIdentityMissingError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
         "500":
           $ref: "#/components/responses/InternalError"
         "503":
@@ -2889,6 +2904,8 @@ paths:
           $ref: "#/components/responses/ForeignRequestError"
         "415":
           $ref: "#/components/responses/UnsupportedMediaTypeError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
         "500":
           $ref: "#/components/responses/InternalError"
         "503":
@@ -3592,6 +3609,8 @@ paths:
           $ref: "#/components/responses/UnsupportedMediaTypeError"
         "404":
           $ref: "#/components/responses/WriteIdentityMissingError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
         "501":
           $ref: "#/components/responses/NotImplementedError"
         "503":
@@ -3676,6 +3695,8 @@ paths:
           $ref: "#/components/responses/UnsupportedMediaTypeError"
         "404":
           $ref: "#/components/responses/WriteIdentityMissingError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
         "501":
           $ref: "#/components/responses/NotImplementedError"
         "503":
@@ -3765,6 +3786,8 @@ paths:
           $ref: "#/components/responses/UnsupportedMediaTypeError"
         "404":
           $ref: "#/components/responses/WriteIdentityMissingError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
         "501":
           $ref: "#/components/responses/NotImplementedError"
         "503":
@@ -4547,10 +4570,12 @@ paths:
         which must exist (404 `account_missing`); with none named, the one
         existing account, or a new account `default` when there is none -
         several accounts without one named are refused with 422 `required` at
-        `/account`. While the process
-        runs single-account mode only its own default account is accepted:
-        choosing another one needs multi-account mode in effect first (409
-        `accounts_not_managed`). A refused request stores nothing.
+        `/account`. An archived default, named or selected automatically,
+        returns 409 `conflict`. In single-account mode only the running
+        default can be selected, even if a restore removed it. Officer
+        recreates a missing default on startup. Choosing another account
+        requires multi-account mode in effect first (409 `accounts_not_managed`).
+        A refused request stores nothing.
       tags: [account-mode]
       requestBody:
         required: true
@@ -4582,7 +4607,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/AccountMissingError"
         "409":
-          $ref: "#/components/responses/AccountsNotManagedError"
+          $ref: "#/components/responses/AccountSetConflictError"
         "422":
           $ref: "#/components/responses/ValidationError"
         "500":
@@ -7179,7 +7204,8 @@ components:
     LimitExistsError:
       description: >-
         A barrier with this key already exists (`limit_exists`).
-        Use PUT to change it.
+        Use PUT to change it. An archived account refuses new barriers
+        (`conflict`).
       content:
         application/json:
           schema:
@@ -7190,6 +7216,7 @@ components:
         A barrier with this key already exists (`limit_exists`). Use PUT to
         change it. For `pnl_bound_currency_mismatch`, see the currency
         requirement for Spot Funds P&L bounds in `PnlBoundCurrencyMismatchError`.
+        An archived account refuses new bounds (`conflict`).
       content:
         application/json:
           schema:
@@ -7201,7 +7228,8 @@ components:
         currency (account, group, then default group). An account a
         `missingAccount=create` request would create takes the default group's
         currency. No resolved currency or a different bound currency is refused
-        (pnl_bound_currency_mismatch).
+        (`pnl_bound_currency_mismatch`). An archived account refuses changes
+        to its bounds (`conflict`).
       content:
         application/json:
           schema:
@@ -7308,8 +7336,9 @@ components:
 
     AccountSetConflictError:
       description: >-
-        Resource conflict (`conflict`), including an existing code, protected
-        runtime state, or a configured dependency that prevents the mutation;
+        Resource conflict (`conflict`), including an archived account,
+        an existing code, protected runtime state, or a configured dependency
+        that prevents the mutation;
         or, when the server runs in single-account mode, a refused change of
         the account set (`accounts_not_managed`).
       content:
@@ -7317,12 +7346,28 @@ components:
           schema:
             $ref: "#/components/schemas/Error"
 
-    CurrencyChangeBlockedError:
-      description: Currency change rejected because economic state is non-empty.
+    AccountGroupConflictError:
+      description: >-
+        The account is archived (`conflict`), economic state blocks a change
+        to its effective currency (`currency_change_blocked`), or single-account
+        mode prevents a group membership change (`accounts_not_managed`).
       content:
         application/json:
           schema:
-            $ref: "#/components/schemas/CurrencyChangeBlockedError"
+            anyOf:
+              - $ref: "#/components/schemas/CurrencyChangeBlockedError"
+              - $ref: "#/components/schemas/Error"
+
+    CurrencyChangeBlockedOrArchivedError:
+      description: >-
+        Economic state blocks the currency change (`currency_change_blocked`)
+        or the account is archived (`conflict`).
+      content:
+        application/json:
+          schema:
+            anyOf:
+              - $ref: "#/components/schemas/CurrencyChangeBlockedError"
+              - $ref: "#/components/schemas/Error"
 
     CurrencyChangeBlockedOrAccountsNotManagedError:
       description: >-
@@ -10124,8 +10169,8 @@ components:
         accountsActive:
           type: integer
           description: >-
-            Accounts that can trade: neither blocked themselves nor members of
-            a blocked group.
+            Accounts with active status and neither an individual block nor a
+            group block.
         groups:
           type: integer
           description: Total account groups.

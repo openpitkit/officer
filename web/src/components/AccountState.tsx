@@ -17,22 +17,32 @@
 
 import { useTranslation } from "react-i18next";
 
+import type { Account } from "@/api/types";
 import { StatusDot } from "@/components/StatusDot";
 import { Badge } from "@/components/ui/badge";
 
-/** Whether the account can trade now: `blocked` is its effective block, the
- *  account's own or its group's. */
-export function AccountStatusBadge({ blocked }: { blocked: boolean }) {
+/** Archive status and effective blocking are independent. */
+export function AccountStatusBadge({
+  blocked,
+  status,
+}: Pick<Account, "blocked" | "status">) {
   const { t } = useTranslation("accounts");
-  return blocked ? (
-    <Badge variant="danger" className="shrink-0">
-      <StatusDot tone="danger" />
-      {t("accounts.status.blocked")}
-    </Badge>
-  ) : (
-    <Badge variant="ok" className="shrink-0">
-      <StatusDot tone="ok" />
-      {t("accounts.status.active")}
-    </Badge>
+  return (
+    <span className="inline-flex flex-wrap gap-1">
+      {status === "archived" && <Badge>{t("accounts.status.archived")}</Badge>}
+      {blocked ? (
+        <Badge variant="danger" className="shrink-0">
+          <StatusDot tone="danger" />
+          {t("accounts.status.blocked")}
+        </Badge>
+      ) : (
+        status === "active" && (
+          <Badge variant="ok" className="shrink-0">
+            <StatusDot tone="ok" />
+            {t("accounts.status.active")}
+          </Badge>
+        )
+      )}
+    </span>
   );
 }

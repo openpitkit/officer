@@ -84,7 +84,11 @@ func PrepareRestore(archive Archive, opts RestoreOptions) (RestorePlan, error) {
 	data := FilterData(archive.Data, scope)
 	archiveAccounts := make(map[domain.AccountID]bool, len(data.Accounts))
 	for _, account := range data.Accounts {
-		archiveAccounts[domain.AccountID(account.Code)] = true
+		code := domain.AccountID(account.Code)
+		if archiveAccounts[code] {
+			return RestorePlan{}, fmt.Errorf("store: duplicate account %q in archive: %w", code, domain.ErrInvalid)
+		}
+		archiveAccounts[code] = true
 	}
 	for _, receipt := range data.AccountPnlResetReceipts {
 		if !archiveAccounts[receipt.Account] {

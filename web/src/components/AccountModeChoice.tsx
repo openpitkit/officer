@@ -26,6 +26,7 @@ import {
   type AccountModeRequest,
   type AccountModeState,
 } from "@/api/accountMode";
+import type { Account } from "@/api/types";
 import type { LoadState, PollingResult } from "@/api/usePolling";
 import { errMessage } from "@/components/AccountDialogs";
 import { Autocomplete } from "@/components/Autocomplete";
@@ -62,7 +63,7 @@ const CREATED_ACCOUNT = "default";
 /** Account codes enough to tell none, one and several accounts apart. */
 const ACCOUNT_SAMPLE = { limit: 2 };
 
-const LOADING: LoadState<string[]> = {
+const LOADING: LoadState<Account[]> = {
   state: "loading",
   data: null,
   error: null,
@@ -76,7 +77,7 @@ const LOADING: LoadState<string[]> = {
 function choiceRequest(
   choice: AccountMode | null,
   features: AccountFeatures,
-  accounts: LoadState<string[]>,
+  accounts: LoadState<Account[]>,
   picked: string,
 ): AccountModeRequest | null {
   if (choice === null) {
@@ -95,7 +96,9 @@ function choiceRequest(
     return { mode: "single" };
   }
   if (accounts.data.length === 1) {
-    return { mode: "single", account: accounts.data[0] };
+    return accounts.data[0].status === "active"
+      ? { mode: "single", account: accounts.data[0].code }
+      : null;
   }
   const account = picked.trim();
   return account === "" ? null : { mode: "single", account };
@@ -169,7 +172,7 @@ export function AccountModeChoice({
   const [picked, setPicked] = useState(
     state.mode === "single" ? state.account : "",
   );
-  const [accounts, setAccounts] = useState<LoadState<string[]>>(LOADING);
+  const [accounts, setAccounts] = useState<LoadState<Account[]>>(LOADING);
   const [accountsAttempt, setAccountsAttempt] = useState(0);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -180,7 +183,7 @@ export function AccountModeChoice({
     canChange && canListAccounts && choice === "single" && features.accounts;
   const several =
     listNeeded && accounts.state === "ready" && accounts.data.length > 1;
-  const suggestions = useAccountCodeSuggestions(picked, several);
+  const suggestions = useAccountCodeSuggestions(picked, several, true);
   const request = choiceRequest(choice, features, accounts, picked);
   const blocked = busy || disabled;
   // A stored choice the running process does not apply yet saves again, so a
@@ -204,7 +207,7 @@ export function AccountModeChoice({
         if (!controller.signal.aborted) {
           setAccounts({
             state: "ready",
-            data: items.map(({ code }) => code),
+            data: items,
             error: null,
           });
         }
@@ -369,9 +372,14 @@ export function AccountModeChoice({
                   ? t("accountMode.createsAccount", {
                       account: CREATED_ACCOUNT,
                     })
-                  : t("accountMode.onlyAccount", {
-                      account: accounts.data[0],
-                    })}
+                  : t(
+                      accounts.data[0].status === "active"
+                        ? "accountMode.onlyAccount"
+                        : "accountMode.archivedAccount",
+                      {
+                        account: accounts.data[0].code,
+                      },
+                    )}
               </p>
             )}
           {several && (

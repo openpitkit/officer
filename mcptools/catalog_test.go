@@ -169,7 +169,7 @@ func TestCatalogParity(t *testing.T) {
 		{
 			Name:             "update_account",
 			Title:            "Update account",
-			AgentDescription: "Change an account's code and title; a code change is refused while it or its group is blocked, its group carries a group-scoped P&L bound, or it carries its own barrier.",
+			AgentDescription: "Archived accounts refuse edits. Change an account's code and title; a code change is refused while it or its group is blocked, its group carries a group-scoped P&L bound, or it carries its own barrier.",
 			Mutating:         true,
 			Protective:       true,
 			Implemented:      true,
@@ -178,13 +178,13 @@ func TestCatalogParity(t *testing.T) {
 		{
 			Name:             "set_account_status",
 			Title:            "Set account status",
-			AgentDescription: "Archive an idle account without changing its kill switch. Reactivation is operator-only.",
+			AgentDescription: "Archive without changing the block. Refused for unfinished orders, reservations, fee duties, single-account defaults or any rate limit. Agents cannot request active, even as a no-op.",
 			Mutating:         true, Protective: true, Implemented: true, DefaultEnabled: false,
 		},
 		{
 			Name:             "delete_account",
 			Title:            "Delete account",
-			AgentDescription: "Delete an account; refused while it or its group is blocked, its group carries a group-scoped P&L bound, it carries its own barrier, or a rate barrier is configured.",
+			AgentDescription: "Delete an account; refused if archived, while it or its group is blocked, its group carries a group-scoped P&L bound, it carries its own barrier, or a rate barrier is configured.",
 			Mutating:         true,
 			Protective:       true,
 			Implemented:      true,

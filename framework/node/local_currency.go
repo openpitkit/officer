@@ -55,6 +55,9 @@ func (n *localNode) SetAccountCurrency(
 			endLane()
 		}
 	}()
+	if err := n.rejectArchivedAccount(ctx, account); err != nil {
+		return err
+	}
 	source, err := eng.AccountID(account)
 	if err != nil {
 		return err

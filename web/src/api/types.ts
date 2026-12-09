@@ -66,6 +66,7 @@ export type AccountBlockSource = "none" | "account" | "group";
 
 /** An operator account (mirrors the accountDTO wire shape). */
 export interface Account {
+  status: "active" | "archived";
   code: string;
   title: string;
   currency?: string;
@@ -77,9 +78,7 @@ export interface Account {
     default: string;
   };
   /**
-   * Effective kill-switch state: the account's own block or its group's. The
-   * engine refuses every order from a member of a blocked group, so this is
-   * the answer to whether the account can trade right now.
+   * Effective account or group block, independent of archive status.
    */
   blocked: boolean;
   /** Effective reason: the account's own when it is blocked, else its group's. */

@@ -542,7 +542,7 @@ func (f *fakeService) UnblockAccount(
 	f.missingAccount = missing
 	return f.unblockErr
 }
-func (f *fakeService) SetAccountStatus(_ context.Context, id domain.AccountID, status string) error {
+func (f *fakeService) SetAccountStatus(_ context.Context, id domain.AccountID, status domain.AccountStatus) error {
 	if f.stateErr != nil {
 		return f.stateErr
 	}

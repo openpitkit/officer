@@ -46,14 +46,28 @@ func BuildRestoreOptions(
 	opts.ValidateMarketDataInstance = func(instance domain.MarketDataInstance) error {
 		return ValidateMarketDataProvider(market, instance)
 	}
-	opts.TradingProviderRequiresFeeAccount = func(name string) (bool, error) {
+	opts.TradingProviderRequiresFeeAccount = feeAccountLookup(tradingProvider)
+	return opts
+}
+
+func feeAccountLookup(tradingProvider func(string) (trading.Provider, error)) func(string) (bool, error) {
+	return func(name string) (bool, error) {
+		if tradingProvider == nil {
+			return false, fmt.Errorf("missing trading provider lookup for %q", name)
+		}
 		provider, err := tradingProvider(name)
 		if err != nil {
 			return false, err
 		}
 		return provider.UnlinkedFees, nil
 	}
-	return opts
+}
+
+func (s *Service) lookupTradingProvider(name string) (trading.Provider, error) {
+	if err := s.requireTradingRuntime(); err != nil {
+		return trading.Provider{}, err
+	}
+	return s.tradingProvider(name)
 }
 
 // ExportBackup returns a portable JSON-ready archive and conventional filename.
@@ -164,13 +178,7 @@ func (s *Service) RestoreBackup(
 		s.trading.Stop()
 		tradingStopped = true
 	}
-	restoreOpts := BuildRestoreOptions(opts, s.nonReleaseBuild, s.registry,
-		func(name string) (trading.Provider, error) {
-			if err := s.requireTradingRuntime(); err != nil {
-				return trading.Provider{}, err
-			}
-			return s.tradingProvider(name)
-		})
+	restoreOpts := BuildRestoreOptions(opts, s.nonReleaseBuild, s.registry, s.lookupTradingProvider)
 	summary, sink, err := n.RestoreBackup(
 		ctx, node.NewMutationKey(), archive, restoreOpts, caller,
 	)

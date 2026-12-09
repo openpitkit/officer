@@ -49,7 +49,7 @@
     "status": {
       "ariaLabel": "Filtro de estado",
       "all": "Todos los estados",
-      "active": "Activas",
+      "active": "Sin bloqueo",
       "blocked": "Bloqueadas"
     },
     "positionCount": {
@@ -180,6 +180,7 @@
     },
     "status": {
       "blocked": "bloqueada",
+      "archived": "archivada",
       "active": "activa"
     },
     "filters": {
@@ -303,7 +304,7 @@
   "unblockAccount": {
     "title": "¿Desbloquear la cuenta?",
     "descriptionPrefix": "La cuenta",
-    "descriptionSuffix": "volverá a aceptar órdenes nuevas. Queda constancia en el registro de auditoría.",
+    "descriptionSuffix": "dejará de tener un bloqueo individual. Se mantendrán el bloqueo del grupo y el estado de archivo. La acción se registrará en el registro de auditoría.",
     "groupStillBlocked": "El grupo {{group}} está bloqueado. Esta cuenta seguirá bloqueada hasta que se desbloquee el grupo.",
     "cancel": "Cancelar",
     "submit": "Desbloquear"
@@ -319,7 +320,7 @@
   "unblockGroup": {
     "title": "¿Desbloquear el grupo?",
     "descriptionPrefix": "Las cuentas del grupo",
-    "descriptionSuffix": "volverán a aceptar órdenes nuevas. Queda constancia en el registro de auditoría. Las cuentas bloqueadas individualmente siguen bloqueadas.",
+    "descriptionSuffix": "dejarán de tener el bloqueo del grupo. Las cuentas archivadas no podrán operar y los bloqueos individuales se mantendrán. La acción se registrará en el registro de auditoría.",
     "cancel": "Cancelar",
     "submit": "Desbloquear"
   },
@@ -331,7 +332,7 @@
     "sourceAccount": "Bloqueada en la propia cuenta.",
     "sourceGroup": "Bloqueada a través del grupo {{group}}, no en la propia cuenta.",
     "alsoGroupBlocked": "El grupo {{group}} también está bloqueado. Desbloquear la cuenta deja vigente el bloqueo del grupo.",
-    "unblockGroupBlocked": "El bloqueo procede del grupo {{group}}. Desbloquee el grupo para que esta cuenta pueda negociar.",
+    "unblockGroupBlocked": "El bloqueo procede del grupo {{group}}. Desbloquee el grupo para retirar este bloqueo.",
     "reason": "Motivo",
     "noReason": "No se registró ningún motivo.",
     "audit": "Auditoría",

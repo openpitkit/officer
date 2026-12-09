@@ -277,7 +277,7 @@ func RegisterTools(reg *frameworkmcp.ToolRegistry, src frameworkmcp.Source) {
 		updateAccountToolName,
 		"Update account",
 		updateAccountToolDescription,
-		"Change an account's code and title; a code change is refused while it or its group is blocked, its group carries a group-scoped P&L bound, or it carries its own barrier.",
+		"Archived accounts refuse edits. Change an account's code and title; a code change is refused while it or its group is blocked, its group carries a group-scoped P&L bound, or it carries its own barrier.",
 		true,
 		true,
 		true,
@@ -287,14 +287,14 @@ func RegisterTools(reg *frameworkmcp.ToolRegistry, src frameworkmcp.Source) {
 		setAccountStatusToolName,
 		"Set account status",
 		setAccountStatusToolDescription,
-		"Archive an idle account without changing its kill switch. Reactivation is operator-only.",
+		"Archive without changing the block. Refused for unfinished orders, reservations, fee duties, single-account defaults or any rate limit. Agents cannot request active, even as a no-op.",
 		true, true, true, false,
 	), setAccountStatusHandler)
 	registerTool(reg, descriptor(
 		deleteAccountToolName,
 		"Delete account",
 		deleteAccountToolDescription,
-		"Delete an account; refused while it or its group is blocked, its group carries a group-scoped P&L bound, it carries its own barrier, or a rate barrier is configured.",
+		"Delete an account; refused if archived, while it or its group is blocked, its group carries a group-scoped P&L bound, it carries its own barrier, or a rate barrier is configured.",
 		true,
 		true,
 		true,
@@ -847,17 +847,17 @@ type cancelOutput struct {
 // The per-tier fields carry the two independent
 // underlying blocks.
 type accountDTO struct {
-	Status             string `json:"status"`
-	Code               string `json:"code"`
-	Title              string `json:"title"`
-	Group              string `json:"group"`
-	BlockReason        string `json:"blockReason"`
-	BlockSource        string `json:"blockSource"`
-	AccountBlockReason string `json:"accountBlockReason"`
-	GroupBlockReason   string `json:"groupBlockReason"`
-	Blocked            bool   `json:"blocked"`
-	AccountBlocked     bool   `json:"accountBlocked"`
-	GroupBlocked       bool   `json:"groupBlocked"`
+	Status             domain.AccountStatus `json:"status"`
+	Code               string               `json:"code"`
+	Title              string               `json:"title"`
+	Group              string               `json:"group"`
+	BlockReason        string               `json:"blockReason"`
+	BlockSource        string               `json:"blockSource"`
+	AccountBlockReason string               `json:"accountBlockReason"`
+	GroupBlockReason   string               `json:"groupBlockReason"`
+	Blocked            bool                 `json:"blocked"`
+	AccountBlocked     bool                 `json:"accountBlocked"`
+	GroupBlocked       bool                 `json:"groupBlocked"`
 }
 
 type auditDTO struct {

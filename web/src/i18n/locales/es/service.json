@@ -46,6 +46,7 @@
       "multi": "Varias cuentas"
     },
     "singleAccount": "Una cuenta: {{account}}",
+    "archivedAccount": "La cuenta {{account}} está archivada. Reactívela antes de seleccionar el modo de cuenta única.",
     "onlyAccount": "Officer actúa solo sobre la cuenta {{account}}.",
     "createsAccount": "Todavía no existe ninguna cuenta: Officer crea la cuenta {{account}} y actúa solo sobre ella.",
     "otherAccounts": {

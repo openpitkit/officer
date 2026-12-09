@@ -46,6 +46,7 @@
       "multi": "Several accounts"
     },
     "singleAccount": "One account: {{account}}",
+    "archivedAccount": "Account {{account}} is archived. Reactivate it before choosing single-account mode.",
     "onlyAccount": "Officer acts on the account {{account}} only.",
     "createsAccount": "No account exists yet: Officer creates the account {{account}} and acts on it only.",
     "otherAccounts": {

@@ -46,6 +46,7 @@
       "multi": "多个账户"
     },
     "singleAccount": "单个账户：{{account}}",
+    "archivedAccount": "账户 {{account}} 已归档。请在选择单账户模式前先重新激活该账户。",
     "onlyAccount": "Officer 仅作用于账户 {{account}}。",
     "createsAccount": "尚无任何账户：Officer 将创建账户 {{account}}，并仅作用于该账户。",
     "otherAccounts": {

@@ -266,7 +266,7 @@ func (n *localNode) PutTradingAccess(
 		}
 		if connection.FeeAccount == "" {
 			if access.Account != "" {
-				if _, err := readOrderAccount(ctx, n.realm, access.Account); err != nil {
+				if err := n.requireActiveAccount(ctx, access.Account); err != nil {
 					return err
 				}
 			}
@@ -329,7 +329,7 @@ func (n *localNode) SetTradingConnectionFeeAccount(
 		if err := domain.ValidateAccountID(account); err != nil {
 			return err
 		}
-		if _, err := readOrderAccount(ctx, n.realm, account); err != nil {
+		if err := n.requireActiveAccount(ctx, account); err != nil {
 			return err
 		}
 	}
@@ -343,7 +343,7 @@ func (n *localNode) SetTradingConnectionFeeAccount(
 		auditAccount = previous
 		detailCode = domain.AuditDetailClearTradingFeeAccount
 		if len(accounts) == 1 {
-			if _, err := readOrderAccount(ctx, n.realm, accounts[0]); err != nil {
+			if err := n.requireActiveAccount(ctx, accounts[0]); err != nil {
 				return err
 			}
 		}

@@ -42,7 +42,9 @@ import (
 
 	"go.openpit.dev/officer/framework/backup"
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/framework/store"
 	"go.openpit.dev/officer/framework/store/sqlrestore"
+	"go.openpit.dev/officer/internal/store/relational/modesetting"
 )
 
 // backupSource labels the producing installation in the manifest. It is operator
@@ -382,6 +384,9 @@ func (r *realmStore) RestoreBackup(
 	if err != nil {
 		return backup.RestoreSummary{}, err
 	}
+	if err := checkRestoredAccountMode(ctx, tx, opts.CurrentDefault); err != nil {
+		return backup.RestoreSummary{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return backup.RestoreSummary{}, fmt.Errorf("store: commit restore: %w", err)
 	}
@@ -389,8 +394,34 @@ func (r *realmStore) RestoreBackup(
 	return summary, nil
 }
 
+func checkRestoredAccountMode(ctx context.Context, tx sqlrestore.Tx, current domain.AccountID) error {
+	value, found, err := getSetting(ctx, tx, modesetting.Key)
+	if err != nil {
+		return fmt.Errorf("store: read restored account mode: %w", err)
+	}
+	var saved domain.AccountID
+	if found {
+		saved, err = modesetting.Default(value)
+		if err != nil {
+			return fmt.Errorf("store: restore account mode: %w", err)
+		}
+	}
+	var code domain.AccountID
+	err = tx.QueryRowContext(ctx, `SELECT code FROM account WHERE archived=1 AND code IN (?,?) LIMIT 1`, current, saved).Scan(&code)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("store: check restored default: %w", err)
+	}
+	return modesetting.ArchivedDefault(code)
+}
+
 func (r *realmStore) restoreConnector(dictionaries *enumDictionaries) sqlrestore.Connector {
 	return sqlrestore.Connector{
+		AppendAudit: func(ctx context.Context, tx sqlrestore.Tx, entry store.AuditEntry) error {
+			return appendAudit(ctx, tx, dictionaries, entry)
+		},
 		EnumID:                   dictionaries.id,
 		Seal:                     r.store.sealValue,
 		Open:                     r.store.openArchivedValue,

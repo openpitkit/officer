@@ -199,9 +199,13 @@ DST minute runs once; a missing daily minute is skipped. The task skips boundari
 missed while stopped or more than one minute late instead of erasing later P&L.
 
 The standalone task `reset_realized_account_pnl` takes empty arguments `{}`.
-Each account commits independently through the same serialized Engine operation
-as manual reset, including from unset or halted realized P&L. Accounts already
-blocked stay blocked. Newly raised Engine blocks are persisted.
+Each account commits independently, including from unset or halted realized
+P&L. Active accounts use the serialized Engine operation for manual reset.
+For an archived account the task resets stored realized P&L to zero without
+loading the account into the Engine. It checks status under the engine gate,
+so a concurrent archive does not skip the boundary. Both paths record the
+account in the job result with the same audit and retry rules. Existing
+blocks remain in effect. Newly raised Engine blocks are persisted.
 
 A successful reset atomically persists the account snapshot, audit and receipt
 identified by run ID and live account identity. Retry preserves later fills of

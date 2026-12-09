@@ -209,6 +209,7 @@ function readyPage<T>(
 /** An account fixture without the derived effective-block fields. */
 type AccountFixture = Omit<
   Account,
+  | "status"
   | "blockSource"
   | "accountBlocked"
   | "accountBlockReason"
@@ -222,6 +223,7 @@ type AccountFixture = Omit<
 function accountFixture(account: AccountFixture): Account {
   return {
     ...account,
+    status: "active",
     blockSource: account.blocked ? "account" : "none",
     accountBlocked: account.blocked,
     accountBlockReason: account.blockReason,
@@ -432,6 +434,24 @@ beforeEach(async () => {
     value: vi.fn(),
   });
   HTMLAnchorElement.prototype.click = () => {};
+});
+
+it("keeps notes and block management but hides other edits and reset when archived", async () => {
+  setAccountScope({ accounts: true, account: "", accountPnlReset: true });
+  useAccountsMock.mockReturnValue(
+    readyPage<Account>([{ ...accounts[1], status: "archived" }]),
+  );
+  renderAccounts();
+  const row = within((await screen.findByText("archived")).closest("tr")!);
+  expect(row.getByRole("button", { name: "Block" })).toBeVisible();
+  expect(
+    row.queryByRole("button", {
+      name: /^Edit (account|group)|^Reset realized/,
+    }),
+  ).toBeNull();
+  expect(
+    row.getByRole("button", { name: "Edit reference notes" }),
+  ).toBeVisible();
 });
 
 it("shows reset beside account P&L only for an installed host and requires confirmation", async () => {
@@ -2814,6 +2834,7 @@ describe("Accounts business CSV", () => {
     useAccountsMock.mockReturnValue(
       readyPage([
         {
+          status: "active",
           code: "desk-alpha",
           title: "Desk alpha",
           blocked: true,
@@ -2860,7 +2881,7 @@ describe("Accounts business CSV", () => {
     ).toBeInTheDocument();
     // The explanation stays; the dead button does not.
     expect(
-      within(details).getByText(/unblock the group to let this account trade/i),
+      within(details).getByText(/unblock the group to remove this block/i),
     ).toBeInTheDocument();
     expect(
       within(details).queryByRole("button", { name: /^unblock$/i }),
@@ -2872,6 +2893,7 @@ describe("Accounts business CSV", () => {
     useAccountsMock.mockReturnValue(
       readyPage([
         {
+          status: "active",
           code: "desk-alpha",
           title: "Desk alpha",
           blocked: true,
@@ -2936,6 +2958,7 @@ describe("Accounts business CSV", () => {
     useAccountsMock.mockReturnValue(
       readyPage([
         {
+          status: "active",
           code: "desk-alpha",
           title: "Desk alpha",
           blocked: true,
@@ -2984,6 +3007,7 @@ describe("Accounts business CSV", () => {
     useAccountsMock.mockReturnValue(
       readyPage([
         {
+          status: "active",
           code: "desk-alpha",
           title: "Desk alpha",
           blocked: true,
@@ -3035,6 +3059,7 @@ describe("Accounts business CSV", () => {
     useAccountsMock.mockReturnValue(
       readyPage([
         {
+          status: "active",
           code: "desk-alpha",
           title: "Desk alpha",
           blocked: true,
@@ -3082,6 +3107,7 @@ describe("Accounts business CSV", () => {
     useAccountsMock.mockReturnValue(
       readyPage([
         {
+          status: "active",
           code: "desk-alpha",
           title: "Desk alpha",
           blocked: true,

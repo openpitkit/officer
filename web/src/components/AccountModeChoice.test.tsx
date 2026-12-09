@@ -201,6 +201,39 @@ describe("AccountModeChoice", () => {
     expect(saveButton()).toBeDisabled();
   });
 
+  it("refuses an archived sole default", async () => {
+    const user = userEvent.setup();
+    const { fetchAccounts } = renderChoice(storedMulti);
+    fetchAccounts.mockResolvedValueOnce([
+      accountRow("desk", { status: "archived" }),
+    ]);
+    await choose(user, "One account");
+    expect(await screen.findByText(/Account desk is archived/)).toBeVisible();
+    expect(saveButton()).toBeDisabled();
+  });
+
+  it("submits a typed archived code even when sampled", async () => {
+    const user = userEvent.setup();
+    const { fetchAccounts, fetchMock } = renderChoice(storedMulti, {
+      answer: jsonResponse(
+        { error: { code: "conflict", message: "Account desk is archived" } },
+        409,
+      ),
+    });
+    fetchAccounts.mockResolvedValueOnce([
+      accountRow("alpha"),
+      accountRow("desk", { status: "archived" }),
+    ]);
+    await choose(user, "One account");
+    await user.type(await screen.findByLabelText("Account"), "desk");
+    expect(saveButton()).toBeEnabled();
+    await confirmSave(user);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Account desk is archived",
+    );
+    expect(putBodies(fetchMock)).toEqual([{ mode: "single", account: "desk" }]);
+  });
+
   it("creates the default account when no account exists", async () => {
     const user = userEvent.setup();
     const { fetchMock, fetchAccounts } = renderChoice(storedMulti, {

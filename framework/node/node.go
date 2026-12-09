@@ -102,6 +102,13 @@ func (t LimitTarget) Key() (domain.LimitKey, error) {
 	)
 }
 
+// AccountStatusChange carries the requested state. Like restore, the host
+// supplies the fee lookup locally, only for potential fee recipients.
+type AccountStatusChange struct {
+	Archived                          bool
+	TradingProviderRequiresFeeAccount func(string) (bool, error) `json:"-"`
+}
+
 // Node is the execution target of one realm: an engine plus that realm's
 // store.
 //
@@ -241,11 +248,12 @@ type Node interface {
 
 	// SetAccountArchived takes an account out of service or returns it to
 	// service. A replacement market data sink accompanies an engine swap.
-	SetAccountArchived(ctx context.Context, mutationKey MutationKey, code domain.AccountID, archived bool, caller domain.Caller, unlinkedFees map[string]bool) (marketdata.Sink, error)
+	SetAccountArchived(ctx context.Context, mutationKey MutationKey, code domain.AccountID, change AccountStatusChange, caller domain.Caller) (marketdata.Sink, error)
 
-	// SetAccountBlocked blocks or unblocks the account in the store and engine
-	// and audits the action. missing decides whether an account that does not
-	// exist yet is registered first or reported as domain.ErrAccountMissing.
+	// SetAccountBlocked persists and audits the block or unblock and applies
+	// it to the engine for active accounts. Archived accounts use only the store.
+	// missing decides whether an unknown account is registered first or
+	// reported as domain.ErrAccountMissing.
 	SetAccountBlocked(
 		ctx context.Context, mutationKey MutationKey, account domain.AccountID, blocked bool, reason string,
 		missing domain.MissingAccountPolicy, caller domain.Caller,
@@ -367,6 +375,7 @@ type Node interface {
 	// DeleteLimit removes the addressed barrier from the store, reconfigures the
 	// named policy from the persisted full barrier set, audits the action, and
 	// returns a replacement market-data sink only when the engine was rebuilt.
+	// An archived account's barrier is removed and audited only in the store.
 	// A tighten-only caller is refused, since removing a barrier only loosens.
 	// The permanent Spot Funds limit-mode policy cannot be deleted.
 	DeleteLimit(

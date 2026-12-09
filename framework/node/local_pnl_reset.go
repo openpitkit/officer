@@ -107,15 +107,23 @@ func (n *localNode) ResetAccountPnl(ctx context.Context, code domain.AccountID, 
 	if err := domain.ValidateAccountID(code); err != nil {
 		return domain.Account{}, err
 	}
-	journal, ok := n.realm.(store.AccountPnlResetStore)
-	if !ok {
-		return domain.Account{}, fmt.Errorf("account P&L reset requires atomic snapshot/audit persistence")
-	}
 	eng, endLane, err := n.beginLane()
+	// A scheduled boundary must survive a reserved restart, even before
+	// its writer has acquired the lane gate.
+	for runID != "" && errors.Is(err, domain.ErrEngineRestarting) {
+		if err := n.waitEngineRestart(ctx); err != nil {
+			return domain.Account{}, err
+		}
+		eng, endLane, err = n.beginLane()
+	}
 	if err != nil {
 		return domain.Account{}, err
 	}
 	defer endLane()
+	journal, ok := n.realm.(store.AccountPnlResetStore)
+	if !ok {
+		return domain.Account{}, fmt.Errorf("account P&L reset requires atomic snapshot/audit persistence")
+	}
 	identity, found, err := n.realm.GetAccount(ctx, code)
 	if err != nil {
 		return domain.Account{}, err
@@ -123,55 +131,70 @@ func (n *localNode) ResetAccountPnl(ctx context.Context, code domain.AccountID, 
 	if !found {
 		return domain.Account{}, domain.NewAccountMissingError(code)
 	}
-	if err := identity.RequireActive(); err != nil {
-		return domain.Account{}, err
-	}
 	var result domain.Account
+	prepare := func(current domain.Account) error {
+		result = current
+		if runID != "" {
+			done, err := journal.AccountPnlResetRecorded(ctx, current.EngineAccountID, runID)
+			if err != nil {
+				return err
+			}
+			if done {
+				return errPnlResetRecorded
+			}
+		}
+		return nil
+	}
+	record := func(previous domain.Account) error {
+		durable := context.WithoutCancel(ctx)
+		detailCode := domain.AuditDetailResetAccountPnl
+		params := domain.AuditDetailParams{"account": code.String(), "previousPnl": previous.Pnl}
+		if previous.PnlHaltReason != "" {
+			detailCode = domain.AuditDetailResetAccountPnlPreviousHalt
+			params["previousHalt"] = string(previous.PnlHaltReason)
+		}
+		entry := store.AuditEntry{
+			Actor: caller.Principal, Source: caller.Source,
+			Action: domain.AuditActionResetAccountPnl, Account: code,
+			AccountTitle: previous.Title, AccountIdentity: previous.EngineAccountID,
+			Detail: domain.NewAuditDetail(detailCode, params),
+		}
+		if err := journal.RecordAccountPnlReset(durable, previous, runID, entry); err != nil {
+			return err
+		}
+		current, found, err := n.realm.GetAccount(durable, code)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return domain.ErrNotFound
+		}
+		result = current
+		return nil
+	}
+	if identity.Archived {
+		if runID == "" {
+			return domain.Account{}, identity.RequireActive()
+		}
+		if err := prepare(identity); err != nil {
+			if errors.Is(err, errPnlResetRecorded) {
+				return identity, nil
+			}
+			return domain.Account{}, err
+		}
+		err := record(identity)
+		return result, err
+	}
 	_, applied, err := n.runAccountRuntimeChain(ctx, eng, identity,
 		"reset account realized pnl", nil, &accountRuntimePnl{
 			value: "0", readCurrent: true,
-			prepare: func(current domain.Account) error {
-				result = current
-				if runID != "" {
-					done, err := journal.AccountPnlResetRecorded(ctx, current.EngineAccountID, runID)
-					if err != nil {
-						return err
-					}
-					if done {
-						return errPnlResetRecorded
-					}
-				}
-				return nil
-			},
+			prepare: prepare,
 			onSet: func(previous domain.Account, blocks []domain.AccountBlock) error {
 				durable := context.WithoutCancel(ctx)
 				if err := n.mirrorPolicyConfigurationBlocks(durable, domain.PolicySpotFundsPnlBoundsKillSwitch, blocks); err != nil {
 					return err
 				}
-				detailCode := domain.AuditDetailResetAccountPnl
-				params := domain.AuditDetailParams{"account": code.String(), "previousPnl": previous.Pnl}
-				if previous.PnlHaltReason != "" {
-					detailCode = domain.AuditDetailResetAccountPnlPreviousHalt
-					params["previousHalt"] = string(previous.PnlHaltReason)
-				}
-				entry := store.AuditEntry{
-					Actor: caller.Principal, Source: caller.Source,
-					Action: domain.AuditActionResetAccountPnl, Account: code,
-					AccountTitle: previous.Title, AccountIdentity: previous.EngineAccountID,
-					Detail: domain.NewAuditDetail(detailCode, params),
-				}
-				if err := journal.RecordAccountPnlReset(durable, previous, runID, entry); err != nil {
-					return err
-				}
-				current, found, err := n.realm.GetAccount(durable, code)
-				if err != nil {
-					return err
-				}
-				if !found {
-					return domain.ErrNotFound
-				}
-				result = current
-				return nil
+				return record(previous)
 			},
 		}, nil)
 	if errors.Is(err, errPnlResetRecorded) {

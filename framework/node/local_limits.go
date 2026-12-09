@@ -663,6 +663,7 @@ func (n *localNode) resolvedSpotFundsPnlBounds(
 // market-data sink only when the policy change had to rebuild the engine. A
 // tighten-only caller is refused outright, since removing a barrier only
 // loosens. The permanent Spot Funds limit-mode policy cannot be deleted.
+// An archived account's barrier is removed and audited only in the store.
 func (n *localNode) DeleteLimit(
 	ctx context.Context, _ MutationKey, target LimitTarget, caller domain.Caller,
 ) (marketdata.Sink, error) {
@@ -683,12 +684,14 @@ func (n *localNode) DeleteLimit(
 	}
 	defer n.endLivePolicyConfiguration()
 
+	var archived bool
 	if key.Account() != "" {
-		if _, err := readOrderAccount(ctx, n.realm, key.Account()); err != nil {
+		account, err := n.readAccount(ctx, key.Account())
+		if err != nil {
 			return nil, err
 		}
+		archived = account.Archived
 	}
-
 	audit, err := n.captureAuditTarget(ctx, store.AuditEntry{
 		Action: domain.AuditActionDeleteLimit, Account: key.Account(), Group: key.AccountGroup(),
 		Detail: deleteLimitDetail(key),
@@ -696,18 +699,26 @@ func (n *localNode) DeleteLimit(
 	if err != nil {
 		return nil, err
 	}
-	sink, prepared, err := n.deleteLastPolicyBarrierPrepared(ctx, key)
-	if err != nil {
-		return sink, fmt.Errorf("delete last policy barrier: %w", err)
-	}
-	if !prepared {
-		revert, err := n.deleteBarrier(ctx, key)
-		if err != nil {
+	var sink marketdata.Sink
+	if archived {
+		if err := n.realm.DeleteLimit(ctx, key); err != nil {
 			return nil, err
 		}
-		sink, err = n.applyPolicyChangeLocked(ctx, key.Policy(), revert)
+	} else {
+		var prepared bool
+		sink, prepared, err = n.deleteLastPolicyBarrierPrepared(ctx, key)
 		if err != nil {
-			return sink, fmt.Errorf("configure policy after delete limit: %w", err)
+			return sink, fmt.Errorf("delete last policy barrier: %w", err)
+		}
+		if !prepared {
+			revert, err := n.deleteBarrier(ctx, key)
+			if err != nil {
+				return nil, err
+			}
+			sink, err = n.applyPolicyChangeLocked(ctx, key.Policy(), revert)
+			if err != nil {
+				return sink, fmt.Errorf("configure policy after delete limit: %w", err)
+			}
 		}
 	}
 	ctx = context.WithoutCancel(ctx)

@@ -47,6 +47,26 @@ import (
 	"go.openpit.dev/officer/internal/store/relational"
 )
 
+func TestRestoreRequiresAuditConnector(t *testing.T) {
+	t.Parallel()
+	_, realm := newTestStore(t)
+	r := realm.(*realmStore)
+	dictionaries, err := r.dictionaries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	connector := r.restoreConnector(dictionaries)
+	connector.AppendAudit = nil
+	db, err := r.db()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = relational.Apply(t.Context(), db, backup.RestorePlan{}, backup.RestoreOptions{}, connector)
+	if err == nil || !strings.Contains(err.Error(), "incomplete restore connector: missing AppendAudit") {
+		t.Fatalf("restore without AppendAudit: %v", err)
+	}
+}
+
 func TestBackupOrderReviewHeldRequired(t *testing.T) {
 	t.Parallel()
 	ctx, source := seedOrderFixtures(t)

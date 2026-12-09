@@ -567,9 +567,9 @@ func (n *fakeNode) CreateAccount(
 }
 
 func (n *fakeNode) SetAccountArchived(
-	_ context.Context, _ node.MutationKey, id domain.AccountID, archived bool, _ domain.Caller, _ map[string]bool,
+	_ context.Context, _ node.MutationKey, id domain.AccountID, change node.AccountStatusChange, _ domain.Caller,
 ) (marketdata.Sink, error) {
-	n.recordCall("SetAccountArchived", id, archived)
+	n.recordCall("SetAccountArchived", id, change.Archived)
 	return nil, nil
 }
 

@@ -1347,7 +1347,7 @@ func (r *realmStore) SetAccountArchived(ctx context.Context, code domain.Account
 		return err
 	}
 	if archived {
-		if err := relational.CheckArchivedAccounts(ctx, tx, requiresFees); err != nil {
+		if err := relational.CheckArchivedAccounts(ctx, tx, code, requiresFees); err != nil {
 			return err
 		}
 	}

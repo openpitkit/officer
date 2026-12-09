@@ -60,6 +60,49 @@ func (n *localNode) SetMcpAccess(
 	return nil
 }
 
+// AccountModeHost binds the composition's account settings before serving.
+type AccountModeHost interface {
+	SetAccountModeGuard(AccountModeGuard) error
+}
+
+// AccountModeGuard identifies protected accounts in live and saved settings.
+type AccountModeGuard struct {
+	Key             string
+	Default         func(string) (domain.AccountID, error)
+	Current         func() domain.AccountID
+	ArchivedDefault func(domain.AccountID) error
+}
+
+func (n *localNode) SetAccountModeGuard(guard AccountModeGuard) error {
+	if guard.Key == "" || guard.Current == nil || guard.Default == nil || guard.ArchivedDefault == nil {
+		return fmt.Errorf("incomplete account mode guard")
+	}
+	n.accountMode = &guard
+	return nil
+}
+
+func (n *localNode) checkArchiveMode(ctx context.Context, code domain.AccountID) error {
+	guard := n.accountMode
+	if guard == nil {
+		return nil
+	}
+	if guard.Current() == code {
+		return guard.ArchivedDefault(code)
+	}
+	value, ok, err := n.Setting(ctx, guard.Key)
+	if err != nil || !ok {
+		return err
+	}
+	saved, err := guard.Default(value)
+	if err != nil {
+		return err
+	}
+	if saved == code {
+		return guard.ArchivedDefault(code)
+	}
+	return nil
+}
+
 // Setting returns the stored value of one realm-wide setting. Realm settings
 // have no engine side-effect, so this is a plain store read.
 func (n *localNode) Setting(ctx context.Context, key string) (string, bool, error) {
@@ -88,6 +131,22 @@ func (n *localNode) SetSetting(
 	}
 	defer n.endMutation()
 
+	// Recheck under the same lock as archive, after the caller's selection.
+	if guard := n.accountMode; guard != nil && key == guard.Key {
+		code, err := guard.Default(value)
+		if err != nil {
+			return err
+		}
+		if code != "" {
+			account, ok, err := n.realm.GetAccount(ctx, code)
+			if err != nil {
+				return err
+			}
+			if ok && account.Archived {
+				return guard.ArchivedDefault(code)
+			}
+		}
+	}
 	if err := n.realm.SetSetting(ctx, key, value); err != nil {
 		return fmt.Errorf("set setting: %w", err)
 	}

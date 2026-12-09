@@ -609,6 +609,12 @@ func TestArchiveRefusesOutstandingFeeTarget(t *testing.T) {
 	if err := rs.SetAccountArchived(ctx, "acc-1", true, func(string) (bool, error) { return false, nil }); err != nil {
 		t.Fatalf("provider with linked fees only: %v", err)
 	}
+	if _, err := rs.CreateAccount(ctx, domain.Account{Code: "other"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := rs.SetAccountArchived(ctx, "other", true, requireFees); err != nil {
+		t.Fatalf("unrelated implicit destination: %v", err)
+	}
 }
 
 func TestGetTradingFeeAccounts(t *testing.T) {

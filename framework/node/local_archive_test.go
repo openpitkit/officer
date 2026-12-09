@@ -21,8 +21,12 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/framework/engine"
+	"go.openpit.dev/officer/framework/store"
 )
 
 func TestAccountArchiveHydration(t *testing.T) {
@@ -57,5 +61,259 @@ func TestAccountArchiveHydration(t *testing.T) {
 	snapshot, _, err = n.loadSnapshot(ctx)
 	if err != nil || len(snapshot.Accounts) != 2 || len(snapshot.Balances) != 2 || len(snapshot.PositionLimits) != 1 {
 		t.Fatalf("return to service: %+v, %v", snapshot, err)
+	}
+}
+
+func TestArchivedFeeDestinations(t *testing.T) {
+	t.Parallel()
+	n, realm, connection := newTradingFeeAccountNode(t)
+	ctx := context.Background()
+	if err := realm.SetAccountArchived(ctx, "first", true, nil); err != nil {
+		t.Fatal(err)
+	}
+	grant := domain.TradingAccess{Connection: connection.ExternalID, Account: "first"}
+	if err := n.PutTradingAccess(ctx, NewMutationKey(), grant, true, testCaller); !errors.Is(err, domain.ErrConflict) {
+		t.Errorf("implicit grant: %v", err)
+	}
+	set := func(code domain.AccountID) error {
+		return n.SetTradingConnectionFeeAccount(ctx, NewMutationKey(), connection.ExternalID, code, testCaller)
+	}
+	if err := set("first"); !errors.Is(err, domain.ErrConflict) {
+		t.Errorf("explicit destination: %v", err)
+	}
+	if err := set("fees"); err != nil {
+		t.Fatal(err)
+	}
+	if err := realm.PutTradingAccess(ctx, grant); err != nil {
+		t.Fatal(err)
+	}
+	if err := set(""); !errors.Is(err, domain.ErrConflict) {
+		t.Errorf("clear to implicit destination: %v", err)
+	}
+}
+
+func TestArchiveRechecksUnderGate(t *testing.T) {
+	t.Parallel()
+	n, realm := newTestNode(t, newFakeEngine())
+	ctx := context.Background()
+	account, err := realm.CreateAccount(ctx, domain.Account{Code: "desk"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.realm = &archiveAfterRead{RealmStore: realm, after: func() error {
+		if err := realm.SetAccountArchived(ctx, "desk", true, nil); err != nil {
+			return err
+		}
+		return n.audit(ctx, testCaller, store.AccountStatusAudit(account, true))
+	}}
+	if sink, err := n.SetAccountArchived(ctx, NewMutationKey(), "desk", AccountStatusChange{Archived: true}, testCaller); err != nil || sink != nil {
+		t.Fatalf("repeated transition under gate: %v %v", sink, err)
+	}
+	rows, err := realm.ListAudit(ctx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archives := 0
+	for _, row := range rows {
+		if row.Account == "desk" && row.Detail.Code == domain.AuditDetailArchiveAccount {
+			archives++
+		}
+	}
+	if archives != 1 {
+		t.Fatalf("archive audit rows = %d, want 1", archives)
+	}
+}
+
+func TestArchivedOperations(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	eng := newFakeEngine()
+	n, r := newTestNode(t, eng)
+	key := NewMutationKey()
+	for _, code := range []domain.AccountID{"desk", "live"} {
+		if _, err := r.CreateAccount(ctx, domain.Account{Code: code}); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.PutRateLimit(ctx, domain.LimitRate{Scope: domain.ScopeAccount, Account: code, Mode: domain.RuleModeReject, Window: time.Minute, MaxOrders: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.SetAccountArchived(ctx, "desk", true, nil); err != nil {
+		t.Fatal(err)
+	}
+	n.restarting.Store(true)
+	if _, err := n.SetAccountArchived(ctx, key, "desk", AccountStatusChange{Archived: true}, testCaller); err != nil {
+		t.Errorf("no-op took restart gate: %v", err)
+	}
+	if _, err := n.SetAccountArchived(ctx, key, "absent", AccountStatusChange{Archived: true}, testCaller); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("missing took restart gate: %v", err)
+	}
+	if _, err := n.SetAccountArchived(ctx, key, "live", AccountStatusChange{Archived: true}, domain.Caller{Source: domain.SourceMCP}); !errors.Is(err, domain.ErrLoosening) {
+		t.Errorf("authority took restart gate: %v", err)
+	}
+	n.restarting.Store(false)
+	if err := n.SetAccountCurrency(ctx, key, "desk", "", testCaller); !errors.Is(err, domain.ErrConflict) {
+		t.Errorf("clear currency: %v", err)
+	}
+	if _, err := n.CheckOrder(ctx, domain.OrderProbe{Account: "desk"}); !errors.Is(err, domain.ErrConflict) {
+		t.Errorf("dry run: %v", err)
+	}
+	before := n.currentEngine()
+	sink, err := n.DeleteLimit(ctx, key, LimitTarget{Policy: domain.PolicyRateLimit, Scope: domain.ScopeAccount, Mode: domain.RuleModeReject, Account: "desk"}, testCaller)
+	if err != nil || sink != nil || before != n.currentEngine() {
+		t.Fatalf("archived deletion touched engine: %v %v", sink, err)
+	}
+	if len(eng.configureCalls) != 0 {
+		t.Errorf("archived deletion reconfigured policy %d times", len(eng.configureCalls))
+	}
+	rates, err := r.ListRateLimits(ctx, "")
+	if err != nil || len(rates) != 1 || rates[0].Account != "live" || rates[0].MaxOrders != 1 || rates[0].Window != time.Minute {
+		t.Fatalf("surviving rate barrier: %+v %v", rates, err)
+	}
+	var seed engine.Snapshot
+	n.build = fakeBuild(newFakeEngine(), &seed)
+	for _, blocked := range []bool{true, false, true} {
+		if err := n.SetAccountBlocked(ctx, key, "desk", blocked, "risk", domain.MissingAccountReject, testCaller); err != nil {
+			t.Fatalf("archived block %t: %v", blocked, err)
+		}
+		row, _, err := r.GetAccount(ctx, "desk")
+		if err != nil || !row.Archived || row.Blocked != blocked {
+			t.Fatalf("stored block %+v %v", row, err)
+		}
+		rows, err := r.ListAudit(ctx, 1)
+		want := domain.AuditActionBlock
+		if !blocked {
+			want = domain.AuditActionUnblock
+		}
+		if err != nil || len(rows) != 1 || rows[0].Action != want || rows[0].Account != "desk" {
+			t.Fatalf("block audit %+v %v", rows, err)
+		}
+	}
+	if _, err := n.SetAccountArchived(ctx, key, "desk", AccountStatusChange{Archived: false}, testCaller); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range seed.Accounts {
+		if a.Code == "desk" && a.Blocked && a.BlockReason == "risk" {
+			return
+		}
+	}
+	t.Fatalf("block missing from reactivation: %+v", seed.Accounts)
+}
+
+type archiveAfterRead struct {
+	store.RealmStore
+	after func() error
+}
+
+func (r *archiveAfterRead) GetAccount(ctx context.Context, code domain.AccountID) (domain.Account, bool, error) {
+	a, ok, err := r.RealmStore.GetAccount(ctx, code)
+	if err == nil && r.after != nil {
+		apply := r.after
+		r.after = nil
+		err = apply()
+	}
+	return a, ok, err
+}
+
+func TestArchiveBetweenRegistrationAndLane(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	eng := newFakeEngine()
+	eng.enforceResolver = true
+	n, realm := newTestNode(t, eng)
+	if _, err := realm.CreateAccount(ctx, domain.Account{Code: "desk"}); err != nil {
+		t.Fatal(err)
+	}
+	n.realm = &archiveAfterRead{RealmStore: realm, after: func() error { return realm.SetAccountArchived(ctx, "desk", true, nil) }}
+	_, _, err := n.SubmitImmediate(ctx, NewMutationKey(), domain.Order{
+		Account: "desk", BaseAsset: "AAPL", QuoteAsset: "USD", Side: domain.OrderSideBuy,
+		AmountKind: domain.OrderAmountKindQuantity, AmountValue: "1", Price: "100",
+	}, domain.MissingAccountReject, testCaller, nil)
+	if !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("archive after registration: %v", err)
+	}
+}
+
+type archiveResetRealm struct{ store.RealmStore }
+
+func (r archiveResetRealm) AccountPnlResetRecorded(context.Context, domain.EngineAccountID, string) (bool, error) {
+	return false, nil
+}
+
+func (r archiveResetRealm) RecordAccountPnlReset(ctx context.Context, a domain.Account, _ string, entry store.AuditEntry) error {
+	if err := r.SetAccountPnl(ctx, a.Code, "0", ""); err != nil {
+		return err
+	}
+	return r.AppendAudit(ctx, entry)
+}
+
+func TestClearCurrencyUnknownAccount(t *testing.T) {
+	t.Parallel()
+	eng := newFakeEngine()
+	eng.enforceResolver = true
+	n, _ := newTestNode(t, eng)
+	if err := n.SetAccountCurrency(t.Context(), NewMutationKey(), "unknown", "", testCaller); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("unknown account currency clear: %v, want validation", err)
+	}
+}
+
+func TestScheduledResetAtRestartReservation(t *testing.T) {
+	t.Parallel()
+	for _, archived := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			ctx := t.Context()
+			old, next := newFakeEngine(), newFakeEngine()
+			defer next.Stop()
+			n, r := newTestNode(t, old)
+			if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{Code: "desk"}, testCaller); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.SetAccountPnl(ctx, "desk", "7", ""); err != nil {
+				t.Fatal(err)
+			}
+			n.realm = archiveResetRealm{r}
+			n.build = fakeBuild(next, &engine.Snapshot{})
+			_, release, err := n.beginLane()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var row domain.Account
+			var resetErr error
+			done := make(chan struct{})
+			err = n.beginEngineRestartFromLane(func() {
+				release()
+				go func() {
+					defer close(done)
+					row, resetErr = n.ResetAccountPnl(ctx, "desk", "daily", domain.Caller{Source: domain.SourceSystem})
+				}()
+				synctest.Wait()
+				select {
+				case <-done:
+					t.Errorf("reset completed during restart reservation: %v", resetErr)
+				default:
+				}
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if archived {
+				err = r.SetAccountArchived(ctx, "desk", true, nil)
+			}
+			if err == nil {
+				err = n.rebuildEngineFromStore(ctx)
+			}
+			n.endEngineRestart()
+			<-done
+			if err != nil || resetErr != nil || row.Pnl != "0" || row.Archived != archived {
+				t.Fatalf("boundary after rebuild: %+v %v %v", row, err, resetErr)
+			}
+			wantCalls := 1
+			if archived {
+				wantCalls = 0
+			}
+			if len(old.accountPnlCalls) != 0 || len(next.accountPnlCalls) != wantCalls {
+				t.Fatalf("reset engine calls: old=%v new=%v archived=%t", old.accountPnlCalls, next.accountPnlCalls, archived)
+			}
+		})
 	}
 }

@@ -22,12 +22,13 @@ package relational
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"go.openpit.dev/officer/framework/backup"
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/framework/store"
 )
 
 type sqlQueryer interface {
@@ -51,6 +52,8 @@ type sqlReadWriter = Tx
 // Connector supplies the dictionaries, credential protection and provider
 // capabilities of the destination installation. Logger is optional.
 type Connector struct {
+	// AppendAudit is required and writes to the transaction after history import.
+	AppendAudit              func(context.Context, Tx, store.AuditEntry) error
 	EnumID                   func(table, label, code string) (int64, error)
 	Seal                     func(table, column, row string, plaintext []byte) ([]byte, error)
 	Open                     func(realm, table, column, row string, stored []byte) ([]byte, error)
@@ -67,8 +70,27 @@ func (lookup dictionaryID) id(table, label, code string) (int64, error) {
 // Apply validates the live target and applies every selected section. On any
 // error the caller must roll back. Publish the summary only after commit.
 func Apply(ctx context.Context, tx Tx, plan backup.RestorePlan, opts backup.RestoreOptions, connector Connector) (backup.RestoreSummary, error) {
-	if tx == nil || connector.EnumID == nil || connector.Seal == nil || connector.Open == nil || connector.ExecutionPolicyProviders == nil {
-		return backup.RestoreSummary{}, errors.New("store: incomplete restore connector")
+	var missing []string
+	if tx == nil {
+		missing = append(missing, "tx")
+	}
+	if connector.AppendAudit == nil {
+		missing = append(missing, "AppendAudit")
+	}
+	if connector.EnumID == nil {
+		missing = append(missing, "EnumID")
+	}
+	if connector.Seal == nil {
+		missing = append(missing, "Seal")
+	}
+	if connector.Open == nil {
+		missing = append(missing, "Open")
+	}
+	if connector.ExecutionPolicyProviders == nil {
+		missing = append(missing, "ExecutionPolicyProviders")
+	}
+	if len(missing) != 0 {
+		return backup.RestoreSummary{}, fmt.Errorf("store: incomplete restore connector: missing %s", strings.Join(missing, ", "))
 	}
 	var venueOrders, tradingConnections bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM venue_order), EXISTS(SELECT 1 FROM trading_connection)`).Scan(&venueOrders, &tradingConnections); err != nil {
@@ -88,6 +110,14 @@ func Apply(ctx context.Context, tx Tx, plan backup.RestorePlan, opts backup.Rest
 		disableTradingConnections: opts.DisableTradingConnections,
 		summary:                   &summary, isolationAccounts: make(map[domain.AccountID]bool), restoredOrders: make(map[domain.ExternalID]bool),
 	}
+	var hadRates bool
+	if opts.OnlineCaller != nil && opts.OnlineCaller.TightenOnly() {
+		var err error
+		hadRates, err = rt.hasRateLimits(ctx)
+		if err != nil {
+			return backup.RestoreSummary{}, fmt.Errorf("read rate limits before restore: %w", err)
+		}
+	}
 	if err := rt.run(ctx, plan.Scope, plan.Data); err != nil {
 		return backup.RestoreSummary{}, err
 	}
@@ -98,5 +128,42 @@ func Apply(ctx context.Context, tx Tx, plan backup.RestorePlan, opts backup.Rest
 	if err := ValidateTradingAccessModes(ctx, tx, accounts); err != nil {
 		return backup.RestoreSummary{}, err
 	}
+	if len(rt.statusChanges) > 0 {
+		if err := rt.auditStatusChanges(ctx, opts.OnlineCaller, hadRates); err != nil {
+			return backup.RestoreSummary{}, err
+		}
+	}
 	return summary, nil
+}
+
+func (rt *restoreTx) hasRateLimits(ctx context.Context) (bool, error) {
+	return rowExists(ctx, rt.tx, `SELECT 1 FROM limit_rate LIMIT 1`)
+}
+
+func (rt *restoreTx) auditStatusChanges(ctx context.Context, online *domain.Caller, hadRates bool) error {
+	caller := domain.Caller{Source: domain.SourceSystem}
+	if online != nil {
+		caller = *online
+	}
+	if caller.TightenOnly() {
+		rates, err := rt.hasRateLimits(ctx)
+		if err != nil {
+			return fmt.Errorf("read restored rate limits: %w", err)
+		}
+		if hadRates || rates {
+			return fmt.Errorf("restore account status with rate limits: %w", domain.ErrLoosening)
+		}
+	}
+	for _, account := range rt.statusChanges {
+		if caller.TightenOnly() && !account.Archived {
+			return fmt.Errorf("restore reactivates account %q: %w", account.Code, domain.ErrLoosening)
+		}
+		entry := store.AccountStatusAudit(account, account.Archived)
+		entry.Source = caller.Source
+		entry.Actor = caller.Principal
+		if err := rt.connector.AppendAudit(ctx, rt.tx, entry); err != nil {
+			return fmt.Errorf("audit restored account %q: %w", entry.Account, err)
+		}
+	}
+	return nil
 }

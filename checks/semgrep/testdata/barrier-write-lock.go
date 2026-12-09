@@ -40,6 +40,8 @@ func (s *Service) unlockedEntities() {
 	// ruleid: barrier-write-lock
 	s.node.UpdateAccount(ctx, mutationKey, code, account, caller)
 	// ruleid: barrier-write-lock
+	s.node.SetAccountArchived(ctx, mutationKey, code, change, caller)
+	// ruleid: barrier-write-lock
 	s.node.DeleteAccount(ctx, mutationKey, code, force, caller)
 	// ruleid: barrier-write-lock
 	s.node.UpdateGroup(ctx, mutationKey, code, group, caller)
@@ -79,6 +81,8 @@ func (s *Service) unlockedTypedAlias() error {
 func (s *Service) lockedDirect() error {
 	s.marketDataMu.Lock()
 	defer s.marketDataMu.Unlock()
+	// ok: barrier-write-lock
+	s.node.SetAccountArchived(ctx, mutationKey, code, change, caller)
 	// ok: barrier-write-lock
 	return s.node.DeleteAccount(ctx, mutationKey, code, force, caller)
 }

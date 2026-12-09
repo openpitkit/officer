@@ -44,7 +44,8 @@ import (
 
 type partialResetHost struct {
 	node.PnlResetHost
-	fail bool
+	beforeReset func(domain.AccountID) error
+	fail        bool
 }
 
 // Cancellation happens after the real SQLite creation commit and before any
@@ -274,6 +275,11 @@ func TestRestoreRejectsInvalidResultingResetDefinitionsBeforeCommit(t *testing.T
 }
 
 func (h *partialResetHost) ResetAccountPnl(ctx context.Context, code domain.AccountID, run string, caller domain.Caller) (domain.Account, error) {
+	if h.beforeReset != nil {
+		if err := h.beforeReset(code); err != nil {
+			return domain.Account{}, err
+		}
+	}
 	if h.fail && code == "b" {
 		return domain.Account{}, errors.New("account b unavailable")
 	}
@@ -319,6 +325,55 @@ func taskFill(t *testing.T, n node.Node, code domain.AccountID, price string) {
 		t.Fatalf("fill %+v %v", result, err)
 	}
 }
+func TestDailyResetArchiveDuringRun(t *testing.T) {
+	r, n, _, host, _ := resetTaskFixture(t)
+	ctx := context.Background()
+	caller := auth.SystemCaller()
+	for _, code := range []domain.AccountID{"before", "during"} {
+		if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: code, Currency: "USD"}, caller); err != nil {
+			t.Fatal(err)
+		}
+	}
+	archive := func(code domain.AccountID) error {
+		_, err := n.SetAccountArchived(ctx, node.NewMutationKey(), code, node.AccountStatusChange{Archived: true}, caller)
+		return err
+	}
+	if err := archive("before"); err != nil {
+		t.Fatal(err)
+	}
+	host.beforeReset = func(code domain.AccountID) error {
+		if code == "during" {
+			return archive(code)
+		}
+		return nil
+	}
+	at := time.Date(2030, 1, 1, 9, 0, 0, 0, time.UTC)
+	job, err := r.worker.Add(ctx, scheduler.JobSpec{Kind: PnlResetKind, Config: []byte("{}"), Schedule: scheduler.Schedule{Kind: scheduler.Daily, StartAt: at, Time: "09:00", Timezone: "UTC"}, Termination: scheduler.Termination{Mode: scheduler.Count, MaxRuns: 1}}, scheduler.Ready)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := r.worker.Tick(ctx, at); err != nil {
+		t.Fatal(err)
+	}
+	done, err := r.worker.Get(ctx, job.ID)
+	if err != nil || done.Last == nil || done.State != scheduler.Completed {
+		t.Fatalf("archive during reset: %+v %v", done.Last, err)
+	}
+	var result PnlResetResult
+	if err := json.Unmarshal(done.Last.Result, &result); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(result.Accounts, []AccountResetOutcome{{Account: "before"}, {Account: "during"}}) {
+		t.Fatalf("archived outcomes: %+v", result)
+	}
+	for _, item := range result.Accounts {
+		row, _, err := n.GetAccountState(ctx, item.Account)
+		if err != nil || !row.Archived || row.Pnl != "0" {
+			t.Fatalf("archived boundary: %+v %v", row, err)
+		}
+	}
+}
+
 func TestDailyResetPartialRetryRetainsSuccessfulAccountAfterRename(t *testing.T) {
 	r, n, st, host, _ := resetTaskFixture(t)
 	ctx := context.Background()

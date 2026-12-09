@@ -140,6 +140,26 @@ beforeEach(async () => {
 });
 
 describe("Account page", () => {
+  it("keeps notes and unblock but hides currency and reset when archived", async () => {
+    setAccountScope({
+      accounts: false,
+      account: "main",
+      accountPnlReset: true,
+    });
+    answering({ ...blockedMain, status: "archived" });
+    renderAccount();
+    expect(await screen.findByText("archived")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Unblock" })).toBeVisible();
+    expect(
+      screen.queryByRole("button", {
+        name: /^Edit (account|group)|^Reset realized/,
+      }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Edit reference notes" }),
+    ).toBeVisible();
+  });
+
   it("keeps vertical account settings with all metadata, counts, warnings and actions", async () => {
     answering(
       mainAccount({

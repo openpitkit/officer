@@ -584,12 +584,28 @@ type AccountRestriction struct {
 	Selection *AccountSelection `json:",omitempty"`
 }
 
-// Status reports the administrative state independently of the risk block.
-func (a Account) Status() string {
-	if a.Archived {
-		return "archived"
+// AccountStatus describes engine membership independently of blocking.
+type AccountStatus string
+
+const (
+	AccountStatusActive   AccountStatus = "active"
+	AccountStatusArchived AccountStatus = "archived"
+)
+
+// ValidateAccountStatus checks the exact wire value.
+func ValidateAccountStatus(status AccountStatus) error {
+	if status != AccountStatusActive && status != AccountStatusArchived {
+		return fmt.Errorf("status must be active or archived: %w", ErrInvalid)
 	}
-	return "active"
+	return nil
+}
+
+// Status reports the administrative state independently of the risk block.
+func (a Account) Status() AccountStatus {
+	if a.Archived {
+		return AccountStatusArchived
+	}
+	return AccountStatusActive
 }
 
 // RequireActive rejects runtime operations on an account outside the engine.

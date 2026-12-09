@@ -181,7 +181,7 @@ func (r *memoryRealm) exportData(context.Context) backup.Data {
 			GroupCode:     account.GroupCode, Notes: account.Notes,
 			BlockReason: account.BlockReason, BlockPolicy: account.BlockPolicy,
 			BlockCode: account.BlockCode, BlockDetails: account.BlockDetails,
-			Blocked: account.Blocked,
+			Blocked: account.Blocked, Archived: account.Archived,
 		})
 	}
 	for _, balance := range r.balances {
@@ -346,7 +346,7 @@ func (r *memoryRealm) restoreDataWithCredentialForm(
 			Notes: account.Notes, BlockReason: account.BlockReason,
 			BlockPolicy: account.BlockPolicy, BlockCode: account.BlockCode,
 			BlockDetails: account.BlockDetails,
-			Blocked:      account.Blocked, EngineAccountID: r.nextAccountID,
+			Blocked:      account.Blocked, Archived: account.Archived, EngineAccountID: r.nextAccountID,
 		}
 	}
 	r.balances = map[string]domain.Balance{}

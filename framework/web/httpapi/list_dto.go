@@ -81,18 +81,18 @@ func ToBalanceDTO(b domain.Balance) BalanceDTO {
 // state of the account and its group. Trading also requires active status.
 // The per-tier fields carry the two independent underlying blocks.
 type AccountDTO struct {
-	Status            string             `json:"status"`
-	Code              string             `json:"code"`
-	Title             string             `json:"title"`
-	Pnl               string             `json:"pnl"`
-	PnlHaltReason     string             `json:"pnlHaltReason"`
-	Group             string             `json:"group"`
-	Currency          string             `json:"currency"`
-	EffectiveCurrency string             `json:"effectiveCurrency"`
-	CurrencyOrigin    string             `json:"currencyOrigin"`
-	CurrencyCascade   CurrencyCascadeDTO `json:"currencyCascade"`
-	Notes             string             `json:"notes"`
-	PositionCount     int                `json:"positionCount"`
+	Status            domain.AccountStatus `json:"status"`
+	Code              string               `json:"code"`
+	Title             string               `json:"title"`
+	Pnl               string               `json:"pnl"`
+	PnlHaltReason     string               `json:"pnlHaltReason"`
+	Group             string               `json:"group"`
+	Currency          string               `json:"currency"`
+	EffectiveCurrency string               `json:"effectiveCurrency"`
+	CurrencyOrigin    string               `json:"currencyOrigin"`
+	CurrencyCascade   CurrencyCascadeDTO   `json:"currencyCascade"`
+	Notes             string               `json:"notes"`
+	PositionCount     int                  `json:"positionCount"`
 	// VenueAccess is set on list rows only (ToAccountRowDTO), nil on a
 	// single-account read: a grant on at least one trading connection, the
 	// account's own or its group's.

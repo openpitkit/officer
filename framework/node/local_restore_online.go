@@ -74,24 +74,24 @@ type restoreRuntimePlan struct {
 
 func (n *localNode) captureRestoreRuntimeSnapshot(
 	ctx context.Context,
-) (restoreRuntimeSnapshot, backup.Archive, error) {
+) (restoreRuntimeSnapshot, error) {
 	archive, err := n.realm.ExportBackup(ctx, backup.Scope{All: true})
 	if err != nil {
-		return restoreRuntimeSnapshot{}, backup.Archive{}, err
+		return restoreRuntimeSnapshot{}, err
 	}
 	accounts, err := n.realm.ListAccounts(ctx)
 	if err != nil {
-		return restoreRuntimeSnapshot{}, backup.Archive{}, err
+		return restoreRuntimeSnapshot{}, err
 	}
 	groups, err := n.realm.ListGroups(ctx)
 	if err != nil {
-		return restoreRuntimeSnapshot{}, backup.Archive{}, err
+		return restoreRuntimeSnapshot{}, err
 	}
 	// The reserved default group is a runtime currency tier but ordinary group
 	// listings may omit it. Capture it explicitly so a default-currency restore
 	// cannot disappear from the before/after delta.
 	if defaultGroup, ok, err := n.realm.GetGroup(ctx, ""); err != nil {
-		return restoreRuntimeSnapshot{}, backup.Archive{}, err
+		return restoreRuntimeSnapshot{}, err
 	} else if ok {
 		found := false
 		for _, group := range groups {
@@ -103,11 +103,11 @@ func (n *localNode) captureRestoreRuntimeSnapshot(
 	}
 	assets, err := n.realm.ListAssets(ctx)
 	if err != nil {
-		return restoreRuntimeSnapshot{}, backup.Archive{}, err
+		return restoreRuntimeSnapshot{}, err
 	}
 	marketDataInstances, err := n.realm.ListMarketDataInstances(ctx)
 	if err != nil {
-		return restoreRuntimeSnapshot{}, backup.Archive{}, err
+		return restoreRuntimeSnapshot{}, err
 	}
 	snapshot := restoreRuntimeSnapshot{
 		data:                archive.Data,
@@ -125,22 +125,20 @@ func (n *localNode) captureRestoreRuntimeSnapshot(
 		snapshot.accounts[account.Code] = account
 	}
 	if len(archived) > 0 {
-		// The caller also receives the complete archive for compensation.
-		// Keep its slices intact when selecting live engine rows.
 		data := &snapshot.data
 		active := filterSnapshotAccounts(engine.Snapshot{
-			RateLimits:               slices.Clone(data.RateLimits),
-			OrderSizeLimits:          slices.Clone(data.OrderSizeLimits),
-			PositionLimits:           slices.Clone(data.PositionLimits),
+			RateLimits:               data.RateLimits,
+			OrderSizeLimits:          data.OrderSizeLimits,
+			PositionLimits:           data.PositionLimits,
 			SpotFundsPnlBoundsLimits: data.SpotFundsPnlBounds(),
 		}, func(code domain.AccountID) bool { return archived[code] })
 		data.RateLimits = active.RateLimits
 		data.OrderSizeLimits = active.OrderSizeLimits
 		data.PositionLimits = active.PositionLimits
 		if err := data.SetSpotFundsPnlBounds(active.SpotFundsPnlBoundsLimits); err != nil {
-			return restoreRuntimeSnapshot{}, backup.Archive{}, err
+			return restoreRuntimeSnapshot{}, err
 		}
-		data.Balances = slices.DeleteFunc(slices.Clone(data.Balances), func(row backup.Balance) bool {
+		data.Balances = slices.DeleteFunc(data.Balances, func(row backup.Balance) bool {
 			return archived[row.Account]
 		})
 	}
@@ -150,7 +148,7 @@ func (n *localNode) captureRestoreRuntimeSnapshot(
 	for _, group := range groups {
 		snapshot.groups[group.Code] = group
 	}
-	return snapshot, archive, nil
+	return snapshot, nil
 }
 
 func restoreAddsAssets(

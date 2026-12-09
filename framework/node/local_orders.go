@@ -323,6 +323,9 @@ func (n *localNode) submitOrder(
 	}
 	defer done()
 
+	if err := n.rejectArchivedAccount(ctx, o.Account); err != nil {
+		return domain.Order{}, engine.OrderResult{}, err
+	}
 	draft := submittedOrderDraft(o, caller)
 	source, err := eng.OrderModel(draft, engine.ReviewFlags{})
 	if err != nil {
@@ -898,6 +901,9 @@ func (n *localNode) submitImmediate(
 	}
 	defer done()
 
+	if err := n.rejectArchivedAccount(ctx, o.Account); err != nil {
+		return domain.Order{}, engine.ImmediateResult{}, err
+	}
 	draft := submittedOrderDraft(o, caller)
 	source, err := eng.OrderModel(draft, engine.ReviewFlags{})
 	if err != nil {

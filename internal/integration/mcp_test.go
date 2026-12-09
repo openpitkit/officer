@@ -1526,7 +1526,7 @@ func (s *captureNSource) UpdateAccount(ctx context.Context, oldID domain.Account
 	return domain.Account{}, domain.ErrNotImplemented
 }
 
-func (s *fakeSource) SetAccountStatus(context.Context, domain.AccountID, string) error {
+func (s *fakeSource) SetAccountStatus(context.Context, domain.AccountID, domain.AccountStatus) error {
 	return domain.ErrNotImplemented
 }
 
@@ -1534,7 +1534,7 @@ func (s *fakeSource) DeleteAccount(ctx context.Context, id domain.AccountID, for
 	return domain.ErrNotImplemented
 }
 
-func (s *captureNSource) SetAccountStatus(context.Context, domain.AccountID, string) error {
+func (s *captureNSource) SetAccountStatus(context.Context, domain.AccountID, domain.AccountStatus) error {
 	return domain.ErrNotImplemented
 }
 

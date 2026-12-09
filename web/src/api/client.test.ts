@@ -1819,6 +1819,7 @@ describe("accounts and groups client", () => {
       jsonResponse({
         accounts: [
           {
+            status: "active",
             code: "acc-alpha",
             title: "Alpha",
             group: "",
@@ -1882,9 +1883,9 @@ describe("accounts and groups client", () => {
       vi.mocked(fetch).mockResolvedValueOnce(
         jsonResponse({
           [list]: [
-            { code: "granted", venueAccess: true },
-            { code: "plain", venueAccess: false },
-            { code: "single" },
+            { status: "active", code: "granted", venueAccess: true },
+            { status: "active", code: "plain", venueAccess: false },
+            { status: "active", code: "single" },
           ],
         }),
       );
@@ -1897,7 +1898,9 @@ describe("accounts and groups client", () => {
 
     it.each(["yes", null, 1])("rejects a venueAccess of %s", async (value) => {
       vi.mocked(fetch).mockResolvedValueOnce(
-        jsonResponse({ [list]: [{ code: "malformed", venueAccess: value }] }),
+        jsonResponse({
+          [list]: [{ status: "active", code: "malformed", venueAccess: value }],
+        }),
       );
 
       await expect(fetchList()).rejects.toMatchObject({
@@ -1907,11 +1910,24 @@ describe("accounts and groups client", () => {
     });
   });
 
+  it.each([undefined, "inactive", " active "])(
+    "rejects account status %s",
+    async (status) => {
+      vi.mocked(fetch).mockResolvedValueOnce(
+        jsonResponse({ accounts: [{ code: "desk", status }] }),
+      );
+      await expect(fetchAccounts()).rejects.toMatchObject({
+        code: "internal",
+        message: "Invalid account status in the API response",
+      });
+    },
+  );
   it("normalizes account currency fields across response casings", async () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       jsonResponse({
         accounts: [
           {
+            status: "archived",
             code: "acc-camel",
             title: "Camel",
             currency: "EUR",
@@ -1925,6 +1941,7 @@ describe("accounts and groups client", () => {
             },
           },
           {
+            Status: "active",
             Code: "acc-pascal",
             Title: "Pascal",
             Currency: "CHF",
@@ -1938,6 +1955,7 @@ describe("accounts and groups client", () => {
             },
           },
           {
+            status: "active",
             code: "acc-snake",
             title: "Snake",
             currency: "GBP",
@@ -1958,6 +1976,7 @@ describe("accounts and groups client", () => {
 
     expect(result).toEqual([
       expect.objectContaining({
+        status: "archived",
         code: "acc-camel",
         currency: "EUR",
         effectiveCurrency: "USD",
@@ -2001,11 +2020,12 @@ describe("accounts and groups client", () => {
       jsonResponse({
         accounts: [
           {
+            status: "active",
             code: "account-empty",
             pnl: "",
             PnlHaltReason: "missing_initial_pnl",
           },
-          { code: "account-number", pnl: 12.5 },
+          { status: "active", code: "account-number", pnl: 12.5 },
         ],
       }),
     );
@@ -2089,7 +2109,7 @@ describe("accounts and groups client", () => {
     // A fresh Response per call: Response bodies are one-shot streams, and a
     // single shared mockResolvedValue would fail res.json() on the 2nd/3rd call.
     vi.mocked(fetch).mockImplementation(async () =>
-      jsonResponse({ account: { code: "acc-1" } }),
+      jsonResponse({ account: { status: "active", code: "acc-1" } }),
     );
 
     const client = api();
@@ -2492,7 +2512,7 @@ describe("limits client", () => {
     async (mode) => {
       vi.mocked(fetch).mockResolvedValue(
         jsonResponse({
-          account: { code: "desk-alpha" },
+          account: { status: "active", code: "desk-alpha" },
           limits: {
             rateLimits: [],
             orderSizeLimits: [{ ...orderSizeBarrier, mode }],
@@ -2577,7 +2597,7 @@ describe("limits client", () => {
       };
       vi.mocked(fetch).mockResolvedValueOnce(
         jsonResponse({
-          account: { code: "desk-alpha" },
+          account: { status: "active", code: "desk-alpha" },
           limits: {
             rateLimits: [],
             orderSizeLimits: [row],
@@ -2861,7 +2881,10 @@ describe("limits client", () => {
     ["non-array", { positionLimits: {} }],
   ])("rejects account state with %s positionLimits", async (_case, limits) => {
     vi.mocked(fetch).mockResolvedValue(
-      jsonResponse({ account: { code: "desk-alpha" }, limits }),
+      jsonResponse({
+        account: { status: "active", code: "desk-alpha" },
+        limits,
+      }),
     );
     const { fetchAccountState } = api();
     const result = fetchAccountState("desk-alpha");
@@ -2973,7 +2996,7 @@ describe("limits client", () => {
   it("keeps review modes on typed rate, position and P&L rows from account state", async () => {
     vi.mocked(fetch).mockResolvedValue(
       jsonResponse({
-        account: { code: "desk-alpha" },
+        account: { status: "active", code: "desk-alpha" },
         limits: {
           rateLimits: [
             {

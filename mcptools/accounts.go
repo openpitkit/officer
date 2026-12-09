@@ -36,7 +36,7 @@ const (
 	updateAccountToolName           = "update_account"
 	deleteAccountToolName           = "delete_account"
 	setAccountStatusToolName        = "set_account_status"
-	setAccountStatusToolDescription = "Change an account's administrative status without changing its kill switch. An agent may archive an idle account but cannot reactivate it. Mutates Officer control-plane config. Protected and disabled by default."
+	setAccountStatusToolDescription = "Change an account's administrative status without changing its kill switch. Archival conflicts with unfinished orders, reservations, explicit or implicit fee duties and single-account defaults. Any stored rate limit prevents an agent from changing status. Requesting active always returns loosening_refused to an agent, even when already active. Mutates Officer control-plane config. Protected and disabled by default."
 	setAccountCurrencyToolName      = "set_account_currency"
 )
 
@@ -49,14 +49,14 @@ const (
 		"of its own and no balance or P&L history, so it could bring back a " +
 		"code that was deleted or renamed away. Mutates Officer control-plane " +
 		"config; protected and disabled by default."
-	updateAccountToolDescription = "Change an account's code and title; the " +
+	updateAccountToolDescription = "Archived accounts refuse edits with conflict. Change an account's code and title; the " +
 		"title replaces the stored one and an empty title clears it. A code " +
 		"change is refused with loosening_refused when the account is blocked, " +
 		"when it is in a blocked group or in a group with a group-scoped Spot " +
 		"Funds P&L bound, or when it carries a rate-limit, order-size, position or Spot " +
 		"Funds P&L barrier of its own. Mutates Officer control-plane config; " +
 		"protected and disabled by default."
-	deleteAccountToolDescription = "Delete an account. An account with " +
+	deleteAccountToolDescription = "Delete an account. An archived account returns loosening_refused even with force. An account with " +
 		"dependent rows is refused with has_dependents unless force deletes them " +
 		"with it; a trading connection's fee account is refused with conflict, " +
 		"even with force. The delete is refused with loosening_refused, even " +
@@ -91,8 +91,8 @@ type updateAccountInput struct {
 }
 
 type setAccountStatusInput struct {
-	Account string `json:"account" jsonschema:"Account code"`
-	Status  string `json:"status" jsonschema:"Administrative status: archived or active. Reactivation requires an operator."`
+	Account string               `json:"account" jsonschema:"Account code"`
+	Status  domain.AccountStatus `json:"status" jsonschema:"Administrative status: archived or active. Reactivation requires an operator."`
 }
 
 type deleteAccountInput struct {

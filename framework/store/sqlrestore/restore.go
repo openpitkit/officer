@@ -27,7 +27,8 @@ import (
 // Tx executes statements on one open transaction bound to the target realm.
 type Tx = relational.Tx
 
-// Connector supplies the installation's dictionary, credential and provider services.
+// Connector supplies dictionary, credential, provider and audit services.
+// AppendAudit is required even when no account changes status.
 type Connector = relational.Connector
 
 // Apply validates the target and restores its selected sections. The caller

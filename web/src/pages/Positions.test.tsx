@@ -170,6 +170,7 @@ proto.setPointerCapture = () => {};
 proto.scrollIntoView = () => {};
 
 const account: Account = {
+  status: "active",
   code: "Bucks McMoneyface",
   title: "Bucks McMoneyface",
   blocked: false,

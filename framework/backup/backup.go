@@ -147,6 +147,10 @@ type Scope struct {
 
 // RestoreOptions configures a restore operation.
 type RestoreOptions struct {
+	// OnlineCaller identifies a live restore. Offline imports are system actions.
+	OnlineCaller *domain.Caller `json:"-"`
+	// CurrentDefault remains in use until the next start.
+	CurrentDefault domain.AccountID `json:"-"`
 	// Scope selects the sections and entities of the archive to restore.
 	Scope Scope `json:"scope"`
 	// Mode is how incoming rows interact with existing rows.

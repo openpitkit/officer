@@ -39,12 +39,16 @@ import (
 func (r *realmStore) GetSetting(
 	ctx context.Context, key string,
 ) (string, bool, error) {
-	var value string
 	db, err := r.db()
 	if err != nil {
 		return "", false, err
 	}
-	err = db.QueryRowContext(
+	return getSetting(ctx, db, key)
+}
+
+func getSetting(ctx context.Context, q sqlQueryer, key string) (string, bool, error) {
+	var value string
+	err := q.QueryRowContext(
 		ctx, `SELECT value FROM setting WHERE key = ?`, key,
 	).Scan(&value)
 	if errors.Is(err, sql.ErrNoRows) {

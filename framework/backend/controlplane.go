@@ -88,7 +88,7 @@ type ControlPlane interface {
 		ctx context.Context, id domain.AccountID, missing domain.MissingAccountPolicy,
 	) error
 	DeleteAccount(ctx context.Context, id domain.AccountID, force bool) error
-	SetAccountStatus(ctx context.Context, id domain.AccountID, status string) error
+	SetAccountStatus(ctx context.Context, id domain.AccountID, status domain.AccountStatus) error
 	SetAccountGroup(
 		ctx context.Context,
 		id domain.AccountID,

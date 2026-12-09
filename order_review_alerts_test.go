@@ -340,6 +340,10 @@ func (n orderReviewAlertBarrierNode) InstallOrderReviewObserver(observer node.Or
 	})
 }
 
+func (n orderReviewAlertBarrierNode) SetAccountModeGuard(guard node.AccountModeGuard) error {
+	return n.Node.(node.AccountModeHost).SetAccountModeGuard(guard)
+}
+
 type orderReviewAlertBarrier struct {
 	node.OrderReviewObserver
 	entered chan<- domain.Order

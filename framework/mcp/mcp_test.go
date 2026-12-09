@@ -964,7 +964,7 @@ func (s *guardSource) UpdateAccount(ctx context.Context, oldID domain.AccountID,
 	return domain.Account{}, domain.ErrNotImplemented
 }
 
-func (s *guardSource) SetAccountStatus(context.Context, domain.AccountID, string) error {
+func (s *guardSource) SetAccountStatus(context.Context, domain.AccountID, domain.AccountStatus) error {
 	return domain.ErrNotImplemented
 }
 

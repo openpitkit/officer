@@ -1119,7 +1119,7 @@ func (s *customHostSource) UpdateAccount(ctx context.Context, oldID domain.Accou
 	return domain.Account{}, domain.ErrNotImplemented
 }
 
-func (s *customHostSource) SetAccountStatus(context.Context, domain.AccountID, string) error {
+func (s *customHostSource) SetAccountStatus(context.Context, domain.AccountID, domain.AccountStatus) error {
 	return domain.ErrNotImplemented
 }
 

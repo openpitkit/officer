@@ -83,16 +83,18 @@ type localNode struct {
 	realmID                 domain.RealmID
 	fatal                   func(error)
 	pnlResetOwner           PnlResetSchedulerOwner
+	accountMode             *AccountModeGuard
 	tradingAccessObserver   func(context.Context, domain.Account, domain.Caller) error
 	liveConnectionsObserver func(context.Context, domain.Account, domain.Caller) error
 	orderReviewObserver     OrderReviewObserver
 	orderAuthorizer         OrderAuthorizer
 	orderAttestor           atomic.Pointer[OrderAttestorFactory]
 
-	mutate     sync.Mutex
-	reportMu   sync.Mutex
-	laneGate   sync.RWMutex
-	restarting atomic.Bool
+	mutate      sync.Mutex
+	reportMu    sync.Mutex
+	laneGate    sync.RWMutex
+	restarting  atomic.Bool
+	restartDone chan struct{} // Protected by engineMu, allocated on first wait.
 }
 
 func stopFinalEngine(eng engine.Engine) {
@@ -648,7 +650,7 @@ func (n *localNode) RestoreBackup(
 	var beforeRuntime restoreRuntimeSnapshot
 	var rollback backup.Archive
 	if runtimeScope {
-		beforeRuntime, _, err = n.captureRestoreRuntimeSnapshot(ctx)
+		beforeRuntime, err = n.captureRestoreRuntimeSnapshot(ctx)
 	} else {
 		rollbackScope := normalizedScope
 		rollbackScope.Accounts = backup.EntitySelector{}
@@ -671,6 +673,10 @@ func (n *localNode) RestoreBackup(
 
 	effectiveOpts := opts
 	effectiveOpts.Scope = normalizedScope
+	effectiveOpts.OnlineCaller = &caller
+	if n.accountMode != nil {
+		effectiveOpts.CurrentDefault = n.accountMode.Current()
+	}
 	if n.pnlResetOwner != nil {
 		if err := n.pnlResetOwner.ValidateRestore(ctx, archive, effectiveOpts); err != nil {
 			return backup.RestoreSummary{}, n.currentMarketDataSink(), err
@@ -710,7 +716,7 @@ func (n *localNode) RestoreBackup(
 	var afterRuntime restoreRuntimeSnapshot
 	plan := restoreRuntimePlan{}
 	if runtimeScope {
-		afterRuntime, _, err = n.captureRestoreRuntimeSnapshot(durableCtx)
+		afterRuntime, err = n.captureRestoreRuntimeSnapshot(durableCtx)
 		if err != nil {
 			return backup.RestoreSummary{}, n.currentMarketDataSink(),
 				failAfterCommit(
@@ -1106,11 +1112,36 @@ func (n *localNode) beginEngineRestart() error {
 	return nil
 }
 
+func (n *localNode) waitEngineRestart(ctx context.Context) error {
+	n.engineMu.Lock()
+	if !n.restarting.Load() {
+		n.engineMu.Unlock()
+		return nil
+	}
+	if n.restartDone == nil {
+		n.restartDone = make(chan struct{})
+	}
+	done := n.restartDone
+	n.engineMu.Unlock()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 func (n *localNode) endEngineRestart() {
 	// Clear the restart flag before releasing the mutation lock so a mutating
 	// request that wins the lock next sees restarting=false and proceeds, rather
 	// than racing the flag and rejecting spuriously.
+	n.engineMu.Lock()
 	n.restarting.Store(false)
+	if n.restartDone != nil {
+		close(n.restartDone)
+		n.restartDone = nil
+	}
+	n.engineMu.Unlock()
 	n.mutate.Unlock()
 	n.laneGate.Unlock()
 }

@@ -92,6 +92,7 @@ function AccountSettings({
   const { t: tc } = useTranslation("common");
   const [dialog, setDialog] = useState<AccountDialog | null>(null);
   const can = useCan();
+  const active = account.status === "active";
   const canTrading = can("trading.list.get");
   const trading = useTrading(canTrading);
   const navigate = useNavigate();
@@ -135,7 +136,7 @@ function AccountSettings({
                     })}
                     copiedTitle={tc("rowActions.copiedId")}
                   />
-                  {can("accounts.update.put") && (
+                  {active && can("accounts.update.put") && (
                     <Button
                       variant="outline"
                       size="sm"
@@ -157,7 +158,7 @@ function AccountSettings({
                   <span className="nums">
                     {account.group || t("accounts.groupCell.noGroup")}
                   </span>
-                  {can("accounts.group.put") && (
+                  {active && can("accounts.group.put") && (
                     <Button
                       variant="outline"
                       size="sm"
@@ -178,7 +179,7 @@ function AccountSettings({
                 <AccountRealizedPnl
                   account={account}
                   onReset={
-                    accountScope().accountPnlReset
+                    active && accountScope().accountPnlReset
                       ? () => setDialog("pnl-reset")
                       : undefined
                   }
@@ -193,7 +194,7 @@ function AccountSettings({
                   <span className="nums">
                     <EffectiveCurrency account={account} />
                   </span>
-                  {can("accounts.currency.put") && (
+                  {active && can("accounts.currency.put") && (
                     <Button
                       variant="outline"
                       size="sm"
@@ -240,7 +241,10 @@ function AccountSettings({
               mono={false}
               value={
                 <span className="flex flex-wrap items-center justify-start gap-2">
-                  <AccountStatusBadge blocked={account.blocked} />
+                  <AccountStatusBadge
+                    status={account.status}
+                    blocked={account.blocked}
+                  />
                   {account.blocked && (
                     <ActionButton
                       icon="view"

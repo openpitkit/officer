@@ -194,29 +194,26 @@ func (s *Service) UnblockAccount(
 }
 
 // SetAccountStatus changes the administrative status of an existing account.
-func (s *Service) SetAccountStatus(ctx context.Context, id domain.AccountID, status string) error {
+func (s *Service) SetAccountStatus(ctx context.Context, id domain.AccountID, status domain.AccountStatus) error {
 	caller, err := auth.CallerFromContext(ctx)
 	if err != nil {
 		return err
 	}
 	if err := s.scope.ManageAccounts(caller); err != nil {
-		return err
+		return fmt.Errorf("change status of account %q: %w", id, err)
 	}
 	if err := domain.ValidateAccountID(id); err != nil {
 		return err
 	}
-	if status != "active" && status != "archived" {
-		return fmt.Errorf("status must be active or archived: %w", domain.ErrInvalid)
+	if err := domain.ValidateAccountStatus(status); err != nil {
+		return err
 	}
 	s.marketDataMu.Lock()
 	defer s.marketDataMu.Unlock()
-	unlinkedFees := make(map[string]bool)
-	if status == "archived" && s.trading != nil {
-		for _, provider := range s.trading.Providers() {
-			unlinkedFees[provider.Type] = provider.UnlinkedFees
-		}
-	}
-	sink, err := s.node.SetAccountArchived(ctx, node.NewMutationKey(), id, status == "archived", caller, unlinkedFees)
+	sink, err := s.node.SetAccountArchived(ctx, node.NewMutationKey(), id, node.AccountStatusChange{
+		Archived:                          status == domain.AccountStatusArchived,
+		TradingProviderRequiresFeeAccount: feeAccountLookup(s.lookupTradingProvider),
+	}, caller)
 	return s.finishLimitChangeLocked(sink, err)
 }
 

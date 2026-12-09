@@ -186,6 +186,7 @@ export function accountRow(
   return {
     code,
     title: code,
+    status: "active",
     blocked: false,
     blockReason: "",
     blockSource: "none",

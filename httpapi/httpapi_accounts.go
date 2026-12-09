@@ -192,7 +192,7 @@ func handleAccountStatus(svc backend.ControlPlane) http.HandlerFunc {
 			return
 		}
 		var req struct {
-			Status string `json:"status"`
+			Status domain.AccountStatus `json:"status"`
 		}
 		if !httpx.DecodeBody(w, r, &req) {
 			return

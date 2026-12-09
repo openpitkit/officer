@@ -49,7 +49,7 @@
     "status": {
       "ariaLabel": "Filtro de situação",
       "all": "Todas as situações",
-      "active": "Ativas",
+      "active": "Sem bloqueio",
       "blocked": "Bloqueadas"
     },
     "positionCount": {
@@ -180,6 +180,7 @@
     },
     "status": {
       "blocked": "bloqueada",
+      "archived": "arquivada",
       "active": "ativa"
     },
     "filters": {
@@ -303,7 +304,7 @@
   "unblockAccount": {
     "title": "Desbloquear a conta?",
     "descriptionPrefix": "A conta",
-    "descriptionSuffix": "voltará a aceitar novas ordens. Isso fica gravado no registro de auditoria.",
+    "descriptionSuffix": "terá o bloqueio individual removido. O bloqueio do grupo e o estado de arquivamento serão mantidos. A ação ficará registrada no log de auditoria.",
     "groupStillBlocked": "O grupo {{group}} está bloqueado. Esta conta continuará bloqueada até que o grupo seja desbloqueado.",
     "cancel": "Cancelar",
     "submit": "Desbloquear"
@@ -319,7 +320,7 @@
   "unblockGroup": {
     "title": "Desbloquear o grupo?",
     "descriptionPrefix": "As contas do grupo",
-    "descriptionSuffix": "voltarão a aceitar novas ordens. Isso fica gravado no registro de auditoria. As contas bloqueadas individualmente continuam bloqueadas.",
+    "descriptionSuffix": "deixarão de ter o bloqueio do grupo. As contas arquivadas continuarão sem poder negociar. Os bloqueios individuais serão mantidos. A ação ficará registrada no log de auditoria.",
     "cancel": "Cancelar",
     "submit": "Desbloquear"
   },
@@ -331,7 +332,7 @@
     "sourceAccount": "Bloqueada na própria conta.",
     "sourceGroup": "Bloqueada por meio do grupo {{group}}, não na própria conta.",
     "alsoGroupBlocked": "O grupo {{group}} também está bloqueado. Desbloquear a conta mantém em vigor o bloqueio do grupo.",
-    "unblockGroupBlocked": "O bloqueio vem do grupo {{group}}. Desbloqueie o grupo para que esta conta possa negociar.",
+    "unblockGroupBlocked": "O bloqueio vem do grupo {{group}}. Desbloqueie o grupo para remover esse bloqueio.",
     "reason": "Motivo",
     "noReason": "Nenhum motivo registrado.",
     "audit": "Auditoria",

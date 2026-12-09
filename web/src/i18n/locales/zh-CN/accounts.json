@@ -49,7 +49,7 @@
     "status": {
       "ariaLabel": "状态筛选",
       "all": "全部状态",
-      "active": "活跃",
+      "active": "未封锁",
       "blocked": "已封锁"
     },
     "positionCount": {
@@ -180,6 +180,7 @@
     },
     "status": {
       "blocked": "已封锁",
+      "archived": "已归档",
       "active": "活跃"
     },
     "filters": {
@@ -303,7 +304,7 @@
   "unblockAccount": {
     "title": "解封账户？",
     "descriptionPrefix": "账户",
-    "descriptionSuffix": "将重新接受新订单。此操作将记录至审计日志。",
+    "descriptionSuffix": "的单独封锁将解除。分组封锁和归档状态保持不变。此操作将记录至审计日志。",
     "groupStillBlocked": "分组 {{group}} 处于封锁状态。在该分组解封之前，此账户仍将保持封锁。",
     "cancel": "取消",
     "submit": "解封"
@@ -319,7 +320,7 @@
   "unblockGroup": {
     "title": "解封分组？",
     "descriptionPrefix": "分组",
-    "descriptionSuffix": "下的账户将重新接受新订单。此操作将记录至审计日志。单独封锁的账户仍将保持封锁。",
+    "descriptionSuffix": "的封锁将解除。单独封锁仍然有效，已归档账户仍无法交易。此操作将记录至审计日志。",
     "cancel": "取消",
     "submit": "解封"
   },
@@ -331,7 +332,7 @@
     "sourceAccount": "封锁设置在账户本身。",
     "sourceGroup": "封锁来自分组 {{group}}，账户本身未被封锁。",
     "alsoGroupBlocked": "分组 {{group}} 同样处于封锁状态。解封账户不会解除分组的封锁。",
-    "unblockGroupBlocked": "封锁来自分组 {{group}}。请解封该分组，此账户方可交易。",
+    "unblockGroupBlocked": "封锁来自分组 {{group}}。请解封该分组以解除此封锁。",
     "reason": "原因",
     "noReason": "未记录原因。",
     "audit": "审计",

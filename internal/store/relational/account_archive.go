@@ -29,7 +29,15 @@ import (
 
 // CheckArchivedAccounts checks the resulting database, including obligations
 // outside the sections selected for a partial restore.
-func CheckArchivedAccounts(ctx context.Context, tx Tx, requiresFees func(string) (bool, error)) (resultErr error) {
+func CheckArchivedAccounts(ctx context.Context, tx Tx, target domain.AccountID, requiresFees func(string) (bool, error)) (resultErr error) {
+	scope := ""
+	var filter []any
+	operation := "restore archived"
+	if target != "" {
+		scope = " AND a.code = ?"
+		filter = []any{target.String()}
+		operation = "archive"
+	}
 	statuses := domain.OrderStatusesActive()
 	args := make([]any, len(statuses))
 	for i, status := range statuses {
@@ -42,28 +50,28 @@ func CheckArchivedAccounts(ctx context.Context, tx Tx, requiresFees func(string)
 	}{
 		{"unfinished order", `SELECT a.code FROM account a JOIN order_record o ON o.account_id = a.id
 			JOIN order_status s ON s.id = o.status_id WHERE a.archived = 1 AND s.code IN (` +
-			strings.TrimRight(strings.Repeat("?,", len(statuses)), ",") + `) LIMIT 1`, args},
+			strings.TrimRight(strings.Repeat("?,", len(statuses)), ",") + `)`, args},
 		{"outstanding reservation", `SELECT a.code FROM account a JOIN balance b ON b.account_id = a.id
-			WHERE a.archived = 1 AND (b.held <> '0' OR b.incoming <> '0') LIMIT 1`, nil},
+			WHERE a.archived = 1 AND (b.held <> '0' OR b.incoming <> '0')`, nil},
 		{"trading connection fee account", `SELECT a.code FROM account a
-			JOIN trading_connection c ON c.fee_account_id = a.id WHERE a.archived = 1 LIMIT 1`, nil},
+			JOIN trading_connection c ON c.fee_account_id = a.id WHERE a.archived = 1`, nil},
 	} {
 		var code string
-		err := tx.QueryRowContext(ctx, check.query, check.args...).Scan(&code)
+		err := tx.QueryRowContext(ctx, check.query+scope+" LIMIT 1", append(check.args, filter...)...).Scan(&code)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
 		if err != nil {
 			return fmt.Errorf("store: check archived accounts for %s: %w", check.reason, err)
 		}
-		return fmt.Errorf("cannot archive account %q: %s: %w", code, check.reason, domain.ErrConflict)
+		return fmt.Errorf("cannot %s account %q: %s: %w", operation, code, check.reason, domain.ErrConflict)
 	}
 	// With no explicit target the only direct grant on a connection
 	// receiving unlinked fees is itself the fee account.
 	rows, err := tx.QueryContext(ctx, `SELECT a.code, c.provider FROM account a
         JOIN trading_access g ON g.account_id = a.id
         JOIN trading_connection c ON c.id = g.connection_id
-        WHERE a.archived = 1 AND c.fee_account_id IS NULL`)
+        WHERE a.archived = 1 AND c.fee_account_id IS NULL`+scope, filter...)
 	if err != nil {
 		return fmt.Errorf("store: check implicit fee accounts: %w", err)
 	}
@@ -81,7 +89,7 @@ func CheckArchivedAccounts(ctx context.Context, tx Tx, requiresFees func(string)
 			return fmt.Errorf("store: check unlinked fees for %q: %w", provider, err)
 		}
 		if required {
-			return fmt.Errorf("cannot archive account %q: implicit trading connection fee account: %w", code, domain.ErrConflict)
+			return fmt.Errorf("cannot %s account %q: implicit trading connection fee account: %w", operation, code, domain.ErrConflict)
 		}
 	}
 	return rows.Err()

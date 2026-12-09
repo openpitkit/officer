@@ -44,7 +44,7 @@ func (s *accountsSource) UpdateAccount(_ context.Context, oldID domain.AccountID
 	return s.stored, s.record("update", oldID, account)
 }
 
-func (s *accountsSource) SetAccountStatus(_ context.Context, id domain.AccountID, status string) error {
+func (s *accountsSource) SetAccountStatus(_ context.Context, id domain.AccountID, status domain.AccountStatus) error {
 	return s.record("status", id, status)
 }
 
@@ -128,7 +128,7 @@ func TestAccountToolsSuccess(t *testing.T) {
 			[]string{"delete"}, []any{domain.AccountID(" desk-1 "), true},
 			"account  desk-1  deleted", `{"account":" desk-1 ","force":true}`},
 		{"set_account_status", map[string]any{"account": " desk-1 ", "status": " archived "},
-			[]string{"status", `read " desk-1 "`}, []any{domain.AccountID(" desk-1 "), " archived "},
+			[]string{"status", `read " desk-1 "`}, []any{domain.AccountID(" desk-1 "), domain.AccountStatus(" archived ")},
 			"account desk-2 status set", storedAccountBody},
 		{"delete_account", map[string]any{"account": "desk-1"},
 			[]string{"delete"}, []any{domain.AccountID("desk-1"), false},
