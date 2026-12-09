@@ -182,7 +182,7 @@ func (s *setMDErrSource) ListAuditFiltered(
 func (s *setMDErrSource) CheckOrder(
 	context.Context, domain.OrderProbe,
 ) (domain.CheckResult, error) {
-	return domain.CheckResult{}, nil
+	return domain.CheckResult{Verdict: domain.VerdictAccept, Passed: true}, nil
 }
 
 func (s *setMDErrSource) SetMarketDataInstrumentEnabled(

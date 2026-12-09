@@ -985,6 +985,8 @@ type OrderProbe struct {
 // time; on reject Rejects holds the structured engine rejects and WouldBlock,
 // when non-nil, is the account block the engine would record.
 type CheckResult struct {
+	// Verdict is the engine decision for this preview.
+	Verdict Verdict
 	// WouldBlock is the account block the engine would record; nil when none.
 	WouldBlock *AccountBlock
 	// Rejects are the engine pre-trade rejects; empty when the check passed.
@@ -996,6 +998,8 @@ type CheckResult struct {
 	WouldLockPrice string
 	// Passed reports that pre-trade produced no rejects; reviews may remain.
 	Passed bool
+	// Held reports whether submission with this review verdict would hold funds.
+	Held bool
 }
 
 // ValidateAccountID returns an error wrapping ErrInvalid when id is not a

@@ -69,16 +69,16 @@
       "description": "List account groups with filters, including the trading-connection filter, sorting and paging."
     },
     "check_order": {
-      "description": "Run a non-mutating pre-trade dry-run for an order (pass/reject + reasons; review marks mean do not send); changes no state."
+      "description": "Preview the pre-trade verdict (accept, review or reject) without creating an order or reserving funds."
     },
     "add_limit": {
-      "description": "Add a risk barrier at a new address. A duplicate returns limit_exists. Use update_limit to change it."
+      "description": "Add a risk barrier at a new address. A duplicate returns limit_exists. update_limit changes an existing barrier."
     },
     "update_limit": {
-      "description": "Tighten an existing risk barrier or switch Spot Funds back to Check funds. For keyed policies, a missing barrier returns not_found. Use add_limit to create it."
+      "description": "Tighten an existing risk barrier or switch Spot Funds back to Check funds. For keyed policies, a missing barrier returns not_found. add_limit creates a new barrier."
     },
     "submit_order": {
-      "description": "Submit an order intent through pre-trade and obtain an approval envelope."
+      "description": "Submit an order locally for a pre-trade decision without sending it to a venue."
     },
     "submit_drop_copy_order": {
       "description": "Submit an unsigned drop-copy order. Policies retain their normal state changes, but policy rejects and account or group kill-switch blocks do not stop the order."

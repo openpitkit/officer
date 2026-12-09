@@ -83,7 +83,7 @@ func testExecutionPolicySchema() (*jsonschema.Schema, error) {
 	rules.Description = "Ordered execution rules for this connection. The first matching symbol mask wins, from top to bottom. An unknown symbol yields test_policy_no_match. An empty array refuses every order."
 	rules.Type, rules.Types = "array", nil
 	rule := rules.Items
-	rule.Properties["mask"].Description = "Match both base and quote asset masks; use '*' for both to match every instrument."
+	rule.Properties["mask"].Description = "Both the base and quote asset masks must match. A rule with '*' for both matches every instrument."
 	rule.Properties["mode"].Description = "execute fills once; split fills in two or three positive parts; reject_even refuses every second matching new order, sharing a counter across this connection and revision; rest waits for a finite delay or remains open without automatic execution."
 	rule.Properties["mode"].Enum = []any{"execute", "split", "reject_even", "rest"}
 	variant := rule.Properties["priceVariant"]

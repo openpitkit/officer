@@ -49,13 +49,13 @@ const reportFillToolDescription = "Apply an execution report - a fill, a " +
 
 type reportFillInput struct {
 	Order          string               `json:"order" jsonschema:"Order id returned by submit_order or submit_drop_copy_order"`
-	ExternalID     string               `json:"id,omitempty" jsonschema:"Optional caller-supplied unique report id; omit to have the store assign one; a repeated id is refused with conflict"`
+	ExternalID     string               `json:"id,omitempty" jsonschema:"Optional caller-supplied unique report id; the store assigns one if omitted; a repeated id is refused with conflict"`
 	Status         string               `json:"status" jsonschema:"Target lifecycle status: submitted, accepted, rejected, committed, rolled_back, filled, partially_filled or cancelled; rejected, rolled_back, filled and cancelled are terminal"`
 	Quantity       string               `json:"quantity,omitempty" jsonschema:"Fill quantity as an exact decimal string; required with price for filled and partially_filled and refused for every other status"`
 	Price          string               `json:"price,omitempty" jsonschema:"Fill price as an exact decimal string; required with quantity for filled and partially_filled and refused for every other status"`
 	LeavesQuantity string               `json:"leavesQuantity,omitempty" jsonschema:"Caller-reported open base quantity as a non-negative plain decimal string, recorded verbatim on the order, the report event and the attestation; required with a fill, optional otherwise; the SDK receives the order's own recorded reservation remainder"`
 	LockPrice      string               `json:"lockPrice,omitempty" jsonschema:"Display lock price as a plain decimal string without surrounding space or exponent, recorded on the report event, the trade and the attestation; settlement uses the order's stored pre-trade lock, never this value; refused for the non-terminal workflow statuses submitted, accepted and committed"`
-	Commission     *httpx.CommissionDTO `json:"commission,omitempty" jsonschema:"Optional fee (positive amount) or rebate (negative amount) with its currency code, forwarded to the engine as one value without currency conversion; omit for none, and when present amount and currency must both be non-empty"`
+	Commission     *httpx.CommissionDTO `json:"commission,omitempty" jsonschema:"Optional fee (positive amount) or rebate (negative amount) with its currency code, forwarded to the engine as one value without currency conversion; when present, both amount and currency are required"`
 }
 
 // reportFillHandler applies the report and answers with the REST response

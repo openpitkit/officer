@@ -302,8 +302,8 @@ func requireToolError(t *testing.T, isErr bool) {
 func requireDisabledNotice(t *testing.T, isErr bool, content []sdkmcp.Content, command string) {
 	t.Helper()
 	requireToolError(t, isErr)
-	notice := fmt.Sprintf("Command %q is disabled in the Pit Officer panel", command)
-	if text := textContent(content); !strings.Contains(text, notice) {
+	notice := fmt.Sprintf("Command %q is disabled in the Pit Officer panel by the operator.", command)
+	if text := textContent(content); text != notice {
 		t.Fatalf("disabled %s = %q, want the panel notice", command, text)
 	}
 }
@@ -1029,7 +1029,7 @@ func (c *captureNSource) ListAuditFiltered(
 }
 func (c *captureNSource) CheckOrder(_ context.Context, _ domain.OrderProbe) (
 	domain.CheckResult, error) {
-	return domain.CheckResult{}, nil
+	return domain.CheckResult{Verdict: domain.VerdictAccept, Passed: true}, nil
 }
 func (c *captureNSource) SetMarketDataInstrumentEnabled(
 	context.Context, string, string, bool,
@@ -1264,7 +1264,7 @@ func TestGetOrderSourceFailure(t *testing.T) {
 func TestCheckOrderPass(t *testing.T) {
 	t.Parallel()
 	src := &fakeSource{checkResult: domain.CheckResult{
-		Passed: true, WouldLockPrice: "100",
+		Verdict: domain.VerdictAccept, Passed: true, WouldLockPrice: "100",
 	}}
 	res := callCheckOrder(t, src, checkOrderInput{
 		Account: "acc-1", BaseAsset: "AAPL", QuoteAsset: "USD",
@@ -1280,7 +1280,7 @@ func TestCheckOrderPass(t *testing.T) {
 	if len(src.checkProbes) != 1 || src.checkProbes[0].Side != domain.OrderSideBuy {
 		t.Fatalf("probe not forwarded with mapped fields: %+v", src.checkProbes)
 	}
-	if got := summaryText(res.Content); got != "check acc-1: pass" {
+	if got := summaryText(res.Content); got != "check acc-1: accept" {
 		t.Fatalf("unexpected text: %q", got)
 	}
 }
@@ -1288,7 +1288,7 @@ func TestCheckOrderPass(t *testing.T) {
 func TestCheckOrderReject(t *testing.T) {
 	t.Parallel()
 	src := &fakeSource{checkResult: domain.CheckResult{
-		Passed: false,
+		Verdict: domain.VerdictReject, Passed: false,
 		Rejects: []domain.OrderReject{
 			{Code: "insufficient_funds", Scope: "account", Policy: "spot_funds"},
 		},

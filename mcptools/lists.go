@@ -58,7 +58,7 @@ var (
 			"and its resolved mark at request time. A halt means the value cannot be "+
 			"computed, never zero: missing_account_currency requires an account currency; "+
 			"missing_fx requires a direct or reverse mark; missing_cost_basis requires "+
-			"an average entry price; arithmetic_overflow requires correcting values "+
+			"an average entry price; arithmetic_overflow means a value is "+
 			"outside SDK decimal range. Cash rows carry neither field. This is a "+
 			"snapshot; a later order may see a newer quote. updatedAt remains the "+
 			"holdings timestamp. Unrealized P&L is neither sortable nor filterable. "+

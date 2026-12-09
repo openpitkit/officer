@@ -515,6 +515,33 @@ type reviewCheckResult struct {
 
 func (r reviewCheckResult) Reviews() ([]reject.Reject, error) { return r.marks, nil }
 
+func TestCheckedOrderVerdict(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		modes   []domain.RuleMode
+		verdict domain.Verdict
+		held    bool
+	}{
+		{"accept", nil, domain.VerdictAccept, false},
+		{"review with hold", []domain.RuleMode{domain.RuleModeReviewWithHold}, domain.VerdictReview, true},
+		{"review without hold", []domain.RuleMode{domain.RuleModeReviewWithoutHold}, domain.VerdictReview, false},
+		{"mixed review", []domain.RuleMode{domain.RuleModeReviewWithHold, domain.RuleModeReviewWithoutHold}, domain.VerdictReview, false},
+		{"reject", []domain.RuleMode{domain.RuleModeReject}, domain.VerdictReject, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newTestEngine(t, tc.modes...)
+			probe := checkProbe(testAccount, domain.OrderSideBuy, testQty, testLimit)
+			got, err := materializeCheckedOrder(e, probe)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Verdict != tc.verdict || got.Held != tc.held || got.Passed != (tc.verdict != domain.VerdictReject) {
+				t.Fatalf("CheckedOrder = %+v, want %s, held %t", got, tc.verdict, tc.held)
+			}
+		})
+	}
+}
+
 func TestCheckedOrderReview(t *testing.T) {
 	e := newTestEngine(t)
 	probe := domain.OrderProbe{

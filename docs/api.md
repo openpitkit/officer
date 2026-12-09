@@ -581,9 +581,13 @@ and their `mode`). The order waits in `awaiting_review` without being sent.
 Funds are held if and only if the review has at least one mark and every mark
 is `review_with_hold`; any
 `review_without_hold` mark means nothing is held. `review.held` on
-`GET /orders/{id}` is the authority. Any verdict other than `accept` means
-**do not send**. Submit and send-paper/send-live return the marks; check returns
-them without mutation.
+`GET /orders/{id}` reports the actual hold. Local submit records the decision
+without sending to a venue. With send-paper/send-live, Officer attempts venue
+delivery on acceptance, including after operator approval of a waiting order.
+
+Check returns `verdict` (`accept`, `review` or `reject`) and any marks.
+`passed` is true on accept and review. `held` is true only when this review
+would hold funds on submission. The check creates no order and reserves nothing.
 
 `GET /orders/{id}` includes `review` only while waiting: `held`, `marks`, the last
 failed confirmation (`lastConfirm`, or null), and the stored trading
