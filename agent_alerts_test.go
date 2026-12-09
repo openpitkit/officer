@@ -65,31 +65,37 @@ func TestAgentMessagePayload(t *testing.T) {
 	}
 }
 
-type uncertainAgentStore struct{ storedFailureAlert }
+type uncertainAgentStore struct {
+	storedFailureAlert
+	createErr error
+}
 
-func (uncertainAgentStore) CreateAlert(context.Context, alerts.Event) error {
-	return errors.New("write outcome unavailable")
+func (s uncertainAgentStore) CreateAlert(context.Context, alerts.Event) error {
+	return s.createErr
 }
 
 func TestAgentMessageUncertainCreate(t *testing.T) {
 	e := alerts.Event{ID: "message", Type: agentMessage, At: time.Now().UTC(), Source: domain.SourceMCP, Payload: json.RawMessage(`{"title":"fixture"}`)}
 	ctx := auth.ContextWithCaller(t.Context(), domain.Caller{Source: e.Source, Principal: domain.PrincipalOperator})
+	unknown := errors.New("write outcome unavailable")
 	for _, tc := range []struct {
 		name      string
+		createErr error
 		visible   bool
 		payload   json.RawMessage
 		confirmed bool
 	}{
-		{"matching event", true, e.Payload, true},
-		{"different immutable payload", true, json.RawMessage(`{"title":"another"}`), false},
-		{"hidden event", false, e.Payload, false},
+		{"matching event", unknown, true, e.Payload, true},
+		{"matching event after duplicate and failed rollback", errors.Join(domain.ErrAlreadyExists, unknown), true, e.Payload, true},
+		{"different immutable payload", errors.Join(domain.ErrAlreadyExists, unknown), true, json.RawMessage(`{"title":"another"}`), false},
+		{"hidden event after conflict and failed rollback", errors.Join(domain.ErrConflict, unknown), false, e.Payload, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			stored := e
 			stored.Payload = tc.payload
 			typ := agentMessageType()
 			typ.Visible = func(context.Context, alerts.Event) (bool, error) { return tc.visible, nil }
-			svc, err := alerts.New(uncertainAgentStore{storedFailureAlert{event: stored}}, []alerts.Type{typ}, nil)
+			svc, err := alerts.New(uncertainAgentStore{storedFailureAlert{event: stored}, tc.createErr}, []alerts.Type{typ}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -102,6 +108,9 @@ func TestAgentMessageUncertainCreate(t *testing.T) {
 				var failure *frameworkmcp.PublicToolError
 				if !errors.As(err, &failure) || failure.Body != (notificationReceipt{ID: e.ID, Status: "persistence_unknown"}) {
 					t.Fatalf("unconfirmed outcome=%v", err)
+				}
+				if failure.Message != "internal: internal error. Could not confirm storage of notification message. Resending risks a duplicate." {
+					t.Fatalf("unconfirmed message=%q", failure.Message)
 				}
 			}
 		})

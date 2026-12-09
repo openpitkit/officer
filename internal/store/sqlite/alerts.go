@@ -38,6 +38,12 @@ var _ alerts.Store = (*realmStore)(nil)
 // ErrAlertNotCreated identifies a write refused before commit.
 var ErrAlertNotCreated = errors.New("store: alert not created")
 
+// Keep the refusal's public message and classification when marking its outcome.
+type alertNotCreated struct{ error }
+
+func (e alertNotCreated) Unwrap() error      { return e.error }
+func (alertNotCreated) Is(target error) bool { return target == ErrAlertNotCreated }
+
 // SupportsAgentMessageQuota reports whether this is the realm implementation
 // whose CreateAlert enforces the open-message limit in the insert itself.
 func SupportsAgentMessageQuota(st alerts.Store) bool {
@@ -90,14 +96,14 @@ func (r *realmStore) exportAlerts(ctx context.Context) ([]backup.ActionableAlert
 func (r *realmStore) CreateAlert(ctx context.Context, e alerts.Event) error {
 	db, err := r.db()
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrAlertNotCreated, err)
+		return alertNotCreated{err}
 	}
 	if e.Type != "agent_message" {
 		return insertAlert(ctx, db, e)
 	}
 	tx, err := beginTx(ctx, db, nil)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrAlertNotCreated, err)
+		return alertNotCreated{err}
 	}
 	if err := insertAlert(ctx, tx, e); err != nil {
 		// A trigger can RAISE(FAIL) after inserting. A successful rollback
@@ -105,10 +111,7 @@ func (r *realmStore) CreateAlert(ctx context.Context, e alerts.Event) error {
 		if rollbackErr := tx.Rollback(); rollbackErr != nil {
 			return errors.Join(err, rollbackErr)
 		}
-		if errors.Is(err, domain.ErrConflict) || errors.Is(err, domain.ErrAlreadyExists) {
-			return err
-		}
-		return fmt.Errorf("%w: %w", ErrAlertNotCreated, err)
+		return alertNotCreated{err}
 	}
 	return tx.Commit()
 }

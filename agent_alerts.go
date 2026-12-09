@@ -144,7 +144,7 @@ func publishAgentMessage(ctx context.Context, s *alerts.Service, e alerts.Event)
 	}
 	var delivery *alertdelivery.Error
 	if !errors.As(err, &delivery) || delivery.ID != e.ID {
-		if errors.Is(err, sqlite.ErrAlertNotCreated) || errors.Is(err, domain.ErrConflict) || errors.Is(err, domain.ErrAlreadyExists) {
+		if errors.Is(err, sqlite.ErrAlertNotCreated) {
 			return "", notificationReceipt{}, frameworkmcp.ToolError(err)
 		}
 		// A store can lose the result of its write. Only a visible, immutable
@@ -154,7 +154,7 @@ func publishAgentMessage(ctx context.Context, s *alerts.Service, e alerts.Event)
 			a.Source != e.Source || !bytes.Equal(a.Payload, e.Payload) {
 			return "", notificationReceipt{}, &frameworkmcp.PublicToolError{
 				Body:    notificationReceipt{ID: e.ID, Status: "persistence_unknown"},
-				Message: fmt.Sprintf("%s. Could not confirm storage of notification %s. Resending risks a duplicate.", frameworkmcp.ToolError(err), e.ID),
+				Message: fmt.Sprintf("internal: internal error. Could not confirm storage of notification %s. Resending risks a duplicate.", e.ID),
 			}
 		}
 	}

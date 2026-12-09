@@ -379,8 +379,14 @@ func TestStandaloneNotificationPublication(t *testing.T) {
 }
 
 func TestStandaloneNotificationInsertRefused(t *testing.T) {
-	for _, tc := range []struct{ timing, action string }{{"BEFORE", "ABORT"}, {"AFTER", "FAIL"}} {
-		t.Run(tc.timing+" "+tc.action, func(t *testing.T) {
+	const duplicate = " INTO actionable_alert(external_id,type,at,source,payload) VALUES(NEW.external_id,NEW.type,NEW.at,NEW.source,NEW.payload)"
+	for _, tc := range []struct{ name, timing, statement, message string }{
+		{"before abort", "BEFORE", "SELECT RAISE(ABORT, 'fixture private error')", "internal: internal error"},
+		{"after fail", "AFTER", "SELECT RAISE(FAIL, 'fixture private error')", "internal: internal error"},
+		{"after unique failure", "AFTER", "INSERT OR FAIL" + duplicate, "conflict: store: duplicate alert: already exists"},
+		{"after transaction ended", "AFTER", "INSERT OR ROLLBACK" + duplicate, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			_, session, path := standaloneSession(t, "multi")
 			db, err := sql.Open("sqlite", path)
 			if err != nil {
@@ -392,12 +398,24 @@ func TestStandaloneNotificationInsertRefused(t *testing.T) {
 				}
 			}()
 			_, err = db.ExecContext(t.Context(), "CREATE TRIGGER refuse "+tc.timing+" INSERT ON actionable_alert "+
-				"BEGIN SELECT RAISE("+tc.action+", 'fixture private error'); END")
+				"BEGIN "+tc.statement+"; END")
 			if err != nil {
 				t.Fatal(err)
 			}
 			result, wire := callSessionTool(t, session, "notify_operator", map[string]string{"title": "Fixture message"})
-			if !result.IsError || textContent(result.Content) != "internal: internal error" || string(wire) != `{"id":""}` {
+			if !result.IsError {
+				t.Fatal("notification succeeded")
+			}
+			if tc.message == "" {
+				var receipt struct{ ID, Status string }
+				if err := json.Unmarshal(wire, &receipt); err != nil {
+					t.Fatal(err)
+				}
+				if domain.ValidateExternalID(receipt.ID) != nil || receipt.Status != "persistence_unknown" ||
+					textContent(result.Content) != "internal: internal error. Could not confirm storage of notification "+receipt.ID+". Resending risks a duplicate." {
+					t.Fatalf("uncertain write: receipt=%s, text=%q", wire, textContent(result.Content))
+				}
+			} else if textContent(result.Content) != tc.message || string(wire) != `{"id":""}` {
 				t.Fatalf("refusal: isError=%t, receipt=%s, text=%q", result.IsError, wire, textContent(result.Content))
 			}
 			var count int
@@ -415,7 +433,7 @@ func TestStandaloneNotificationQuotaRefusal(t *testing.T) {
 		requireNotToolError(t, result.IsError)
 	}
 	result, _ := callSessionTool(t, session, "notify_operator", map[string]string{"title": "Overflow"})
-	if !result.IsError || !strings.HasPrefix(textContent(result.Content), "conflict: agent alert not created: sending requires fewer than 20 open agent messages") {
+	if !result.IsError || textContent(result.Content) != "conflict: agent alert not created: sending requires fewer than 20 open agent messages: conflict" {
 		t.Fatalf("quota refusal = %+v", result)
 	}
 }

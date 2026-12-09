@@ -530,7 +530,7 @@ func TestAgentMessageLimitIsAtomic(t *testing.T) {
 		switch {
 		case err == nil:
 			created++
-		case errors.Is(err, domain.ErrConflict):
+		case errors.Is(err, domain.ErrConflict) && errors.Is(err, ErrAlertNotCreated):
 			conflicts++
 		default:
 			t.Fatalf("unexpected creation error: %v", err)
@@ -541,5 +541,26 @@ func TestAgentMessageLimitIsAtomic(t *testing.T) {
 	}
 	if err := r.CreateAlert(ctx, alertEvent("other-type")); err != nil {
 		t.Fatal(err)
+	}
+
+	// A restored realm can already have more open messages than publication allows.
+	db := r.rawDB()
+	if _, err := db.ExecContext(ctx, `INSERT INTO actionable_alert(external_id,type,at,source,payload)
+ SELECT 'restored',type,at,source,payload FROM actionable_alert WHERE type='agent_message' LIMIT 1`); err != nil {
+		t.Fatal(err)
+	}
+	next := alertEvent("next")
+	next.Type = "agent_message"
+	for _, open := range []int{21, 20} {
+		if err := r.CreateAlert(ctx, next); !errors.Is(err, domain.ErrConflict) || !errors.Is(err, ErrAlertNotCreated) {
+			t.Fatalf("publication with %d open messages = %v", open, err)
+		}
+		if _, err := db.ExecContext(ctx, `DELETE FROM actionable_alert WHERE id =
+ (SELECT id FROM actionable_alert WHERE type='agent_message' LIMIT 1)`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.CreateAlert(ctx, next); err != nil {
+		t.Fatalf("publication with 19 open messages: %v", err)
 	}
 }
