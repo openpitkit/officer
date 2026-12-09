@@ -31,6 +31,7 @@ import {
 } from "@/components/PageStates";
 import { StatRow } from "@/components/StatRow";
 import { SecretTextarea } from "@/components/SecretTextarea";
+import { canReadSigningKeys } from "@/components/signingKeysRights";
 import { Badge } from "@/components/ui/badge";
 import {
   AlertDialog,
@@ -52,7 +53,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { ApiError, useOfficerApi } from "@/framework";
+import { ApiError, useCan, useOfficerApi } from "@/framework";
 import { formatDateTime } from "@/i18n/format";
 
 // ---------------------------------------------------------------------------
@@ -73,6 +74,7 @@ function errMessage(err: unknown): string {
 function ActiveKeyCard({ activeKey }: { activeKey: SigningKey | null }) {
   const { t } = useTranslation("approvalKeys");
   const { exportPublicKey } = useOfficerApi();
+  const canExport = useCan()("signing.keys.active-public.get");
 
   const [format, setFormat] = useState<SigningKeyFormat>("pem-pkcs8");
   const [exportedKey, setExportedKey] = useState<string | null>(null);
@@ -135,47 +137,49 @@ function ActiveKeyCard({ activeKey }: { activeKey: SigningKey | null }) {
               mono={false}
             />
 
-            <div className="flex flex-col gap-y-2 pt-1">
-              <Label className="text-xs text-muted">
-                {t("currentKey.export.label")}
-              </Label>
-              <div className="flex items-center gap-2">
-                <Select
-                  value={format}
-                  onValueChange={handleFormatChange}
-                  disabled={exporting}
-                >
-                  <SelectTrigger className="h-8 w-48 text-xs">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="pem-pkcs8">
-                      {t("currentKey.export.formats.pem-pkcs8")}
-                    </SelectItem>
-                    <SelectItem value="openssh">
-                      {t("currentKey.export.formats.openssh")}
-                    </SelectItem>
-                    <SelectItem value="raw-base64">
-                      {t("currentKey.export.formats.raw-base64")}
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => void handleExport(format)}
-                  disabled={exporting}
-                >
-                  {t("currentKey.export.formatLabel")}
-                </Button>
+            {canExport && (
+              <div className="flex flex-col gap-y-2 pt-1">
+                <Label className="text-xs text-muted">
+                  {t("currentKey.export.label")}
+                </Label>
+                <div className="flex items-center gap-2">
+                  <Select
+                    value={format}
+                    onValueChange={handleFormatChange}
+                    disabled={exporting}
+                  >
+                    <SelectTrigger className="h-8 w-48 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="pem-pkcs8">
+                        {t("currentKey.export.formats.pem-pkcs8")}
+                      </SelectItem>
+                      <SelectItem value="openssh">
+                        {t("currentKey.export.formats.openssh")}
+                      </SelectItem>
+                      <SelectItem value="raw-base64">
+                        {t("currentKey.export.formats.raw-base64")}
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void handleExport(format)}
+                    disabled={exporting}
+                  >
+                    {t("currentKey.export.formatLabel")}
+                  </Button>
+                </div>
+                {exportError && (
+                  <p className="text-xs text-[var(--danger)]">{exportError}</p>
+                )}
+                {exportedKey !== null && (
+                  <CopyableSnippet text={exportedKey} rows={4} />
+                )}
               </div>
-              {exportError && (
-                <p className="text-xs text-[var(--danger)]">{exportError}</p>
-              )}
-              {exportedKey !== null && (
-                <CopyableSnippet text={exportedKey} rows={4} />
-              )}
-            </div>
+            )}
           </>
         )}
       </CardContent>
@@ -191,8 +195,18 @@ function ManageKeyCard({ onDone }: { onDone: () => void }) {
   const { t } = useTranslation("approvalKeys");
   const { t: tc } = useTranslation();
   const { generateSigningKey, importSigningKey } = useOfficerApi();
+  const can = useCan();
+  // Each mode is one route; only the modes the host allows are offered.
+  const modes = (["generate", "import"] as const).filter((m) =>
+    can(
+      m === "generate"
+        ? "signing.keys.generate.post"
+        : "signing.keys.import.post",
+    ),
+  );
 
-  const [mode, setMode] = useState<"generate" | "import">("generate");
+  const [chosenMode, setMode] = useState<"generate" | "import">("generate");
+  const mode = modes.includes(chosenMode) ? chosenMode : modes[0];
   const [importFormat, setImportFormat] =
     useState<SigningKeyFormat>("pem-pkcs8");
   const [importKey, setImportKey] = useState("");
@@ -235,36 +249,42 @@ function ManageKeyCard({ onDone }: { onDone: () => void }) {
     }
   }
 
+  if (modes.length === 0) {
+    return null;
+  }
+
   return (
     <Card>
       <CardHeader>
         <CardTitle>{t("manageKey.sectionTitle")}</CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-y-4">
-        {/* Mode toggle */}
-        <div className="flex w-fit gap-1 rounded-card border border-border bg-surface-2 p-1">
-          {(["generate", "import"] as const).map((m) => (
-            <button
-              key={m}
-              type="button"
-              onClick={() => {
-                setMode(m);
-                setImportError(null);
-                setGenerateError(null);
-              }}
-              className={[
-                "rounded-badge px-3 py-1 text-xs font-medium transition-colors duration-[180ms]",
-                mode === m
-                  ? "bg-accent-dim text-accent"
-                  : "text-muted-lt hover:bg-surface-hover hover:text-text",
-              ].join(" ")}
-            >
-              {m === "generate"
-                ? t("manageKey.modeGenerate")
-                : t("manageKey.modeImport")}
-            </button>
-          ))}
-        </div>
+        {/* Mode toggle: a choice only while both modes are allowed. */}
+        {modes.length > 1 && (
+          <div className="flex w-fit gap-1 rounded-card border border-border bg-surface-2 p-1">
+            {modes.map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => {
+                  setMode(m);
+                  setImportError(null);
+                  setGenerateError(null);
+                }}
+                className={[
+                  "rounded-badge px-3 py-1 text-xs font-medium transition-colors duration-[180ms]",
+                  mode === m
+                    ? "bg-accent-dim text-accent"
+                    : "text-muted-lt hover:bg-surface-hover hover:text-text",
+                ].join(" ")}
+              >
+                {m === "generate"
+                  ? t("manageKey.modeGenerate")
+                  : t("manageKey.modeImport")}
+              </button>
+            ))}
+          </div>
+        )}
 
         {mode === "generate" && (
           <div>
@@ -383,10 +403,12 @@ function ManageKeyCard({ onDone }: { onDone: () => void }) {
 function ESignCard({
   enabled,
   busy,
+  canToggle,
   onToggle,
 }: {
   enabled: boolean;
   busy: boolean;
+  canToggle: boolean;
   onToggle: (next: boolean) => void;
 }) {
   const { t } = useTranslation("approvalKeys");
@@ -397,16 +419,18 @@ function ESignCard({
         <CardTitle>{t("eSign.sectionTitle")}</CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-y-3">
-        <label className="flex cursor-pointer items-center gap-3 select-none">
-          <input
-            type="checkbox"
-            checked={enabled}
-            disabled={busy}
-            onChange={(e) => onToggle(e.target.checked)}
-            className="accent-[var(--accent)] h-4 w-4"
-          />
-          <span className="text-sm text-text">{t("eSign.label")}</span>
-        </label>
+        {canToggle && (
+          <label className="flex cursor-pointer items-center gap-3 select-none">
+            <input
+              type="checkbox"
+              checked={enabled}
+              disabled={busy}
+              onChange={(e) => onToggle(e.target.checked)}
+              className="accent-[var(--accent)] h-4 w-4"
+            />
+            <span className="text-sm text-text">{t("eSign.label")}</span>
+          </label>
+        )}
         <p className="text-xs text-muted-lt">{t("eSign.description")}</p>
         {!enabled && (
           <Notice
@@ -435,7 +459,8 @@ function ESignCard({
 export function useSigningKeysPanel() {
   const { t } = useTranslation("approvalKeys");
   const { setESignEnabled } = useOfficerApi();
-  const { load, reload } = useSigningKeys();
+  const can = useCan();
+  const { load, reload } = useSigningKeys(canReadSigningKeys(can));
 
   const [eSignBusy, setESignBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -509,6 +534,13 @@ export function SigningKeysPanel({
     handleESignToggle,
     refresh,
   } = controller;
+  const can = useCan();
+
+  // Without the status read the panel has nothing to show: no keys, no
+  // loading mark, and none of the actions on keys it cannot list.
+  if (!canReadSigningKeys(can)) {
+    return null;
+  }
 
   return (
     <>
@@ -532,6 +564,7 @@ export function SigningKeysPanel({
           <ESignCard
             enabled={eSignEnabled}
             busy={eSignBusy}
+            canToggle={can("signing.config.put")}
             onToggle={(next) => {
               if (!eSignBusy) {
                 void handleESignToggle(next);

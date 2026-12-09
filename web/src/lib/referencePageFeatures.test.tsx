@@ -32,11 +32,11 @@ import {
 
 const rules = {
   ...openReferencePageFeatures,
-  groups: { permission: "groups.read" },
-  classes: { anyPermission: ["classes.read", "assets.read"] },
-  manage: { anyPermission: ["accounts.write", "assets.write"] },
+  trading: { permission: "groups.read" },
+  settings: { anyPermission: ["classes.read", "assets.read"] },
+  resetPnl: { anyPermission: ["accounts.write", "assets.write"] },
   csv: false,
-  audit: { accountScope: "all" },
+  forceDelete: { accountScope: "all" },
 } as const;
 
 const rights = ["assets.read", "orders.read"];
@@ -46,6 +46,7 @@ function Wrapper({ children }: { children: ReactNode }) {
     <AuthProvider
       user={null}
       hasPermission={(right) => rights.includes(right)}
+      can={allowAllAuth.can}
       visibility={limitedAccountVisibility}
     >
       <ReferencePageContext.Provider value={rules}>
@@ -73,11 +74,11 @@ describe("reference page rules", () => {
     );
   });
   it.each([
-    ["groups", false],
-    ["classes", true],
-    ["manage", false],
+    ["trading", false],
+    ["settings", true],
+    ["resetPnl", false],
     ["csv", false],
-    ["audit", false],
+    ["forceDelete", false],
   ] as const)("evaluates the %s rule as %s", (feature, allowed) => {
     const { result } = renderHook(useReferencePageFeatures, {
       wrapper: Wrapper,

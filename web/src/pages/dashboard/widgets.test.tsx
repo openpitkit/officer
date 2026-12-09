@@ -15,7 +15,7 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-import { render, screen } from "@testing-library/react";
+import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -43,6 +43,7 @@ import {
   type DashboardStatusCardProps,
 } from "@/components/dashboard";
 import { setAccountScope } from "@/lib/accountScope";
+import { renderWithApi as render } from "@/test/apiClient";
 import {
   AuditStrip,
   CountsRow,
@@ -572,5 +573,66 @@ describe("Dashboard widgets with accounts hidden", () => {
 
     expect(screen.queryByText("Main desk")).toBeNull();
     expect(screen.getByText("set the order rate limit")).toBeInTheDocument();
+  });
+});
+
+describe("Dashboard cards under split rights", () => {
+  const ready = <T,>(data: T) => ({
+    load: { state: "ready" as const, data, error: null },
+    reload: vi.fn(),
+  });
+
+  it("drops the market-data card and its read while its route is denied", () => {
+    useMarketDataMock.mockReturnValue(ready(marketData([])));
+    const { container } = render(
+      <MemoryRouter>
+        <MarketDataCard />
+      </MemoryRouter>,
+      { auth: { can: (id) => id !== "market-data.list.get" } },
+    );
+
+    expect(useMarketDataMock).toHaveBeenLastCalledWith(false);
+    expect(screen.queryByText("Market data")).not.toBeInTheDocument();
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("drops the trading card and its read while its route is denied", () => {
+    useTradingMock.mockReturnValue(ready({ providers: [], connections: [] }));
+    const { container } = render(
+      <MemoryRouter>
+        <TradingConnectionsCard />
+      </MemoryRouter>,
+      { auth: { can: (id) => id !== "trading.list.get" } },
+    );
+
+    expect(useTradingMock).toHaveBeenLastCalledWith(false);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("drops the audit strip and its read while its route is denied", () => {
+    vi.mocked(useAudit).mockReturnValue(ready([auditEntry]));
+    const { container } = render(
+      <MemoryRouter>
+        <AuditStrip />
+      </MemoryRouter>,
+      { auth: { can: (id) => id !== "audit.list.get" } },
+    );
+
+    expect(vi.mocked(useAudit).mock.lastCall?.[4]).toBe(false);
+    expect(screen.queryByText("set the order rate limit")).toBeNull();
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("keeps a card whose own route is allowed while a neighbour route is denied", () => {
+    useMarketDataMock.mockReturnValue(ready(marketData([])));
+    render(
+      <MemoryRouter>
+        <MarketDataCard />
+      </MemoryRouter>,
+      { auth: { can: (id) => id !== "trading.list.get" } },
+    );
+
+    expect(useMarketDataMock).toHaveBeenLastCalledWith(true);
+    expect(screen.getByText("Market data")).toBeInTheDocument();
   });
 });

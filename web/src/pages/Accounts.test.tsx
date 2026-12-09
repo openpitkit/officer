@@ -24,17 +24,18 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
+  answeringAccountMode,
   limitedAccountVisibility,
   renderWithApi as render,
   type RenderWithApiOptions,
 } from "@/test/apiClient";
-import { openReferencePageFeatures } from "@/lib/referencePageFeatures";
 import { registerOfficerDefaults } from "@/register";
 import { useState } from "react";
 import { I18nextProvider } from "react-i18next";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { AccountModeState } from "@/api/accountMode";
 import type {
   Account,
   Asset,
@@ -271,7 +272,10 @@ const groups: Group[] = [
   },
 ];
 
-function renderDialog(onCreated = vi.fn()) {
+function renderDialog(
+  onCreated = vi.fn(),
+  options: Pick<RenderWithApiOptions, "auth"> = {},
+) {
   render(
     <I18nextProvider i18n={i18n}>
       <CreateAccountDialog
@@ -280,6 +284,7 @@ function renderDialog(onCreated = vi.fn()) {
       />
     </I18nextProvider>,
     {
+      ...options,
       api: {
         createAccount: createAccountMock,
         setAccountGroup: setAccountGroupMock,
@@ -964,6 +969,40 @@ describe("Trading connection access", () => {
     expect(
       defaultRow.queryByRole("button", { name: VENUE_ACCESS }),
     ).not.toBeInTheDocument();
+  });
+
+  describe("under a host that denies the dialog's actions", () => {
+    const deniedBoth = (routeId: string) =>
+      routeId !== "trading.access.put" && routeId !== "trading.access.delete";
+
+    it("offers no opener on a group row or an account row when neither grant nor revoke is allowed", () => {
+      renderAccounts("/accounts?tab=groups", { auth: { can: deniedBoth } });
+      expect(
+        screen.getByRole("button", { name: "Delete equity-desks" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: VENUE_ACCESS }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("offers no opener on an account row either", () => {
+      renderAccounts("/accounts", { auth: { can: deniedBoth } });
+      expect(
+        screen.getByRole("button", { name: "Delete desk-alpha" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: VENUE_ACCESS }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("keeps the group opener while revoking is still allowed", () => {
+      renderAccounts("/accounts?tab=groups", {
+        auth: { can: (routeId) => routeId !== "trading.access.put" },
+      });
+      expect(
+        screen.getByRole("button", { name: VENUE_ACCESS }),
+      ).toBeInTheDocument();
+    });
   });
 
   it("shows an account its own access and its group's", async () => {
@@ -3141,11 +3180,11 @@ describe("Accounts business CSV", () => {
       auth: {
         visibility: limitedAccountVisibility,
         hasPermission: (right) => right === "orders.read",
-      },
-      referencePageFeatures: {
-        ...openReferencePageFeatures,
-        groups: { permission: "groups.read" },
-        manage: { permission: "accounts.write" },
+        can: (id) =>
+          id !== "groups.list.get" &&
+          !/^(accounts|groups)\.(create|update|delete|block|unblock|notes|currency|group|default)\b/.test(
+            id,
+          ),
       },
       api: { fetchGroupsPage },
     });
@@ -3769,6 +3808,167 @@ describe("Accounts share filter set", () => {
       expect(lastGroupFilters()).toEqual(
         expect.objectContaining({ code: "equity" }),
       ),
+    );
+  });
+});
+
+describe("Accounts split rights", () => {
+  const without = (denied: string) => ({
+    auth: { can: (id: string) => id !== denied },
+  });
+
+  it("hides delete when accounts.delete is denied and keeps edit", () => {
+    renderAccounts("/accounts", without("accounts.delete"));
+
+    expect(
+      screen.queryByRole("button", { name: "Delete desk-alpha" }),
+    ).toBeNull();
+    expect(
+      screen.getAllByRole("button", { name: "Edit account" })[0],
+    ).toBeInTheDocument();
+  });
+
+  it("hides the group input of a new account when accounts.group.put is denied", async () => {
+    const user = userEvent.setup();
+    createAccountMock.mockResolvedValue({ ...accounts[0], code: "acc-new" });
+    renderDialog(vi.fn(), without("accounts.group.put"));
+
+    await user.click(screen.getByRole("button", { name: /new account/i }));
+    await user.type(screen.getByLabelText(/account code/i), "acc-new");
+    expect(screen.queryByRole("combobox", { name: /group/i })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /^create$/i }));
+
+    await waitFor(() => {
+      expect(createAccountMock).toHaveBeenCalledWith("acc-new", "", "");
+    });
+    expect(setAccountGroupMock).not.toHaveBeenCalled();
+  });
+
+  it("hides the groups tab and does not request groups when groups.list.get is denied", async () => {
+    const fetchGroupsPage = vi.fn().mockResolvedValue({ items: [], total: 0 });
+    const actual =
+      await vi.importActual<typeof import("@/api/useGroups")>(
+        "@/api/useGroups",
+      );
+    useGroupsMock.mockImplementation(actual.useGroupsPage);
+    renderAccounts("/accounts?tab=groups", {
+      ...without("groups.list.get"),
+      api: { fetchGroupsPage },
+    });
+
+    expect(screen.queryByRole("button", { name: /^groups$/i })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: /^accounts$/i }),
+    ).toBeInTheDocument();
+    expect(fetchGroupsPage).not.toHaveBeenCalled();
+    expect(fetchGroupsMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("Accounts tabs and catalogue-free filters under split rights", () => {
+  const multiMode: AccountModeState = {
+    mode: "multi",
+    account: "",
+    features: { accounts: true, account: "", accountPnlReset: true },
+    restartRequired: false,
+    live: false,
+  };
+  const denying =
+    (...denied: string[]) =>
+    (id: string) =>
+      !denied.includes(id);
+
+  it("shows the settings tab to a host allowed only the P&L reset schedule", () => {
+    setAccountScope({ accounts: true, account: "", accountPnlReset: true });
+    renderAccounts("/accounts", {
+      auth: { can: denying("account-mode.get") },
+      fetch: answeringAccountMode(multiMode) as unknown as typeof fetch,
+    });
+
+    expect(
+      screen.getByRole("button", { name: "Account settings" }),
+    ).toBeInTheDocument();
+  });
+
+  it("hides the settings tab from a host allowed neither settings section", () => {
+    setAccountScope({ accounts: true, account: "", accountPnlReset: true });
+    renderAccounts("/accounts", {
+      auth: {
+        can: denying("account-mode.get", "account-pnl-reset-schedule.get"),
+      },
+    });
+
+    expect(
+      screen.queryByRole("button", { name: "Account settings" }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: /^accounts$/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("selects the settings tab when both lists are denied and only settings is allowed", async () => {
+    renderAccounts("/accounts", {
+      auth: { can: denying("accounts.list.get", "groups.list.get") },
+      fetch: answeringAccountMode(multiMode) as unknown as typeof fetch,
+    });
+
+    expect(
+      await screen.findByRole("heading", { name: "Account mode" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText(/account search/i)).toBeNull();
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+
+  it("shows no list, action or skeleton and requests no list when every list is denied", () => {
+    const loading: PollingResult<{ items: Account[]; total: number }> = {
+      load: { state: "loading", data: null, error: null },
+      reload: vi.fn(),
+    };
+    useAccountsMock.mockReturnValue(loading);
+    renderAccounts("/accounts", {
+      auth: {
+        can: denying(
+          "accounts.list.get",
+          "groups.list.get",
+          "account-mode.get",
+          "account-pnl-reset-schedule.get",
+        ),
+      },
+    });
+
+    expect(screen.queryByLabelText(/account search/i)).toBeNull();
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.queryByRole("status", { name: "Loading" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^accounts$/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+    expect(useAccountsMock).toHaveBeenCalled();
+    for (const [, enabled] of useAccountsMock.mock.calls) {
+      expect(enabled).toBe(false);
+    }
+    for (const [, enabled] of useGroupsMock.mock.calls) {
+      expect(enabled).toBe(false);
+    }
+    expect(fetchAccountsMock).not.toHaveBeenCalled();
+    expect(fetchGroupsMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps the row filter by group when the group catalogue read is denied", () => {
+    renderAccounts("/accounts", {
+      auth: { can: denying("groups.list.get") },
+    });
+
+    expect(
+      screen.getAllByRole("button", { name: /filter by equity-desks/i }).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("filters the account list by a ?group= link when the group catalogue read is denied", () => {
+    renderAccounts("/accounts?group=equity-desks", {
+      auth: { can: denying("groups.list.get") },
+    });
+
+    expect(lastAccountFilters()).toEqual(
+      expect.objectContaining({ group: "equity-desks" }),
     );
   });
 });

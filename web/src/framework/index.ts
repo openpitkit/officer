@@ -38,10 +38,12 @@ export {
   type AccountVisibility,
   type EntryAccountScope,
   type EntryPermissions,
+  useCan,
   useHasPermission,
   useUser,
   type AuthContextValue,
   type Permission,
+  type RouteId,
   type User,
 } from "./auth/auth-context";
 export {

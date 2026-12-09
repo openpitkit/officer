@@ -19,7 +19,11 @@ import { render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { AuthProvider } from "./AuthProvider";
-import { useHasPermission, type AuthContextValue } from "./auth-context";
+import {
+  useCan,
+  useHasPermission,
+  type AuthContextValue,
+} from "./auth-context";
 import { allowAllAuth } from "./defaultAuth";
 import {
   DashboardWidgets,
@@ -37,6 +41,20 @@ function PermissionProbe() {
     <output aria-label="permission">
       {hasPermission("host.permission") ? "allowed" : "denied"}
     </output>
+  );
+}
+
+function CanProbe() {
+  const can = useCan();
+  return (
+    <>
+      <output aria-label="orders cancel">
+        {can("orders.cancel.post") ? "allowed" : "denied"}
+      </output>
+      <output aria-label="orders list">
+        {can("orders.list.get") ? "allowed" : "denied"}
+      </output>
+    </>
   );
 }
 
@@ -62,6 +80,61 @@ describe("AuthProvider", () => {
     );
 
     expect(screen.getByLabelText("permission").textContent).toBe("allowed");
+  });
+
+  it("returns the host route predicate from useCan", () => {
+    render(
+      <AuthProvider
+        value={{
+          ...allowAllAuth,
+          can: (routeId) => routeId !== "orders.cancel.post",
+        }}
+      >
+        <CanProbe />
+      </AuthProvider>,
+    );
+
+    expect(screen.getByLabelText("orders cancel").textContent).toBe("denied");
+    expect(screen.getByLabelText("orders list").textContent).toBe("allowed");
+  });
+
+  it("allows every route by default in allowAllAuth", () => {
+    render(
+      <AuthProvider value={allowAllAuth}>
+        <CanProbe />
+      </AuthProvider>,
+    );
+
+    expect(screen.getByLabelText("orders cancel").textContent).toBe("allowed");
+    expect(screen.getByLabelText("orders list").textContent).toBe("allowed");
+  });
+
+  it("rejects convenience props without a route predicate", () => {
+    const incomplete = (
+      // @ts-expect-error The route predicate is required beside the others.
+      <AuthProvider
+        user={null}
+        hasPermission={allowAllAuth.hasPermission}
+        visibility={allowAllAuth.visibility}
+      >
+        {null}
+      </AuthProvider>
+    );
+    expect(() => render(incomplete)).toThrow(
+      "AuthProvider requires valid fields: can",
+    );
+  });
+
+  it("rejects a value whose can is not a function", () => {
+    expect(() =>
+      render(
+        <AuthProvider
+          value={{ ...allowAllAuth, can: true } as unknown as AuthContextValue}
+        >
+          {null}
+        </AuthProvider>,
+      ),
+    ).toThrow("AuthProvider requires valid fields: can");
   });
 
   it("rejects partial auth props", () => {
@@ -114,6 +187,7 @@ describe("AuthProvider", () => {
       <AuthProvider
         user={null}
         hasPermission={() => false}
+        can={allowAllAuth.can}
         visibility={allowAllAuth.visibility}
       >
         <RegistryRowActions kind="auth-smoke" row={{}} ctx={{}} />
@@ -162,6 +236,7 @@ describe("AuthProvider", () => {
           user: null,
           visibility,
           hasPermission: (right) => rights.includes(right),
+          can: allowAllAuth.can,
         }}
       >
         <DashboardWidgets ids={["visible-positions", "desk-total"]} />

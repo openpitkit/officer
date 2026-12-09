@@ -21,14 +21,14 @@ import type { MarketDataStatus, MarketDataSymbolSearch } from "@/api/types";
 import { usePolling, type PollingResult } from "@/api/usePolling";
 import { useOfficerApi, type MarketDataSymbolSearchInput } from "@/framework";
 
-/** Poll GET /market-data. */
-export function useMarketData(): PollingResult<MarketDataStatus> {
+/** Poll GET /market-data; not requested while `enabled` is false. */
+export function useMarketData(enabled = true): PollingResult<MarketDataStatus> {
   const api = useOfficerApi();
   const fetcher = useCallback(
     (signal: AbortSignal) => api.fetchMarketData(signal),
     [api],
   );
-  return usePolling(fetcher);
+  return usePolling(fetcher, undefined, undefined, enabled);
 }
 
 /** Non-mutating contract resolve for an instance, mirroring the page-level

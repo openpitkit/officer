@@ -258,3 +258,41 @@ describe("Dashboard first load", () => {
     expect(protective).not.toHaveClass("text-text");
   });
 });
+
+describe("Dashboard under split rights", () => {
+  it("neither requests nor renders the overview while its route is denied, keeping the status cards", async () => {
+    await act(async () => {
+      renderDashboard({ can: (id) => id !== "overview.get" });
+    });
+
+    expect(fetchOverview).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole("button", { name: "Refresh dashboard" }),
+    ).toBeNull();
+    expect(screen.queryByTestId("table-skeleton")).toBeNull();
+    expect(screen.getByText("MCP access")).toBeInTheDocument();
+    expect(screen.getByText("Trading connections")).toBeInTheDocument();
+    expect(screen.getByText("Recent audit")).toBeInTheDocument();
+  });
+
+  it("drops the MCP card and its read while its route is denied, keeping the neighbour card and the overview", async () => {
+    await act(async () => {
+      renderDashboard({ can: (id) => id !== "mcp-access.list.get" });
+    });
+
+    expect(screen.queryByText("MCP access")).toBeNull();
+    expect(useMcpAccessMock).toHaveBeenLastCalledWith(false);
+    expect(screen.getByText("Trading connections")).toBeInTheDocument();
+    expect(fetchOverview).toHaveBeenCalledWith(expect.any(AbortSignal));
+  });
+
+  it("drops the audit strip while its route is denied, keeping the cards", async () => {
+    await act(async () => {
+      renderDashboard({ can: (id) => id !== "audit.list.get" });
+    });
+
+    expect(screen.queryByText("Recent audit")).toBeNull();
+    expect(screen.getByText("MCP access")).toBeInTheDocument();
+    expect(screen.getByText("Trading connections")).toBeInTheDocument();
+  });
+});

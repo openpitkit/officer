@@ -15,19 +15,24 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-import { render, screen, within } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import type { AccessTokenKind } from "@/api/access";
 import { RegenerateTokenButton } from "@/components/security/RegenerateTokenButton";
 import { ApiError } from "@/framework";
+import { renderWithApi, type RenderWithApiOptions } from "@/test/apiClient";
 
 function renderButton(
   kind: AccessTokenKind,
   onRegenerate = vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+  auth?: RenderWithApiOptions["auth"],
 ) {
-  render(<RegenerateTokenButton kind={kind} onRegenerate={onRegenerate} />);
+  renderWithApi(
+    <RegenerateTokenButton kind={kind} onRegenerate={onRegenerate} />,
+    auth === undefined ? {} : { auth },
+  );
   return { onRegenerate };
 }
 
@@ -95,5 +100,13 @@ describe("RegenerateTokenButton", () => {
     expect(
       within(screen.getByRole("alertdialog")).queryByRole("alert"),
     ).not.toBeInTheDocument();
+  });
+
+  it("renders nothing when access.tokens.regenerate.post is denied", () => {
+    renderButton("agent", undefined, {
+      can: (id) => id !== "access.tokens.regenerate.post",
+    });
+
+    expect(screen.queryByRole("button", { name: "Regenerate" })).toBeNull();
   });
 });

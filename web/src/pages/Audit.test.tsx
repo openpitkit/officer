@@ -519,3 +519,68 @@ describe("Audit with accounts hidden", () => {
     expect(loadingSkeletonColumns()).toBe(6);
   });
 });
+
+describe("Audit under split rights", () => {
+  const loading = {
+    load: { state: "loading", data: null, error: null },
+    reload: vi.fn(),
+  } as const;
+
+  it("sends no list request and shows no table, filters, pager or refresh while the list route is denied", () => {
+    renderAudit("/audit", { auth: { can: (id) => id !== "audit.list.get" } });
+
+    expect(useAuditPageMock.mock.lastCall?.[1]).toBe(false);
+    expect(screen.queryByText("blocked desk-alpha")).not.toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Filter by event type" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByPlaceholderText("Filter by account…"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("combobox", { name: "Page size" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Refresh" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("status", { busy: true }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows the table without the type filter or a skeleton while only the catalogue is denied", () => {
+    useAuditActionsMock.mockReturnValue(loading);
+    renderAudit("/audit", {
+      auth: { can: (id) => id !== "audit.actions.get" },
+    });
+
+    expect(useAuditActionsMock.mock.lastCall?.[0]).toBe(false);
+    expect(useAuditPageMock.mock.lastCall?.[1]).toBe(true);
+    expect(screen.getByText("blocked desk-alpha")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("status", { busy: true }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Filter by event type" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByPlaceholderText("Filter by account…"),
+    ).toBeInTheDocument();
+    expect(lastAuditFilter()).toMatchObject({
+      category: "control",
+      actions: undefined,
+    });
+  });
+
+  it("still waits on an allowed catalogue before showing the table", () => {
+    useAuditActionsMock.mockReturnValue(loading);
+    renderAudit();
+
+    expect(screen.queryByText("blocked desk-alpha")).not.toBeInTheDocument();
+    expect(screen.getByRole("status", { busy: true })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Filter by event type" }),
+    ).toBeDisabled();
+  });
+});

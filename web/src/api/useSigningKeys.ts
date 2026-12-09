@@ -21,12 +21,15 @@ import type { SigningKeysStatus } from "@/api/types";
 import { usePolling, type PollingResult } from "@/api/usePolling";
 import { useOfficerApi } from "@/framework";
 
-/** Poll GET /signing/keys + GET /signing/config. */
-export function useSigningKeys(): PollingResult<SigningKeysStatus> {
+/** Poll GET /signing/keys + GET /signing/config; neither is requested while
+ *  `enabled` is false. */
+export function useSigningKeys(
+  enabled = true,
+): PollingResult<SigningKeysStatus> {
   const api = useOfficerApi();
   const fetcher = useCallback(
     (signal: AbortSignal) => api.fetchSigningKeys(signal),
     [api],
   );
-  return usePolling(fetcher);
+  return usePolling(fetcher, undefined, undefined, enabled);
 }

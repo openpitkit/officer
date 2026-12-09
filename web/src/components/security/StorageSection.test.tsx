@@ -36,6 +36,7 @@ import {
   jsonResponse,
   renderWithApi,
   serving,
+  type RenderWithApiOptions,
   type Route,
 } from "@/test/apiClient";
 
@@ -103,12 +104,14 @@ function renderStorage({
   signing = signingOn,
   access,
   routes = {},
+  auth,
 }: {
   storage?: CredentialStorage;
   signing?: SigningKeysStatus;
   /** Renders the Access section beside it under this access mode. */
   access?: AccessMode;
   routes?: Record<string, Route>;
+  auth?: RenderWithApiOptions["auth"];
 } = {}) {
   if (access !== undefined) {
     setPanelSession(access);
@@ -117,6 +120,7 @@ function renderStorage({
     [`GET ${API}/credential-storage`]: () => jsonResponse(storage),
     ...routes,
   });
+  const fetchSigningKeys = vi.fn().mockResolvedValue(signing);
   renderWithApi(
     <MemoryRouter>
       <AccessTokensProvider>
@@ -125,13 +129,12 @@ function renderStorage({
       </AccessTokensProvider>
     </MemoryRouter>,
     {
-      api: {
-        fetchSigningKeys: vi.fn().mockResolvedValue(signing),
-      },
+      api: { fetchSigningKeys },
       fetch: fetchMock as unknown as typeof fetch,
+      auth,
     },
   );
-  return { fetchMock };
+  return { fetchMock, fetchSigningKeys };
 }
 
 function row(name: string) {
@@ -401,5 +404,71 @@ describe("StorageSection", () => {
           `POST ${API}/access/tokens/agent/regenerate`,
       ),
     ).toHaveLength(1);
+  });
+});
+
+describe("StorageSection split rights", () => {
+  const denying = (...denied: string[]) => ({
+    can: (id: string) => !denied.includes(id),
+  });
+
+  it("sends no storage read and shows no encryption row when credential-storage.get is denied", async () => {
+    const { fetchMock } = renderStorage({
+      auth: denying("credential-storage.get"),
+    });
+
+    expect(await screen.findByText("Decision signing")).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(screen.queryByRole("group", { name: "Encryption" })).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it.each(["signing.keys.list.get", "signing.config.get"])(
+    "sends no signing read and shows no signing row when %s is denied",
+    async (denied) => {
+      const { fetchSigningKeys } = renderStorage({ auth: denying(denied) });
+
+      expect(
+        await within(row("Encryption")).findByText(/^On · sealed/),
+      ).toBeInTheDocument();
+      expect(fetchSigningKeys).not.toHaveBeenCalled();
+      expect(
+        screen.queryByRole("group", { name: "Decision signing" }),
+      ).toBeNull();
+      expect(row("Account mode")).toBeInTheDocument();
+    },
+  );
+
+  it("drops the token sentence and its buttons from the notice when access.tokens.regenerate.post is denied", async () => {
+    renderStorage({
+      storage: { ...sealed, resealedSecrets: 2 },
+      access: "token",
+      routes: tokenAccessRoutes(),
+      auth: denying("access.tokens.regenerate.post"),
+    });
+
+    expect(await screen.findByText(EXPOSED_TITLE)).toBeInTheDocument();
+    expect(await screen.findByText("Agent token · MCP")).toBeInTheDocument();
+    expect(within(notice()).queryByText(TOKENS_SENTENCE)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Regenerate" })).toBeNull();
+    // The rest of the notice stays.
+    expect(
+      within(notice()).getByRole("link", { name: "Signing keys" }),
+    ).toBeInTheDocument();
+  });
+
+  it("drops the token sentence from the notice and sends no token read when access.tokens.get is denied", async () => {
+    const { fetchMock } = renderStorage({
+      storage: { ...sealed, resealedSecrets: 2 },
+      access: "token",
+      routes: tokenAccessRoutes(),
+      auth: denying("access.tokens.get"),
+    });
+
+    expect(await screen.findByText(EXPOSED_TITLE)).toBeInTheDocument();
+    expect(within(notice()).queryByText(TOKENS_SENTENCE)).toBeNull();
+    expect(
+      fetchMock.mock.calls.filter(([url]) => url.includes("/access/tokens/")),
+    ).toHaveLength(0);
   });
 });

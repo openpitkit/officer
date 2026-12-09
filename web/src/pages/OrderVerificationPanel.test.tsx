@@ -272,6 +272,7 @@ function renderPanel(
   orderExternalId: string | null,
   eventId: string | null = "evt-repro-1",
   initialMode: "reproduction" | "verify" = "reproduction",
+  auth?: { can: (id: string) => boolean },
 ) {
   return renderWithApi(
     <I18nextProvider i18n={i18n}>
@@ -284,6 +285,7 @@ function renderPanel(
       />
     </I18nextProvider>,
     {
+      auth,
       api: {
         fetchEventReproduction: fetchEventReproductionMock,
         fetchPublicKeyById: fetchPublicKeyByIdMock,
@@ -932,5 +934,48 @@ describe("OrderVerificationPanel - mode switching", () => {
     expect(
       screen.getByPlaceholderText("Paste a base64url envelope…"),
     ).toBeInTheDocument();
+  });
+});
+
+describe("OrderVerificationPanel - split rights", () => {
+  it("does not load the reproduction when orders.events.reproduction.get is denied and keeps the verify tab", () => {
+    renderPanel("ord-repro-1", "evt-repro-1", "reproduction", {
+      can: (id) => id !== "orders.events.reproduction.get",
+    });
+
+    expect(
+      screen.getByPlaceholderText("Paste a base64url envelope…"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("tab", { name: "Reproduction" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("tab", { name: "Verify envelope" }),
+    ).toBeInTheDocument();
+    expect(fetchEventReproductionMock).not.toHaveBeenCalled();
+  });
+
+  it("reads no public key and offers no verification when signing.keys.public.get is denied", async () => {
+    const fixture = await buildSignedEnvelope("key-1");
+    fetchEventReproductionMock.mockResolvedValue(submitBundleFrom(fixture));
+    fetchPublicKeyByIdMock.mockResolvedValue({
+      keyId: "key-1",
+      alg: "ed25519",
+      format: "raw-base64",
+      key: fixture.rawPublicKey,
+    } satisfies PublicKeyMaterial);
+    renderPanel("ord-repro-1", "evt-repro-1", "reproduction", {
+      can: (id) => id !== "signing.keys.public.get",
+    });
+
+    await screen.findByText("Envelope");
+
+    expect(
+      screen.queryByRole("tab", { name: "Verify envelope" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Verify" }),
+    ).not.toBeInTheDocument();
+    expect(fetchPublicKeyByIdMock).not.toHaveBeenCalled();
   });
 });

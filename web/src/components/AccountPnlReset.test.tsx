@@ -281,3 +281,23 @@ describe("account P&L force reset", () => {
     );
   });
 });
+
+describe("account P&L reset schedule split rights", () => {
+  it("neither requests nor renders the schedule when its read is denied", async () => {
+    renderWithApi(<AccountPnlResetSchedule />, {
+      auth: { can: (id) => id !== "account-pnl-reset-schedule.get" },
+    });
+
+    expect(screen.queryByText("Daily P&L reset")).toBeNull();
+    expect(fetchResetSchedule).not.toHaveBeenCalled();
+  });
+
+  it("shows the schedule status without Save when its save is denied", async () => {
+    renderWithApi(<AccountPnlResetSchedule />, {
+      auth: { can: (id) => id !== "account-pnl-reset-schedule.put" },
+    });
+
+    expect(await screen.findByText(/^Status:/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  });
+});

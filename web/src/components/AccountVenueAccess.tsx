@@ -20,6 +20,8 @@ import { useTranslation } from "react-i18next";
 
 import type { TradingAccessSubject, TradingSnapshot } from "@/api/types";
 import { VenueAccessButton } from "@/components/data/RowActions";
+import { canOfferVenueAccess } from "@/components/venues";
+import { useCan } from "@/framework";
 
 /** Effective access includes disabled connections and counts each connection once. */
 function accountVenueAccess(
@@ -104,6 +106,7 @@ export function AccountVenueAccess({
   onOpen: () => void;
 }) {
   const { t } = useTranslation("accounts");
+  const can = useCan();
   const summary =
     snapshot === null ? null : accountVenueAccess(snapshot, { account }, group);
   return (
@@ -120,9 +123,11 @@ export function AccountVenueAccess({
         </span>
       )}
       {summary?.mixed && <MixedTradingAccessWarning />}
-      <span className="ml-auto flex shrink-0">
-        <VenueAccessButton title={t("venueAccessTitle")} onClick={onOpen} />
-      </span>
+      {canOfferVenueAccess("account", can) && (
+        <span className="ml-auto flex shrink-0">
+          <VenueAccessButton title={t("venueAccessTitle")} onClick={onOpen} />
+        </span>
+      )}
     </div>
   );
 }

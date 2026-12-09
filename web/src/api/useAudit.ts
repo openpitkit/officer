@@ -21,9 +21,11 @@ import type { AuditActionGroup, AuditEntry, PagedResult } from "@/api/types";
 import { usePolling, type PollingResult } from "@/api/usePolling";
 import { type AuditFilter, useOfficerApi } from "@/framework";
 
-/** Poll GET /audit with server-side total and offset paging. */
+/** Poll GET /audit with server-side total and offset paging; not requested
+ *  while `enabled` is false. */
 export function useAuditPage(
   filter: AuditFilter = {},
+  enabled = true,
 ): PollingResult<PagedResult<AuditEntry>> {
   const api = useOfficerApi();
   const actionsKey = filter.actions?.join(",") ?? "";
@@ -34,17 +36,19 @@ export function useAuditPage(
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [api, filterKey],
   );
-  return usePolling(fetcher, 5000, filterKey);
+  return usePolling(fetcher, 5000, filterKey, enabled);
 }
 
 /** Poll GET /audit for the newest `limit` entries, optionally filtered. The
  *  actions array is the include-set of event types; an empty array selects
- *  nothing. The key derived from it keeps the fetcher stable across renders. */
+ *  nothing. The key derived from it keeps the fetcher stable across renders.
+ *  Not requested while `enabled` is false. */
 export function useAudit(
   limit: number,
   account?: string,
   source?: string,
   actions?: string[],
+  enabled = true,
 ): PollingResult<AuditEntry[]> {
   const api = useOfficerApi();
   const actionsKey = actions?.join(",") ?? "";
@@ -62,17 +66,21 @@ export function useAudit(
     fetcher,
     5000,
     JSON.stringify({ limit, account, source, actions: actionsKey }),
+    enabled,
   );
 }
 
 /** Poll GET /audit/actions for the action catalogue used to build the type
  *  filter. The catalogue is small and static, but polling reuses the shared
- *  load lifecycle so the page can gate on it like any other fetch. */
-export function useAuditActions(): PollingResult<AuditActionGroup[]> {
+ *  load lifecycle so the page can gate on it like any other fetch. Not
+ *  requested while `enabled` is false. */
+export function useAuditActions(
+  enabled = true,
+): PollingResult<AuditActionGroup[]> {
   const api = useOfficerApi();
   const fetcher = useCallback(
     (signal: AbortSignal) => api.fetchAuditActions(signal),
     [api],
   );
-  return usePolling(fetcher);
+  return usePolling(fetcher, undefined, undefined, enabled);
 }

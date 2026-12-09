@@ -20,7 +20,7 @@ import type { ReactElement, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { KeyRound, ShieldCheck } from "lucide-react";
 
-import { ApiError, useOfficerApi } from "@/framework";
+import { ApiError, useCan, useOfficerApi } from "@/framework";
 import type {
   EventReproduction,
   EventReproductionResponse,
@@ -632,6 +632,8 @@ function ReproductionMode({
 }): ReactElement {
   const { t } = useTranslation("orders");
   const { fetchEventReproduction, fetchPublicKeyById } = useOfficerApi();
+  const can = useCan();
+  const canReadKey = can("signing.keys.public.get");
 
   const [state, setState] = useState<ReproState>({ phase: "loading" });
   const [verifyState, setVerifyState] = useState<VerifyState>({
@@ -657,7 +659,7 @@ function ReproductionMode({
         setState({ phase: "ready", bundle });
         const keyId =
           bundle.attestation?.keyId || bundle.publicKey?.keyId || "";
-        if (bundle.eSign.alg === "ed25519" && keyId) {
+        if (bundle.eSign.alg === "ed25519" && keyId && canReadKey) {
           fetchPublicKeyById(keyId, "raw-base64", controller.signal)
             .then((material) => {
               if (!controller.signal.aborted) {
@@ -676,7 +678,13 @@ function ReproductionMode({
         }
       });
     return () => controller.abort();
-  }, [fetchEventReproduction, fetchPublicKeyById, orderExternalId, eventId]);
+  }, [
+    canReadKey,
+    fetchEventReproduction,
+    fetchPublicKeyById,
+    orderExternalId,
+    eventId,
+  ]);
 
   if (state.phase === "loading") {
     return (
@@ -833,59 +841,61 @@ function ReproductionMode({
         </LedgerBlock>
       ) : null}
 
-      <LedgerBlock label={t("verify.label")} note={t("verify.note")}>
-        <div className="flex flex-wrap items-center gap-3">
-          {verifyBadge(t, verifyState)}
-          {!unsigned ? (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                void runVerify();
-              }}
-              disabled={verifyState.phase === "verifying"}
-            >
-              <ShieldCheck className="h-3.5 w-3.5" />
-              {verifyState.phase === "verifying"
-                ? t("verify.verifying")
-                : t("verify.button")}
-            </Button>
-          ) : (
-            <span className="text-[0.6875rem] text-muted-lt">
-              {t("verify.unsignedNote")}
-            </span>
-          )}
-        </div>
-        <div className="mt-2">
-          <VerifyResultLine state={verifyState} />
-        </div>
-
-        {!unsigned && bundle.canonicalApproval && rawKey ? (
-          <div className="mt-3 flex flex-col gap-y-2">
-            <CopyableSnippet
-              label={t("verify.jsSnippetLabel")}
-              text={jsVerifySnippet(
-                bundle.canonicalApproval,
-                bundle.signature,
-                rawKey,
-              )}
-              rows={8}
-            />
-            <CopyableSnippet
-              label={t("verify.goSnippetLabel")}
-              text={goVerifySnippet(
-                bundle.canonicalApproval,
-                bundle.signature,
-                rawKey,
-              )}
-              rows={9}
-            />
-            <p className="text-[0.625rem] text-muted-lt">
-              {t("verify.snippetKeyNote")}
-            </p>
+      {unsigned || canReadKey ? (
+        <LedgerBlock label={t("verify.label")} note={t("verify.note")}>
+          <div className="flex flex-wrap items-center gap-3">
+            {verifyBadge(t, verifyState)}
+            {!unsigned ? (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  void runVerify();
+                }}
+                disabled={verifyState.phase === "verifying"}
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                {verifyState.phase === "verifying"
+                  ? t("verify.verifying")
+                  : t("verify.button")}
+              </Button>
+            ) : (
+              <span className="text-[0.6875rem] text-muted-lt">
+                {t("verify.unsignedNote")}
+              </span>
+            )}
           </div>
-        ) : null}
-      </LedgerBlock>
+          <div className="mt-2">
+            <VerifyResultLine state={verifyState} />
+          </div>
+
+          {!unsigned && bundle.canonicalApproval && rawKey ? (
+            <div className="mt-3 flex flex-col gap-y-2">
+              <CopyableSnippet
+                label={t("verify.jsSnippetLabel")}
+                text={jsVerifySnippet(
+                  bundle.canonicalApproval,
+                  bundle.signature,
+                  rawKey,
+                )}
+                rows={8}
+              />
+              <CopyableSnippet
+                label={t("verify.goSnippetLabel")}
+                text={goVerifySnippet(
+                  bundle.canonicalApproval,
+                  bundle.signature,
+                  rawKey,
+                )}
+                rows={9}
+              />
+              <p className="text-[0.625rem] text-muted-lt">
+                {t("verify.snippetKeyNote")}
+              </p>
+            </div>
+          ) : null}
+        </LedgerBlock>
+      ) : null}
 
       {parsed ? <ApprovalBreakdown fields={parsed} /> : null}
     </div>
@@ -1122,12 +1132,25 @@ export function OrderVerificationPanel({
   initialMode?: PanelMode;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-}): ReactElement {
+}): ReactElement | null {
   const { t } = useTranslation("orders");
+  const can = useCan();
   const hasEvent = orderExternalId !== null && eventId !== null;
+  // Each tab is offered only when the read it depends on is allowed:
+  // reproduction loads the event bundle, verification fetches the public key.
+  const reproductionAllowed = hasEvent && can("orders.events.reproduction.get");
+  const modeAllowed: Record<PanelMode, boolean> = {
+    reproduction: reproductionAllowed,
+    verify: can("signing.keys.public.get"),
+  };
   const [mode, setMode] = useState<PanelMode>(
     hasEvent ? initialMode : "verify",
   );
+  const shownMode: PanelMode = modeAllowed[mode]
+    ? mode
+    : modeAllowed.reproduction
+      ? "reproduction"
+      : "verify";
 
   // Re-seed the mode each time the panel opens so a reopened panel starts on the
   // requested tab rather than the last-viewed one.
@@ -1137,6 +1160,10 @@ export function OrderVerificationPanel({
       setMode(hasEvent ? initialMode : "verify");
     }
   }, [open, hasEvent, initialMode]);
+
+  if (!modeAllowed.reproduction && !modeAllowed.verify) {
+    return null;
+  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -1149,19 +1176,21 @@ export function OrderVerificationPanel({
         </DialogHeader>
 
         <Tabs
-          value={mode}
+          value={shownMode}
           onValueChange={(value) => setMode(value as typeof mode)}
           className="flex flex-col gap-y-4"
         >
           <TabsList aria-label={t("panel.title")}>
-            {hasEvent ? (
+            {reproductionAllowed ? (
               <TabsTrigger value="reproduction">
                 {t("panel.tabReproduction")}
               </TabsTrigger>
             ) : null}
-            <TabsTrigger value="verify">{t("panel.tabVerify")}</TabsTrigger>
+            {modeAllowed.verify ? (
+              <TabsTrigger value="verify">{t("panel.tabVerify")}</TabsTrigger>
+            ) : null}
           </TabsList>
-          {hasEvent ? (
+          {reproductionAllowed ? (
             <TabsContent
               value="reproduction"
               className="max-h-[62vh] overflow-y-auto pr-1"
@@ -1172,12 +1201,14 @@ export function OrderVerificationPanel({
               />
             </TabsContent>
           ) : null}
-          <TabsContent
-            value="verify"
-            className="max-h-[62vh] overflow-y-auto pr-1"
-          >
-            <VerifyEnvelopeMode />
-          </TabsContent>
+          {modeAllowed.verify ? (
+            <TabsContent
+              value="verify"
+              className="max-h-[62vh] overflow-y-auto pr-1"
+            >
+              <VerifyEnvelopeMode />
+            </TabsContent>
+          ) : null}
         </Tabs>
       </DialogContent>
     </Dialog>

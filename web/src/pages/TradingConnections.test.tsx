@@ -234,7 +234,8 @@ function storage(sealed: boolean): CredentialStorage {
   };
 }
 
-function renderTrading() {
+/** Renders the page under a host that allows every route except `denied`. */
+function renderTrading(denied: string[] = []) {
   return renderWithApi(
     <I18nextProvider i18n={i18n}>
       <MemoryRouter>
@@ -250,7 +251,7 @@ function renderTrading() {
         </ThemeProvider>
       </MemoryRouter>
     </I18nextProvider>,
-    { api },
+    { api, auth: { can: (routeId) => !denied.includes(routeId) } },
   );
 }
 
@@ -7306,4 +7307,147 @@ describe("Trading provider credential fields", () => {
       expect(api.updateTradingConnectionSettings).not.toHaveBeenCalled();
     },
   );
+});
+
+describe("Trading connections under a host that denies a route", () => {
+  it("hides delete without trading.connections.delete and keeps settings", async () => {
+    renderTrading(["trading.connections.delete"]);
+    const scope = await card("Alpaca paper", false);
+    expect(
+      scope.queryByRole("button", { name: "Delete trading connection" }),
+    ).not.toBeInTheDocument();
+    expect(
+      scope.getByRole("button", { name: "Edit settings" }),
+    ).toBeInTheDocument();
+    expect(scope.getByRole("button", { name: "Enable" })).toBeInTheDocument();
+  });
+
+  it("neither requests nor shows the test execution policy without trading.test-policy.get", async () => {
+    snapshot = {
+      providers: [
+        { ...provider, type: "test", title: "Test", executionPolicy: true },
+      ],
+      connections: [
+        connection({
+          id: "test-1",
+          label: "Test desk",
+          provider: "test",
+          executionPolicy: true,
+          secrets: {},
+        }),
+      ],
+    };
+    api.fetchTestExecutionPolicy.mockResolvedValue({
+      connection: "test-1",
+      revision: "1",
+      rules: [],
+    });
+    renderTrading(["trading.test-policy.get"]);
+    const scope = await card("Test desk");
+    expect(
+      scope.getByRole("button", { name: "Edit settings" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: "Test execution policy" }),
+    ).not.toBeInTheDocument();
+    expect(api.fetchTestExecutionPolicy).not.toHaveBeenCalled();
+  });
+
+  it("offers no create-and-use fee account without accounts.create.post and keeps choosing an existing account", async () => {
+    const user = userEvent.setup();
+    renderTrading(["accounts.create.post"]);
+    const scope = await card();
+    const form = within(scope.getByRole("form", { name: "Fee account" }));
+    const input = form.getByRole("combobox", { name: "Fee account" });
+    await user.type(input, "new-fees");
+    await waitFor(() =>
+      expect(api.fetchAccounts).toHaveBeenCalledWith(
+        expect.objectContaining({ code: "new-fees" }),
+        expect.any(AbortSignal),
+      ),
+    );
+    expect(
+      form.queryByRole("button", {
+        name: "Create account new-fees and use it",
+      }),
+    ).not.toBeInTheDocument();
+    expect(api.fetchAccountState).not.toHaveBeenCalled();
+    await user.clear(input);
+    await user.type(input, "fees");
+    await user.click(await form.findByRole("option", { name: "fees" }));
+    await user.click(form.getByRole("button", { name: "Save" }));
+    expect(api.setTradingFeeAccount).toHaveBeenCalledExactlyOnceWith(
+      "alpaca-1",
+      "fees",
+    );
+    expect(api.createAccount).not.toHaveBeenCalled();
+  });
+});
+
+describe("Test execution policy under a host that denies trading.test-policy.put", () => {
+  beforeEach(() => {
+    snapshot = {
+      providers: [
+        { ...provider, type: "test", title: "Test", executionPolicy: true },
+      ],
+      connections: [
+        connection({
+          id: "test-1",
+          label: "Test desk",
+          provider: "test",
+          executionPolicy: true,
+          secrets: {},
+        }),
+      ],
+    };
+    api.fetchTestExecutionPolicy.mockResolvedValue({
+      connection: "test-1",
+      revision: "7",
+      rules: [
+        {
+          mask: { baseAsset: "A*", quoteAsset: "USD" },
+          mode: "execute",
+          priceVariant: "normal",
+        },
+        {
+          mask: { baseAsset: "MSFT", quoteAsset: "EUR" },
+          mode: "rest",
+          priceVariant: "best",
+          wait: { kind: "finite", seconds: 10 },
+        },
+      ],
+    });
+  });
+
+  it("shows the saved rules as text without a single edit control", async () => {
+    renderTrading(["trading.test-policy.put"]);
+    await card("Test desk");
+    const section = within(
+      await screen.findByRole("region", { name: "Test execution policy" }),
+    );
+    const first = await section.findByRole("group", { name: "Rule 1" });
+    expect(within(first).getByText("A*/USD - Execute once")).toBeVisible();
+    expect(
+      within(first).getByText("Market-order price variant: Normal"),
+    ).toBeVisible();
+    const second = section.getByRole("group", { name: "Rule 2" });
+    expect(within(second).getByText("MSFT/EUR - Rest the order")).toBeVisible();
+    expect(within(second).getByText("Wait in seconds: 10")).toBeVisible();
+    expect(section.getByText("Saved revision 7")).toBeVisible();
+    expect(section.queryByRole("button")).not.toBeInTheDocument();
+    expect(section.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(section.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(api.updateTestExecutionPolicy).not.toHaveBeenCalled();
+  });
+
+  it("keeps the editor with Save and Add rule when the put is allowed", async () => {
+    renderTrading();
+    await card("Test desk");
+    const section = within(
+      await screen.findByRole("region", { name: "Test execution policy" }),
+    );
+    await section.findByRole("group", { name: "Rule 1" });
+    expect(section.getByRole("button", { name: "Save" })).toBeEnabled();
+    expect(section.getByRole("button", { name: "Add rule" })).toBeEnabled();
+  });
 });

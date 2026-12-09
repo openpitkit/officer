@@ -28,6 +28,7 @@ import { barrierCount } from "@/api/useLimits";
 import { validateLimit } from "@/api/validate";
 import {
   getAllowedScopes,
+  getPolicies,
   getPolicyCatalogEntry,
   getPolicyKinds,
   kindHint,
@@ -44,6 +45,7 @@ import {
 import {
   ApiError,
   AUTOCOMPLETE_SUGGESTION_LIMIT,
+  useCan,
   useOfficerApi,
   type MissingAccountPolicy,
 } from "@/framework";
@@ -53,6 +55,7 @@ import {
   limitPolicyHasMode,
   ruleModeLabel,
 } from "@/framework/registries/vocabulary";
+import { limitRouteId } from "@/framework/api/officerApi";
 import { ChoiceCards } from "@/components/ChoiceCards";
 import { Autocomplete } from "@/components/Autocomplete";
 import { CodeSuggestionFailure } from "@/components/CodeSuggestionFailure";
@@ -306,6 +309,25 @@ function errMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+/** Whether the host allows the route a policy is written through; a policy no
+ *  route serves is not writable. */
+// eslint-disable-next-line react-refresh/only-export-components -- Shared helper.
+export function canWriteLimit(
+  can: ReturnType<typeof useCan>,
+  policy: string,
+  method: "post" | "put",
+): boolean {
+  const routeId = limitRouteId(policy, method);
+  return routeId !== undefined && can(routeId);
+}
+
+/** Whether the host allows at least one policy to be added; the add opener and
+ *  the policy picker offer the same set. */
+// eslint-disable-next-line react-refresh/only-export-components -- Shared helper.
+export function canAddAnyPolicy(can: ReturnType<typeof useCan>): boolean {
+  return getPolicies().some((policy) => canWriteLimit(can, policy, "post"));
+}
+
 /**
  * Create/edit dialog for one policy barrier. When `editing` is set the policy,
  * scope, account, and asset are locked (they form the barrier's identity) and
@@ -344,6 +366,9 @@ export function LimitDialog({
   const { fetchAccounts, addLimit, putLimit } = officerApi;
   const fetchGroups =
     "fetchGroups" in officerApi ? officerApi.fetchGroups : undefined;
+  const can = useCan();
+  const canListAccounts = can("accounts.list.get");
+  const canListGroups = can("groups.list.get");
   const { showsAccounts } = accountScope();
   // While accounts are hidden the field is not rendered, so the default
   // account seeded here is what every account-axis barrier carries.
@@ -406,6 +431,7 @@ export function LimitDialog({
   useEffect(() => {
     if (
       !open ||
+      !canListAccounts ||
       (!isAccountPnl && (isEdit || !showsAccounts)) ||
       !scopeHasAccount(form.scope) ||
       accountSearch === ""
@@ -435,6 +461,7 @@ export function LimitDialog({
     return () => controller.abort();
   }, [
     accountSearch,
+    canListAccounts,
     fetchAccounts,
     form.scope,
     isAccountPnl,
@@ -447,6 +474,7 @@ export function LimitDialog({
     if (
       !open ||
       isEdit ||
+      !canListGroups ||
       !hasAccountGroupAxis ||
       accountGroupSearch === "" ||
       typeof fetchGroups !== "function"
@@ -474,7 +502,14 @@ export function LimitDialog({
         }
       });
     return () => controller.abort();
-  }, [accountGroupSearch, fetchGroups, hasAccountGroupAxis, isEdit, open]);
+  }, [
+    accountGroupSearch,
+    canListGroups,
+    fetchGroups,
+    hasAccountGroupAxis,
+    isEdit,
+    open,
+  ]);
 
   const allowedScopes = offeredScopes(form.policy);
   const showsAccountField = showsAccounts && scopeHasAccount(form.scope);
@@ -628,6 +663,7 @@ export function LimitDialog({
 
           {choosingPolicy ? (
             <PolicyPicker
+              allowed={(policy) => canWriteLimit(can, policy, "post")}
               onSelect={(policy) => {
                 setPolicy(policy);
                 setChoosingPolicy(false);

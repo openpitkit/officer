@@ -3051,3 +3051,156 @@ describe("Positions page with accounts hidden", () => {
     expect(grids.dialog).not.toContain("grid-cols-2");
   });
 });
+
+/** The tab bar box: present only while at least one tab is offered. */
+const TAB_BAR = "div.w-fit.gap-1.rounded-card.bg-surface-2.p-1";
+
+describe("Positions under split host rights", () => {
+  const denying = (denied: string) => ({
+    can: (routeId: string) => routeId !== denied,
+  });
+
+  it("neither requests nor shows the history when adjustments.list.get is denied", async () => {
+    let container!: HTMLElement;
+    await act(async () => {
+      ({ container } = renderPositions(
+        "/positions?tab=history",
+        denying("adjustments.list.get"),
+      ));
+    });
+
+    expect(container.querySelector(TAB_BAR)).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "History" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Positions" })).toBeVisible();
+    expect(screen.getByText("AAPL")).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Export history CSV" }),
+    ).toBeNull();
+    expect(useAdjustmentsMock.mock.calls.at(-1)?.[1]).toBe(false);
+    expect(useBalancesMock.mock.calls.at(-1)?.[1]).toBe(true);
+  });
+
+  it("neither requests nor shows the balances when balances.list.get is denied", async () => {
+    await act(async () => {
+      renderPositions("/positions", denying("balances.list.get"));
+    });
+
+    expect(screen.queryByRole("button", { name: "Positions" })).toBeNull();
+    expect(screen.getByRole("button", { name: "History" })).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Export history CSV" }),
+    ).toBeVisible();
+    expect(screen.queryByText("AAPL")).toBeNull();
+    expect(useBalancesMock.mock.calls.at(-1)?.[1]).toBe(false);
+    expect(useAdjustmentsMock.mock.calls.at(-1)?.[1]).toBe(true);
+  });
+
+  it("shows neither list nor export when both lists are denied", async () => {
+    let container!: HTMLElement;
+    await act(async () => {
+      ({ container } = renderPositions("/positions", {
+        can: (routeId: string) =>
+          routeId !== "balances.list.get" && routeId !== "adjustments.list.get",
+      }));
+    });
+
+    expect(screen.queryByRole("button", { name: "Positions" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "History" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Export history CSV" }),
+    ).toBeNull();
+    expect(container.querySelector(TAB_BAR)).toBeNull();
+    expect(screen.queryByText("AAPL")).toBeNull();
+    expect(useBalancesMock.mock.calls.at(-1)?.[1]).toBe(false);
+    expect(useAdjustmentsMock.mock.calls.at(-1)?.[1]).toBe(false);
+  });
+
+  it("offers no adjustment opener when accounts.adjustments.apply.post is denied", async () => {
+    await act(async () => {
+      renderPositions("/positions", denying("accounts.adjustments.apply.post"));
+    });
+
+    expect(screen.getByText("AAPL")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Adjustment" })).toBeNull();
+    expect(
+      screen.queryByRole("columnheader", { name: /Adjustment/ }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /open .*adjustment panel/i }),
+    ).toBeNull();
+  });
+
+  it("offers no clone of a history record when accounts.adjustments.apply.post is denied", async () => {
+    useAdjustmentsMock.mockReturnValue(
+      readyPage<Adjustment>([
+        acceptedAdjustment({ type: "deposit", asset: "AAPL" }),
+      ]),
+    );
+    await act(async () => {
+      renderPositions(
+        "/positions?tab=history",
+        denying("accounts.adjustments.apply.post"),
+      );
+    });
+
+    expect(screen.getByText("adj-alpha-10")).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: /clone adj-alpha-10/i }),
+    ).toBeNull();
+  });
+
+  it("offers no adjustment opener in the empty state when accounts.adjustments.apply.post is denied", async () => {
+    useBalancesMock.mockReturnValue(readyPage<Balance>([]));
+    await act(async () => {
+      renderPositions("/positions", denying("accounts.adjustments.apply.post"));
+    });
+
+    expect(screen.getByText("No balances")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Adjustment" })).toBeNull();
+  });
+
+  it("keeps the account and group filters as free text when their list routes are denied", async () => {
+    const user = userEvent.setup();
+    renderPositions("/positions", {
+      can: (routeId: string) =>
+        routeId !== "accounts.list.get" && routeId !== "groups.list.get",
+    });
+
+    await user.type(screen.getByLabelText("Filter by account"), "desk");
+    await user.type(screen.getByLabelText("Filter by group"), "equ");
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+
+    expect(screen.getByLabelText("Filter by account")).toHaveValue("desk");
+    expect(screen.getByLabelText("Filter by group")).toHaveValue("equ");
+    expect(fetchAccountsMock).not.toHaveBeenCalled();
+    expect(fetchGroupsMock).not.toHaveBeenCalled();
+  });
+
+  it("does not load account currencies for the advanced filters when accounts.list.get is denied", async () => {
+    const user = userEvent.setup();
+    renderPositions("/positions", denying("accounts.list.get"));
+
+    await user.click(screen.getByRole("button", { name: /more filters/i }));
+    await screen.findByRole("dialog");
+
+    expect(fetchAccountsMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps the adjustment openers when only the history list is denied", async () => {
+    await act(async () => {
+      renderPositions("/positions", denying("adjustments.list.get"));
+    });
+
+    expect(screen.getByRole("button", { name: "Adjustment" })).toBeVisible();
+    expect(
+      screen.getByRole("columnheader", { name: /Adjustment/ }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", {
+        name: /open adjustment panel for .*AAPL/i,
+      }),
+    ).toBeVisible();
+  });
+});

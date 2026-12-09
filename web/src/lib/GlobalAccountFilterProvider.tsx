@@ -46,7 +46,7 @@ export function GlobalAccountFilterProvider({
    */
   persist?: boolean;
 }) {
-  const { user, hasPermission, visibility } = useAuth();
+  const { user, hasPermission, can, visibility } = useAuth();
   const persistPin = persist && visibility.all;
   const visibilityKey = JSON.stringify([
     visibility.all,
@@ -56,6 +56,7 @@ export function GlobalAccountFilterProvider({
   const [selection, setSelection] = useState(() => ({
     user,
     hasPermission,
+    can,
     visibilityKey,
     generation: 0,
     account: persistPin ? (readStoredPreference(STORAGE_KEY) ?? "").trim() : "",
@@ -64,11 +65,13 @@ export function GlobalAccountFilterProvider({
   if (
     selection.user !== user ||
     selection.hasPermission !== hasPermission ||
+    selection.can !== can ||
     selection.visibilityKey !== visibilityKey
   ) {
     setSelection({
       user,
       hasPermission,
+      can,
       visibilityKey,
       generation: generation + 1,
       account: "",

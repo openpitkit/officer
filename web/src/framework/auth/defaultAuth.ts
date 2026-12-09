@@ -15,7 +15,7 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-import type { AuthContextValue, Permission } from "./auth-context";
+import type { AuthContextValue, Permission, RouteId } from "./auth-context";
 
 /**
  * The built-in default: no real user, every permission granted.
@@ -26,5 +26,6 @@ import type { AuthContextValue, Permission } from "./auth-context";
 export const allowAllAuth: AuthContextValue = {
   user: null,
   hasPermission: (() => true) satisfies (permission: Permission) => boolean,
+  can: (() => true) satisfies (routeId: RouteId) => boolean,
   visibility: { all: true, accounts: [], accountGroups: [] },
 };

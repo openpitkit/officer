@@ -21,7 +21,12 @@ import { I18nextProvider } from "react-i18next";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import i18n from "@/i18n";
-import { PageSizeSelect, TablePagination } from "@/components/TableControls";
+import {
+  CsvTransferMenu,
+  PageSizeSelect,
+  TablePagination,
+} from "@/components/TableControls";
+import { renderWithApi } from "@/test/apiClient";
 
 function renderWithI18n(node: ReactNode) {
   return render(<I18nextProvider i18n={i18n}>{node}</I18nextProvider>);
@@ -156,5 +161,29 @@ describe("PageSizeSelect", () => {
     expect(trigger).toHaveTextContent("50");
     expect(trigger).not.toHaveTextContent("rows per page");
     expect(trigger).toHaveClass("w-16");
+  });
+});
+
+describe("CsvTransferMenu", () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage("en");
+  });
+
+  const exports = [{ entity: "accounts" as const, label: "Accounts CSV" }];
+
+  it("offers the export menu when business-csv.export.post is allowed", () => {
+    renderWithApi(<CsvTransferMenu exports={exports} />);
+
+    expect(
+      screen.getByRole("button", { name: "Export CSV" }),
+    ).toBeInTheDocument();
+  });
+
+  it("renders no menu when business-csv.export.post is denied", () => {
+    renderWithApi(<CsvTransferMenu exports={exports} />, {
+      auth: { can: (id) => id !== "business-csv.export.post" },
+    });
+
+    expect(screen.queryByRole("button", { name: "Export CSV" })).toBeNull();
   });
 });

@@ -42,6 +42,7 @@ import {
 import { CompactStaleState } from "@/components/PageStates";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { useCan } from "@/framework";
 import { auditDetailText } from "@/i18n/auditDetail";
 import { codeLabel, sourceLabel } from "@/i18n/codeLabel";
 import { formatDateTime } from "@/i18n/format";
@@ -172,7 +173,12 @@ function mcpChipProps(cmd: McpCommand): {
 
 export function McpAccessCard() {
   const { t } = useTranslation("dashboard");
-  const { load } = useMcpAccess();
+  const canList = useCan()("mcp-access.list.get");
+  const { load } = useMcpAccess(canList);
+
+  if (!canList) {
+    return null;
+  }
 
   return (
     <DashboardStatusCard title={t("mcp.title")} to="/mcp-access" load={load}>
@@ -209,7 +215,12 @@ function instrumentItem(instr: {
 
 export function TradingConnectionsCard() {
   const { t } = useTranslation("dashboard");
-  const { load } = useTrading();
+  const canList = useCan()("trading.list.get");
+  const { load } = useTrading(canList);
+
+  if (!canList) {
+    return null;
+  }
 
   return (
     <DashboardStatusCard
@@ -268,7 +279,12 @@ export function TradingConnectionsCard() {
 
 export function MarketDataCard() {
   const { t } = useTranslation("dashboard");
-  const { load } = useMarketData();
+  const canList = useCan()("market-data.list.get");
+  const { load } = useMarketData(canList);
+
+  if (!canList) {
+    return null;
+  }
 
   return (
     <DashboardStatusCard
@@ -500,7 +516,18 @@ const AUDIT_LIMIT = 15;
 
 export function AuditStrip() {
   const { t } = useTranslation("dashboard");
-  const { load } = useAudit(AUDIT_LIMIT);
+  const canList = useCan()("audit.list.get");
+  const { load } = useAudit(
+    AUDIT_LIMIT,
+    undefined,
+    undefined,
+    undefined,
+    canList,
+  );
+
+  if (!canList) {
+    return null;
+  }
 
   return (
     <Card>
