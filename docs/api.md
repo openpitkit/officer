@@ -504,6 +504,13 @@ where applicable, and the set `lowerBound` and `upperBound`. These facts come
 from the same read that refused the operation, including every blocking member
 of a group. The panel translates reason kinds and keeps decimal strings exact.
 
+When `PUT /accounts/{code}/currency` assigns the first effective currency, an
+available cash balance in that currency can remain. Any non-zero balance in
+another asset, held or incoming amounts, position accounting state, active
+orders, applicable P&L limits, or non-zero account P&L still block the
+assignment. The account P&L halt for a missing currency may remain alongside
+that cash balance. A separate account P&L reset starts a new calculation.
+
 A tool answers the body its REST operation answers: `{"account": ...}`,
 `{"asset": ...}`, `{"group": ...}`, `{"adjustment": ...}`, `{"rateLimit": ...}`,
 `{"orderSizeLimit": ...}`, `{"positionLimit": ...}`,

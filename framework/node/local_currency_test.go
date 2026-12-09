@@ -32,29 +32,116 @@ import (
 	"go.openpit.dev/officer/framework/store"
 )
 
-func TestLocalNode_FirstCurrencyAssignmentReportsBlockingBalance(t *testing.T) {
+func TestLocalNode_FirstCurrencyAssignmentRetainsMatchingCashAndPnlHalt(t *testing.T) {
+	t.Parallel()
+	eng := newFakeEngine()
+	n, st := newTestNode(t, eng)
+	ctx := context.Background()
+	const id domain.AccountID = "acc-1"
+	halt := domain.PnlHaltReasonMissingAccountCurrency
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
+		Code: id, PnlHaltReason: halt,
+	}, testCaller); err != nil {
+		t.Fatal(err)
+	}
+	const amount = "-0.01076400000000"
+	for _, balance := range []domain.Balance{
+		{Account: id, Asset: "EUR", Available: amount},
+		{Account: id, Asset: "USD", Available: "0.00"},
+	} {
+		if err := st.UpsertBalance(ctx, balance); err != nil {
+			t.Fatal(err)
+		}
+	}
+	previous, _, err := n.GetAccountState(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "EUR", testCaller); err != nil {
+		t.Fatalf("SetAccountCurrency: %v", err)
+	}
+	account, _, err := n.GetAccountState(ctx, id)
+	if err != nil || account.EffectiveCurrency != "EUR" ||
+		account.Pnl != previous.Pnl || account.PnlHaltReason != halt {
+		t.Fatalf("account = %+v, err = %v", account, err)
+	}
+	balance, found, err := st.GetBalance(ctx, id, "EUR")
+	if err != nil || !found || balance.Available != amount {
+		t.Fatalf("balance = %+v, found = %v, err = %v", balance, found, err)
+	}
+	if len(eng.accountPnlStateCalls) != 0 {
+		t.Fatalf("assignment changed runtime P&L: %v", eng.accountPnlStateCalls)
+	}
+}
+
+func TestLocalNode_FirstCurrencyAssignmentReportsOtherCurrencyBalance(t *testing.T) {
+	t.Parallel()
 	n, st := newTestNode(t, newFakeEngine())
 	ctx := context.Background()
 	const id domain.AccountID = "acc-1"
-	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount(id), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
+		Code: id, PnlHaltReason: domain.PnlHaltReasonMissingAccountCurrency,
+	}, testCaller); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.UpsertBalance(ctx, domain.Balance{Account: id, Asset: "USD", Available: "1000.000000001"}); err != nil {
-		t.Fatal(err)
+	for _, balance := range []domain.Balance{
+		{Account: id, Asset: "EUR", Available: "-0.01"},
+		{Account: id, Asset: "USD", Available: "0.000000001"},
+	} {
+		if err := st.UpsertBalance(ctx, balance); err != nil {
+			t.Fatal(err)
+		}
 	}
-	err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "USD", testCaller)
+	err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "EUR", testCaller)
 	var blocked domain.CurrencyChangeBlockedError
 	if !errors.As(err, &blocked) || !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("currency error = %v", err)
 	}
 	if len(blocked.Reasons) != 1 || blocked.Reasons[0].Account != id ||
 		blocked.Reasons[0].Kind != "available" || blocked.Reasons[0].Asset != "USD" ||
-		blocked.Reasons[0].Value != "1000.000000001" {
+		blocked.Reasons[0].Value != "0.000000001" {
 		t.Fatalf("reasons = %+v", blocked.Reasons)
 	}
 	account, _, err := n.GetAccountState(ctx, id)
 	if err != nil || account.EffectiveCurrency != "" {
 		t.Fatalf("account = %+v, err = %v", account, err)
+	}
+}
+
+func TestLocalNode_FirstCurrencyAssignmentRetainsPositionGuards(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		kind    string
+		balance domain.Balance
+	}{
+		{kind: "held", balance: domain.Balance{Held: "1"}},
+		{kind: "incoming", balance: domain.Balance{Incoming: "1"}},
+		{kind: "average_entry_price", balance: domain.Balance{AverageEntryPrice: "1"}},
+		{kind: "realized_pnl", balance: domain.Balance{RealizedPnl: "-1"}},
+		{kind: "balance_pnl_halt", balance: domain.Balance{
+			RealizedPnlHaltReason: domain.PnlHaltReasonMissingAccountCurrency,
+		}},
+	} {
+		t.Run(test.kind, func(t *testing.T) {
+			t.Parallel()
+			n, st := newTestNode(t, newFakeEngine())
+			ctx := t.Context()
+			const id domain.AccountID = "acc-1"
+			if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount(id), testCaller); err != nil {
+				t.Fatal(err)
+			}
+			balance := test.balance
+			balance.Account, balance.Asset, balance.Available = id, "EUR", "1"
+			if err := st.UpsertBalance(ctx, balance); err != nil {
+				t.Fatal(err)
+			}
+			err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "EUR", testCaller)
+			var blocked domain.CurrencyChangeBlockedError
+			if !errors.As(err, &blocked) || len(blocked.Reasons) != 1 ||
+				blocked.Reasons[0].Kind != test.kind {
+				t.Fatalf("SetAccountCurrency = %v, reasons = %+v", err, blocked.Reasons)
+			}
+		})
 	}
 }
 

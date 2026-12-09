@@ -281,7 +281,8 @@ export function AccountCurrencyDialog({
     }
   };
 
-  const hasOpenPositions = (account.positionCount ?? 0) > 0;
+  const showCurrencyChangeWarning =
+    !!account.effectiveCurrency && (account.positionCount ?? 0) > 0;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -314,7 +315,7 @@ export function AccountCurrencyDialog({
               </dd>
             </dl>
           </div>
-          {hasOpenPositions && (
+          {showCurrencyChangeWarning && (
             <p className="text-xs text-[var(--warning)]">
               {t("editCurrency.blockedHint")}
             </p>

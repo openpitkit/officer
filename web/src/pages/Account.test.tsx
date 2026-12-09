@@ -315,23 +315,35 @@ describe("Account page", () => {
     await waitFor(() => expect(fetchAccountsMock).toHaveBeenCalledTimes(2));
   });
 
-  it("warns in the currency dialog that the account holds positions", async () => {
-    const user = userEvent.setup();
-    answering(mainAccount({ positionCount: 3 }));
-    renderAccount();
+  it.each(["USD", ""])(
+    "warns about changing the currency of positions only after assignment (%s)",
+    async (currency) => {
+      const user = userEvent.setup();
+      answering(
+        mainAccount({
+          currency,
+          effectiveCurrency: currency,
+          positionCount: 1,
+        }),
+      );
+      renderAccount();
 
-    await user.click(
-      await screen.findByRole("button", { name: "Edit account currency" }),
-    );
+      await user.click(
+        await screen.findByRole("button", { name: "Edit account currency" }),
+      );
 
-    expect(
-      within(
+      const hint = within(
         screen.getByRole("dialog", { name: "Edit account currency" }),
-      ).getByText(
+      ).queryByText(
         "This account holds non-zero positions or P&L. The backend will reject a change that would alter its effective currency.",
-      ),
-    ).toBeInTheDocument();
-  });
+      );
+      if (currency === "") {
+        expect(hint).not.toBeInTheDocument();
+      } else {
+        expect(hint).toBeInTheDocument();
+      }
+    },
+  );
 
   it("blocks the default account through the shared dialog", async () => {
     const user = userEvent.setup();

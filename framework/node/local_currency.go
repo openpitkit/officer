@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strconv"
 
 	"go.openpit.dev/openpit/asyncengine"
@@ -33,9 +34,9 @@ import (
 )
 
 // SetAccountCurrency sets or clears account currency through an SDK account
-// chain whose final engine hook persists the store state and audit. Effective
-// currency changes are rejected when the account has non-zero positions or
-// P&L, a halted P&L, active orders, or active limits.
+// chain whose final engine hook persists the store state and audit. A first
+// assignment may retain an available balance in the assigned currency and
+// the account P&L halt for a missing currency.
 func (n *localNode) SetAccountCurrency(
 	ctx context.Context, _ MutationKey, account domain.AccountID, currency string, caller domain.Caller,
 ) error {
@@ -93,11 +94,8 @@ func (n *localNode) SetAccountCurrency(
 			previous.GroupCurrency,
 			previous.DefaultCurrency,
 		)
-		if guardErr := n.guardEffectiveCurrencyChange(
-			state.ctx,
-			[]domain.AccountID{account},
-			previous.EffectiveCurrency,
-			nextEffective,
+		if guardErr := n.guardAccountCurrencyChange(
+			state.ctx, previous, nextEffective,
 		); guardErr != nil {
 			if !errors.Is(guardErr, domain.ErrConflict) {
 				state.err = guardErr
@@ -255,12 +253,7 @@ func (n *localNode) ensureAccountCurrencyAssetRegisteredExclusive(
 		previous.GroupCurrency,
 		previous.DefaultCurrency,
 	)
-	if err := n.guardEffectiveCurrencyChange(
-		ctx,
-		[]domain.AccountID{account},
-		previous.EffectiveCurrency,
-		nextEffective,
-	); err != nil {
+	if err := n.guardAccountCurrencyChange(ctx, previous, nextEffective); err != nil {
 		if !errors.Is(err, domain.ErrConflict) {
 			return err
 		}
@@ -604,7 +597,7 @@ func (n *localNode) guardGroupCurrencyChange(
 			candidates = append(candidates, account.Code)
 		}
 	}
-	return n.guardCurrencyCandidates(ctx, candidates)
+	return n.guardCurrencyCandidates(ctx, candidates, "")
 }
 
 func (n *localNode) guardDefaultGroupCurrencyChange(
@@ -624,7 +617,19 @@ func (n *localNode) guardDefaultGroupCurrencyChange(
 			candidates = append(candidates, account.Code)
 		}
 	}
-	return n.guardCurrencyCandidates(ctx, candidates)
+	return n.guardCurrencyCandidates(ctx, candidates, "")
+}
+
+func (n *localNode) guardAccountCurrencyChange(
+	ctx context.Context, account domain.Account, nextEffective string,
+) error {
+	accounts := []domain.AccountID{account.Code}
+	if account.EffectiveCurrency == "" && nextEffective != "" {
+		return n.guardCurrencyCandidates(ctx, accounts, nextEffective)
+	}
+	return n.guardEffectiveCurrencyChange(
+		ctx, accounts, account.EffectiveCurrency, nextEffective,
+	)
 }
 
 func (n *localNode) guardEffectiveCurrencyChange(
@@ -636,7 +641,7 @@ func (n *localNode) guardEffectiveCurrencyChange(
 	if before == after {
 		return nil
 	}
-	return n.guardCurrencyCandidates(ctx, accounts)
+	return n.guardCurrencyCandidates(ctx, accounts, "")
 }
 
 type currencyChangeCandidatesBlockedError struct {
@@ -671,6 +676,7 @@ func (e currencyChangeCandidatesBlockedError) Is(target error) bool {
 func (n *localNode) guardCurrencyCandidates(
 	ctx context.Context,
 	accounts []domain.AccountID,
+	initialCurrency string,
 ) error {
 	if len(accounts) == 0 {
 		return nil
@@ -686,16 +692,46 @@ func (n *localNode) guardCurrencyCandidates(
 	var reasons []domain.CurrencyChangeReason
 	currencyValuedLimit := true
 	for _, offender := range offenders {
+		if initialCurrency != "" && len(offender.Reasons) != 0 {
+			offender = filterInitialCurrencyBlocker(offender, initialCurrency)
+			if len(offender.Reasons) == 0 && !offender.CurrencyValuedLimit {
+				continue
+			}
+		}
 		blockedAccounts = append(blockedAccounts, offender.Account)
 		reasons = append(reasons, offender.Reasons...)
 		if !offender.CurrencyValuedLimit || offender.Other {
 			currencyValuedLimit = false
 		}
 	}
+	if len(blockedAccounts) == 0 {
+		return nil
+	}
 	return currencyChangeCandidatesBlockedError{
 		offenders: blockedAccounts, currencyValuedLimit: currencyValuedLimit,
 		reasons: reasons,
 	}
+}
+
+func filterInitialCurrencyBlocker(
+	blocker store.CurrencyChangeBlocker, currency string,
+) store.CurrencyChangeBlocker {
+	matchingBalance := func(reason domain.CurrencyChangeReason) bool {
+		return reason.Kind == "available" && reason.Asset == currency
+	}
+	if !slices.ContainsFunc(blocker.Reasons, matchingBalance) {
+		return blocker
+	}
+	blocker.Reasons = slices.DeleteFunc(slices.Clone(blocker.Reasons),
+		func(reason domain.CurrencyChangeReason) bool {
+			return matchingBalance(reason) || (reason.Kind == "account_pnl_halt" &&
+				reason.Value == string(domain.PnlHaltReasonMissingAccountCurrency))
+		},
+	)
+	blocker.Other = slices.ContainsFunc(blocker.Reasons, func(reason domain.CurrencyChangeReason) bool {
+		return reason.Kind != "pnl_limit"
+	})
+	return blocker
 }
 
 func (n *localNode) guardGroupDeleteCurrencyChange(
@@ -713,7 +749,7 @@ func (n *localNode) guardGroupDeleteCurrencyChange(
 			candidates = append(candidates, account.Code)
 		}
 	}
-	return n.guardCurrencyCandidates(ctx, candidates)
+	return n.guardCurrencyCandidates(ctx, candidates, "")
 }
 
 // auditCurrencyChangeRefusal records the attempted denomination change before
