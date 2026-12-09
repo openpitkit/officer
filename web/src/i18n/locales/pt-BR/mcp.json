@@ -98,7 +98,7 @@
     },
     "list_market_data_quotes": {
       "title": "Listar cotações",
-      "description": "Consultar as cotações e sua atualidade por conexão de dados de mercado."
+      "description": "As cotações são listadas por conexão e instrumento. Cotações vencidas mantêm os horários de origem e de recebimento. O motor as exclui do cálculo do preço das ordens. A verificação prévia de uma ordem informa o preço de liquidação que o motor fixaria, se houver."
     },
     "notify_operator": {
       "title": "Notificar o operador",

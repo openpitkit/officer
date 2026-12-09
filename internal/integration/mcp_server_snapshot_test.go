@@ -884,6 +884,12 @@ func TestStandaloneToolSnapshot(t *testing.T) {
 		if idx < 0 {
 			t.Fatalf("missing %s", name)
 		}
+		if name == "list_market_data_quotes" {
+			const want = "Returns quotes by connection and instrument. Stale quotes retain their source and receipt timestamps. The engine excludes stale quotes from order pricing. For a specific order, check_order reports the settlement price the engine would lock, if any."
+			if got := result.Tools[idx].Description; got != want {
+				t.Errorf("%s description = %q, want %q", name, got, want)
+			}
+		}
 		schema := decodeSchema(t, result.Tools[idx].InputSchema)
 		if len(schema.Properties) != len(fields) {
 			t.Fatalf("%s input properties = %v", name, schema.Properties)

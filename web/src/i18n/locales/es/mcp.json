@@ -98,7 +98,7 @@
     },
     "list_market_data_quotes": {
       "title": "Listar cotizaciones",
-      "description": "Consultar las cotizaciones y su vigencia por conexión de datos de mercado."
+      "description": "Las cotizaciones se muestran por conexión e instrumento. Las cotizaciones vencidas conservan las marcas de tiempo de origen y de recepción. El motor las excluye del cálculo del precio de las órdenes. La comprobación previa de una orden indica el precio de liquidación que fijaría el motor, si corresponde."
     },
     "notify_operator": {
       "title": "Notificar al operador",

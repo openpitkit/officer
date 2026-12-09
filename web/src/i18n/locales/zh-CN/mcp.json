@@ -98,7 +98,7 @@
     },
     "list_market_data_quotes": {
       "title": "列出行情报价",
-      "description": "按行情连接查看报价及其时效性。"
+      "description": "按连接和工具列出报价。过期报价保留来源时间戳和接收时间戳。引擎在计算订单价格时排除过期报价。订单预检显示引擎将为该订单锁定的结算价（如有）。"
     },
     "notify_operator": {
       "title": "通知操作员",

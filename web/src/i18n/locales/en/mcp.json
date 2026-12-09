@@ -98,7 +98,7 @@
     },
     "list_market_data_quotes": {
       "title": "List market data quotes",
-      "description": "Read quotes and freshness by market data connection."
+      "description": "Quotes are listed by connection and instrument. Stale quotes retain their source and receipt timestamps. The engine excludes them from order pricing. The order preview reports the settlement price the engine would lock, if any."
     },
     "notify_operator": {
       "title": "Notify operator",
