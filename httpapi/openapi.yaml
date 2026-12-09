@@ -4769,8 +4769,10 @@ paths:
         duplicate is rejected with 409; when omitted the server generates one. The
         returned `id` is the id actually used, so confirm/cancel
         resolve the same order.
-        A review verdict records awaiting_review and holds nothing. Any verdict
-        other than accept means do not send.
+        A review verdict records `awaiting_review` pending an operator decision.
+        `review_with_hold` reserves while the order waits. `review_without_hold`
+        reserves nothing and takes precedence when both review marks are present.
+        Any verdict other than accept means do not send.
       tags: [signing]
       parameters:
         - $ref: "#/components/parameters/MissingAccountWhenNamed"
@@ -4785,9 +4787,10 @@ paths:
           description: >
             Order created and signed submit decision issued. A risk reject is a
             successful pre-trade decision with `verdict: reject` and structured
-            `reasons`; `verdict: review` returns `reviews` and waits without
-            holding or sending. Invalid input and signing/attestation failures
-            are errors.
+            `reasons`; `verdict: review` returns `reviews` and the order waits
+            without sending. It reserves while waiting only when all review
+            marks are `review_with_hold`. Invalid input and signing/attestation
+            failures are errors.
           content:
             application/json:
               schema:

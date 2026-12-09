@@ -110,6 +110,10 @@ func finishOrderReviewNotifications(operationErr, notificationErr error) (*Alert
 		other = errors.Join(otherErrors...)
 	}
 	if failure != nil {
+		if failure.Step == domain.OrderReviewAlertStepClose {
+			slog.Error("close order review alert after order action succeeded", "error", failure.Cause)
+			return &AlertFailure{Step: failure.Step, Message: "internal error"}, other
+		}
 		return &AlertFailure{Step: failure.Step, Message: failure.Cause.Error()}, other
 	}
 	return nil, other

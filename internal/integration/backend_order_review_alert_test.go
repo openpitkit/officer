@@ -93,6 +93,9 @@ func newBackendReviewAlertTest(
 	observer := &backendReviewAlertObserver{
 		failStep: failStep, cause: errors.New("review alert unavailable"),
 	}
+	if failStep == domain.OrderReviewAlertStepClose {
+		observer.cause = errors.New("store: begin alert read: database unavailable")
+	}
 	host, ok := n.(node.OrderReviewObserverHost)
 	if !ok {
 		t.Fatal("local node does not expose the review observer host")
@@ -103,10 +106,10 @@ func newBackendReviewAlertTest(
 	return svc, n, order, observer
 }
 
-func requireBackendReviewAlertFailure(t *testing.T, failure *backend.AlertFailure, step string, cause error) {
+func requireBackendReviewAlertFailure(t *testing.T, failure *backend.AlertFailure, step, message string) {
 	t.Helper()
-	if failure == nil || failure.Step != step || failure.Message != cause.Error() {
-		t.Fatalf("alert failure = %+v; want %s, %q", failure, step, cause.Error())
+	if failure == nil || failure.Step != step || failure.Message != message {
+		t.Fatalf("alert failure = %+v; want %s, %q", failure, step, message)
 	}
 }
 
@@ -119,7 +122,7 @@ func TestService_OrderReviewAlertPublishFailure(t *testing.T) {
 				if err != nil || approval.Verdict != domain.VerdictReview || approval.SignedApproval == "" || approval.Signed == off {
 					t.Fatalf("submit = %+v, %v; want successful review approval", approval, err)
 				}
-				requireBackendReviewAlertFailure(t, approval.AlertFailure, domain.OrderReviewAlertStepPublish, observer.cause)
+				requireBackendReviewAlertFailure(t, approval.AlertFailure, domain.OrderReviewAlertStepPublish, observer.cause.Error())
 				detail, err := n.GetOrder(systemCtx(), input.ExternalID)
 				if err != nil || detail.Order.Status != domain.OrderStatusAwaitingReview || detail.Review == nil || !detail.Review.Held {
 					t.Fatalf("persisted review = %+v, %v", detail, err)
@@ -183,7 +186,7 @@ func TestService_OrderReviewAlertCloseFailure(t *testing.T) {
 				if err != nil || order.Status != status {
 					t.Fatalf("decision order = %+v, %v; want %s", order, err, status)
 				}
-				requireBackendReviewAlertFailure(t, failure, domain.OrderReviewAlertStepClose, observer.cause)
+				requireBackendReviewAlertFailure(t, failure, domain.OrderReviewAlertStepClose, "internal error")
 				detail, err := n.GetOrder(systemCtx(), input.ExternalID)
 				if err != nil || detail.Review != nil || !reflect.DeepEqual(detail.Order, order) {
 					t.Fatalf("persisted decision = %+v, %v; want %+v", detail, err, order)
@@ -266,7 +269,7 @@ func TestService_OrderReviewAlertCloseAfterTradingSend(t *testing.T) {
 				t.Fatalf("operation log = %v; want [send close]", log)
 			}
 			requireBackendReviewAlertFailure(t, result.Approval.AlertFailure,
-				domain.OrderReviewAlertStepClose, observer.cause)
+				domain.OrderReviewAlertStepClose, "internal error")
 		})
 	}
 }
@@ -283,7 +286,7 @@ func TestService_SendPaperOrderReviewAlertPublishFailure(t *testing.T) {
 		t.Fatalf("send paper review = %+v, %v, log=%v", result, err, log)
 	}
 	requireBackendReviewAlertFailure(t, result.Approval.AlertFailure,
-		domain.OrderReviewAlertStepPublish, observer.cause)
+		domain.OrderReviewAlertStepPublish, observer.cause.Error())
 	detail, err := n.GetOrder(systemCtx(), input.ExternalID)
 	if err != nil || detail.Order.Status != domain.OrderStatusAwaitingReview || detail.Review == nil ||
 		detail.Review.Destination == nil || detail.Review.Destination.Connection != dest.Connection {
