@@ -29,7 +29,8 @@ import (
 	"go.openpit.dev/officer/framework/store"
 )
 
-// ListLimits returns the barriers that reference account, or all barriers when
+// ListLimits always includes the realm-wide duplicate order limit.
+// It returns the barriers that reference account, or all barriers when
 // account is empty.
 func (n *localNode) ListLimits(
 	ctx context.Context, account domain.AccountID,

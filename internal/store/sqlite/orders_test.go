@@ -274,6 +274,53 @@ func seedSubmittedOrderWithFill(t *testing.T, writer fwstore.RealmStore) (domain
 	return created, settlement
 }
 
+func TestCountOrderAttempts(t *testing.T) {
+	t.Parallel()
+	for _, price := range []string{"", "150.25"} {
+		t.Run("price="+price, func(t *testing.T) {
+			ctx, realm := seedOrderFixtures(t)
+			order := sampleOrder()
+			order.Price = price
+			probe := domain.OrderProbe{
+				Account: order.Account, BaseAsset: order.BaseAsset, QuoteAsset: order.QuoteAsset,
+				Side: order.Side, AmountKind: order.AmountKind, AmountValue: "10.0", Price: price,
+			}
+			var rows []domain.Order
+			for _, drop := range []bool{false, true, false, false} {
+				order.DropCopy = drop
+				row, err := realm.CreateOrder(ctx, order)
+				if err != nil {
+					t.Fatal(err)
+				}
+				rows = append(rows, row)
+			}
+			bounds := []time.Time{rows[0].At.Add(-time.Nanosecond)}
+			for _, row := range rows {
+				bounds = append(bounds, row.At)
+			}
+			if _, err := realm.CountOrderAttempts(ctx, probe, bounds[0], bounds[4], 0); err == nil {
+				t.Error("zero count limit accepted")
+			}
+			for _, since := range bounds {
+				for _, through := range bounds {
+					matches := 0
+					for _, row := range rows {
+						if !row.DropCopy && row.At.After(since) && !row.At.After(through) {
+							matches++
+						}
+					}
+					for limit := 1; limit <= len(rows); limit++ {
+						got, err := realm.CountOrderAttempts(ctx, probe, since, through, limit)
+						if want := min(matches, limit); err != nil || got != want {
+							t.Fatalf("(%s, %s] limit %d: count = %d, %v, want %d", since, through, limit, got, err, want)
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestCreateOrderGetListRoundTrip(t *testing.T) {
 	t.Parallel()
 	ctx, rs := seedOrderFixtures(t)

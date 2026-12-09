@@ -481,7 +481,10 @@ func (r *realmStore) ListAllOrders(
 }
 
 // CountOrderAttempts reads recorded attempts without loading their events or fills.
-func (r *realmStore) CountOrderAttempts(ctx context.Context, probe domain.OrderProbe, since, through time.Time) (int, error) {
+func (r *realmStore) CountOrderAttempts(ctx context.Context, probe domain.OrderProbe, since, through time.Time, limit int) (int, error) {
+	if limit < 1 {
+		return 0, fmt.Errorf("count order attempts: limit must be positive")
+	}
 	dictionaries, err := r.dictionaries()
 	if err != nil {
 		return 0, err
@@ -499,16 +502,18 @@ func (r *realmStore) CountOrderAttempts(ctx context.Context, probe domain.OrderP
 		return 0, err
 	}
 	var count int
-	err = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM order_record o
+	err = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM (
+        SELECT 1 FROM order_record o
         JOIN account a ON a.id = o.account_id
         JOIN asset ba ON ba.id = o.base_asset_id
         JOIN asset qa ON qa.id = o.quote_asset_id
         WHERE a.code = ? AND ba.code = ? AND qa.code = ?
           AND o.side_id = ? AND o.amount_kind_id = ? AND o.drop_copy = 0
           AND o.at > ? AND o.at <= ?
-          AND o.amount_value COLLATE DECIMAL = ? AND o.price COLLATE DECIMAL = ?`,
+          AND o.amount_value COLLATE DECIMAL = ? AND o.price COLLATE DECIMAL = ?
+        LIMIT ?)`,
 		probe.Account.String(), probe.BaseAsset, probe.QuoteAsset, side, kind,
-		relational.TimeString(since), relational.TimeString(through), probe.AmountValue, probe.Price).Scan(&count)
+		relational.TimeString(since), relational.TimeString(through), probe.AmountValue, probe.Price, limit).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("store: count order attempts: %w", err)
 	}

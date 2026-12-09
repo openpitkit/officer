@@ -42,10 +42,10 @@
       "description": "Informar a saúde da implantação do Pit Officer (versão/perfil/atividade do motor, acessibilidade do armazenamento)."
     },
     "get_account_state": {
-      "description": "Ler uma linha de conta e as barreiras de risco com escopo de conta."
+      "description": "Ler uma conta, suas barreiras de risco e o limite de ordens repetidas para todas as contas."
     },
     "get_limits": {
-      "description": "Listar as barreiras de risco configuradas, com filtro opcional por conta."
+      "description": "Listar as barreiras de risco de uma conta ou de todas. Incluir sempre o limite de ordens repetidas para todas as contas."
     },
     "get_spot_funds_limit_mode": {
       "description": "Ler o modo global de limites de Spot Funds e as contas que um piso ou teto de P&L bloqueia por falta de moeda."

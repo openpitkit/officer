@@ -15,6 +15,7 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import { windowMsToDuration } from "./windowDuration";
 import { ApiError, type ApiClient } from "./createApiClient";
 import type {
   AlertFailure,
@@ -856,22 +857,6 @@ function normalizeValues(v: unknown): Record<string, string> {
     }
   }
   return out;
-}
-
-function windowMsToDuration(ms: number): string {
-  if (!Number.isFinite(ms) || ms <= 0) {
-    return "";
-  }
-  if (ms % 3_600_000 === 0) {
-    return `${ms / 3_600_000}h`;
-  }
-  if (ms % 60_000 === 0) {
-    return `${ms / 60_000}m`;
-  }
-  if (ms % 1_000 === 0) {
-    return `${ms / 1_000}s`;
-  }
-  return `${ms}ms`;
 }
 
 function normalizeLimit(v: unknown): Limit {

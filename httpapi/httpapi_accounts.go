@@ -81,7 +81,8 @@ func handleCreateAccount(svc backend.ControlPlane) http.HandlerFunc {
 	}
 }
 
-// handleGetAccount handles GET /api/v1/accounts/{id}.
+// handleGetAccount returns the account and its scoped barriers alongside
+// the realm-wide duplicate order limit for GET /api/v1/accounts/{code}.
 func handleGetAccount(svc backend.ControlPlane) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := httpx.PathAccountID(r)

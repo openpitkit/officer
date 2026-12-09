@@ -46,7 +46,7 @@ func TestCatalogParity(t *testing.T) {
 		{
 			Name:             "get_account_state",
 			Title:            "Get account state",
-			AgentDescription: "Read an account row and its account-scoped risk barriers.",
+			AgentDescription: "Read an account, its risk barriers and the realm-wide duplicate order limit.",
 			Mutating:         false,
 			Protective:       false,
 			Implemented:      true,
@@ -55,7 +55,7 @@ func TestCatalogParity(t *testing.T) {
 		{
 			Name:             "get_limits",
 			Title:            "Get limits",
-			AgentDescription: "List configured risk barriers, optionally filtered by account.",
+			AgentDescription: "List risk barriers by account or for all accounts. Always include the realm-wide duplicate order limit.",
 			Mutating:         false,
 			Protective:       false,
 			Implemented:      true,

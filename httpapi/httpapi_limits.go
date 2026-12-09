@@ -255,6 +255,7 @@ func handleDeleteLimit(svc backend.ControlPlane) http.HandlerFunc {
 // account, asset, and source narrow the trail. An explicit ?actions=a,b include
 // list wins; otherwise ?category selects control, trading, or all actions.
 
+// handleGetDuplicateOrders returns the realm-wide duplicate order limit.
 func handleGetDuplicateOrders(svc backend.ControlPlane) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		raw, exists, err := svc.Setting(r.Context(), domain.SettingKeyDuplicateOrders)
@@ -271,21 +272,53 @@ func handleGetDuplicateOrders(svc backend.ControlPlane) http.HandlerFunc {
 	}
 }
 
+// handlePutDuplicateOrders replaces the limit or explicitly disables it.
 func handlePutDuplicateOrders(svc backend.ControlPlane) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Enabled   *bool `json:"enabled"`
-			Threshold int   `json:"threshold"`
-			WindowMS  int64 `json:"windowMs"`
+			Enabled   *bool  `json:"enabled"`
+			Threshold *int   `json:"threshold"`
+			WindowMS  *int64 `json:"windowMs"`
 		}
-		if !httpx.DecodeBody(w, r, &req) {
+		body := httpx.DecodeBodyWithRaw(w, r, &req)
+		if body == nil {
 			return
 		}
 		if req.Enabled == nil {
 			httpx.WriteErr(w, domain.NewValidationError("/enabled", "required", "enabled is required"))
 			return
 		}
-		limit := domain.DuplicateOrderLimit{Enabled: *req.Enabled, Threshold: req.Threshold, WindowMS: req.WindowMS}
+		limit := domain.DuplicateOrderLimit{Enabled: *req.Enabled}
+		if limit.Enabled {
+			if req.Threshold == nil {
+				httpx.WriteErr(w, domain.NewValidationError("/threshold", "required", "threshold is required when enabled"))
+				return
+			}
+			if req.WindowMS == nil {
+				httpx.WriteErr(w, domain.NewValidationError("/windowMs", "required", "windowMs is required when enabled"))
+				return
+			}
+			limit.Threshold = *req.Threshold
+			limit.WindowMS = *req.WindowMS
+		} else {
+			// Even an explicit null conflicts with disabling the guard.
+			var present struct {
+				Threshold json.RawMessage `json:"threshold"`
+				WindowMS  json.RawMessage `json:"windowMs"`
+			}
+			if err := json.Unmarshal(body, &present); err != nil {
+				httpx.WriteErr(w, err)
+				return
+			}
+			if present.Threshold != nil {
+				httpx.WriteErr(w, domain.NewValidationError("/threshold", "conflict", "omit threshold when disabled"))
+				return
+			}
+			if present.WindowMS != nil {
+				httpx.WriteErr(w, domain.NewValidationError("/windowMs", "conflict", "omit windowMs when disabled"))
+				return
+			}
+		}
 		if err := limit.Validate(); err != nil {
 			httpx.WriteErr(w, err)
 			return

@@ -25,7 +25,11 @@ import (
 // SettingKeyDuplicateOrders holds the realm's duplicate order limit.
 const SettingKeyDuplicateOrders = "duplicate_orders"
 
-// DuplicateOrderLimit rejects the Threshold-th matching attempt in WindowMS.
+// RejectCodeDuplicateOrder identifies an order rejected by the realm limit.
+const RejectCodeDuplicateOrder = "duplicate_order"
+
+// DuplicateOrderLimit rejects attempts with at least Threshold-1 matches
+// in the preceding WindowMS milliseconds.
 // The zero value means the check is off.
 type DuplicateOrderLimit struct {
 	Enabled   bool  `json:"enabled"`
@@ -41,8 +45,8 @@ func (l DuplicateOrderLimit) Validate() error {
 		}
 		return nil
 	}
-	if l.Threshold < 1 || l.Threshold > 2147483647 {
-		return NewValidationError("/threshold", "range", "threshold must be between 1 and 2147483647")
+	if l.Threshold < 2 || l.Threshold > 2147483647 {
+		return NewValidationError("/threshold", "range", "threshold must be between 2 and 2147483647")
 	}
 	if l.WindowMS < 1 || l.WindowMS > int64((1<<63-1)/time.Millisecond) {
 		return NewValidationError("/windowMs", "range", "windowMs must be a positive duration in milliseconds")

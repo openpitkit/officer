@@ -51,15 +51,17 @@ const healthToolDescription = "Report Pit Officer deployment health: per-node " 
 	"and no order-flow control."
 
 const getAccountStateToolName = "get_account_state"
-const getAccountStateToolDescription = "Return account row and its " +
-	"account-scoped risk barriers, each with the fields add_limit and update_limit " +
-	"take, the rate window as windowMs in milliseconds. " +
+const getAccountStateToolDescription = "Return the account row and its account-scoped " +
+	"risk barriers alongside the realm-wide duplicate order limit. " +
+	"Each barrier has the fields add_limit and update_limit take, " +
+	"the rate window as windowMs in milliseconds. " +
 	limitRuleModeDescription + "Read-only - no secrets, no " +
 	"order-flow control."
 
 const getLimitsToolName = "get_limits"
-const getLimitsToolDescription = "Return the realm duplicate order limit (enabled, threshold and windowMs), risk barriers and P&L-bound currencies, " +
-	"optionally filtered by account; each barrier has the fields add_limit and " +
+const getLimitsToolDescription = "Return the realm-wide duplicate order limit even with an account filter. " +
+	"Return risk barriers and P&L-bound currencies for the selected accounts. " +
+	"Each barrier has the fields add_limit and " +
 	"update_limit take, the rate window as windowMs in milliseconds. " +
 	limitRuleModeDescription + "Read-only - no " +
 	"secrets, no order-flow control."
@@ -137,7 +139,7 @@ func RegisterTools(reg *frameworkmcp.ToolRegistry, src frameworkmcp.Source) {
 		getAccountStateToolName,
 		"Get account state",
 		getAccountStateToolDescription,
-		"Read an account row and its account-scoped risk barriers.",
+		"Read an account, its risk barriers and the realm-wide duplicate order limit.",
 		false,
 		false,
 		true,
@@ -147,7 +149,7 @@ func RegisterTools(reg *frameworkmcp.ToolRegistry, src frameworkmcp.Source) {
 		getLimitsToolName,
 		"Get limits",
 		getLimitsToolDescription,
-		"List configured risk barriers, optionally filtered by account.",
+		"List risk barriers by account or for all accounts. Always include the realm-wide duplicate order limit.",
 		false,
 		false,
 		true,
@@ -671,11 +673,18 @@ func inputSchemaFor[In any]() *jsonschema.Schema {
 	return schema
 }
 
-// outputSchemaFor advertises times as RFC 3339 strings throughout nested outputs.
+// outputSchemaFor preserves the duplicate threshold minimum and RFC 3339
+// timestamps throughout nested outputs.
 func outputSchemaFor[Out any]() (*jsonschema.Schema, error) {
+	guard, err := jsonschema.For[domain.DuplicateOrderLimit](nil)
+	if err != nil {
+		return nil, err
+	}
+	guard.Properties["threshold"].Minimum = jsonschema.Ptr(2.0)
 	return jsonschema.For[Out](&jsonschema.ForOptions{
 		TypeSchemas: map[reflect.Type]*jsonschema.Schema{
-			reflect.TypeFor[time.Time](): {Type: "string", Format: "date-time"},
+			reflect.TypeFor[time.Time]():                  {Type: "string", Format: "date-time"},
+			reflect.TypeFor[domain.DuplicateOrderLimit](): guard,
 		},
 	})
 }
@@ -714,7 +723,7 @@ type getAccountStateOutput struct {
 }
 
 type getLimitsInput struct {
-	Account string `json:"account,omitempty" jsonschema:"Optional account-code filter; an omitted account returns all barriers"`
+	Account string `json:"account,omitempty" jsonschema:"Optional account-code filter for barriers. The realm-wide duplicate order limit is always included."`
 }
 
 type getLimitsOutput struct {

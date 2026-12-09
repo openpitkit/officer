@@ -278,6 +278,7 @@ func (s *Service) setAccountBlocked(
 
 // GetAccountState validates the id and returns the account row and its
 // account-scoped typed barriers.
+// It also returns the realm-wide duplicate order limit.
 func (s *Service) GetAccountState(
 	ctx context.Context, id domain.AccountID,
 ) (domain.Account, node.AccountLimits, error) {

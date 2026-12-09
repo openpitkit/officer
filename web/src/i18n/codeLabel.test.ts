@@ -83,6 +83,7 @@ const REJECT_CODES = [
   "unsupported_time_in_force",
   "unsupported_order_attribute",
   "duplicate_client_order_id",
+  "duplicate_order",
   "too_late_to_enter",
   "exchange_closed",
   "unknown_instrument",

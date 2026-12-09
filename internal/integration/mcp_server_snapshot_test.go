@@ -51,8 +51,8 @@ func TestServerToolSnapshot(t *testing.T) {
 		},
 		{
 			name: "get_account_state",
-			description: "Return account row and its account-scoped risk barriers, " +
-				"each with the fields add_limit and update_limit take, the rate window as windowMs " +
+			description: "Return the account row and its account-scoped risk barriers alongside the realm-wide duplicate order limit. " +
+				"Each barrier has the fields add_limit and update_limit take, the rate window as windowMs " +
 				"in milliseconds. Rate, order-size, position and P&L-bound barriers carry " +
 				"read-only mode: reject, review_without_hold or review_with_hold. " +
 				"add_limit and update_limit address only their reject barriers. MCP deletes no barrier. " +
@@ -60,8 +60,9 @@ func TestServerToolSnapshot(t *testing.T) {
 		},
 		{
 			name: "get_limits",
-			description: "Return the realm duplicate order limit (enabled, threshold and windowMs), risk barriers and P&L-bound currencies, optionally " +
-				"filtered by account; each barrier has the fields add_limit and update_limit take, " +
+			description: "Return the realm-wide duplicate order limit even with an account filter. " +
+				"Return risk barriers and P&L-bound currencies for the selected accounts. " +
+				"Each barrier has the fields add_limit and update_limit take, " +
 				"the rate window as windowMs in milliseconds. Rate, order-size, position and " +
 				"P&L-bound barriers carry read-only mode: reject, review_without_hold or " +
 				"review_with_hold. add_limit and update_limit address only their reject barriers. " +
@@ -486,6 +487,15 @@ func TestServerToolSnapshot(t *testing.T) {
 	gotByName := make(map[string]*sdkmcp.Tool, len(list.Tools))
 	for _, got := range list.Tools {
 		gotByName[got.Name] = got
+	}
+	for _, name := range []string{"get_limits", "get_account_state"} {
+		t.Run(name+"-duplicate-orders-schema", func(t *testing.T) {
+			output := decodeSchema(t, gotByName[name].OutputSchema)
+			threshold := output.Properties["limits"].Properties["duplicateOrders"].Properties["threshold"]
+			if threshold == nil || threshold.Minimum == nil || *threshold.Minimum != 2 {
+				t.Errorf("%s threshold minimum must be 2, got %+v", name, threshold)
+			}
+		})
 	}
 	t.Run("check-order-held-schema", func(t *testing.T) {
 		tool := gotByName["check_order"]

@@ -482,6 +482,26 @@ func TestUpdateLimitOrderSizeOnControlPlane(t *testing.T) {
 	})
 }
 
+func TestDuplicateOrdersInAccountReads(t *testing.T) {
+	t.Parallel()
+	service, src := controlPlaneTools(t)
+	if _, err := service.CreateAccount(systemCtx(), domain.Account{Code: "desk"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.SetSetting(systemCtx(), domain.SettingKeyDuplicateOrders, `{"enabled":true,"threshold":3,"windowMs":500}`); err != nil {
+		t.Fatal(err)
+	}
+	want := domain.DuplicateOrderLimit{Enabled: true, Threshold: 3, WindowMS: 500}
+	for _, name := range []string{"get_limits", "get_account_state"} {
+		result := callTool[struct {
+			Limits httpx.AccountLimitsDTO `json:"limits"`
+		}](t, src, name, map[string]any{"account": "desk"})
+		if got := result.StructuredContent.Limits.DuplicateOrders; result.IsError || got != want {
+			t.Errorf("%s duplicateOrders = %+v, want %+v", name, got, want)
+		}
+	}
+}
+
 func TestUpdateLimitPositionOnControlPlane(t *testing.T) {
 	t.Parallel()
 	service, src := controlPlaneTools(t)

@@ -42,10 +42,10 @@
       "description": "报告 Pit Officer 部署健康状态（引擎版本/配置/存活性、存储可达性）。"
     },
     "get_account_state": {
-      "description": "读取账户记录及其账户级风险屏障。"
+      "description": "读取账户信息、账户级风险屏障及适用于所有账户的重复订单限制。"
     },
     "get_limits": {
-      "description": "列出已配置的风险屏障，可按账户过滤。"
+      "description": "列出单个账户或所有账户的风险屏障。始终包含适用于所有账户的重复订单限制。"
     },
     "get_spot_funds_limit_mode": {
       "description": "读取全局 Spot Funds 限额模式，以及因未设置货币而被 P&L 边界封锁的账户。"

@@ -1,11 +1,12 @@
 {
   "duplicateOrders": {
     "title": "Duplicate orders",
+    "scope": "Applies to all accounts.",
     "off": "Off. Identical orders are not limited.",
-    "active": "Reject attempt {{threshold}} within {{window}} ms.",
+    "active": "Reject from attempt {{threshold}} while the number of earlier matches in the last {{window}} is at least {{previous}}.",
     "hint": "The same account, instrument, side, amount type, amount and price must match. Rejected orders count.",
     "threshold": "Reject from attempt",
-    "window": "Window (ms)",
+    "window": "Window",
     "disable": "Turn off",
     "set": "Set limit",
     "loadError": "Could not read the duplicate order limit"

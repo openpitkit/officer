@@ -684,6 +684,7 @@ func (n *localNode) AppendAudit(
 
 // GetAccountState returns the account row and the barriers whose scope has the
 // account axis and matches the account.
+// It also returns the realm-wide duplicate order limit.
 func (n *localNode) GetAccountState(
 	ctx context.Context, code domain.AccountID,
 ) (domain.Account, AccountLimits, error) {

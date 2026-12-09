@@ -18,6 +18,9 @@
 package integration_test
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -26,7 +29,56 @@ import (
 	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/node"
+	"go.openpit.dev/officer/framework/store"
 )
+
+func TestDuplicateOrderCorruptSetting(t *testing.T) {
+	t.Parallel()
+	target, realm := newLocalNode(t)
+	ctx := systemCtx()
+	const key = domain.SettingKeyDuplicateOrders
+	for _, raw := range []string{`{"enabled":true,"threshold":1,"windowMs":1000}`, "{"} {
+		if err := realm.SetSetting(ctx, key, raw); err != nil {
+			t.Fatal(err)
+		}
+		_, err := target.ListLimits(ctx, "")
+		requireInternalError(t, "ListLimits with corrupt "+raw, err)
+		for cause := err; cause != nil; cause = errors.Unwrap(cause) {
+			if domain.IsSentinel(cause) {
+				t.Fatalf("corrupt setting exposed domain sentinel %v", cause)
+			}
+		}
+		if got, ok, err := realm.GetSetting(ctx, key); err != nil || !ok || got != raw {
+			t.Errorf("corrupt setting changed on read: %q, %v, %v", got, ok, err)
+		}
+	}
+}
+
+type attemptStore struct {
+	store.Store
+	realm attemptRealm
+}
+
+func (s *attemptStore) ForRealm(ctx context.Context, id domain.RealmID) (store.RealmStore, error) {
+	realm, err := s.Store.ForRealm(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	s.realm.RealmStore = realm
+	return &s.realm, nil
+}
+
+type attemptRealm struct {
+	store.RealmStore
+	since, through time.Time
+}
+
+func (r *attemptRealm) CountOrderAttempts(
+	ctx context.Context, probe domain.OrderProbe, since, through time.Time, limit int,
+) (int, error) {
+	r.since, r.through = since, through
+	return r.RealmStore.CountOrderAttempts(ctx, probe, since, through, limit)
+}
 
 func TestDuplicateOrders(t *testing.T) {
 	t.Parallel()
@@ -74,7 +126,7 @@ func TestDuplicateOrders(t *testing.T) {
 	}
 	count := func(since, until time.Time, want int) {
 		t.Helper()
-		got, err := realm.CountOrderAttempts(ctx, probe, since, until)
+		got, err := realm.CountOrderAttempts(ctx, probe, since, until, 10)
 		if err != nil || got != want {
 			t.Fatalf("count = %d, %v, want %d", got, err, want)
 		}
@@ -84,10 +136,33 @@ func TestDuplicateOrders(t *testing.T) {
 	if err := target.Close(); err != nil {
 		t.Fatal(err)
 	}
-	target, realm = newLocalNodeAt(t, path, build)
+	st := &attemptStore{Store: openLocalNodeStore(t, path)}
+	target, realm = startLocalNode(t, st, build, unexpectedFatalShutdown(t))
+	before := time.Now().UTC()
 	second := submit(draft, true, domain.VerdictReject)
+	after := time.Now().UTC()
 	if len(second.Rejects) != 1 || second.Rejects[0].Code != "duplicate_order" || second.Rejects[0].Scope != "order" || second.Status != domain.OrderStatusRejected || second.ReservedQuantity != "0" {
 		t.Fatalf("second = %+v", second)
+	}
+	since, at := st.realm.since, st.realm.through
+	if at.Before(before) || at.After(after) {
+		t.Errorf("decisionAt %s outside submission interval [%s, %s]", at, before, after)
+	}
+	details := fmt.Sprintf("threshold=2 windowMs=180000 windowStart=%s decisionAt=%s",
+		since.UTC().Format(time.RFC3339Nano), at.UTC().Format(time.RFC3339Nano))
+	if got := second.Rejects[0].Details; got != details {
+		t.Errorf("rejection details = %q, want count bounds %q", got, details)
+	}
+	if at.Sub(since) != 3*time.Minute || !first.At.After(since) || first.At.After(at) {
+		t.Errorf("invalid count bounds (%s, %s] for first attempt at %s", since, at, first.At)
+	}
+	events, err := realm.ListOrderEvents(ctx, second.ExternalID)
+	if err != nil || len(events) == 0 {
+		t.Fatalf("re-read rejection: %v, %v", events, err)
+	}
+	payload := events[len(events)-1].Payload
+	if payload.RejectDetails != details || len(payload.Rejects) != 1 || payload.Rejects[0].Details != details {
+		t.Errorf("stored rejection details = %+v, want %q in both copies", payload, details)
 	}
 	count(first.At.Add(-time.Hour), time.Now(), 2)
 	audit, err := realm.ListAudit(ctx, 1)
@@ -100,6 +175,10 @@ func TestDuplicateOrders(t *testing.T) {
 		t.Fatalf("third = %+v", third)
 	}
 	count(first.At.Add(-time.Hour), time.Now(), 3)
+	set(`{"enabled":true,"threshold":2,"windowMs":1}`)
+	time.Sleep(time.Until(third.At.Add(time.Millisecond)))
+	submit(draft, false, domain.VerdictAccept)
+	set(`{"enabled":true,"threshold":3,"windowMs":180000}`)
 	draft.Price = "99"
 	submit(draft, false, domain.VerdictAccept)
 	draft.Price = "100"

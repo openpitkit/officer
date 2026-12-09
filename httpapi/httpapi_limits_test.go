@@ -1894,21 +1894,69 @@ func TestDuplicateOrderLimitREST(t *testing.T) {
 		method, body string
 		status       int
 		want         string
+		constraint   string
 	}{
-		{http.MethodGet, "", 200, disabled},
-		{http.MethodPut, enabled, 200, enabled},
-		{http.MethodPut, `{}`, 422, ""},
-		{http.MethodPut, `{"enabled":true,"threshold":0,"windowMs":1000}`, 422, ""},
-		{http.MethodPut, `{"enabled":true,"threshold":2,"windowMs":9223372036855}`, 422, ""},
-		{http.MethodPut, `{"enabled":false,"windowMs":1}`, 422, ""},
-		{http.MethodGet, "", 200, enabled},
-		{http.MethodPut, disabled, 200, disabled},
-		{http.MethodGet, "", 200, disabled},
+		{http.MethodGet, "", 200, disabled, ""},
+		{http.MethodPut, enabled, 200, enabled, ""},
+		{http.MethodPut, `{}`, 422, "/enabled", "required"},
+		{http.MethodPut, `{"enabled":true,"threshold":0,"windowMs":1000}`, 422, "/threshold", "range"},
+		{http.MethodPut, `{"enabled":true,"threshold":1,"windowMs":1}`, 422, "/threshold", "range"},
+		{http.MethodPut, `{"enabled":true,"threshold":null,"windowMs":1}`, 422, "/threshold", "required"},
+		{http.MethodPut, `{"enabled":true,"windowMs":1}`, 422, "/threshold", "required"},
+		{http.MethodPut, `{"enabled":true,"threshold":2}`, 422, "/windowMs", "required"},
+		{http.MethodPut, `{"enabled":true,"threshold":2,"windowMs":null}`, 422, "/windowMs", "required"},
+		{http.MethodPut, `{"enabled":true,"threshold":2,"windowMs":0}`, 422, "/windowMs", "range"},
+		{http.MethodPut, `{"enabled":true,"threshold":2,"windowMs":9223372036855}`, 422, "/windowMs", "range"},
+		{http.MethodPut, `{"enabled":true,"threshold":"3","windowMs":1000}`, 422, "/threshold", "type"},
+		{http.MethodPut, `{"enabled":true,"threshold":1.5,"windowMs":1000}`, 422, "/threshold", "type"},
+		{http.MethodPut, `{"enabled":true,"threshold":true,"windowMs":1000}`, 422, "/threshold", "type"},
+		{http.MethodPut, `{"enabled":true,"threshold":2,"windowMs":"3"}`, 422, "/windowMs", "type"},
+		{http.MethodPut, `{"enabled":true,"threshold":2,"windowMs":1.5}`, 422, "/windowMs", "type"},
+		{http.MethodPut, `{"enabled":true,"threshold":2,"windowMs":true}`, 422, "/windowMs", "type"},
+		{http.MethodPut, `{"enabled":true,"threshold":"bad","Threshold":2,"windowMs":1000}`, 422, "/threshold", "type"},
+		{http.MethodPut, `{"enabled":false,"threshold":2}`, 422, "/threshold", "conflict"},
+		{http.MethodPut, `{"enabled":false,"threshold":0}`, 422, "/threshold", "conflict"},
+		{http.MethodPut, `{"enabled":false,"threshold":null}`, 422, "/threshold", "conflict"},
+		{http.MethodPut, `{"enabled":false,"windowMs":1}`, 422, "/windowMs", "conflict"},
+		{http.MethodPut, `{"enabled":false,"windowMs":0}`, 422, "/windowMs", "conflict"},
+		{http.MethodPut, `{"enabled":false,"windowMs":null}`, 422, "/windowMs", "conflict"},
+		{http.MethodGet, "", 200, enabled, ""},
+		{http.MethodPut, disabled, 200, disabled, ""},
+		{http.MethodGet, "", 200, disabled, ""},
 	} {
+		before := svc.settings[domain.SettingKeyDuplicateOrders]
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, httptest.NewRequest(tc.method, "/api/v1/limits/duplicate-orders", strings.NewReader(tc.body)))
-		if rec.Code != tc.status || (tc.want != "" && strings.TrimSpace(rec.Body.String()) != tc.want) {
-			t.Fatalf("%s %s = %d, %s", tc.method, tc.body, rec.Code, rec.Body.String())
+		if tc.status == http.StatusUnprocessableEntity {
+			if got := svc.settings[domain.SettingKeyDuplicateOrders]; got != before {
+				t.Errorf("%s: setting after refusal = %q, want %q", tc.body, got, before)
+			}
 		}
+		if rec.Code != tc.status {
+			t.Errorf("%s %s = %d, want %d", tc.method, tc.body, rec.Code, tc.status)
+			continue
+		}
+		if tc.status == http.StatusUnprocessableEntity {
+			problem := validationProblem(t, rec.Body.Bytes()).Errors[0]
+			if problem.Pointer != tc.want || problem.Constraint != tc.constraint {
+				t.Errorf("%s: got %s %s, want %s %s", tc.body, problem.Pointer, problem.Constraint, tc.want, tc.constraint)
+			}
+		} else if strings.TrimSpace(rec.Body.String()) != tc.want {
+			t.Errorf("%s %s = %s, want %s", tc.method, tc.body, rec.Body, tc.want)
+		}
+	}
+}
+
+func TestDuplicateOrderLimitCorruptStore(t *testing.T) {
+	const raw = `{"enabled":true,"threshold":1,"windowMs":1000}`
+	svc := &fakeService{settings: map[string]string{domain.SettingKeyDuplicateOrders: raw}}
+	router, err := newRouter(svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/limits/duplicate-orders", nil))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("corrupt duplicate order limit: got %d, want 500", rec.Code)
 	}
 }

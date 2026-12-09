@@ -3324,52 +3324,69 @@ func TestBackupRestoreRejectsInvalidSigningKeysAndRollsBack(t *testing.T) {
 	}
 }
 
-func TestBackupRestoreRejectsInvalidSpotFundsLimitModeAndRollsBack(t *testing.T) {
+func TestBackupRestoreRejectsInvalidSettingAndRollsBack(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []backup.RestoreMode{
-		backup.RestoreModeInsertMissing,
-		backup.RestoreModeOverwrite,
-		backup.RestoreModeReplaceAll,
+	for _, tc := range []struct {
+		key, baseline, context string
+		invalid                []string
+	}{
+		{
+			key:      domain.SettingKeySpotFundsLimitMode,
+			baseline: "track_only",
+			context:  `restore setting "spot_funds_limit_mode"`,
+			invalid:  []string{"garbage", "", " track_only", "ENFORCE"},
+		},
+		{
+			key:      domain.SettingKeyDuplicateOrders,
+			baseline: `{"enabled":true,"threshold":2,"windowMs":500}`,
+			context:  `restore setting "duplicate_orders"`,
+			invalid:  []string{`{"enabled":true,"threshold":1,"windowMs":1}`, "{"},
+		},
 	} {
-		for _, value := range []string{"garbage", "", " track_only", "ENFORCE"} {
-			t.Run(string(mode)+"/"+value, func(t *testing.T) {
-				t.Parallel()
-				ctx := context.Background()
-				_, realm := newTestStore(t)
-				if err := realm.SetSetting(ctx, domain.SettingKeySpotFundsLimitMode, "track_only"); err != nil {
-					t.Fatalf("SetSetting: %v", err)
-				}
-				before := snapshotBackupData(t, ctx, realm)
-				scope := backup.Scope{Sections: []backup.Section{backup.SectionGeneralSettings}}
-				archive := backup.NewArchive(
-					time.Now().UTC(), "test",
-					backup.RealmLabel{Code: string(domain.DefaultRealm)}, scope,
-					backup.Data{
-						McpAccess: map[string]bool{"submit_order": true},
-						Settings: []backup.SettingEntry{
-							{Key: "unrelated-setting", Value: "changed"},
-							{Key: domain.SettingKeySpotFundsLimitMode, Value: value},
-						},
-					}, backup.CredentialFormPlaintext,
-				)
-				_, err := realm.RestoreBackup(ctx, archive, backup.RestoreOptions{
-					Scope: scope, Mode: mode,
+		for _, mode := range []backup.RestoreMode{
+			backup.RestoreModeInsertMissing,
+			backup.RestoreModeOverwrite,
+			backup.RestoreModeReplaceAll,
+		} {
+			for _, value := range tc.invalid {
+				t.Run(tc.key+"/"+string(mode)+"/"+value, func(t *testing.T) {
+					t.Parallel()
+					ctx := context.Background()
+					_, realm := newTestStore(t)
+					if err := realm.SetSetting(ctx, tc.key, tc.baseline); err != nil {
+						t.Fatalf("SetSetting: %v", err)
+					}
+					before := snapshotBackupData(t, ctx, realm)
+					scope := backup.Scope{Sections: []backup.Section{backup.SectionGeneralSettings}}
+					archive := backup.NewArchive(
+						time.Now().UTC(), "test",
+						backup.RealmLabel{Code: string(domain.DefaultRealm)}, scope,
+						backup.Data{
+							McpAccess: map[string]bool{"submit_order": true},
+							Settings: []backup.SettingEntry{
+								{Key: "unrelated-setting", Value: "changed"},
+								{Key: tc.key, Value: value},
+							},
+						}, backup.CredentialFormPlaintext,
+					)
+					_, err := realm.RestoreBackup(ctx, archive, backup.RestoreOptions{
+						Scope: scope, Mode: mode,
+					})
+					if !errors.Is(err, domain.ErrInvalid) {
+						t.Fatalf("RestoreBackup = %v, want ErrInvalid for value %q", err, value)
+					}
+					if !strings.Contains(err.Error(), tc.context) {
+						t.Fatalf("RestoreBackup error = %q, want context %q", err, tc.context)
+					}
+					stored, ok, err := realm.GetSetting(ctx, tc.key)
+					if err != nil || !ok || stored != tc.baseline {
+						t.Fatalf("setting after rejected restore = %q, %v, %v; want %q, true, nil", stored, ok, err, tc.baseline)
+					}
+					if after := snapshotBackupData(t, ctx, realm); !reflect.DeepEqual(after, before) {
+						t.Fatalf("database changed after rejected restore:\n before=%+v\n after=%+v", before, after)
+					}
 				})
-				if !errors.Is(err, domain.ErrInvalid) {
-					t.Fatalf("RestoreBackup = %v, want ErrInvalid for mode %q", err, value)
-				}
-				want := `restore setting "` + domain.SettingKeySpotFundsLimitMode + `"`
-				if !strings.Contains(err.Error(), want) {
-					t.Fatalf("RestoreBackup error = %q, want context %q", err, want)
-				}
-				stored, ok, err := realm.GetSetting(ctx, domain.SettingKeySpotFundsLimitMode)
-				if err != nil || !ok || stored != "track_only" {
-					t.Fatalf("mode after rejected restore = %q, %v, %v; want track_only, true, nil", stored, ok, err)
-				}
-				if after := snapshotBackupData(t, ctx, realm); !reflect.DeepEqual(after, before) {
-					t.Fatalf("database changed after rejected mode restore:\n before=%+v\n after=%+v", before, after)
-				}
-			})
+			}
 		}
 	}
 }

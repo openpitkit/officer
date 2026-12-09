@@ -116,6 +116,8 @@ type PutLimitResultDTO struct {
 // AccountLimitsDTO is the per-policy view of typed barriers, an account's or
 // every account's. Each slice is always a non-nil JSON array. The Spot Funds
 // P&L bounds are listed per axis, each under the key of its own policy.
+// It includes the realm-wide duplicate order limit even when barriers are
+// filtered by account.
 type AccountLimitsDTO struct {
 	DuplicateOrders                    domain.DuplicateOrderLimit   `json:"duplicateOrders"`
 	RateLimits                         []RateLimitDTO               `json:"rateLimits"`

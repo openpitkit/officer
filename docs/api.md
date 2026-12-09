@@ -634,18 +634,28 @@ all-empty commission as none, the core refuses it.
 
 ## Duplicate orders
 
-The realm-wide check is off until configured. Read it with
-`GET /limits/duplicate-orders` or the `duplicateOrders` field of MCP
-`get_limits`. Only the operator can change it, in Policies or with
-`PUT /limits/duplicate-orders`. For example, sending
-`{"enabled":true,"threshold":3,"windowMs":60000}` rejects the third matching
-attempt within a minute. Send `{"enabled":false}` to turn the check off.
+The check applies to all accounts and is off until configured. Read it with
+`GET /limits/duplicate-orders`. REST `GET /accounts/{code}` and MCP
+`get_account_state` and `get_limits` always include the realm-wide setting
+in `limits.duplicateOrders`, even when the barriers are filtered by account.
+
+Only the operator can change it, in Policies or with
+`PUT /limits/duplicate-orders`. Enabling requires `threshold` (2 to
+2147483647) and `windowMs` (1 to 9223372036854), both integers.
+Send only `{"enabled":false}` to disable it.
+
+Rejection starts at attempt `threshold` and continues while at least
+`threshold - 1` earlier matching attempts remain in the rolling window.
+For example, `{"enabled":true,"threshold":3,"windowMs":60000}` rejects
+every attempt with at least two earlier matches in the last minute.
 
 The account, base and quote assets, side, amount kind, numeric amount and
 limit price must match. Market orders match other market orders. An order
 for 1 unit and one for 1.00 units match. An order for 1 unit and one for 1
 unit of quote currency do not. Attempts across clients and submission modes
-count together. The left edge of the rolling window is excluded.
+count together. The check counts stored submission times
+after the window start and up to and including the decision time. Rejection
+details record both UTC bounds, the threshold and the window in milliseconds.
 
 Officer counts recorded submissions, including rejections, across restarts.
 It records a `duplicate_order` rejection and an audit entry before reserving

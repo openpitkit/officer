@@ -47,6 +47,13 @@ import (
 // answered with 201 Created and an unblocked entity. Leniency stays acceptable
 // for reads; for a mutation the acknowledged effect must be the requested one.
 func DecodeBody(w http.ResponseWriter, r *http.Request, dst any) bool {
+	return decodeBody(w, r, dst, false) != nil
+}
+
+// DecodeBodyWithRaw applies DecodeBody's checks and returns the original JSON
+// for presence checks that must distinguish omitted members from null.
+// A nil result means the response has already been written.
+func DecodeBodyWithRaw(w http.ResponseWriter, r *http.Request, dst any) json.RawMessage {
 	return decodeBody(w, r, dst, false)
 }
 
@@ -58,7 +65,7 @@ func DecodeBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 func DecodeBodyAllowUnknownFields(
 	w http.ResponseWriter, r *http.Request, dst any,
 ) bool {
-	return decodeBody(w, r, dst, true)
+	return decodeBody(w, r, dst, true) != nil
 }
 
 // ValidJSONUnicode reports whether raw uses valid UTF-8 and every JSON \u
@@ -137,24 +144,24 @@ func jsonUTF16CodeUnit(raw []byte) (uint16, bool) {
 
 func decodeBody(
 	w http.ResponseWriter, r *http.Request, dst any, allowUnknownFields bool,
-) bool {
+) json.RawMessage {
 	decoder := json.NewDecoder(r.Body)
 	var raw json.RawMessage
 	if err := decoder.Decode(&raw); err != nil {
 		WriteBadRequestProblem(w, decodeBodyMessage(err), "malformed_json")
-		return false
+		return nil
 	}
 	if !ValidJSONUnicode(raw) {
 		WriteBadRequestProblem(w, "invalid JSON", "malformed_json")
-		return false
+		return nil
 	}
 	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		WriteValidationProblem(w, "request body must not be null", "", "non_null")
-		return false
+		return nil
 	}
 	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		WriteBadRequestProblem(w, "invalid JSON", "malformed_json")
-		return false
+		return nil
 	}
 	valueDecoder := json.NewDecoder(bytes.NewReader(raw))
 	if !allowUnknownFields {
@@ -163,9 +170,9 @@ func decodeBody(
 	if err := valueDecoder.Decode(dst); err != nil {
 		detail, pointer, constraint := decodeBodyValidation(err, raw, dst)
 		WriteValidationProblem(w, detail, pointer, constraint)
-		return false
+		return nil
 	}
-	return true
+	return raw
 }
 
 // Bounds of a JSON Pointer built from a request body: the most segments and the

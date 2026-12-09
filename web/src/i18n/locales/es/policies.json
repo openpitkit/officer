@@ -1,11 +1,12 @@
 {
   "duplicateOrders": {
     "title": "Órdenes repetidas",
+    "scope": "Se aplica a todas las cuentas.",
     "off": "Control desactivado. No se limitan las órdenes idénticas.",
-    "active": "Rechazar desde el intento {{threshold}} en {{window}} ms.",
+    "active": "Rechazar desde el intento {{threshold}} mientras el número de coincidencias anteriores en el intervalo de {{window}} sea de al menos {{previous}}.",
     "hint": "Deben coincidir la cuenta, el instrumento, el lado, el tipo de importe, el importe y el precio. Se cuentan los rechazos.",
     "threshold": "Rechazar desde el intento",
-    "window": "Intervalo (ms)",
+    "window": "Intervalo",
     "disable": "Desactivar",
     "set": "Establecer límite",
     "loadError": "No se pudo leer el límite de órdenes repetidas"

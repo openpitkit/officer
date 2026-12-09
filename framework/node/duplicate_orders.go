@@ -43,7 +43,8 @@ func (n *localNode) checkDuplicateOrder(ctx context.Context, probe domain.OrderP
 		return nil, err
 	}
 	now := time.Now().UTC()
-	count, err := n.realm.CountOrderAttempts(ctx, probe, now.Add(-time.Duration(limit.WindowMS)*time.Millisecond), now)
+	since := now.Add(-time.Duration(limit.WindowMS) * time.Millisecond)
+	count, err := n.realm.CountOrderAttempts(ctx, probe, since, now, limit.Threshold-1)
 	if err != nil {
 		return nil, fmt.Errorf("check duplicate orders: %w", err)
 	}
@@ -51,9 +52,10 @@ func (n *localNode) checkDuplicateOrder(ctx context.Context, probe domain.OrderP
 		return nil, nil
 	}
 	return []domain.OrderReject{{
-		Code: "duplicate_order", Scope: "order", Policy: "duplicate_orders",
-		Reason:  "Too many identical orders in the configured time window.",
-		Details: fmt.Sprintf("threshold=%d windowMs=%d", limit.Threshold, limit.WindowMS),
+		Code: domain.RejectCodeDuplicateOrder, Scope: "order", Policy: "duplicate_orders",
+		Reason: "Too many identical orders in the configured time window.",
+		Details: fmt.Sprintf("threshold=%d windowMs=%d windowStart=%s decisionAt=%s",
+			limit.Threshold, limit.WindowMS, since.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano)),
 	}}, nil
 }
 

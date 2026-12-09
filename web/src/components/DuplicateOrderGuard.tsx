@@ -15,72 +15,37 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { invalid, isRecord } from "@/api/decode";
-import { usePolling } from "@/api/usePolling";
+import {
+  isDuplicateThreshold,
+  useDuplicateOrderLimit,
+  type DuplicateOrderLimit,
+} from "@/api/duplicateOrderLimit";
+import { DurationPicker } from "@/components/DurationPicker";
 import { ErrorBanner, ErrorState, StaleState } from "@/components/PageStates";
 import { Button } from "@/components/ui/button";
 import { NumberStepper } from "@/components/ui/number-stepper";
-import { useApiClient, useCan } from "@/framework";
+import { useCan } from "@/framework";
+import {
+  durationToWindowMs,
+  windowMsToDuration,
+} from "@/framework/api/windowDuration";
 
-type Limit =
-  | { enabled: false }
-  | { enabled: true; threshold: number; windowMs: number };
-
-function positiveInteger(value: unknown, max: number): value is number {
-  return (
-    typeof value === "number" &&
-    Number.isSafeInteger(value) &&
-    value >= 1 &&
-    value <= max
-  );
-}
-
-function readLimit(value: unknown): Limit {
-  if (isRecord(value)) {
-    if (
-      value.enabled === false &&
-      !("threshold" in value) &&
-      !("windowMs" in value)
-    )
-      return { enabled: false };
-    if (
-      value.enabled === true &&
-      positiveInteger(value.threshold, 2147483647) &&
-      positiveInteger(value.windowMs, 9223372036854)
-    ) {
-      return {
-        enabled: true,
-        threshold: value.threshold,
-        windowMs: value.windowMs,
-      };
-    }
-  }
-  throw invalid(
-    "Duplicate order limit",
-    "body",
-    "must be an explicit limit or disabled",
-  );
+function validateWindow(value: string) {
+  return durationToWindowMs(value) === null ? "duration.invalid" : null;
 }
 
 /** The realm guard is shared by all accounts, independent of list filters. */
 export function DuplicateOrderGuard() {
   const { t } = useTranslation("policies");
   const { t: tc } = useTranslation("common");
-  const client = useApiClient();
   const can = useCan();
-  const url = client.baseUrl + "/limits/duplicate-orders";
-  const fetchLimit = useCallback(
-    async (signal: AbortSignal) =>
-      readLimit(await client.request(url, { signal })),
-    [client, url],
-  );
-  const { load, reload } = usePolling(fetchLimit);
+  const { load, reload, save: put } = useDuplicateOrderLimit();
   const [draft, setDraft] = useState<{
     threshold: string;
-    windowMs: string;
+    window: string;
   } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -94,15 +59,12 @@ export function DuplicateOrderGuard() {
       />
     );
   const limit = load.data;
-  const save = async (replacement: Limit) => {
+  const save = async (replacement: DuplicateOrderLimit) => {
     setBusy(true);
     setError(null);
     try {
-      readLimit(
-        await client.request(url, { method: "PUT", body: replacement }),
-      );
+      await put(replacement);
       setDraft(null);
-      reload();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -110,10 +72,8 @@ export function DuplicateOrderGuard() {
     }
   };
   const threshold = Number(draft?.threshold);
-  const windowMs = Number(draft?.windowMs);
-  const valid =
-    positiveInteger(threshold, 2147483647) &&
-    positiveInteger(windowMs, 9223372036854);
+  const windowMs = draft && durationToWindowMs(draft.window);
+  const valid = isDuplicateThreshold(threshold) && windowMs !== null;
   return (
     <section
       aria-label={t("duplicateOrders.title")}
@@ -122,11 +82,13 @@ export function DuplicateOrderGuard() {
       <StaleState load={load} reload={reload} />
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="font-medium">{t("duplicateOrders.title")}</h2>
+        <span>{t("duplicateOrders.scope")}</span>
         <span className="text-muted-lt">
           {limit.enabled
             ? t("duplicateOrders.active", {
                 threshold: limit.threshold,
-                window: limit.windowMs,
+                previous: limit.threshold - 1,
+                window: windowMsToDuration(limit.windowMs),
               })
             : t("duplicateOrders.off")}
         </span>
@@ -138,7 +100,7 @@ export function DuplicateOrderGuard() {
             onClick={() => {
               setDraft({
                 threshold: limit.enabled ? String(limit.threshold) : "",
-                windowMs: limit.enabled ? String(limit.windowMs) : "",
+                window: limit.enabled ? windowMsToDuration(limit.windowMs) : "",
               });
             }}
           >
@@ -157,26 +119,32 @@ export function DuplicateOrderGuard() {
         >
           <p className="text-muted-lt">{t("duplicateOrders.hint")}</p>
           <div className="flex flex-wrap items-end gap-2">
-            {(["threshold", "windowMs"] as const).map((key) => {
-              const label =
-                key === "threshold"
-                  ? t("duplicateOrders.threshold")
-                  : t("duplicateOrders.window");
-              return (
-                <div key={key} className="flex flex-col gap-1">
-                  <label htmlFor={"duplicate-" + key}>{label}</label>
-                  <NumberStepper
-                    id={"duplicate-" + key}
-                    integerOnly
-                    required
-                    min="1"
-                    disabled={busy}
-                    value={draft[key]}
-                    onChange={(value) => setDraft({ ...draft, [key]: value })}
-                  />
-                </div>
-              );
-            })}
+            <div className="flex flex-col gap-1">
+              <label htmlFor="duplicate-threshold">
+                {t("duplicateOrders.threshold")}
+              </label>
+              <NumberStepper
+                id="duplicate-threshold"
+                integerOnly
+                required
+                min="2"
+                disabled={busy}
+                value={draft.threshold}
+                onChange={(value) => setDraft({ ...draft, threshold: value })}
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <label htmlFor="duplicate-window">
+                {t("duplicateOrders.window")}
+              </label>
+              <DurationPicker
+                id="duplicate-window"
+                value={draft.window}
+                disabled={busy}
+                validate={validateWindow}
+                onChange={(value) => setDraft({ ...draft, window: value })}
+              />
+            </div>
             <Button size="sm" type="submit" disabled={!valid || busy}>
               {tc("actions.save")}
             </Button>

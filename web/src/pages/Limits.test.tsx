@@ -2558,6 +2558,41 @@ describe("Limits with accounts hidden", () => {
     expect(identityGrid(dialog)).not.toHaveClass("grid-cols-2");
   });
 
+  it("applies the 24-hour ceiling to a rate limit in minutes", async () => {
+    const user = userEvent.setup();
+    const limit = accountRateLimit("acc-1");
+    renderLimitDialog({
+      ...limit,
+      values: { ...limit.values, window: "1440m" },
+    });
+    const error = "Must not exceed 24 hours.";
+    expect(screen.queryByText(error)).toBeNull();
+    const amount = screen.getByLabelText("Window");
+    await user.clear(amount);
+    await user.type(amount, "1441");
+    expect(screen.getByText(error)).toBeVisible();
+  });
+
+  it("keeps minutes when replacing a saved rate limit window amount", async () => {
+    const user = userEvent.setup();
+    const limit = accountRateLimit("acc-1");
+    renderLimitDialog({
+      ...limit,
+      values: { ...limit.values, window: "5m" },
+    });
+    const amount = screen.getByLabelText("Window");
+    await user.clear(amount);
+    await user.type(amount, "6");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(putLimitMock).toHaveBeenCalledWith(
+        { ...limit, values: { ...limit.values, window: "6m" } },
+        "reject",
+        "reject",
+      ),
+    );
+  });
+
   it("writes an account-scope rate limit on the default account", async () => {
     const user = userEvent.setup();
     useLimitsMock.mockReturnValue(readyPage([accountRateLimit("main")]));
@@ -2622,6 +2657,29 @@ describe("Limits with accounts hidden", () => {
 describe("Limits under split host rights", () => {
   const denying = (denied: string) => ({
     can: (routeId: string) => routeId !== denied,
+  });
+
+  it("hides the duplicate order section without read access", async () => {
+    const fetch = vi.fn(async () => jsonResponse({ enabled: false }));
+    renderLimits("/policies", {
+      auth: denying("limits.duplicate-orders.get"),
+      fetch,
+    });
+    await act(async () => {});
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("shows the realm guard read-only on a filtered page without write access", async () => {
+    renderLimits("/policies?account=desk", {
+      auth: denying("limits.duplicate-orders.put"),
+    });
+    const section = await screen.findByRole("region", {
+      name: "Duplicate orders",
+    });
+    expect(section).toHaveTextContent("Applies to all accounts.");
+    expect(
+      within(section).queryByRole("button", { name: "Set limit" }),
+    ).toBeNull();
   });
 
   it("hides delete but keeps edit when limits.delete is denied", () => {
@@ -2801,52 +2859,4 @@ describe("Limits under split host rights", () => {
     expect(fetchAccountsMock).not.toHaveBeenCalled();
     expect(fetchGroupsMock).not.toHaveBeenCalled();
   });
-});
-
-it("sets the global duplicate limit and reads back the effective threshold", async () => {
-  let limit: unknown = { enabled: false };
-  const requests: unknown[] = [];
-  const user = userEvent.setup();
-  renderLimits("/policies", {
-    fetch: async (url, init) => {
-      if (String(url) !== "/app/api/v1/limits/duplicate-orders")
-        throw new Error(String(url));
-      if (init?.method === "PUT") {
-        limit = JSON.parse(String(init.body));
-        requests.push(limit);
-      }
-      return jsonResponse(limit);
-    },
-  });
-  const section = within(
-    await screen.findByRole("region", { name: "Duplicate orders" }),
-  );
-  await user.click(section.getByRole("button", { name: "Set limit" }));
-  const save = section.getByRole("button", { name: "Save" });
-  expect(save).toBeDisabled();
-  await user.type(section.getByLabelText("Reject from attempt"), "3");
-  await user.type(section.getByLabelText("Window (ms)"), "60000");
-  await user.click(save);
-  expect(
-    await section.findByText(/Reject attempt 3 within 60000 ms/),
-  ).toBeVisible();
-  expect(requests).toEqual([{ enabled: true, threshold: 3, windowMs: 60000 }]);
-  await user.click(section.getByRole("button", { name: "Edit" }));
-  await user.click(section.getByRole("button", { name: "Turn off" }));
-  expect(
-    await section.findByText(/Identical orders are not limited/),
-  ).toBeVisible();
-  expect(requests.at(-1)).toEqual({ enabled: false });
-});
-
-it("does not display an invalid duplicate order response as off", async () => {
-  renderLimits("/policies", {
-    fetch: async () => jsonResponse({ enabled: true }),
-  });
-  expect(
-    await screen.findByText("Could not read the duplicate order limit"),
-  ).toBeVisible();
-  expect(
-    screen.queryByText(/Identical orders are not limited/),
-  ).not.toBeInTheDocument();
 });

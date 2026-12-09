@@ -168,7 +168,10 @@ func (r *memoryRealm) ListOrders(
 	return all[:n], nil
 }
 
-func (r *memoryRealm) CountOrderAttempts(ctx context.Context, probe domain.OrderProbe, since, through time.Time) (int, error) {
+func (r *memoryRealm) CountOrderAttempts(ctx context.Context, probe domain.OrderProbe, since, through time.Time, limit int) (int, error) {
+	if limit < 1 {
+		return 0, fmt.Errorf("count order attempts: limit must be positive")
+	}
 	all, err := r.ListAllOrders(ctx, probe.Account, "")
 	if err != nil {
 		return 0, err
@@ -181,6 +184,9 @@ func (r *memoryRealm) CountOrderAttempts(ctx context.Context, probe domain.Order
 			store.CompareDecimalStrings(order.AmountValue, probe.AmountValue) == 0 &&
 			store.CompareDecimalStrings(order.Price, probe.Price) == 0 {
 			count++
+			if count == limit {
+				break
+			}
 		}
 	}
 	return count, nil

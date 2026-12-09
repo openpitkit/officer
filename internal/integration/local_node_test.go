@@ -57,8 +57,11 @@ func newLocalNodeAt(
 	t *testing.T, path string, build fwengine.BuildFunc, providers ...trading.Provider,
 ) (node.Node, store.RealmStore) {
 	t.Helper()
-	return newLocalNodeAtOnFatal(t, path, build,
-		func(err error) { t.Errorf("unexpected fatal shutdown: %v", err) }, providers...)
+	return newLocalNodeAtOnFatal(t, path, build, unexpectedFatalShutdown(t), providers...)
+}
+
+func unexpectedFatalShutdown(t *testing.T) func(error) {
+	return func(err error) { t.Errorf("unexpected fatal shutdown: %v", err) }
 }
 
 // newLocalNodeAtOnFatal is newLocalNodeAt for a test that drives the node into
@@ -78,7 +81,37 @@ func newLocalNodeStoreAt(
 	t *testing.T, path string, build fwengine.BuildFunc, onFatal func(error), providers ...trading.Provider,
 ) (node.Node, store.RealmStore, store.Store) {
 	t.Helper()
+	st := openLocalNodeStore(t, path, providers...)
+	target, realm := startLocalNode(t, st, build, onFatal)
+	return target, realm, st
+}
+
+func startLocalNode(
+	t *testing.T, st store.Store, build fwengine.BuildFunc, onFatal func(error),
+) (node.Node, store.RealmStore) {
+	t.Helper()
 	ctx := systemCtx()
+	target, _, err := node.NewLocalNode(
+		ctx,
+		domain.DefaultRealm,
+		st,
+		build,
+		onFatal,
+	)
+	if err != nil {
+		_ = st.Close()
+		t.Fatalf("node.NewLocalNode: %v", err)
+	}
+	t.Cleanup(func() { _ = target.Close() })
+	realm, err := st.ForRealm(ctx, target.Realm())
+	if err != nil {
+		t.Fatalf("bind the node store to its realm: %v", err)
+	}
+	return target, realm
+}
+
+func openLocalNodeStore(t *testing.T, path string, providers ...trading.Provider) store.Store {
+	t.Helper()
 	masterKey, err := secret.ParseMasterKey("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
 	if err != nil {
 		t.Fatalf("ParseMasterKey: %v", err)
@@ -106,27 +139,11 @@ func newLocalNodeStoreAt(
 		_ = st.Close()
 		t.Fatal(err)
 	}
-	if err := st.Migrate(ctx); err != nil {
+	if err := st.Migrate(systemCtx()); err != nil {
 		_ = st.Close()
 		t.Fatalf("initialize node store: %v", err)
 	}
-	target, _, err := node.NewLocalNode(
-		ctx,
-		domain.DefaultRealm,
-		st,
-		build,
-		onFatal,
-	)
-	if err != nil {
-		_ = st.Close()
-		t.Fatalf("node.NewLocalNode: %v", err)
-	}
-	t.Cleanup(func() { _ = target.Close() })
-	realm, err := st.ForRealm(ctx, target.Realm())
-	if err != nil {
-		t.Fatalf("bind the node store to its realm: %v", err)
-	}
-	return target, realm, st
+	return st
 }
 
 func TestLocalNode_RestoreBackupNarrowedGeneralSettingsWithTradingConnection(t *testing.T) {

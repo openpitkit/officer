@@ -67,7 +67,8 @@ func (s *Service) PutSpotFundsLimitMode(ctx context.Context, limit domain.LimitS
 	return persistedSpotFundsLimitMode(ctx, s.node)
 }
 
-// ListLimits returns the typed barriers that reference account. An empty
+// ListLimits always includes the realm-wide duplicate order limit.
+// It returns the typed barriers that reference account. An empty
 // account returns all barriers. A named account is an exact account input, so
 // the account scope resolves it before the node reads its barriers. The result
 // keeps a barrier only when the scope shows the caller its account ("" for a

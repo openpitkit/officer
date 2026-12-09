@@ -61,6 +61,8 @@ type Source interface {
 	// clients.
 	AccountFeatures() backend.AccountFeatures
 	// GetAccountState returns the account row and its account-scoped barriers.
+	// Their scope must have the account axis and match the account.
+	// It also returns the realm-wide duplicate order limit.
 	GetAccountState(ctx context.Context, id domain.AccountID) (
 		domain.Account, node.AccountLimits, error)
 	// CreateAccount creates an account under its public code with its title and
@@ -191,7 +193,8 @@ type Source interface {
 	// ListBalanceRows returns one page of balances with read-time position
 	// unrealized P&L, narrowed by the control plane's account restriction.
 	ListBalanceRows(ctx context.Context, filter store.BalanceListFilter) (store.BalanceListPage, error)
-	// ListLimits returns the typed barriers filtered by account code.
+	// ListLimits always includes the realm-wide duplicate order limit.
+	// It returns the typed barriers filtered by account code.
 	ListLimits(ctx context.Context, account domain.AccountID) (
 		node.AccountLimits, error)
 	// PutRateLimit validates and writes the barrier with the given intent.

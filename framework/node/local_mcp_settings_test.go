@@ -114,6 +114,41 @@ func TestLocalNode_SetSettingRefusesSigningOwnedKey(t *testing.T) {
 	}
 }
 
+func TestDuplicateOrderSettingRefusals(t *testing.T) {
+	t.Parallel()
+	n, realm := newTestNode(t, newFakeEngine())
+	ctx := context.Background()
+	const key = domain.SettingKeyDuplicateOrders
+	const enabled = `{"enabled":true,"threshold":3,"windowMs":1000}`
+	const invalid = `{"enabled":true,"threshold":1,"windowMs":1000}`
+	for _, tc := range []struct {
+		name   string
+		caller domain.Caller
+		value  string
+		want   error
+	}{
+		{"MCP", agentCaller, `{"enabled":false}`, domain.ErrForbidden},
+		{"noncanonical", testCaller, `{"enabled":false,"threshold":0}`, domain.ErrInvalid},
+		{"threshold", testCaller, invalid, domain.ErrInvalid},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := realm.SetSetting(ctx, key, enabled); err != nil {
+				t.Fatal(err)
+			}
+			err := n.SetSetting(ctx, NewMutationKey(), key, tc.value, tc.caller)
+			if !errors.Is(err, tc.want) {
+				t.Errorf("SetSetting error = %v, want %v", err, tc.want)
+			}
+			if got, ok, err := realm.GetSetting(ctx, key); err != nil || !ok || got != enabled {
+				t.Errorf("setting changed after refusal: %q, %v, %v", got, ok, err)
+			}
+			if rows := setSettingAuditRows(t, ctx, realm); len(rows) != 0 {
+				t.Errorf("set_setting audit after refused write = %+v, want none", rows)
+			}
+		})
+	}
+}
+
 func TestLocalNode_SetSettingRefusesSpotFundsLimitModeKey(t *testing.T) {
 	t.Parallel()
 	eng := newFakeEngine()

@@ -300,11 +300,13 @@ type Node interface {
 
 	// GetAccountState returns the account row and the barriers whose scope has
 	// the account axis and matches the account.
+	// It also returns the realm-wide duplicate order limit.
 	GetAccountState(
 		ctx context.Context, code domain.AccountID,
 	) (domain.Account, AccountLimits, error)
 
-	// ListLimits returns the barriers that reference the account, or all
+	// ListLimits always includes the realm-wide duplicate order limit.
+	// It returns the barriers that reference the account, or all
 	// barriers when account is empty.
 	ListLimits(ctx context.Context, account domain.AccountID) (AccountLimits, error)
 

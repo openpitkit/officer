@@ -393,6 +393,7 @@ func TestGetAccount(t *testing.T) {
 			{Code: "acc-1", Title: "Account One"},
 		},
 		limits: node.AccountLimits{
+			DuplicateOrders: domain.DuplicateOrderLimit{Enabled: true, Threshold: 3, WindowMS: 1500},
 			RateLimits: []domain.LimitRate{
 				{Mode: domain.RuleModeReject,
 					Scope:     domain.ScopeAccount,
@@ -425,6 +426,10 @@ func TestGetAccount(t *testing.T) {
 	limits, ok := m["limits"].(map[string]any)
 	if !ok {
 		t.Fatalf("want limits object, got %v", m["limits"])
+	}
+	guard, _ := limits["duplicateOrders"].(map[string]any)
+	if guard["enabled"] != true || guard["threshold"] != float64(3) || guard["windowMs"] != float64(1500) {
+		t.Fatalf("unexpected realm duplicate order limit: %v", guard)
 	}
 	rates, _ := limits["rateLimits"].([]any)
 	if len(rates) != 1 {

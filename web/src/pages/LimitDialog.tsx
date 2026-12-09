@@ -58,6 +58,8 @@ import {
   ruleModeLabel,
 } from "@/framework/registries/vocabulary";
 import { limitRouteId } from "@/framework/api/officerApi";
+import { milliseconds, parseDuration } from "@/framework/api/windowDuration";
+import { DurationPicker } from "@/components/DurationPicker";
 import { ChoiceCards } from "@/components/ChoiceCards";
 import { Autocomplete } from "@/components/Autocomplete";
 import { CodeSuggestionFailure } from "@/components/CodeSuggestionFailure";
@@ -103,42 +105,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 
-// ---------------------------------------------------------------------------
-// Duration picker helpers (for the rate_limit `window` field)
-// ---------------------------------------------------------------------------
-
-type DurationUnit = "ms" | "s" | "m" | "h";
-
-interface DurationParts {
-  amount: string; // numeric string as typed
-  unit: DurationUnit;
-}
-
-const DURATION_UNITS: DurationUnit[] = ["ms", "s", "m", "h"];
-
 function mergeSuggestions(...groups: string[][]): string[] {
   return Array.from(new Set(groups.flat()));
-}
-
-/** Parse a Go-duration string (e.g. "500ms", "12s", "2m", "1h") into parts.
- *  Returns null when the string is not a recognised single-unit duration. */
-function parseDuration(s: string): DurationParts | null {
-  const trimmed = s.trim();
-  const m = /^(\d+(?:\.\d+)?)(ms|s|m|h)$/.exec(trimmed);
-  if (!m) {
-    return null;
-  }
-  return { amount: m[1], unit: m[2] as DurationUnit };
-}
-
-/** Assemble a Go-duration string from {amount, unit}. Returns empty string
- *  when amount is blank or zero. */
-function assembleDuration(parts: DurationParts): string {
-  const n = Number(parts.amount);
-  if (!parts.amount || !Number.isFinite(n) || n <= 0) {
-    return "";
-  }
-  return `${parts.amount}${parts.unit}`;
 }
 
 /** Validate a fully assembled Go-duration string for the window field: must be
@@ -150,102 +118,10 @@ function validateDurationString(s: string): string | null {
   if (!parts) return "duration.invalid";
   const n = Number(parts.amount);
   if (!Number.isFinite(n) || n <= 0) return "duration.mustBePositive";
-  // Convert to ms for the 24h ceiling check.
-  const toMs: Record<DurationUnit, number> = {
-    ms: 1,
-    s: 1000,
-    m: 60_000,
-    h: 3_600_000,
-  };
-  if (n * toMs[parts.unit] > 86_400_000) return "duration.mustNotExceed24h";
+  if (n * milliseconds[parts.unit] > 86_400_000)
+    return "duration.mustNotExceed24h";
   return null;
 }
-
-// ---------------------------------------------------------------------------
-// Duration picker component
-// ---------------------------------------------------------------------------
-
-function DurationPicker({
-  id,
-  value,
-  onChange,
-  disabled,
-}: {
-  id: string;
-  value: string; // Go-duration string (may be empty)
-  onChange: (goStr: string) => void;
-  disabled: boolean;
-}) {
-  const { t } = useTranslation("policies");
-  const { t: tc } = useTranslation();
-  const initial = parseDuration(value) ?? {
-    amount: "",
-    unit: "s" as DurationUnit,
-  };
-  const [parts, setParts] = useState<DurationParts>(initial);
-
-  // Sync inward when the value changes externally (dialog reopen).
-  useEffect(() => {
-    const parsed = parseDuration(value);
-    if (parsed) {
-      // Intentional inward sync from the external Go-duration string.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setParts(parsed);
-    } else if (!value) {
-      setParts({ amount: "", unit: "s" });
-    }
-  }, [value]);
-
-  const update = (next: DurationParts) => {
-    setParts(next);
-    onChange(assembleDuration(next));
-  };
-
-  const durationError = parts.amount
-    ? validateDurationString(assembleDuration(parts))
-    : null;
-
-  return (
-    <div className="flex flex-col gap-y-1.5">
-      <div className="flex gap-2">
-        <NumberStepper
-          id={id}
-          min="1"
-          value={parts.amount}
-          spellCheck={false}
-          className="w-28"
-          placeholder={t("duration.amountPlaceholder")}
-          onChange={(amount) => update({ ...parts, amount })}
-          onClear={() => update({ ...parts, amount: "" })}
-          clearLabel={tc("filters.clearField")}
-        />
-        <Select
-          value={parts.unit}
-          disabled={disabled}
-          onValueChange={(v) => update({ ...parts, unit: v as DurationUnit })}
-        >
-          <SelectTrigger className="flex-1">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {DURATION_UNITS.map((v) => (
-              <SelectItem key={v} value={v}>
-                {t(`duration.unit.${v}`)}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
-      {durationError && (
-        <p className="text-[0.6875rem] text-[var(--danger)]">
-          {t(durationError)}
-        </p>
-      )}
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
 
 interface FormState {
   mode: RuleMode | null;
@@ -895,6 +771,7 @@ export function LimitDialog({
                           </>
                         ) : isDuration ? (
                           <DurationPicker
+                            validate={validateDurationString}
                             id={`kind-${kind}`}
                             value={form.values[kind] ?? ""}
                             onChange={(v) => setValue(kind, v)}
