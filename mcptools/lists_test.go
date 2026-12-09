@@ -126,6 +126,9 @@ func TestListBalancesPassesPositionFilters(t *testing.T) {
 	}
 	for _, invalid := range []listBalancesInput{
 		{Sort: &sortInput{Column: "unrealizedPnl"}},
+		{Held: &decimalRangeInput{Min: ref("1e29")}},
+		{AverageEntryPrice: &denominatedRangeInput{Currency: "USD", Range: &decimalRangeInput{Equal: ref("1e29")}}},
+		{UpdatedAt: &timeRangeInput{Min: &from, Max: ref("2026-01-02T00:00:00Z")}},
 		{UpdatedAt: &timeRangeInput{Min: ref("unknown")}},
 		{AverageEntryPrice: &denominatedRangeInput{Range: bounds}},
 		{IncludeHaltedRealizedPnl: true}, {Held: &decimalRangeInput{Equal: ref("invalid")}},

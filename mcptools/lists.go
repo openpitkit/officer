@@ -137,24 +137,6 @@ func (m *textMatchInput) matcher() store.TextMatcher {
 	}
 }
 
-// exactLiteral returns the sole non-empty fragment of a fully anchored match.
-func exactLiteral(m store.TextMatcher) string {
-	if !m.AnchorStart || !m.AnchorEnd {
-		return ""
-	}
-	var literal string
-	for _, fragment := range m.Fragments {
-		if fragment == "" {
-			continue
-		}
-		if literal != "" {
-			return ""
-		}
-		literal = fragment
-	}
-	return literal
-}
-
 // countRangeInput is the JSON form of store.CountRangeFilter.
 type countRangeInput struct {
 	Min          *int `json:"min,omitempty" jsonschema:"Lower bound"`
@@ -447,6 +429,7 @@ func listBalancesHandler(src frameworkmcp.Source) frameworkmcp.ToolBody[listBala
 			return "", listBalancesOutput{}, toolError(err)
 		}
 		filter := store.BalanceListFilter{
+			ScopeExactAccount:        true,
 			Account:                  in.Account.matcher(),
 			Asset:                    in.Asset.matcher(),
 			Page:                     paging,
@@ -464,41 +447,8 @@ func listBalancesHandler(src frameworkmcp.Source) frameworkmcp.ToolBody[listBala
 		if err != nil {
 			return "", listBalancesOutput{}, toolError(err)
 		}
-		for _, field := range []struct {
-			name   string
-			bounds store.DecimalRangeFilter
-		}{
-			{"available", filter.Available},
-			{"held", filter.Held},
-			{"incoming", filter.Incoming},
-			{"averageEntryPrice", filter.AverageEntryPrice.Range},
-			{"realizedPnl", filter.RealizedPnl.Range},
-		} {
-			if err := field.bounds.Validate(field.name); err != nil {
-				return "", listBalancesOutput{}, toolError(err)
-			}
-		}
-		if err := filter.Sort.Validate(store.BalanceSortKeys()); err != nil {
-			return "", listBalancesOutput{}, toolError(err)
-		}
-		if err := filter.UpdatedAt.Validate("updatedAt"); err != nil {
-			return "", listBalancesOutput{}, toolError(err)
-		}
-		if err := filter.Account.Validate("account"); err != nil {
-			return "", listBalancesOutput{}, toolError(err)
-		}
-		if err := filter.Asset.Validate("asset"); err != nil {
-			return "", listBalancesOutput{}, toolError(err)
-		}
 		if err := filter.Validate(); err != nil {
 			return "", listBalancesOutput{}, toolError(err)
-		}
-		// A single literal anchored at both ends explicitly names an account.
-		// Partial matchers remain searches within the backend's scoped list.
-		if account := exactLiteral(filter.Account); account != "" {
-			if fixed := src.AccountFeatures().Account; fixed != "" && account != fixed.String() {
-				return "", listBalancesOutput{}, toolError(fmt.Errorf("account outside the current scope: %w", domain.ErrForbidden))
-			}
 		}
 		page, err := src.ListBalanceRows(ctx, filter)
 		if err != nil {

@@ -63,6 +63,23 @@ type listBalancesWire struct {
 	Total    int                `json:"total"`
 }
 
+func TestListBalancesReportsScopeRefusal(t *testing.T) {
+	scope := &recordingScope{err: domain.ErrForbidden}
+	svc, fn, _ := newScopeTestService(t, scope)
+	result := callTool[listBalancesWire](t, frameworkmcp.SourceFor(svc), "list_balances", map[string]any{
+		"account": map[string]any{"fragments": []string{"", "desk-17", ""}, "anchorStart": true, "anchorEnd": true},
+	})
+	if !result.IsError || textContent(result.Content) != "forbidden: forbidden" {
+		t.Fatalf("scope refusal = %+v", result)
+	}
+	if len(scope.calls) != 1 || scope.calls[0].method != "List" || scope.calls[0].raw != "desk-17" {
+		t.Fatalf("scope calls = %+v", scope.calls)
+	}
+	if !reflect.DeepEqual(fn.lastBalanceFilter, store.BalanceListFilter{}) {
+		t.Fatalf("refused filter reached the node: %+v", fn.lastBalanceFilter)
+	}
+}
+
 // listRowsSource serves one fixed page from each of the list reads,
 // counting the reads, over fakeSource, whose list stubs return zero pages.
 type listRowsSource struct {
@@ -299,7 +316,8 @@ func TestListBalancesIncludesClosedAndHeldOnlyRows(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, account := range []domain.AccountID{"default", "other"} {
+			const foreign = "foreign-account"
+			for _, account := range []domain.AccountID{"default", foreign} {
 				if mode == "single" && account == "default" {
 					continue
 				}
@@ -316,7 +334,7 @@ func TestListBalancesIncludesClosedAndHeldOnlyRows(t *testing.T) {
 				{Account: "default", Asset: "CASH", Available: "17", Held: "0", Incoming: "0"},
 				{Account: "default", Asset: "CLOSED", Available: "0", Held: "0", Incoming: "0", RealizedPnl: "138.66"},
 				{Account: "default", Asset: "HELD", Available: "0", Held: "3", Incoming: "0"},
-				{Account: "other", Asset: "CASH", Available: "1", Held: "0", Incoming: "0"},
+				{Account: foreign, Asset: "CASH", Available: "1", Held: "0", Incoming: "0"},
 			}
 			for _, b := range values {
 				if err := realm.UpsertBalance(ctx, b); err != nil {
@@ -332,9 +350,9 @@ func TestListBalancesIncludesClosedAndHeldOnlyRows(t *testing.T) {
 			want := values
 			if mode == "single" {
 				want = values[:3]
-				denied, _ := callSessionTool(t, session, "list_balances", map[string]any{"account": map[string]any{"fragments": []string{"", "other", ""}, "anchorStart": true, "anchorEnd": true}})
+				denied, _ := callSessionTool(t, session, "list_balances", map[string]any{"account": map[string]any{"fragments": []string{"", foreign, ""}, "anchorStart": true, "anchorEnd": true}})
 				message := textContent(denied.Content)
-				if !denied.IsError || !strings.HasPrefix(message, "forbidden:") || strings.Contains(message, "other") {
+				if !denied.IsError || !strings.HasPrefix(message, "validation: single-account mode") || strings.Contains(message, foreign) {
 					t.Fatalf("foreign account refusal = %s", message)
 				}
 				unfiltered, rows := callSessionTool(t, session, "list_balances", map[string]any{"account": map[string]any{"fragments": []string{""}, "anchorStart": true, "anchorEnd": true}})
@@ -342,6 +360,22 @@ func TestListBalancesIncludesClosedAndHeldOnlyRows(t *testing.T) {
 				var emptyMatch listBalancesWire
 				if err := json.Unmarshal(rows, &emptyMatch); err != nil || emptyMatch.Total != len(want) {
 					t.Fatalf("empty matcher = %s, error %v", rows, err)
+				}
+				for _, match := range []map[string]any{
+					{"fragments": []string{"a"}},
+					{"fragments": []string{"e", "a"}},
+					{"fragments": []string{"de", "lt"}, "anchorStart": true, "anchorEnd": true},
+					{"fragments": []string{"default"}, "anchorStart": true, "anchorEnd": true},
+				} {
+					res, wire := callSessionTool(t, session, "list_balances", map[string]any{
+						"account": match, "sort": map[string]any{"column": "asset"}, "page": 2, "limit": 1,
+					})
+					requireNotToolError(t, res.IsError)
+					var filtered listBalancesWire
+					if err := json.Unmarshal(wire, &filtered); err != nil || filtered.Total != 3 ||
+						len(filtered.Balances) != 1 || filtered.Balances[0].Account != "default" || filtered.Balances[0].Asset != "CLOSED" {
+						t.Fatalf("account filter %+v page 2 = %s, error %v", match, wire, err)
+					}
 				}
 			}
 

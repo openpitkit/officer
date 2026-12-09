@@ -142,14 +142,17 @@ func (s *Service) ListBalances(
 }
 
 // ListBalanceRows returns balance rows matching filter, narrowed by the account
-// scope's list restriction; the account filter is a text pattern, so the scope
-// is asked with no requested account. The restriction replaces any
-// filter.Restriction the caller supplies.
+// scope's list restriction. The scope receives the explicitly requested
+// account, if any, and replaces any restriction the caller supplied.
 func (s *Service) ListBalanceRows(
 	ctx context.Context, filter store.BalanceListFilter,
 ) (store.BalanceListPage, error) {
 	filter.IncludeUnrealizedPnl = true
-	return s.listBalanceRows(ctx, filter, "")
+	var requested domain.AccountID
+	if filter.ScopeExactAccount {
+		requested = domain.AccountID(filter.Account.ExactLiteral())
+	}
+	return s.listBalanceRows(ctx, filter, requested)
 }
 
 // listBalanceRows reads balance rows narrowed by the account scope's list

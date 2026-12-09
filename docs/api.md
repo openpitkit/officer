@@ -423,9 +423,11 @@ list returns, under the same key with the total:
 
 `list_balances` takes `account` and `asset` text matcher objects and the
 same `limit`/`page` defaults and caps as the other list tools. It applies
-the backend's account restriction. In single-account mode an exact matcher
-for a different account returns `forbidden`. Other text matchers search
-within the selected account. The Positions rows include held-only and
+the backend's account restriction. A matcher anchored at both ends with
+one nonempty fragment explicitly names an account. In single-account mode,
+naming a different account returns `validation` and omits the requested
+code from the message. Other matchers search within the caller's scope.
+The Positions rows include held-only and
 realized-P&L-only rows. Filter by exact `group`, decimal ranges `available`,
 `held`, `incoming`, denominated ranges `averageEntryPrice` and `realizedPnl`
 (`currency` and `range`), and the `updatedAt` time range.

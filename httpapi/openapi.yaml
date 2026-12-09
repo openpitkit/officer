@@ -2291,12 +2291,16 @@ paths:
         expired quotes. It is a snapshot: a later order may see a newer quote.
         updatedAt remains the holdings timestamp. Unrealized P&L is not stored,
         sortable or filterable. A quote-service read failure fails the request.
+        Numeric filter bounds must fit the engine decimal range and use at
+        most 64 characters.
       parameters:
         - name: account
           in: query
           description: >-
             Exact account code. In single-account mode no other account's rows
             are returned.
+            The value holds at most 4096 Unicode code points; a longer value,
+            or one containing NUL, is refused with 422 `validation`.
           schema:
             type: string
         - name: groupCode
@@ -2308,7 +2312,10 @@ paths:
             type: string
         - name: asset
           in: query
-          description: Exact asset symbol.
+          description: >-
+            Exact asset symbol.
+            The value holds at most 4096 Unicode code points; a longer value,
+            or one containing NUL, is refused with 422 `validation`.
           schema:
             type: string
         - name: availableMode
