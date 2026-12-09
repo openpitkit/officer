@@ -772,6 +772,10 @@ func (s *customHostSource) ListTradeRows(
 	return store.TradeListPage{}, nil
 }
 
+func (*customHostSource) ListBalanceRows(context.Context, store.BalanceListFilter) (store.BalanceListPage, error) {
+	return store.BalanceListPage{}, nil
+}
+
 func (s *customHostSource) ListLimits(context.Context, domain.AccountID) (
 	node.AccountLimits,
 	error,
@@ -1034,6 +1038,10 @@ func (*fakeEngine) ResolveGroup(string) (param.AccountGroupID, error) {
 }
 
 func (e *fakeEngine) MarketDataSink() marketdata.Sink { return e.sink }
+
+func (*fakeEngine) AccountingMark(context.Context, domain.AccountID, string, string) (param.Price, bool, error) {
+	return param.Price{}, false, nil
+}
 
 func (e *fakeEngine) Stop() { e.running = false }
 

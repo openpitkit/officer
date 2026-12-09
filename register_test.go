@@ -2708,6 +2708,10 @@ func (*fakeEngine) ResolveGroup(string) (param.AccountGroupID, error) {
 
 func (e *fakeEngine) MarketDataSink() marketdata.Sink { return e.sink }
 
+func (*fakeEngine) AccountingMark(context.Context, domain.AccountID, string, string) (param.Price, bool, error) {
+	return param.Price{}, false, nil
+}
+
 func (e *fakeEngine) Stop() {
 	e.running = false
 	e.lifecycle = append(e.lifecycle, "stop")

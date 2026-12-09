@@ -21,6 +21,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -30,17 +32,44 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"go.openpit.dev/officer/framework/backend"
 	"go.openpit.dev/officer/framework/domain"
+	frameworkmcp "go.openpit.dev/officer/framework/mcp"
 	"go.openpit.dev/officer/framework/store"
 	httpx "go.openpit.dev/officer/framework/web/httpapi"
 )
 
-// listRowsSource serves one fixed page from each of the four list reads,
+func TestListBalancesAccountRestriction(t *testing.T) {
+	scope := &recordingScope{account: scopeResolvedAccount}
+	svc, fn, _ := newScopeTestService(t, scope)
+	fn.balanceRowsPage = listRowsFixture().balances
+	src := frameworkmcp.SourceFor(svc)
+	result := callTool[listBalancesWire](t, src, "list_balances", map[string]any{})
+	requireNotToolError(t, result.IsError)
+	if fn.lastBalanceFilter.Restriction.Account != scopeResolvedAccount || !fn.lastBalanceFilter.IncludeUnrealizedPnl {
+		t.Fatalf("MCP balance restriction/valuation = %+v", fn.lastBalanceFilter)
+	}
+	rec := httptest.NewRecorder()
+	restRouter(t, svc, nil).ServeHTTP(rec, httptest.NewRequestWithContext(systemCtx(), http.MethodGet, "/balances", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("REST balances = %d: %s", rec.Code, rec.Body)
+	}
+	if !reflect.DeepEqual(jsonValue(t, result.Wire), jsonValue(t, rec.Body.Bytes())) {
+		t.Fatalf("REST/MCP balance values differ: %s / %s", rec.Body, result.Wire)
+	}
+}
+
+type listBalancesWire struct {
+	Balances []httpx.BalanceDTO `json:"balances"`
+	Total    int                `json:"total"`
+}
+
+// listRowsSource serves one fixed page from each of the list reads,
 // counting the reads, over fakeSource, whose list stubs return zero pages.
 type listRowsSource struct {
 	*fakeSource
 	reads    int
 	orders   backend.OrderListPage
 	trades   store.TradeListPage
+	balances store.BalanceListPage
 	accounts store.AccountListPage
 	groups   store.GroupListPage
 }
@@ -57,6 +86,11 @@ func (s *listRowsSource) ListTradeRows(
 ) (store.TradeListPage, error) {
 	s.reads++
 	return s.trades, nil
+}
+
+func (s *listRowsSource) ListBalanceRows(context.Context, store.BalanceListFilter) (store.BalanceListPage, error) {
+	s.reads++
+	return s.balances, nil
 }
 
 func (s *listRowsSource) ListAccountRows(
@@ -103,6 +137,13 @@ func listRowsFixture() *listRowsSource {
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	return &listRowsSource{
 		fakeSource: &fakeSource{},
+		balances: store.BalanceListPage{Rows: []store.BalanceListRow{{
+			Balance:       domain.Balance{Account: "acc-1", Asset: "AAPL", AverageEntryPrice: "10", AccountCurrency: "USD"},
+			UnrealizedPnl: "6",
+		}, {
+			Balance:                 domain.Balance{Account: "acc-1", Asset: "MSFT", AverageEntryPrice: "10", AccountCurrency: "USD"},
+			UnrealizedPnlHaltReason: domain.PnlHaltReasonMissingFx,
+		}, {Balance: domain.Balance{Account: "acc-1", Asset: "USD"}}}, Total: 3},
 		orders: backend.OrderListPage{Rows: []backend.OrderListRow{{
 			Order: domain.Order{
 				At: at, ExternalID: "order-1", Account: "acc-1", BaseAsset: "BTC",
@@ -151,6 +192,9 @@ func TestListToolsOverMCP(t *testing.T) {
 		}},
 		{"list_trades", map[string]any{
 			"trades": []httpx.TradeDTO{httpx.ToTradeRowDTO(src.trades.Rows[0])}, "total": 2,
+		}},
+		{"list_balances", map[string]any{
+			"balances": []httpx.BalanceDTO{httpx.ToBalanceRowDTO(src.balances.Rows[0]), httpx.ToBalanceRowDTO(src.balances.Rows[1]), httpx.ToBalanceRowDTO(src.balances.Rows[2])}, "total": 3,
 		}},
 		{"list_accounts", map[string]any{
 			"accounts": []httpx.AccountDTO{httpx.ToAccountRowDTO(src.accounts.Rows[0], noBlock)}, "total": 3,
@@ -204,7 +248,7 @@ func TestListToolsSessionContract(t *testing.T) {
 		for _, tool := range list.Tools {
 			listed[tool.Name] = true
 		}
-		for _, name := range []string{"list_orders", "list_trades", "list_accounts", "list_groups"} {
+		for _, name := range []string{"list_orders", "list_trades", "list_balances", "list_accounts", "list_groups"} {
 			if !listed[name] {
 				t.Errorf("tools/list has no %s", name)
 			}

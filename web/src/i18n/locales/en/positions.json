@@ -63,6 +63,7 @@
       "incoming": "Incoming amount of the asset pending receipt, including amounts set by a balance adjustment.",
       "avgEntryPrice": "Average entry price per unit of the asset, in the account currency.",
       "realizedPnl": "Realized P&L for this asset, in the account currency.",
+      "unrealizedPnl": "Unrealized P&L of the position at the current quote, in the account currency. Calculated when the list is loaded and not stored.",
       "updated": "Time the balance was last changed.",
       "adjust": "Action for opening a position adjustment."
     },

@@ -725,6 +725,10 @@ func (s *guardSource) ListTradeRows(
 	return store.TradeListPage{}, nil
 }
 
+func (*guardSource) ListBalanceRows(context.Context, store.BalanceListFilter) (store.BalanceListPage, error) {
+	return store.BalanceListPage{}, nil
+}
+
 func (s *guardSource) ListLimits(context.Context, domain.AccountID) (
 	node.AccountLimits,
 	error,

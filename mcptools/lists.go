@@ -41,11 +41,30 @@ import (
 const (
 	listOrdersToolName   = "list_orders"
 	listTradesToolName   = "list_trades"
+	listBalancesToolName = "list_balances"
 	listAccountsToolName = "list_accounts"
 	listGroupsToolName   = "list_groups"
 )
 
 var (
+	listBalancesToolDescription = fmt.Sprintf(
+		"Return one page of balances; rows match the REST balance list. "+
+			"Read-only - no secrets, no order-flow control. Filters: account and asset "+
+			"(text matcher objects). Paging: limit rows per page (default %d, capped at %d) "+
+			"and a 1-based page; total counts matching rows before paging. "+
+			"A position (averageEntryPrice set or realizedPnlHaltReason set) carries "+
+			"exactly one of unrealizedPnl or unrealizedPnlHaltReason. Unrealized P&L "+
+			"is in accountCurrency, computed by the engine's rule from owned holdings "+
+			"and its resolved mark at request time. A halt means the value cannot be "+
+			"computed, never zero: missing_account_currency requires an account currency; "+
+			"missing_fx requires a direct or reverse mark; missing_cost_basis requires "+
+			"an average entry price; arithmetic_overflow requires correcting values "+
+			"outside SDK decimal range. Cash rows carry neither field. This is a "+
+			"snapshot; a later order may see a newer quote. updatedAt remains the "+
+			"holdings timestamp. Unrealized P&L is neither sortable nor filterable. "+
+			"An invalid input or a quote-read failure fails the read.",
+		listDefaultLimit, listMaxLimit,
+	)
 	listOrdersToolDescription = listToolDescription(
 		"Return one page of orders; each row is the order row of the REST order list.",
 		"account (exact account code), source, side (buy | sell), status (order "+
@@ -379,6 +398,48 @@ type listTradesInput struct {
 	Sort       *sortInput         `json:"sort,omitempty" jsonschema:"Sort order"`
 	Limit      int                `json:"limit,omitempty" jsonschema:"Rows per page, default 50, capped at 500"`
 	Page       int                `json:"page,omitempty" jsonschema:"1-based page number, default 1"`
+}
+
+type listBalancesInput struct {
+	Account *textMatchInput `json:"account,omitempty" jsonschema:"Account code match"`
+	Asset   *textMatchInput `json:"asset,omitempty" jsonschema:"Asset code match"`
+	Limit   int             `json:"limit,omitempty" jsonschema:"Rows per page, default 50, capped at 500"`
+	Page    int             `json:"page,omitempty" jsonschema:"1-based page number, default 1"`
+}
+
+type listBalancesOutput struct {
+	Balances []httpx.BalanceDTO `json:"balances"`
+	Total    int                `json:"total"`
+}
+
+func listBalancesHandler(src frameworkmcp.Source) frameworkmcp.ToolBody[listBalancesInput, listBalancesOutput] {
+	return func(ctx context.Context, _ *sdkmcp.ServerSession, in listBalancesInput) (string, listBalancesOutput, error) {
+		paging, err := listPage(in.Limit, in.Page)
+		if err != nil {
+			return "", listBalancesOutput{}, toolError(err)
+		}
+		filter := store.BalanceListFilter{
+			Account: in.Account.matcher(), Asset: in.Asset.matcher(), Page: paging,
+		}
+		if err := filter.Account.Validate("account"); err != nil {
+			return "", listBalancesOutput{}, toolError(err)
+		}
+		if err := filter.Asset.Validate("asset"); err != nil {
+			return "", listBalancesOutput{}, toolError(err)
+		}
+		if err := filter.Validate(); err != nil {
+			return "", listBalancesOutput{}, toolError(err)
+		}
+		page, err := src.ListBalanceRows(ctx, filter)
+		if err != nil {
+			return "", listBalancesOutput{}, toolError(err)
+		}
+		rows := make([]httpx.BalanceDTO, 0, len(page.Rows))
+		for _, row := range page.Rows {
+			rows = append(rows, httpx.ToBalanceRowDTO(row))
+		}
+		return fmt.Sprintf("%d of %d balance(s)", len(rows), page.Total), listBalancesOutput{Balances: rows, Total: page.Total}, nil
+	}
 }
 
 type listTradesOutput struct {

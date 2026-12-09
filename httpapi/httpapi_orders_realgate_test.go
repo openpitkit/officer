@@ -1324,7 +1324,11 @@ func (e *realGateEngine) SetGroupCurrency(context.Context, string, string) error
 
 func (e *realGateEngine) ClearGroupCurrency(context.Context, string) error { return nil }
 func (e *realGateEngine) MarketDataSink() marketdata.Sink                  { return realGateSink{} }
-func (e *realGateEngine) CloseMarketDataService()                          {}
+
+func (*realGateEngine) AccountingMark(context.Context, domain.AccountID, string, string) (param.Price, bool, error) {
+	return param.Price{}, false, nil
+}
+func (e *realGateEngine) CloseMarketDataService() {}
 
 func (e *realGateEngine) Stop() {
 	e.running = false

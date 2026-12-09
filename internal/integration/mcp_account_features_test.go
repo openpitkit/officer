@@ -32,6 +32,7 @@ import (
 	"go.openpit.dev/officer/framework/backend"
 	"go.openpit.dev/officer/framework/domain"
 	frameworkmcp "go.openpit.dev/officer/framework/mcp"
+	"go.openpit.dev/officer/framework/store"
 )
 
 // oneAccountFeatures is a composition that fixes one account, so clients do
@@ -137,6 +138,7 @@ func TestInputSchemasByAccountFeatures(t *testing.T) {
 		{"list_trading_destinations", []string{"account"}, false, ""},
 		{"list_orders", nil, false, ""},
 		{"list_trades", nil, false, ""},
+		{"list_balances", nil, false, ""},
 		{"list_groups", nil, false, ""},
 	}
 	everyAccount := listToolsFor(t, &fakeSource{})
@@ -211,6 +213,48 @@ func TestInputSchemasByAccountFeatures(t *testing.T) {
 		if _, oneWire := decodeInputShape(t, oneAccount[name]); oneWire != wire {
 			t.Errorf("tool %s schema changed with one account:\n%s\nwant:\n%s",
 				name, oneWire, wire)
+		}
+	}
+}
+
+func TestListAccountMatchersByAccountFeatures(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []struct {
+		name        string
+		scope       backend.AccountScope
+		restriction domain.AccountRestriction
+	}{
+		{"every account", backend.EveryAccount{}, domain.AccountRestriction{}},
+		{"one account", &recordingScope{account: scopeResolvedAccount},
+			domain.AccountRestriction{Account: scopeResolvedAccount}},
+	} {
+		for _, tool := range []struct {
+			name   string
+			filter func(*fakeNode) (store.TextMatcher, domain.AccountRestriction)
+		}{
+			{"list_trades", func(fn *fakeNode) (store.TextMatcher, domain.AccountRestriction) {
+				return fn.lastTradeFilter.Account, fn.lastTradeFilter.Restriction
+			}},
+			{"list_balances", func(fn *fakeNode) (store.TextMatcher, domain.AccountRestriction) {
+				return fn.lastBalanceFilter.Account, fn.lastBalanceFilter.Restriction
+			}},
+		} {
+			t.Run(mode.name+"/"+tool.name, func(t *testing.T) {
+				svc, fn, _ := newScopeTestService(t, mode.scope)
+				result := callTool[map[string]any](t, frameworkmcp.SourceFor(svc), tool.name,
+					map[string]any{"account": map[string]any{
+						"fragments": []string{string(scopeClientAccount)}, "anchorStart": true, "anchorEnd": true,
+					}})
+				requireNotToolError(t, result.IsError)
+				account, restriction := tool.filter(fn)
+				want := store.ExactTextMatcher(scopeClientAccount.String())
+				if !reflect.DeepEqual(account, want) {
+					t.Fatalf("account matcher = %+v, want %+v", account, want)
+				}
+				if restriction != mode.restriction {
+					t.Fatalf("account restriction = %+v, want %+v", restriction, mode.restriction)
+				}
+			})
 		}
 	}
 }

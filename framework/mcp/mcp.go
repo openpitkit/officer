@@ -182,6 +182,9 @@ type Source interface {
 	ListTradeRows(
 		ctx context.Context, filter store.TradeListFilter,
 	) (store.TradeListPage, error)
+	// ListBalanceRows returns one page of balances with read-time position
+	// unrealized P&L, narrowed by the control plane's account restriction.
+	ListBalanceRows(ctx context.Context, filter store.BalanceListFilter) (store.BalanceListPage, error)
 	// ListLimits returns the typed barriers filtered by account code.
 	ListLimits(ctx context.Context, account domain.AccountID) (
 		node.AccountLimits, error)
@@ -1104,6 +1107,10 @@ func (s controlPlaneSource) ListTradeRows(
 	ctx context.Context, filter store.TradeListFilter,
 ) (store.TradeListPage, error) {
 	return s.cp.ListTradeRows(ctx, filter)
+}
+
+func (s controlPlaneSource) ListBalanceRows(ctx context.Context, filter store.BalanceListFilter) (store.BalanceListPage, error) {
+	return s.cp.ListBalanceRows(ctx, filter)
 }
 
 func (s controlPlaneSource) ListLimits(

@@ -29,12 +29,82 @@ import (
 
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/store"
+	httpx "go.openpit.dev/officer/framework/web/httpapi"
 	"go.openpit.dev/officer/internal/store/sqlite"
 )
 
 type sqliteBalanceListService struct {
 	*fakeService
 	realm store.RealmStore
+}
+
+type valuedBalanceListService struct {
+	*fakeService
+	page store.BalanceListPage
+}
+
+func (s *valuedBalanceListService) ListBalanceRows(context.Context, store.BalanceListFilter) (store.BalanceListPage, error) {
+	return s.page, s.balancesErr
+}
+
+func TestBalanceUnrealizedWire(t *testing.T) {
+	svc := &valuedBalanceListService{fakeService: &fakeService{}, page: store.BalanceListPage{
+		Rows: []store.BalanceListRow{{
+			Balance: domain.Balance{Account: "acc-1", Asset: "AAPL", AverageEntryPrice: "10", AccountCurrency: "USD"}, UnrealizedPnl: "6",
+		}, {
+			Balance: domain.Balance{Account: "acc-1", Asset: "MSFT", AverageEntryPrice: "10", AccountCurrency: "USD"}, UnrealizedPnlHaltReason: domain.PnlHaltReasonMissingFx,
+		}, {Balance: domain.Balance{Account: "acc-1", Asset: "USD"}}}, Total: 3,
+	}}
+	router, err := newRouter(svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/balances", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("balance GET = %d: %s", rec.Code, rec.Body)
+	}
+	var response struct {
+		Balances []map[string]any `json:"balances"`
+		Total    int              `json:"total"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.Total != 3 || len(response.Balances) != 3 {
+		t.Fatalf("balance page changed: %+v", response)
+	}
+	if response.Balances[0]["unrealizedPnl"] != "6" || response.Balances[1]["unrealizedPnlHaltReason"] != "missing_fx" {
+		t.Fatalf("balance valuation wire = %+v", response.Balances)
+	}
+	for i, row := range response.Balances {
+		_, value := row["unrealizedPnl"]
+		_, halt := row["unrealizedPnlHaltReason"]
+		if value != (i == 0) || halt != (i == 1) {
+			t.Fatalf("value/halt presence on row %d = %+v", i, row)
+		}
+	}
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPut,
+		"/api/v1/accounts/acc-1/balances/realized-pnl?missingAccount=create",
+		bytes.NewBufferString(`{"asset":"AAPL","realizedPnl":"1"}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("realized PUT = %d: %s", rec.Code, rec.Body)
+	}
+	var put struct {
+		Balance map[string]any `json:"balance"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &put); err != nil {
+		t.Fatal(err)
+	}
+	if len(put.Balance) != 10 {
+		t.Fatalf("realized PUT shape changed: %+v", put.Balance)
+	}
+	for _, key := range []string{"unrealizedPnl", "unrealizedPnlHaltReason"} {
+		if _, present := put.Balance[key]; present {
+			t.Fatalf("realized PUT carries %s", key)
+		}
+	}
 }
 
 func (s *sqliteBalanceListService) ListBalanceRows(
@@ -351,8 +421,8 @@ func TestListBalances_RealizedPnlCurrencyScopesOnlySort(t *testing.T) {
 		t.Fatal(err)
 	}
 	request := func(query string) struct {
-		Balances []balanceDTO `json:"balances"`
-		Total    int          `json:"total"`
+		Balances []httpx.BalanceDTO `json:"balances"`
+		Total    int                `json:"total"`
 	} {
 		t.Helper()
 		rec := httptest.NewRecorder()
@@ -363,8 +433,8 @@ func TestListBalances_RealizedPnlCurrencyScopesOnlySort(t *testing.T) {
 			t.Fatalf("GET %q = %d: %s", query, rec.Code, rec.Body.String())
 		}
 		var response struct {
-			Balances []balanceDTO `json:"balances"`
-			Total    int          `json:"total"`
+			Balances []httpx.BalanceDTO `json:"balances"`
+			Total    int                `json:"total"`
 		}
 		if err := json.NewDecoder(rec.Body).Decode(&response); err != nil {
 			t.Fatalf("decode GET %q: %v", query, err)

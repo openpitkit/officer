@@ -59,6 +59,9 @@
     "list_trades": {
       "description": "List trades with filters, including the trading-connection filter, sorting and paging."
     },
+    "list_balances": {
+      "description": "List balances with account and asset filters, each position's unrealized P&L, and paging."
+    },
     "list_accounts": {
       "description": "List accounts with filters, including the trading-connection filter, sorting and paging."
     },

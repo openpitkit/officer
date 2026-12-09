@@ -593,6 +593,11 @@ type Engine interface {
 	// the underlying service across those rebuilds.
 	MarketDataSink() marketdata.Sink
 
+	// AccountingMark reads the engine-resolved mark for this account and
+	// instrument, accepting expired quotes. False means no mark; every other
+	// read failure is an error. It never registers or pushes an instrument.
+	AccountingMark(ctx context.Context, account domain.AccountID, base, quote string) (param.Price, bool, error)
+
 	// Stop halts the engine and releases its engine-specific native resources. It
 	// must not close a market-data service the engine shares; that is
 	// CloseMarketDataService. After Stop the engine is no longer usable. Stop is

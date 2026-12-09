@@ -114,6 +114,24 @@ func TestServerToolSnapshot(t *testing.T) {
 			),
 		},
 		{
+			name: "list_balances",
+			description: "Return one page of balances; rows match the REST balance list. " +
+				"Read-only - no secrets, no order-flow control. Filters: account and asset " +
+				"(text matcher objects). Paging: limit rows per page (default 50, capped at 500) " +
+				"and a 1-based page; total counts matching rows before paging. " +
+				"A position (averageEntryPrice set or realizedPnlHaltReason set) carries " +
+				"exactly one of unrealizedPnl or unrealizedPnlHaltReason. Unrealized P&L " +
+				"is in accountCurrency, computed by the engine's rule from owned holdings " +
+				"and its resolved mark at request time. A halt means the value cannot be " +
+				"computed, never zero: missing_account_currency requires an account currency; " +
+				"missing_fx requires a direct or reverse mark; missing_cost_basis requires " +
+				"an average entry price; arithmetic_overflow requires correcting values " +
+				"outside SDK decimal range. Cash rows carry neither field. This is a " +
+				"snapshot; a later order may see a newer quote. updatedAt remains the " +
+				"holdings timestamp. Unrealized P&L is neither sortable nor filterable. " +
+				"An invalid input or a quote-read failure fails the read.",
+		},
+		{
 			name: "list_accounts",
 			description: listToolDescription(
 				"Return one page of accounts; each row is the account row of the REST "+
@@ -469,6 +487,34 @@ func TestServerToolSnapshot(t *testing.T) {
 	for _, got := range list.Tools {
 		gotByName[got.Name] = got
 	}
+	t.Run("balances-schema", func(t *testing.T) {
+		tool := gotByName["list_balances"]
+		if tool == nil {
+			t.Fatal("list_balances tool is missing")
+		}
+		input := decodeSchema(t, tool.InputSchema)
+		for _, key := range []string{"account", "asset"} {
+			matcher := input.Properties[key]
+			if matcher == nil || (matcher.Type != "object" && !slices.Contains(matcher.Types, "object")) || matcher.Properties["fragments"] == nil || matcher.Properties["anchorStart"] == nil || matcher.Properties["anchorEnd"] == nil {
+				t.Fatalf("list_balances %s is not a matcher object: %+v", key, matcher)
+			}
+		}
+		output := decodeSchema(t, tool.OutputSchema)
+		rows := output.Properties["balances"]
+		if rows == nil || rows.Items == nil {
+			t.Fatalf("balance output schema = %+v", output)
+		}
+		for _, key := range []string{"unrealizedPnl", "unrealizedPnlHaltReason"} {
+			if field := rows.Items.Properties[key]; field == nil || field.Type != "string" {
+				t.Fatalf("balance schema lacks %s string", key)
+			}
+			for _, required := range rows.Items.Required {
+				if required == key {
+					t.Fatalf("%s must be optional", key)
+				}
+			}
+		}
+	})
 	t.Run("position-limit-schema", func(t *testing.T) {
 		for _, tool := range []string{"add_limit", "update_limit"} {
 			input, _ := decodeInputShape(t, gotByName[tool])

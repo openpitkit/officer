@@ -85,6 +85,7 @@ var textContentCalls = map[string]textContentCall{
 	"get_audit":                 {textContentFake, map[string]any{}},
 	"list_orders":               {textContentLists, map[string]any{}},
 	"list_trades":               {textContentLists, map[string]any{}},
+	"list_balances":             {textContentLists, map[string]any{}},
 	"list_accounts":             {textContentLists, map[string]any{}},
 	"list_groups":               {textContentLists, map[string]any{}},
 	"check_order":               {textContentFake, textContentOrder},

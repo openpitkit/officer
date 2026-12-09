@@ -25,6 +25,7 @@ package engine
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"log/slog"
 	"strings"
@@ -41,6 +42,82 @@ import (
 	"go.openpit.dev/officer/framework/marketdata"
 	"go.openpit.dev/officer/internal/logtest"
 )
+
+func TestAccountingMarkResolution(t *testing.T) {
+	ctx := context.Background()
+	eng, err := newTestOpenPitEngineBuildFunc(t)(pnlModeSnapshot("0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := eng.(*openPitEngine)
+	base, err := e.res.asset(testBase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	quote, err := e.res.asset(testQuote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	instrument := param.NewInstrument(base, quote)
+	service := e.marketDataService.service
+	if _, found, err := e.AccountingMark(ctx, testAccount, testBase, testQuote); err != nil || found {
+		t.Fatalf("unregistered mark = found %v, %v", found, err)
+	}
+	if _, registered := service.Resolve(instrument); registered {
+		t.Fatal("read registered an instrument")
+	}
+	id, err := service.Register(instrument)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := e.AccountingMark(ctx, testAccount, testBase, testQuote); err != nil || found {
+		t.Fatalf("unavailable mark = found %v, %v", found, err)
+	}
+	accountID, err := e.res.account(testAccount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	group, err := e.res.group("desk-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []struct {
+		mark     string
+		accounts []param.AccountID
+		groups   []param.AccountGroupID
+	}{
+		{mark: "3"}, {mark: "5", groups: []param.AccountGroupID{group}}, {mark: "7", accounts: []param.AccountID{accountID}},
+	} {
+		price, err := param.NewPriceFromString(target.mark)
+		if err != nil {
+			t.Fatal(err)
+		}
+		observation := bindmd.NewQuote().WithMark(price)
+		if len(target.accounts) == 0 && len(target.groups) == 0 {
+			err = service.Push(id, observation, time.Hour)
+		} else {
+			err = service.PushFor(id, observation, time.Hour, target.accounts, target.groups)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		mark, found, err := e.AccountingMark(ctx, testAccount, testBase, testQuote)
+		if err != nil || !found || mark.String() != target.mark {
+			t.Fatalf("resolved expired mark = %v, %v, %v, want %s", mark, found, err, target.mark)
+		}
+	}
+	service.Clear(id)
+	if err := service.Push(id, bindmd.NewQuote(), 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := e.AccountingMark(ctx, testAccount, testBase, testQuote); err != nil || found {
+		t.Fatalf("unpriced quote = found %v, %v", found, err)
+	}
+	e.CloseMarketDataService()
+	if _, found, err := e.AccountingMark(ctx, testAccount, testBase, testQuote); !errors.Is(err, bindmd.ErrServiceClosed) || found {
+		t.Fatalf("closed accounting service = found %v, %v", found, err)
+	}
+}
 
 // newTestSink builds a real market-data service (through the engine builder, as
 // buildEngine does) and wraps it in the sink. The service is closed via

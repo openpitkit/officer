@@ -2215,6 +2215,42 @@ describe("balances client", () => {
     });
   });
 
+  it("normalizes the unrealized P&L value and halt reason on balance list rows", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      jsonResponse({
+        balances: [
+          { account: "desk-alpha", asset: "AAPL", unrealizedPnl: "12.50" },
+          {
+            account: "desk-alpha",
+            asset: "MSFT",
+            unrealizedPnlHaltReason: "missing_fx",
+          },
+        ],
+        total: 2,
+      }),
+    );
+
+    const result = await fetchBalancesPage();
+    expect(result.items).toMatchObject([
+      { unrealizedPnl: "12.50", unrealizedPnlHaltReason: "" },
+      { unrealizedPnl: "", unrealizedPnlHaltReason: "missing_fx" },
+    ]);
+  });
+
+  it("normalizes omitted unrealized P&L fields to empty strings", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      jsonResponse({
+        balances: [{ account: "desk-alpha", asset: "USD" }],
+        total: 1,
+      }),
+    );
+
+    const result = await fetchBalancesPage();
+    expect(result.items).toMatchObject([
+      { unrealizedPnl: "", unrealizedPnlHaltReason: "" },
+    ]);
+  });
+
   it("sets realized PnL through the balance record endpoint", async () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       jsonResponse({

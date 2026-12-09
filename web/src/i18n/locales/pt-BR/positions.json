@@ -63,6 +63,7 @@
       "incoming": "Quantidade do ativo registrada como saldo a receber, incluindo valores definidos por ajuste de saldo.",
       "avgEntryPrice": "Preço médio de entrada por unidade do ativo, na moeda da conta.",
       "realizedPnl": "P&L realizado deste ativo, na moeda da conta.",
+      "unrealizedPnl": "P&L não realizado da posição à cotação atual, na moeda da conta. É calculado ao carregar a lista e não é armazenado.",
       "updated": "Horário da última alteração no saldo.",
       "adjust": "Ação para abrir um ajuste de posição."
     },

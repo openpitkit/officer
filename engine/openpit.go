@@ -1218,6 +1218,64 @@ func (e *openPitEngine) MarketDataSink() marketdata.Sink {
 	return e.sink
 }
 
+// AccountingMark reads the same service and resolution as Spot Funds.
+func (e *openPitEngine) AccountingMark(
+	ctx context.Context, account domain.AccountID, base, quote string,
+) (param.Price, bool, error) {
+	// Resolve returns false on a closed handle too. Check the generation
+	// before resolving and after a miss so closure cannot masquerade as missing FX.
+	// The node's lifecycle read gate excludes generation rotation here.
+	if e.marketDataService.isClosed() {
+		return param.Price{}, false, bindmd.ErrServiceClosed
+	}
+	baseAsset, err := e.res.asset(base)
+	if err != nil {
+		return param.Price{}, false, err
+	}
+	quoteAsset, err := e.res.asset(quote)
+	if err != nil {
+		return param.Price{}, false, err
+	}
+	service := e.marketDataService.service
+	id, found := service.Resolve(param.NewInstrument(baseAsset, quoteAsset))
+	if !found {
+		if e.marketDataService.isClosed() {
+			return param.Price{}, false, bindmd.ErrServiceClosed
+		}
+		return param.Price{}, false, nil
+	}
+	accountID, err := e.res.account(account)
+	if err != nil {
+		return param.Price{}, false, err
+	}
+	async := e.AsyncEngine()
+	if async == nil {
+		return param.Price{}, false, fmt.Errorf("read accounting mark: engine stopped")
+	}
+	group, err := async.Accounts().GroupOf(ctx, accountID).Await(ctx)
+	if err != nil {
+		return param.Price{}, false, fmt.Errorf("resolve accounting quote group: %w", err)
+	}
+	resolved, err := service.Get(id, accountID, accountingQuoteAccount{group},
+		bindmd.QuoteResolutionAccountThenGroupThenDefault)
+	if errors.Is(err, bindmd.ErrQuoteUnavailable) || errors.Is(err, bindmd.ErrUnknownInstrument) {
+		return param.Price{}, false, nil
+	}
+	if err != nil && !errors.Is(err, bindmd.ErrQuoteExpired) {
+		return param.Price{}, false, err
+	}
+	mark, found := resolved.Mark().Get()
+	return mark, found, nil
+}
+
+type accountingQuoteAccount struct {
+	group optional.Option[param.AccountGroupID]
+}
+
+func (a accountingQuoteAccount) AccountGroup() optional.Option[param.AccountGroupID] {
+	return a.group
+}
+
 // Stop halts the engine and releases its engine-specific native resources. It
 // does not release the shared market-data service; that follows the
 // sharedMarketDataService lifetime contract. Stop is idempotent.

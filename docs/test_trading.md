@@ -529,9 +529,12 @@ back to `0`. The BTC row is then no longer listed; only USD remains.
 and trades to inspect the result rather than treating an acknowledgement as
 accounting.
 
-These balance and account reads do not provide a separate unrealized-P&L
-field. This guide specifies no unrealized-P&L read or local substitute for an
-engine result.
+The position rows of `GET /balances` and MCP `list_balances` carry
+`unrealizedPnl` in the account currency, or `unrealizedPnlHaltReason` when
+it cannot be computed. A halt is not zero. Officer computes this snapshot at
+request time by the SDK rule from holdings and the engine-resolved mark;
+a later order may see a newer quote. `updatedAt` stays the holdings timestamp.
+Cash rows carry neither field. Account reads do not add an unrealized total.
 
 ## Forward testing only
 

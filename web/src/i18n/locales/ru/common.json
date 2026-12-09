@@ -358,7 +358,6 @@
     "pnl": "P&L",
     "unrealizedPnl": "Нереализованный P&L",
     "realizedPnl": "Реализованный P&L",
-    "markToMarket": "Переоценка по рынку",
     "timeInForce": "Срок действия",
     "actions": "Действия"
   },
@@ -391,8 +390,6 @@
     "unrealizedPnlShort": "Нереализованный P&L",
     "realizedPnl": "Реализованный P&L",
     "realizedPnlShort": "Реализованный P&L",
-    "markToMarket": "Переоценка по рынку",
-    "markToMarketShort": "MTM",
     "timeInForce": "Срок действия",
     "timeInForceShort": "TIF"
   },

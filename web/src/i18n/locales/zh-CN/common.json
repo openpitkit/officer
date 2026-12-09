@@ -358,7 +358,6 @@
     "pnl": "P&L",
     "unrealizedPnl": "未实现盈亏",
     "realizedPnl": "已实现盈亏",
-    "markToMarket": "按市值计价",
     "timeInForce": "有效期类型",
     "actions": "操作"
   },
@@ -391,8 +390,6 @@
     "unrealizedPnlShort": "未实现 P&L",
     "realizedPnl": "已实现盈亏",
     "realizedPnlShort": "已实现 P&L",
-    "markToMarket": "按市值计价",
-    "markToMarketShort": "MTM",
     "timeInForce": "有效期类型",
     "timeInForceShort": "TIF"
   },

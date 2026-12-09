@@ -269,6 +269,7 @@ func TestPolicyRegistrationOutputSchemas(t *testing.T) {
 		"get_audit":                      plainPolicyTestSchema(t, getAuditHandler),
 		"list_orders":                    plainPolicyTestSchema(t, listOrdersHandler),
 		"list_trades":                    plainPolicyTestSchema(t, listTradesHandler),
+		"list_balances":                  plainPolicyTestSchema(t, listBalancesHandler),
 		"list_accounts":                  plainPolicyTestSchema(t, listAccountsHandler),
 		"list_groups":                    plainPolicyTestSchema(t, listGroupsHandler),
 		"check_order":                    plainPolicyTestSchema(t, checkOrderHandler),

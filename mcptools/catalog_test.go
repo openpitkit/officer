@@ -107,6 +107,12 @@ func TestCatalogParity(t *testing.T) {
 			DefaultEnabled:   true,
 		},
 		{
+			Name:             "list_balances",
+			Title:            "List balances",
+			AgentDescription: "List balances with account and asset filters, each position's unrealized P&L, and paging.",
+			Mutating:         false, Protective: false, Implemented: true, DefaultEnabled: true,
+		},
+		{
 			Name:             "list_accounts",
 			Title:            "List accounts",
 			AgentDescription: "List accounts with filters, including the trading-connection filter, sorting and paging.",
@@ -357,6 +363,7 @@ func TestImplementedDescriptorOrder(t *testing.T) {
 		"get_audit",
 		"list_orders",
 		"list_trades",
+		"list_balances",
 		"list_accounts",
 		"list_groups",
 		"check_order",

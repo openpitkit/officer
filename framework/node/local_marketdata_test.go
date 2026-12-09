@@ -25,6 +25,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.openpit.dev/openpit/param"
+
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/engine"
 	"go.openpit.dev/officer/framework/marketdata"
@@ -308,6 +310,10 @@ type marketDataTestEngine struct {
 }
 
 func (e *marketDataTestEngine) MarketDataSink() marketdata.Sink { return e.sink }
+
+func (*marketDataTestEngine) AccountingMark(context.Context, domain.AccountID, string, string) (param.Price, bool, error) {
+	return param.Price{}, false, nil
+}
 
 type marketDataTestSink struct{}
 

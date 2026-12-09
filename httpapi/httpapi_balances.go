@@ -38,9 +38,9 @@ func handleListBalances(svc backend.ControlPlane) http.HandlerFunc {
 			httpx.WriteErr(w, err)
 			return
 		}
-		dtos := make([]balanceDTO, 0, len(balances.Rows))
+		dtos := make([]httpx.BalanceDTO, 0, len(balances.Rows))
 		for _, b := range balances.Rows {
-			dtos = append(dtos, toBalanceDTO(b.Balance))
+			dtos = append(dtos, httpx.ToBalanceRowDTO(b))
 		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{
 			"balances": dtos,
@@ -79,7 +79,7 @@ func handleSetBalanceRealizedPnl(svc backend.ControlPlane) http.HandlerFunc {
 			return
 		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{
-			"balance": toBalanceDTO(balance),
+			"balance": httpx.ToBalanceDTO(balance),
 		})
 	}
 }

@@ -29,6 +29,50 @@ import (
 // rows. The REST surface and the MCP tools share them so both return the same
 // row.
 
+// BalanceDTO is the wire shape of one per-(account, asset) holdings snapshot.
+// All amounts are exact decimal strings passed through verbatim. Available,
+// held and incoming are quantities of Asset; realizedPnl and averageEntryPrice
+// are denominated in AccountCurrency, which is empty when the account's
+// currency cascade sets no tier and the two values therefore carry no unit.
+type BalanceDTO struct {
+	UpdatedAt               time.Time `json:"updatedAt"`
+	Account                 string    `json:"account"`
+	Asset                   string    `json:"asset"`
+	Available               string    `json:"available"`
+	Held                    string    `json:"held"`
+	Incoming                string    `json:"incoming"`
+	RealizedPnl             string    `json:"realizedPnl"`
+	RealizedPnlHaltReason   string    `json:"realizedPnlHaltReason"`
+	AverageEntryPrice       string    `json:"averageEntryPrice"`
+	AccountCurrency         string    `json:"accountCurrency"`
+	UnrealizedPnl           string    `json:"unrealizedPnl,omitempty"`
+	UnrealizedPnlHaltReason string    `json:"unrealizedPnlHaltReason,omitempty"`
+}
+
+// ToBalanceRowDTO adds the read-time valuation to the shared holdings DTO.
+func ToBalanceRowDTO(row store.BalanceListRow) BalanceDTO {
+	dto := ToBalanceDTO(row.Balance)
+	dto.UnrealizedPnl = row.UnrealizedPnl
+	dto.UnrealizedPnlHaltReason = string(row.UnrealizedPnlHaltReason)
+	return dto
+}
+
+// ToBalanceDTO maps a domain.Balance onto the wire DTO.
+func ToBalanceDTO(b domain.Balance) BalanceDTO {
+	return BalanceDTO{
+		UpdatedAt:             b.UpdatedAt,
+		Account:               string(b.Account),
+		Asset:                 b.Asset,
+		Available:             b.Available,
+		Held:                  b.Held,
+		Incoming:              b.Incoming,
+		RealizedPnl:           b.RealizedPnl,
+		RealizedPnlHaltReason: string(b.RealizedPnlHaltReason),
+		AverageEntryPrice:     b.AverageEntryPrice,
+		AccountCurrency:       b.AccountCurrency,
+	}
+}
+
 // AccountDTO is the wire shape of a single account. An account is a dictionary
 // record: its public handle is the code, paired with a mutable title.
 // The engine account id and the store surrogate id are never serialized.

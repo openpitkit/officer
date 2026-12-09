@@ -420,6 +420,8 @@ function normalizeBalance(v: unknown): Balance {
         "realized_pnl_halt_reason",
       ),
     ),
+    unrealizedPnl: asString(o.unrealizedPnl),
+    unrealizedPnlHaltReason: asString(o.unrealizedPnlHaltReason),
     accountCurrency: asString(
       pick(o, "accountCurrency", "AccountCurrency", "account_currency"),
     ),

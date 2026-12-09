@@ -148,6 +148,7 @@ func (s *Service) ListBalances(
 func (s *Service) ListBalanceRows(
 	ctx context.Context, filter store.BalanceListFilter,
 ) (store.BalanceListPage, error) {
+	filter.IncludeUnrealizedPnl = true
 	return s.listBalanceRows(ctx, filter, "")
 }
 

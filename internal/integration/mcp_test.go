@@ -157,6 +157,10 @@ func (f *fakeSource) ListTradeRows(
 	return store.TradeListPage{}, nil
 }
 
+func (*fakeSource) ListBalanceRows(context.Context, store.BalanceListFilter) (store.BalanceListPage, error) {
+	return store.BalanceListPage{}, nil
+}
+
 func (f *fakeSource) ListLimits(
 	_ context.Context, _ domain.AccountID,
 ) (node.AccountLimits, error) {
@@ -1000,6 +1004,10 @@ func (c *captureNSource) ListTradeRows(
 	_ context.Context, _ store.TradeListFilter,
 ) (store.TradeListPage, error) {
 	return store.TradeListPage{}, nil
+}
+
+func (*captureNSource) ListBalanceRows(context.Context, store.BalanceListFilter) (store.BalanceListPage, error) {
+	return store.BalanceListPage{}, nil
 }
 func (c *captureNSource) ListLimits(_ context.Context, _ domain.AccountID) (
 	node.AccountLimits, error) {

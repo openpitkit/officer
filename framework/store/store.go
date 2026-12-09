@@ -777,6 +777,9 @@ type OrderListPage struct {
 // in the account currency instead, which varies per row, so each carries the
 // currency its own bounds are expressed in.
 type BalanceListFilter struct {
+	// IncludeUnrealizedPnl asks the node to value the served rows at read
+	// time. The store ignores it; it affects no query, sort or page.
+	IncludeUnrealizedPnl     bool
 	Account                  TextMatcher
 	GroupCode                *string
 	Asset                    TextMatcher
@@ -816,7 +819,9 @@ func (f BalanceListFilter) Validate() error {
 
 // BalanceListRow is a balance row plus list-only data.
 type BalanceListRow struct {
-	Balance domain.Balance
+	Balance                 domain.Balance
+	UnrealizedPnl           string
+	UnrealizedPnlHaltReason domain.PnlHaltReason
 }
 
 // BalanceListPage is a paged balance-list result.

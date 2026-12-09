@@ -208,6 +208,16 @@ func RegisterTools(reg *frameworkmcp.ToolRegistry, src frameworkmcp.Source) {
 		true,
 	), listTradesHandler)
 	registerTool(reg, descriptor(
+		listBalancesToolName,
+		"List balances",
+		listBalancesToolDescription,
+		"List balances with account and asset filters, each position's unrealized P&L, and paging.",
+		false,
+		false,
+		true,
+		true,
+	), listBalancesHandler)
+	registerTool(reg, descriptor(
 		listAccountsToolName,
 		"List accounts",
 		listAccountsToolDescription,

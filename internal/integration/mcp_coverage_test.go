@@ -151,6 +151,10 @@ func (s *setMDErrSource) ListTradeRows(
 	return store.TradeListPage{}, nil
 }
 
+func (*setMDErrSource) ListBalanceRows(context.Context, store.BalanceListFilter) (store.BalanceListPage, error) {
+	return store.BalanceListPage{}, nil
+}
+
 func (s *setMDErrSource) ListLimits(
 	context.Context, domain.AccountID,
 ) (node.AccountLimits, error) {

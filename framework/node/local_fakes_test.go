@@ -75,6 +75,7 @@ func (o *orderQueueObserver) submitCancellation() error {
 }
 
 type fakeEngine struct {
+	accountingMark              func(context.Context, domain.AccountID, string, string) (param.Price, bool, error)
 	queueObserver               orderQueueObserver
 	running                     bool
 	sink                        marketdata.Sink
@@ -1068,6 +1069,13 @@ func (e *fakeEngine) materializeFakeExecutionReport(
 
 // MarketDataSink returns the stable no-op sink owned by this fake handle.
 func (e *fakeEngine) MarketDataSink() marketdata.Sink { return e.sink }
+
+func (e *fakeEngine) AccountingMark(ctx context.Context, account domain.AccountID, base, quote string) (param.Price, bool, error) {
+	if e.accountingMark != nil {
+		return e.accountingMark(ctx, account, base, quote)
+	}
+	return param.Price{}, false, nil
+}
 
 func (e *fakeEngine) Stop() {
 	if runtime, ok := fakeOrderAsyncEngines.LoadAndDelete(e); ok {

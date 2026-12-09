@@ -63,6 +63,7 @@
       "incoming": "Cantidad entrante del activo, pendiente de recibir, incluidas las cantidades fijadas mediante un ajuste de saldo.",
       "avgEntryPrice": "Precio medio de entrada por unidad del activo, en la moneda de la cuenta.",
       "realizedPnl": "P&L realizado de este activo, en la moneda de la cuenta.",
+      "unrealizedPnl": "P&L no realizado de la posición a la cotización actual, en la moneda de la cuenta. Se calcula al cargar la lista y no se almacena.",
       "updated": "Hora del último cambio en el saldo.",
       "adjust": "Acción para abrir un ajuste de posición."
     },

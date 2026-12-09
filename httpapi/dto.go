@@ -572,45 +572,11 @@ func toMarketDataQuoteDTO(quote *domain.MarketDataQuote) *marketDataQuoteDTO {
 
 // --- balance ----------------------------------------------------------------
 
-// balanceDTO is the wire shape of one per-(account, asset) holdings snapshot.
-// All amounts are exact decimal strings passed through verbatim. Available,
-// held and incoming are quantities of Asset; realizedPnl and averageEntryPrice
-// are denominated in AccountCurrency, which is empty when the account's
-// currency cascade sets no tier and the two values therefore carry no unit.
-type balanceDTO struct {
-	UpdatedAt             time.Time `json:"updatedAt"`
-	Account               string    `json:"account"`
-	Asset                 string    `json:"asset"`
-	Available             string    `json:"available"`
-	Held                  string    `json:"held"`
-	Incoming              string    `json:"incoming"`
-	RealizedPnl           string    `json:"realizedPnl"`
-	RealizedPnlHaltReason string    `json:"realizedPnlHaltReason"`
-	AverageEntryPrice     string    `json:"averageEntryPrice"`
-	AccountCurrency       string    `json:"accountCurrency"`
-}
-
 // balanceRealizedPnlRequestDTO is the wire body for updating the realized P&L
 // snapshot on one per-(account, asset) balance row.
 type balanceRealizedPnlRequestDTO struct {
 	Asset       string `json:"asset"`
 	RealizedPnl string `json:"realizedPnl"`
-}
-
-// toBalanceDTO maps a domain.Balance onto the wire DTO.
-func toBalanceDTO(b domain.Balance) balanceDTO {
-	return balanceDTO{
-		UpdatedAt:             b.UpdatedAt,
-		Account:               string(b.Account),
-		Asset:                 b.Asset,
-		Available:             b.Available,
-		Held:                  b.Held,
-		Incoming:              b.Incoming,
-		RealizedPnl:           b.RealizedPnl,
-		RealizedPnlHaltReason: string(b.RealizedPnlHaltReason),
-		AverageEntryPrice:     b.AverageEntryPrice,
-		AccountCurrency:       b.AccountCurrency,
-	}
 }
 
 // --- order ------------------------------------------------------------------

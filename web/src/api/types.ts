@@ -416,6 +416,13 @@ export interface Balance {
   averageEntryPrice: string;
   realizedPnl: string;
   realizedPnlHaltReason: string;
+  /** Unrealized P&L in `accountCurrency`, calculated by the server when the
+   *  list is read. The snapshot is never stored. On a balance list row, both
+   *  unrealized P&L fields are empty for a non-position and exactly one is
+   *  set for a position. */
+  unrealizedPnl: string;
+  /** Why the server could not calculate `unrealizedPnl`. */
+  unrealizedPnlHaltReason: string;
   /** Asset code denominating `averageEntryPrice` and `realizedPnl`: the
    *  account's effective currency. One (account, asset) slot merges fills
    *  against every quote asset the asset trades against, so a single fill's

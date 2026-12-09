@@ -192,6 +192,8 @@ const balance: Balance = {
   averageEntryPrice: "",
   realizedPnl: "0",
   realizedPnlHaltReason: "",
+  unrealizedPnl: "",
+  unrealizedPnlHaltReason: "",
   accountCurrency: "USD",
   updatedAt: "2026-06-24T16:41:52Z",
 };
@@ -1935,6 +1937,104 @@ describe("Positions value denomination", () => {
   });
 });
 
+describe("Positions unrealized P&L", () => {
+  function balanceCell(label = "Unrealized P&L") {
+    const table = within(screen.getByRole("table"));
+    const header = table.getByRole("columnheader", { name: label });
+    const index = table.getAllByRole("columnheader").indexOf(header);
+    return within(balanceRow()).getAllByRole("cell")[index];
+  }
+
+  it("shows a signed unrealized P&L in the position's account currency", () => {
+    useBalancesMock.mockReturnValue(
+      readyPage<Balance>([
+        {
+          ...balance,
+          averageEntryPrice: "185.25",
+          unrealizedPnl: "12.50",
+          accountCurrency: "EUR",
+        },
+      ]),
+    );
+    renderPositions();
+
+    const cell = balanceCell();
+    expect(cell).toHaveTextContent("+12.50");
+    expect(within(cell).getByText("EUR")).toBeVisible();
+  });
+
+  it("shows an unrealized P&L halt reason without a number", () => {
+    useBalancesMock.mockReturnValue(
+      readyPage<Balance>([
+        {
+          ...balance,
+          averageEntryPrice: "185.25",
+          unrealizedPnlHaltReason: "missing_fx",
+        },
+      ]),
+    );
+    renderPositions();
+
+    const cell = balanceCell();
+    expect(
+      within(cell).queryByRole("note", {
+        name: /a required FX quote is unavailable/i,
+      }),
+    ).toBeVisible();
+    expect(cell.textContent).toBe("");
+  });
+
+  it("shows a dash on a row without an unrealized P&L or halt", () => {
+    renderPositions();
+
+    expect(balanceCell()).toHaveTextContent(/^-$/);
+  });
+
+  it("labels the unsortable column after realized P&L and describes the snapshot", () => {
+    renderPositions();
+
+    const table = within(screen.getByRole("table"));
+    const headers = table.getAllByRole("columnheader");
+    const realized = table.getByRole("columnheader", { name: "Realized P&L" });
+    const unrealized = headers[headers.indexOf(realized) + 1];
+    expect(unrealized).toHaveAccessibleName("Unrealized P&L");
+    expect(
+      within(unrealized).queryByTitle(
+        "Unrealized P&L of the position at the current quote, in the account currency. Calculated when the list is loaded and not stored.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(unrealized).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(balanceRow()).getAllByRole("cell")).toHaveLength(
+      headers.length,
+    );
+  });
+
+  it("shows a realized halt and an unrealized amount in their own cells", () => {
+    useBalancesMock.mockReturnValue(
+      readyPage<Balance>([
+        {
+          ...balance,
+          averageEntryPrice: "185.25",
+          realizedPnl: "",
+          realizedPnlHaltReason: "missing_cost_basis",
+          unrealizedPnl: "-4.25",
+        },
+      ]),
+    );
+    renderPositions();
+
+    const realized = balanceCell("Realized P&L");
+    const unrealized = balanceCell();
+    expect(
+      within(realized).getByRole("note", { name: /cost basis/i }),
+    ).toBeVisible();
+    expect(realized.textContent).toBe("");
+    expect(within(unrealized).queryByRole("note")).not.toBeInTheDocument();
+    expect(unrealized).toHaveTextContent("-4.25");
+    expect(within(unrealized).getByText("USD")).toBeVisible();
+  });
+});
+
 describe("Positions active-orders navigation", () => {
   it("shows the control only for the non-zero incoming balance", () => {
     // The seeded balance has held "0" and incoming "500", so exactly one
@@ -2584,11 +2684,26 @@ async function openDraftPanel(
   return screen.getByRole("region", { name: "Adjustment" });
 }
 
-/** The balance table's header column count and the columns its draft row
- *  spans, closed and with the panel open. */
-async function draftRowSpans(user: ReturnType<typeof userEvent.setup>) {
+/** Count the table columns and the spans of the balance and draft rows. */
+async function balanceTableSpans(user: ReturnType<typeof userEvent.setup>) {
   const table = screen.getByRole("table");
   const columns = within(table).getAllByRole("columnheader").length;
+  const adjustmentOpener = within(table).getByRole("button", {
+    name: /^Open adjustment panel for /i,
+  });
+  const row = adjustmentOpener.closest("tr");
+  if (!row) {
+    throw new Error("balance row not found");
+  }
+  const balanceColumns = within(row).getAllByRole("cell").length;
+  await user.click(adjustmentOpener);
+  const adjustmentCell = screen
+    .getByRole("region", { name: "Adjustment" })
+    .closest("td");
+  if (!adjustmentCell) {
+    throw new Error("balance adjustment panel cell not found");
+  }
+  const adjustmentSpan = adjustmentCell.colSpan;
   const draftRow = within(table)
     .getAllByRole("row")
     .find((row) => row.textContent?.includes("New position"));
@@ -2602,7 +2717,13 @@ async function draftRowSpans(user: ReturnType<typeof userEvent.setup>) {
   if (!panelCell) {
     throw new Error("draft panel cell not found");
   }
-  return { columns, closed, open: panelCell.colSpan };
+  return {
+    columns,
+    balance: balanceColumns,
+    expanded: adjustmentSpan,
+    draft: closed,
+    expandedDraft: panelCell.colSpan,
+  };
 }
 
 /** Export the positions CSV and return the filters the export sent. */
@@ -2765,14 +2886,16 @@ describe("Positions account surfaces with accounts shown", () => {
     expect(search.get("status")).toBe(ACTIVE_STATUS_QUERY);
   });
 
-  it("spans the draft row over every column, the account included", async () => {
+  it("spans the balance and draft rows over every column, the account included", async () => {
     const user = userEvent.setup();
     renderPositions();
 
-    expect(await draftRowSpans(user)).toEqual({
-      columns: 9,
-      closed: 9,
-      open: 9,
+    expect(await balanceTableSpans(user)).toEqual({
+      columns: 10,
+      balance: 10,
+      expanded: 10,
+      draft: 10,
+      expandedDraft: 10,
     });
   });
 
@@ -2814,7 +2937,7 @@ describe("Positions account surfaces with accounts shown", () => {
     const user = userEvent.setup();
 
     expect(await loadingSkeletonColumns(user)).toEqual({
-      positions: 9,
+      positions: 10,
       history: 10,
     });
   });
@@ -2934,14 +3057,16 @@ describe("Positions page with accounts hidden", () => {
     expect(filters?.account).toBeUndefined();
   });
 
-  it("spans the draft row over every column without the account", async () => {
+  it("spans the balance and draft rows over every column without the account", async () => {
     const user = userEvent.setup();
     renderPositions();
 
-    expect(await draftRowSpans(user)).toEqual({
-      columns: 8,
-      closed: 8,
-      open: 8,
+    expect(await balanceTableSpans(user)).toEqual({
+      columns: 9,
+      balance: 9,
+      expanded: 9,
+      draft: 9,
+      expandedDraft: 9,
     });
   });
 
@@ -3037,7 +3162,7 @@ describe("Positions page with accounts hidden", () => {
     const user = userEvent.setup();
 
     expect(await loadingSkeletonColumns(user)).toEqual({
-      positions: 8,
+      positions: 9,
       history: 9,
     });
   });

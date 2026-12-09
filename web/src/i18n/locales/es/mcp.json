@@ -59,6 +59,9 @@
     "list_trades": {
       "description": "Listar operaciones con filtros, incluido el filtro por conexión de negociación, ordenación y paginación."
     },
+    "list_balances": {
+      "description": "Listar saldos con filtros por cuenta y activo, el P&L no realizado de cada posición y paginación."
+    },
     "list_accounts": {
       "description": "Listar cuentas con filtros, incluido el filtro por conexión de negociación, ordenación y paginación."
     },

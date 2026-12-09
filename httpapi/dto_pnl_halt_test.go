@@ -44,14 +44,14 @@ func TestPnlHaltReasonDTOsSerializeRequiredAndOptionalFields(t *testing.T) {
 	})
 
 	t.Run("balance required", func(t *testing.T) {
-		got := marshalDTOMap(t, toBalanceDTO(domain.Balance{
+		got := marshalDTOMap(t, httpx.ToBalanceDTO(domain.Balance{
 			RealizedPnlHaltReason: domain.PnlHaltReasonMissingCostBasis,
 		}))
 		if got["realizedPnlHaltReason"] != "missing_cost_basis" {
 			t.Fatalf("realizedPnlHaltReason = %v", got["realizedPnlHaltReason"])
 		}
 
-		empty := marshalDTOMap(t, toBalanceDTO(domain.Balance{}))
+		empty := marshalDTOMap(t, httpx.ToBalanceDTO(domain.Balance{}))
 		if value, ok := empty["realizedPnlHaltReason"]; !ok || value != "" {
 			t.Fatalf("empty realizedPnlHaltReason = %v, present = %v", value, ok)
 		}

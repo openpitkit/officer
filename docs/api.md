@@ -402,15 +402,50 @@ debited; any other revoke, a disable and a label-only update pass.
 
 ### List tools
 
-`list_orders`, `list_trades`, `list_accounts` and `list_groups` are read-only
+`list_orders`, `list_trades`, `list_balances`, `list_accounts` and `list_groups` are read-only
 and enabled by default. Each returns one page of the rows the matching REST
 list returns, under the same key with the total:
-`{"orders": [...], "total": N}`, and likewise `trades`, `accounts` and
+`{"orders": [...], "total": N}`, and likewise `trades`, `balances`, `accounts` and
 `groups`.
 
-They take the filters the REST lists apply and check them with the core
-list-filter rules, the limits under Values included; each tool's description
-names its filters and sort columns.
+`list_balances` takes `account` and `asset` text matcher objects and the
+same `limit`/`page` defaults and caps as the other list tools. It applies
+the backend's account restriction. Its output uses the REST balance row,
+including the request-time position valuation described below.
+
+### Balance valuation
+
+`GET /balances` and MCP `list_balances` return exactly one of
+`unrealizedPnl` and `unrealizedPnlHaltReason` for every served position row:
+one with an `averageEntryPrice` or a nonempty `realizedPnlHaltReason`.
+Both fields are absent on other balances. Unrealized P&L is an exact decimal
+in `accountCurrency`, computed by the SDK rule at request time from
+`available + held`, the average entry price and the engine-resolved mark.
+Expired quotes are accepted; a direct mark precedes a reciprocal reverse
+mark, without conversion through a third currency. The account-currency
+asset prices at one without a quote. A flat position is `"0"` even when
+currency, quote and cost basis are missing. A realized halt's reason is not
+inherited by this independent calculation.
+
+A halt is not zero. `missing_account_currency` asks the operator to set the
+account's effective currency; `missing_fx` asks for a direct or reverse mark
+against it; `missing_cost_basis` asks for the missing average entry price;
+`arithmetic_overflow` asks for correction of values outside the SDK decimal
+range. Their priority is arithmetic overflow, missing account currency,
+missing FX, missing cost basis. A quote-service failure fails the request.
+
+This is a snapshot: a later order may use a newer quote. `updatedAt` remains
+the holdings timestamp. The values are never stored or exported in business
+CSV and cannot be sorted or filtered. The realized-P&L PUT response is
+unchanged and carries neither new field.
+
+### Other list filters
+
+`list_orders`, `list_trades`, `list_accounts` and `list_groups` take the filters
+the REST lists apply and check them with the
+core list-filter rules, the limits under Values included. Each tool's
+description names its filters and, for tools that support sorting, its sort
+columns.
 REST checks the same values in its own query parser, so its spellings differ -
 an omitted argument here stands for REST's `all` - and so do its 422 texts.
 The JSON shapes:

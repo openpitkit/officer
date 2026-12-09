@@ -2283,6 +2283,14 @@ paths:
       operationId: listBalances
       summary: List spot-funds balance snapshots
       tags: [balances]
+      description: >-
+        Each served position row (averageEntryPrice is nonempty or realized
+        P&L is halted) carries exactly one of unrealizedPnl and
+        unrealizedPnlHaltReason. Other balances carry neither. Valuation uses
+        the engine's resolved quotes and SDK rule at request time, including
+        expired quotes. It is a snapshot: a later order may see a newer quote.
+        updatedAt remains the holdings timestamp. Unrealized P&L is not stored,
+        sortable or filterable. A quote-service read failure fails the request.
       parameters:
         - name: account
           in: query
@@ -8660,6 +8668,35 @@ components:
         averageEntryPrice:
           type: string
           description: Exact decimal string, denominated in `accountCurrency`.
+        unrealizedPnl:
+          type: string
+          description: >-
+            GET /balances only. Position unrealized P&L in accountCurrency,
+            computed at request time by the engine's rule from available +
+            held, averageEntryPrice and the engine-resolved mark. Exactly one
+            of this value and unrealizedPnlHaltReason is present on a position
+            row (averageEntryPrice set or realizedPnlHaltReason nonempty);
+            both are absent on other rows. A flat position has value "0" even
+            without currency, quote or cost basis. The account-currency asset
+            prices at one without a quote. Otherwise valuation uses a direct
+            mark, then a reciprocal reverse mark, with no third-currency chain.
+            This snapshot may differ from a later order's quote; updatedAt
+            stays the holdings timestamp. Not sortable or filterable.
+        unrealizedPnlHaltReason:
+          type: string
+          enum: [missing_fx, missing_cost_basis, missing_account_currency, arithmetic_overflow]
+          description: >-
+            GET /balances only. The position's unrealized P&L cannot be
+            computed; this is never a zero value. missing_account_currency:
+            configure the account's effective currency. missing_fx: supply a
+            direct or reverse mark against that currency. missing_cost_basis:
+            correct the position's missing average entry price.
+            arithmetic_overflow: correct values exceeding the SDK decimal
+            range. Priority is arithmetic_overflow, missing_account_currency,
+            missing_fx, missing_cost_basis. A realized halt only identifies a
+            position and its reason is not carried into this calculation.
+            Absent when a value is present, and on every non-position row.
+            Not sortable or filterable.
         accountCurrency:
           type: string
           description: >-

@@ -42,10 +42,12 @@ type listSource struct {
 	calls         int
 	orderFilter   store.OrderListFilter
 	tradeFilter   store.TradeListFilter
+	balanceFilter store.BalanceListFilter
 	accountFilter store.AccountListFilter
 	groupFilter   store.GroupListFilter
 	orders        backend.OrderListPage
 	trades        store.TradeListPage
+	balances      store.BalanceListPage
 	accounts      store.AccountListPage
 	groups        []domain.AccountGroup
 	groupRows     store.GroupListPage
@@ -66,6 +68,46 @@ func (s *listSource) ListTradeRows(
 	s.calls++
 	s.tradeFilter = filter
 	return s.trades, s.err
+}
+
+func (s *listSource) ListBalanceRows(_ context.Context, filter store.BalanceListFilter) (store.BalanceListPage, error) {
+	s.calls++
+	s.balanceFilter = filter
+	return s.balances, s.err
+}
+
+func TestListBalancesHandler(t *testing.T) {
+	src := &listSource{balances: store.BalanceListPage{Rows: []store.BalanceListRow{{
+		Balance: domain.Balance{Account: "acc-1", Asset: "AAPL", AverageEntryPrice: "10"}, UnrealizedPnl: "6",
+	}}, Total: 3}}
+	text, out, err := listBalancesHandler(src)(t.Context(), nil, listBalancesInput{
+		Account: &textMatchInput{Fragments: []string{"acc"}, AnchorStart: true},
+		Asset:   &textMatchInput{Fragments: []string{"AAPL"}, AnchorStart: true, AnchorEnd: true},
+	})
+	if err != nil || text != "1 of 3 balance(s)" || out.Total != 3 || out.Balances[0].UnrealizedPnl != "6" {
+		t.Fatalf("balance output = %q %+v %v", text, out, err)
+	}
+	if src.balanceFilter.Page.Limit != listDefaultLimit || src.balanceFilter.Page.Offset != 0 ||
+		!reflect.DeepEqual(src.balanceFilter.Account.Fragments, []string{"acc"}) ||
+		!src.balanceFilter.Account.AnchorStart || !src.balanceFilter.Asset.AnchorEnd {
+		t.Fatalf("balance filter = %+v", src.balanceFilter)
+	}
+	for _, in := range []listBalancesInput{{Limit: -1}, {Page: -1}, {Account: &textMatchInput{Fragments: []string{strings.Repeat("a", store.TextMatcherMaxRunes+1)}}}} {
+		before := src.calls
+		if _, _, err := listBalancesHandler(src)(t.Context(), nil, in); err == nil || src.calls != before {
+			t.Fatalf("invalid balance input reached source or passed: %+v, %v", in, err)
+		}
+	}
+	if _, _, err := listBalancesHandler(src)(t.Context(), nil, listBalancesInput{Limit: listMaxLimit + 1, Page: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if src.balanceFilter.Page.Limit != listMaxLimit || src.balanceFilter.Page.Offset != listMaxLimit {
+		t.Fatalf("capped balance page = %+v", src.balanceFilter.Page)
+	}
+	src.err = domain.ErrNotFound
+	if _, _, err := listBalancesHandler(src)(t.Context(), nil, listBalancesInput{}); err == nil {
+		t.Fatal("balance source error was swallowed")
+	}
 }
 
 func (s *listSource) ListAccountRows(

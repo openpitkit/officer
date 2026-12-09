@@ -274,6 +274,20 @@ function DenominatedAmount({
   );
 }
 
+function PnlHaltMarker({ text }: { text: string }) {
+  return (
+    <span
+      className="inline-flex text-[var(--warn)]"
+      title={text}
+      aria-label={text}
+      role="note"
+      tabIndex={0}
+    >
+      <CircleAlert className="size-4" aria-hidden="true" />
+    </span>
+  );
+}
+
 /** Whether a decimal amount string represents a non-zero value. Operates on the
  *  precision string directly (no float parse): a value is zero only when every
  *  digit is 0, ignoring sign, decimal point, and surrounding whitespace. */
@@ -944,7 +958,7 @@ function PositionRangeFilter({
 /** The balance table's column count: the account column shows only while
  *  accounts are shown, the adjustment column only when adjusting is allowed. */
 function balanceTableCols(canAdjust: boolean): number {
-  return (accountScope().showsAccounts ? 8 : 7) + (canAdjust ? 1 : 0);
+  return (accountScope().showsAccounts ? 9 : 8) + (canAdjust ? 1 : 0);
 }
 const DRAFT_ADJUSTMENT_KEY = "__draft__";
 
@@ -1927,6 +1941,7 @@ function BalanceEditRow({
   const { showsAccounts } = accountScope();
   const b = balance;
   const haltText = pnlHaltText(t, b.realizedPnlHaltReason);
+  const unrealizedHaltText = pnlHaltText(t, b.unrealizedPnlHaltReason);
   const openOrders = () =>
     navigate(`/orders?account=${encodeURIComponent(b.account)}`);
   const activeOrders = activeOrdersPath(b.account);
@@ -2037,18 +2052,23 @@ function BalanceEditRow({
               is nothing to denominate; otherwise the figure carries the
               account currency it is expressed in. */}
           {haltText ? (
-            <span
-              className="inline-flex text-[var(--warn)]"
-              title={haltText}
-              aria-label={haltText}
-              role="note"
-              tabIndex={0}
-            >
-              <CircleAlert className="size-4" aria-hidden="true" />
-            </span>
+            <PnlHaltMarker text={haltText} />
           ) : (
             <DenominatedAmount
               value={b.realizedPnl}
+              currency={b.accountCurrency}
+              signed
+            />
+          )}
+        </TableCell>
+        <TableCell
+          className={cn("nums text-right text-xs", pnlClass(b.unrealizedPnl))}
+        >
+          {unrealizedHaltText ? (
+            <PnlHaltMarker text={unrealizedHaltText} />
+          ) : (
+            <DenominatedAmount
+              value={b.unrealizedPnl}
               currency={b.accountCurrency}
               signed
             />
@@ -2309,6 +2329,14 @@ function BalancesTable({
               description={t("balances.columnDescriptions.realizedPnl")}
             >
               {t("balances.columns.realizedPnl")}
+            </ColumnHeader>
+          </TableHead>
+          <TableHead className="text-right">
+            <ColumnHeader
+              align="right"
+              description={t("balances.columnDescriptions.unrealizedPnl")}
+            >
+              {t("common:fields.unrealizedPnl")}
             </ColumnHeader>
           </TableHead>
           <TableHead>

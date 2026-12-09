@@ -25,10 +25,12 @@ import (
 	"go.openpit.dev/openpit/accountadjustment"
 	"go.openpit.dev/openpit/asyncengine"
 	"go.openpit.dev/openpit/model"
+	"go.openpit.dev/openpit/param"
 
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/engine"
 	"go.openpit.dev/officer/framework/store"
+	"go.openpit.dev/officer/internal/pnl"
 )
 
 type adjustmentChainState struct {
@@ -686,9 +688,29 @@ func (n *localNode) ListBalanceRows(
 	if err := filter.Validate(); err != nil {
 		return store.BalanceListPage{}, err
 	}
+	var eng engine.Engine
+	if filter.IncludeUnrealizedPnl {
+		var release func()
+		eng, release = n.beginLaneRead()
+		defer release()
+	}
 	balances, err := n.realm.ListBalanceRows(ctx, filter)
 	if err != nil {
 		return store.BalanceListPage{}, fmt.Errorf("list balance rows: %w", err)
+	}
+	if filter.IncludeUnrealizedPnl {
+		for i := range balances.Rows {
+			row := &balances.Rows[i]
+			row.UnrealizedPnl, row.UnrealizedPnlHaltReason, err = pnl.Unrealized(
+				row.Balance, func(base, quote string) (param.Price, bool, error) {
+					return eng.AccountingMark(ctx, row.Balance.Account, base, quote)
+				},
+			)
+			if err != nil {
+				return store.BalanceListPage{}, fmt.Errorf(
+					"value balance %s/%s: %w", row.Balance.Account, row.Balance.Asset, err)
+			}
+		}
 	}
 	return balances, nil
 }

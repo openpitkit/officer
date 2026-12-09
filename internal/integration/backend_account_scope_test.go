@@ -1081,7 +1081,9 @@ func listScopeSites() []listScopeSite {
 				return err
 			},
 			reached: func(fn *fakeNode) any { return fn.lastBalanceFilter },
-			want:    store.BalanceListFilter{Account: pattern, Restriction: scopeRestriction},
+			want: store.BalanceListFilter{
+				Account: pattern, Restriction: scopeRestriction, IncludeUnrealizedPnl: true,
+			},
 		},
 		{
 			name:      "ListBalances",

@@ -361,7 +361,6 @@
     "pnl": "P&L",
     "unrealizedPnl": "P&L não realizado",
     "realizedPnl": "P&L realizado",
-    "markToMarket": "Marcação a mercado",
     "timeInForce": "Validade",
     "actions": "Ações"
   },
@@ -394,8 +393,6 @@
     "unrealizedPnlShort": "P&L não realizado",
     "realizedPnl": "P&L realizado",
     "realizedPnlShort": "P&L realizado",
-    "markToMarket": "Marcação a mercado",
-    "markToMarketShort": "MTM",
     "timeInForce": "Validade",
     "timeInForceShort": "TIF"
   },
