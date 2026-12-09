@@ -2004,6 +2004,35 @@ function BalanceEditRow({
             </span>
           </div>
         </TableCell>
+        <TableCell
+          className={cn("nums text-right text-xs", pnlClass(b.realizedPnl))}
+        >
+          {/* A halted P&L holds no current number, so none is shown and there
+              is nothing to denominate; otherwise the figure carries the
+              account currency it is expressed in. */}
+          {haltText ? (
+            <PnlHaltMarker text={haltText} />
+          ) : (
+            <DenominatedAmount
+              value={b.realizedPnl}
+              currency={b.accountCurrency}
+              signed
+            />
+          )}
+        </TableCell>
+        <TableCell
+          className={cn("nums text-right text-xs", pnlClass(b.unrealizedPnl))}
+        >
+          {unrealizedHaltText ? (
+            <PnlHaltMarker text={unrealizedHaltText} />
+          ) : (
+            <DenominatedAmount
+              value={b.unrealizedPnl}
+              currency={b.accountCurrency}
+              signed
+            />
+          )}
+        </TableCell>
         <TableCell className="nums text-right text-xs">
           {formatDecimal(b.available)}
         </TableCell>
@@ -2044,35 +2073,6 @@ function BalanceEditRow({
             value={b.averageEntryPrice}
             currency={b.accountCurrency}
           />
-        </TableCell>
-        <TableCell
-          className={cn("nums text-right text-xs", pnlClass(b.realizedPnl))}
-        >
-          {/* A halted P&L holds no current number, so none is shown and there
-              is nothing to denominate; otherwise the figure carries the
-              account currency it is expressed in. */}
-          {haltText ? (
-            <PnlHaltMarker text={haltText} />
-          ) : (
-            <DenominatedAmount
-              value={b.realizedPnl}
-              currency={b.accountCurrency}
-              signed
-            />
-          )}
-        </TableCell>
-        <TableCell
-          className={cn("nums text-right text-xs", pnlClass(b.unrealizedPnl))}
-        >
-          {unrealizedHaltText ? (
-            <PnlHaltMarker text={unrealizedHaltText} />
-          ) : (
-            <DenominatedAmount
-              value={b.unrealizedPnl}
-              currency={b.accountCurrency}
-              signed
-            />
-          )}
         </TableCell>
         <TableCell className="text-xs text-muted-lt">
           <SplitTime iso={b.updatedAt} />
@@ -2271,6 +2271,22 @@ function BalancesTable({
             />
           </TableHead>
           <TableHead className="text-right">
+            <ColumnHeader
+              align="right"
+              description={t("balances.columnDescriptions.realizedPnl")}
+            >
+              {t("balances.columns.realizedPnl")}
+            </ColumnHeader>
+          </TableHead>
+          <TableHead className="text-right">
+            <ColumnHeader
+              align="right"
+              description={t("balances.columnDescriptions.unrealizedPnl")}
+            >
+              {t("common:fields.unrealizedPnl")}
+            </ColumnHeader>
+          </TableHead>
+          <TableHead className="text-right">
             <SortableHeader
               field="available"
               label={t("balances.columns.available")}
@@ -2321,22 +2337,6 @@ function BalancesTable({
               description={t("balances.columnDescriptions.avgEntryPrice")}
             >
               {t("balances.columns.avgEntryPrice")}
-            </ColumnHeader>
-          </TableHead>
-          <TableHead className="text-right">
-            <ColumnHeader
-              align="right"
-              description={t("balances.columnDescriptions.realizedPnl")}
-            >
-              {t("balances.columns.realizedPnl")}
-            </ColumnHeader>
-          </TableHead>
-          <TableHead className="text-right">
-            <ColumnHeader
-              align="right"
-              description={t("balances.columnDescriptions.unrealizedPnl")}
-            >
-              {t("common:fields.unrealizedPnl")}
             </ColumnHeader>
           </TableHead>
           <TableHead>

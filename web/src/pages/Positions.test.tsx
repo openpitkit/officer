@@ -1990,12 +1990,16 @@ describe("Positions unrealized P&L", () => {
     expect(balanceCell()).toHaveTextContent(/^-$/);
   });
 
-  it("labels the unsortable column after realized P&L and describes the snapshot", () => {
+  it("keeps the P&L columns next to the asset and describes the snapshot", () => {
     renderPositions();
 
     const table = within(screen.getByRole("table"));
     const headers = table.getAllByRole("columnheader");
     const realized = table.getByRole("columnheader", { name: "Realized P&L" });
+    const asset = headers.find((header) =>
+      within(header).queryByRole("button", { name: "Sort by Asset" }),
+    );
+    expect(headers[headers.indexOf(realized) - 1]).toBe(asset);
     const unrealized = headers[headers.indexOf(realized) + 1];
     expect(unrealized).toHaveAccessibleName("Unrealized P&L");
     expect(
