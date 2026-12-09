@@ -18,6 +18,7 @@
 package integration_test
 
 import (
+	"encoding/json"
 	"maps"
 	"slices"
 	"strings"
@@ -247,5 +248,45 @@ func requireRejectReasonsInText(t *testing.T, isErr bool, text string, fragments
 		if !strings.Contains(text, fragment) {
 			t.Errorf("text %q lacks %q", text, fragment)
 		}
+	}
+}
+
+func TestStandaloneQuotesTextCarriesStructuredContent(t *testing.T) {
+	app, session, _ := standaloneSession(t, "multi")
+	ctx := testCtx(t)
+	svc := app.Service()
+	for _, code := range []string{"BASE", "CASH"} {
+		if _, err := svc.CreateAsset(ctx, domain.Asset{Code: code}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	instance, err := svc.CreateMarketDataInstance(ctx, domain.MarketDataInstance{Provider: domain.MarketDataProviderBYO, Label: "Fixture", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.UpsertMarketDataInstrument(ctx, domain.MarketDataInstrument{Instance: instance.ExternalID, ExternalSymbol: "fixture", BaseAsset: "BASE", QuoteAsset: "CASH", ManualPrice: "2.5", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RestartMarketData(ctx); err != nil {
+		t.Fatal(err)
+	}
+	result, wire := callSessionTool(t, session, "list_market_data_quotes", map[string]any{"pair": map[string]string{"baseAsset": "BASE", "quoteAsset": "CASH"}})
+	requireNotToolError(t, result.IsError)
+	requireTextCarriesStructuredContent(t, "list_market_data_quotes", textContent(result.Content), wire)
+	var quotes struct {
+		Quotes []struct {
+			Status, Mark, AsOf string
+			Manual, Derived    bool
+		}
+	}
+	if err := json.Unmarshal(wire, &quotes); err != nil {
+		t.Fatal(err)
+	}
+	if len(quotes.Quotes) != 1 {
+		t.Fatalf("quotes = %s", wire)
+	}
+	q := quotes.Quotes[0]
+	if q.Status != "fresh" || q.Mark != "2.5" || q.AsOf == "" || !q.Manual || q.Derived {
+		t.Fatalf("quote = %s", wire)
 	}
 }

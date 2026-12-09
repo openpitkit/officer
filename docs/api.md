@@ -400,6 +400,19 @@ with no fee account on a provider with unlinked fees while exactly one could
 before, as the connection's venue fees would then be skipped instead of
 debited; any other revoke, a disable and a label-only update pass.
 
+### Quotes by connection
+
+The standalone `list_market_data_quotes` tool reads each configured instrument
+and its applied synthetic inverse, optionally filtered by
+`pair: {baseAsset, quoteAsset}`. Each row identifies the connection, symbol
+and pair. A `fresh` or `stale` row carries the available decimal price fields,
+source and receipt timestamps, and source age in milliseconds. Disabled and
+unquoted instruments have no prices. `manual` identifies BYO data and
+`derived` identifies an inverse. Stale quotes are excluded from engine
+pricing. Use `check_order` for one order. With no enabled source the call
+returns `market_data_not_configured`. An unconfigured pair returns `not_found`.
+Operators are responsible for permission to provide their feeds to agents.
+
 ### List tools
 
 `list_orders`, `list_trades`, `list_balances`, `list_accounts` and `list_groups` are read-only

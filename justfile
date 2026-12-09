@@ -38,7 +38,7 @@ golangci_lint_cache := env_var_or_default("GOLANGCI_LINT_CACHE", justfile_direct
 go_packages := ". ./accountmode ./backuprestore ./web ./httpapi/... ./mcptools/... ./engine/... ./signing/... ./framework/... ./internal/... ./cmd/... ./examples/..."
 # SQLite integration tests need more than Go's default per-package timeout on Windows.
 go_test_timeout := if os_family() == "windows" { "30m" } else { "10m" }
-go_dirs := "register.go register_test.go initial_setup.go nonrelease.go nonrelease_test.go web/dist.go accountmode backuprestore httpapi mcptools engine signing framework internal cmd examples checks/semgrep/testdata"
+go_dirs := "market_data_quotes.go market_data_quotes_test.go standalone_tools.go register.go register_test.go initial_setup.go nonrelease.go nonrelease_test.go web/dist.go accountmode backuprestore httpapi mcptools engine signing framework internal cmd examples checks/semgrep/testdata"
 export GOTOOLCHAIN := go_toolchain
 export GOCACHE := go_cache
 export GOLANGCI_LINT_CACHE := golangci_lint_cache

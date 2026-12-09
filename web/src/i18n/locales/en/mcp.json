@@ -95,6 +95,10 @@
     },
     "get_credential_storage": {
       "description": "Read whether stored credentials are sealed and which hold plaintext keys."
+    },
+    "list_market_data_quotes": {
+      "title": "List market data quotes",
+      "description": "Read quotes and freshness by market data connection."
     }
   },
   "connect": {

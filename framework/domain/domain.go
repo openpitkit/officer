@@ -96,7 +96,9 @@ var (
 	// whose candidate records contain a target without a captured identity.
 	ErrAuditIdentityUnavailable = registerSentinel(errors.New("audit target identity unavailable"))
 	ErrNotFound                 = registerSentinel(errors.New("not found"))
-	ErrAlreadyExists            = registerSentinel(errors.New("already exists"))
+	// ErrMarketDataNotConfigured reports that no configured price source is enabled.
+	ErrMarketDataNotConfigured = registerSentinel(errors.New("no enabled market data source"))
+	ErrAlreadyExists           = registerSentinel(errors.New("already exists"))
 	// ErrLimitExists marks a barrier add at an occupied key (409 limit_exists).
 	ErrLimitExists = registerSentinel(errors.New("limit already exists; change it instead"))
 	ErrInvalid     = registerSentinel(errors.New("invalid"))

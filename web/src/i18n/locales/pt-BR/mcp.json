@@ -95,6 +95,10 @@
     },
     "get_credential_storage": {
       "description": "Ler se as credenciais armazenadas estão criptografadas e quais contêm chaves em texto claro."
+    },
+    "list_market_data_quotes": {
+      "title": "Listar cotações",
+      "description": "Consultar as cotações e sua atualidade por conexão de dados de mercado."
     }
   },
   "connect": {

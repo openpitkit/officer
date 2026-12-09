@@ -629,6 +629,29 @@ func AddTool[In, Out any](server *sdkmcp.Server, tool *sdkmcp.Tool, handler sdkm
 	server.AddTool(tool, handler)
 }
 
+// ToolError reports err, an error from the Source, as "<code>: <message>" with
+// the code and message REST answers for it. REST returns the candidates of an
+// ambiguous destination and the dependents blocking a delete as members; the
+// text lists them instead, each candidate as "<connection> (<label>)" and each
+// dependent as "<kind> (<count>)".
+func ToolError(err error) error {
+	public := httpx.DescribeErr(err)
+	message := public.Message
+	var ambiguous *backend.DestinationAmbiguousError
+	if public.Code == "destination_ambiguous" && errors.As(err, &ambiguous) {
+		for _, c := range ambiguous.Candidates {
+			message += fmt.Sprintf("; %s (%s)", c.Connection.String(), c.Label)
+		}
+	}
+	var dependents domain.HasDependentsError
+	if public.Code == "has_dependents" && errors.As(err, &dependents) {
+		for _, d := range dependents.Dependents {
+			message += fmt.Sprintf("; %s (%d)", d.Kind, d.Count)
+		}
+	}
+	return fmt.Errorf("%s: %s", public.Code, message)
+}
+
 // PublicToolError carries a handler's public REST body and client-visible message.
 type PublicToolError struct {
 	Body    any
