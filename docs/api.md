@@ -600,8 +600,8 @@ price.
 
 ## Order review
 
-A review-mode rule can return `verdict: review` with `reviews` (the rule marks
-and their `mode`). The order waits in `awaiting_review` without being sent.
+When a submission returns `verdict: review`, `reviews` contains the rule marks
+and their `mode`. The order waits in `awaiting_review` without being sent.
 Funds are held if and only if the review has at least one mark and every mark
 is `review_with_hold`; any
 `review_without_hold` mark means nothing is held. `review.held` on
@@ -611,7 +611,9 @@ delivery on acceptance, including after operator approval of a waiting order.
 
 Check returns `verdict` (`accept`, `review` or `reject`) and any marks.
 `passed` is true on accept and review. `held` is true only when this review
-would hold funds on submission. The check creates no order and reserves nothing.
+would hold funds on a permitted submission with the same risk result. The check
+creates no order and reserves nothing. Submission runs its own risk check.
+A disabled or unauthorized MCP `submit_order` creates no order.
 
 `GET /orders/{id}` includes `review` only while waiting: `held`, `marks`, the last
 failed confirmation (`lastConfirm`, or null), and the stored trading

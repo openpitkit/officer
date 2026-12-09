@@ -70,7 +70,7 @@
       "description": "List account groups with filters, including the trading-connection filter, sorting and paging."
     },
     "check_order": {
-      "description": "Preview the pre-trade verdict (accept, review or reject) without creating an order or reserving funds."
+      "description": "Preview the current pre-trade verdict (accept, review or reject) without creating an order or reserving funds."
     },
     "add_limit": {
       "description": "Add a risk barrier at a new address. A duplicate returns limit_exists. update_limit changes an existing barrier."

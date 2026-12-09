@@ -70,7 +70,7 @@
       "description": "Listar grupos de contas com filtros, incluindo o filtro por conexão de negociação, ordenação e paginação."
     },
     "check_order": {
-      "description": "A verificação pré-negociação indica se a ordem seria aceita, ficaria pendente de revisão pelo operador ou seria rejeitada. A verificação não cria uma ordem nem reserva fundos."
+      "description": "A verificação pré-negociação informa a decisão de risco atual: aceitação, revisão pelo operador ou rejeição. A verificação não cria uma ordem nem reserva fundos."
     },
     "add_limit": {
       "description": "Adicionar uma barreira de risco em um novo endereço. Se já houver uma barreira nesse endereço, a operação retorna limit_exists. update_limit altera uma barreira existente."

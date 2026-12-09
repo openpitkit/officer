@@ -133,7 +133,7 @@ func TestCatalogParity(t *testing.T) {
 		{
 			Name:             "check_order",
 			Title:            "Check order",
-			AgentDescription: "Preview the pre-trade verdict (accept, review or reject) without creating an order or reserving funds.",
+			AgentDescription: "Preview the current pre-trade verdict (accept, review or reject) without creating an order or reserving funds.",
 			Mutating:         false,
 			Protective:       false,
 			Implemented:      true,
