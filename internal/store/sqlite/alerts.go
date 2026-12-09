@@ -136,7 +136,7 @@ func insertAlert(ctx context.Context, db sqlExecer, e alerts.Event) error {
 	}
 	if n == 0 {
 		if e.Type == "agent_message" {
-			return fmt.Errorf("agent alert not created (limit of 20 open agent alerts, acknowledgement frees a slot): %w", domain.ErrConflict)
+			return fmt.Errorf("agent alert not created: sending requires fewer than 20 open agent messages: %w", domain.ErrConflict)
 		}
 		return fmt.Errorf("store: alert already resolved: %w", domain.ErrConflict)
 	}

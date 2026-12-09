@@ -109,7 +109,7 @@ func registerNotifyOperator(reg *frameworkmcp.ToolRegistry, s *alerts.Service) {
 	d := frameworkmcp.ToolDescriptor{
 		Name:             "notify_operator",
 		Title:            "Notify operator",
-		Description:      "Send a plain-text alert labelled as written by an AI agent. At most 20 agent alerts can remain open. Acknowledgement has no trading effect.",
+		Description:      "Send a plain-text alert labelled as written by an AI agent. Sending requires fewer than 20 open agent messages. Acknowledgement has no trading effect.",
 		AgentDescription: "Send a labelled AI agent message to the operator.",
 		Mutating:         true,
 		Implemented:      true,

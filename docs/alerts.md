@@ -174,8 +174,8 @@ Officer registers it only with its built-in SQLite realm handle, including
 when a replacement store factory returns that handle. It accepts a
 single-line `title` (1-120 Unicode code points) and optional plain `text`
 (up to 2000 code points, with line feeds). Officer assigns the ID, time,
-source and `agent_message` type. At most 20 agent messages may be open.
-Acknowledge one before sending another. Acknowledgement has no trading effect.
+source and `agent_message` type. Sending requires fewer than 20 open agent
+messages. Acknowledgement has no trading effect.
 
 A successful call returns the server-assigned `id`. If Officer stored the
 message but could not confirm delivery and its receipts, the result also

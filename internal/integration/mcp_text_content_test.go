@@ -415,7 +415,7 @@ func TestStandaloneNotificationQuotaRefusal(t *testing.T) {
 		requireNotToolError(t, result.IsError)
 	}
 	result, _ := callSessionTool(t, session, "notify_operator", map[string]string{"title": "Overflow"})
-	if !result.IsError || !strings.HasPrefix(textContent(result.Content), "conflict: agent alert not created") || !strings.Contains(textContent(result.Content), "acknowledge") {
+	if !result.IsError || !strings.HasPrefix(textContent(result.Content), "conflict: agent alert not created: sending requires fewer than 20 open agent messages") {
 		t.Fatalf("quota refusal = %+v", result)
 	}
 }
