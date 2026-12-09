@@ -58,6 +58,9 @@ func TestServeOpenAPISpec(t *testing.T) {
 		t.Fatal("body does not look like an OpenAPI spec")
 	}
 	body := rec.Body.String()
+	if !strings.Contains(body, "read-only commands, send_paper_order and notify_operator on") {
+		t.Fatal("GET /mcp-access does not document the enabled mutating commands")
+	}
 	limitScopeQuery := `        - name: scope
           in: query
           description: Filter by exact policy scope.
