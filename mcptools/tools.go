@@ -207,7 +207,7 @@ func RegisterTools(reg *frameworkmcp.ToolRegistry, src frameworkmcp.Source) {
 		listBalancesToolName,
 		"List balances",
 		listBalancesToolDescription,
-		"List balances with account and asset filters, each position's unrealized P&L, and paging.",
+		"Filter Positions by account, group, asset, amounts or update time. Sort and page through matching rows, including those with only held funds or only realized P&L. Positions show unrealized P&L when available.",
 		false,
 		false,
 		true,
@@ -748,7 +748,7 @@ type checkOrderInput struct {
 
 type checkOrderOutput struct {
 	Verdict           domain.Verdict         `json:"verdict" jsonschema:"Current pre-trade decision: accept, review or reject"`
-	Held              bool                   `json:"held" jsonschema:"Whether a permitted submission with the same risk result would hold funds; the check reserves nothing"`
+	Held              bool                   `json:"held" jsonschema:"True if a permitted submission with the same risk result would hold funds while awaiting review. False for accept and reject. The check reserves nothing."`
 	WouldBlock        *checkOrderBlockDTO    `json:"wouldBlock"`
 	Rejects           []httpx.OrderRejectDTO `json:"rejects"`
 	Reviews           []httpx.ReviewMarkDTO  `json:"reviews,omitempty"`

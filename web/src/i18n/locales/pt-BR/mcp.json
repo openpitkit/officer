@@ -60,7 +60,7 @@
       "description": "Listar negócios com filtros, incluindo o filtro por conexão de negociação, ordenação e paginação."
     },
     "list_balances": {
-      "description": "Listar saldos com filtros por conta e ativo, o P&L não realizado de cada posição e paginação.",
+      "description": "Filtrar posições por conta, grupo, ativo, valores ou data de atualização. Os resultados podem ser ordenados e paginados e incluem linhas apenas com saldo retido ou apenas com P&L realizado. As posições mostram o P&L não realizado quando disponível.",
       "title": "Listar saldos"
     },
     "list_accounts": {
