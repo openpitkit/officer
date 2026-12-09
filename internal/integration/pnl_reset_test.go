@@ -66,7 +66,7 @@ func TestLocalNode_ResetPostEnginePersistenceFailureInvokesFatalShutdown(t *test
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = n.Close() })
-	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk", Currency: "USD"}, auth.SystemCaller()); err != nil {
+	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk", Currency: "USD"}, auth.SystemCaller(), domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 	seedResetPosition(t, n, "desk")
@@ -103,7 +103,7 @@ func TestLocalNode_ResetAndFillSerializeWithoutLostPnl(t *testing.T) {
 	n, realm := newLocalNode(t)
 	ctx := systemCtx()
 	caller := auth.SystemCaller()
-	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk", Currency: "USD"}, caller); err != nil {
+	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk", Currency: "USD"}, caller, domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 	seedResetPosition(t, n, "desk")
@@ -170,7 +170,7 @@ func TestLocalNode_ForceAccountPnlResetRetainsHoldingsHistoryAndLatch(t *testing
 	n, realm := newLocalNode(t)
 	ctx := systemCtx()
 	caller := auth.SystemCaller()
-	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk", Currency: "USD"}, caller); err != nil {
+	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk", Currency: "USD"}, caller, domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 	seedResetPosition(t, n, "desk")
@@ -246,7 +246,7 @@ func TestLocalNode_ForceResetUnsetAndRestoredHalt(t *testing.T) {
 	n, realm := newLocalNode(t)
 	ctx := systemCtx()
 	caller := auth.SystemCaller()
-	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "unset", Currency: "USD"}, caller); err != nil {
+	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "unset", Currency: "USD"}, caller, domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 	reset := n.(node.AccountPnlResetter)
@@ -282,7 +282,7 @@ func TestLocalNode_ResetReceiptSurvivesRenameAndFullRestore(t *testing.T) {
 	n, realm := newLocalNode(t)
 	ctx := systemCtx()
 	caller := auth.SystemCaller()
-	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk", Currency: "USD"}, caller); err != nil {
+	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk", Currency: "USD"}, caller, domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 	seedResetPosition(t, n, "desk")

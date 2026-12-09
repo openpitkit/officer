@@ -62,7 +62,7 @@ func TestLocalNode_GroupCreateEmergencyRebuildFailureIsFatal(t *testing.T) {
 	_, err := n.CreateGroup(ctx, NewMutationKey(), domain.AccountGroup{
 		Code:     "desk",
 		Currency: "USD",
-	}, testCaller)
+	}, testCaller, domain.MissingAssetCreate)
 	if err == nil {
 		t.Fatal("CreateGroup succeeded, want stopped-driver failure")
 	}
@@ -126,7 +126,7 @@ func TestLocalNode_CreateAccountWithoutRuntimeDoesNotReread(t *testing.T) {
 	created, err := n.CreateAccount(
 		ctx, NewMutationKey(),
 		domain.Account{Code: "plain"},
-		testCaller,
+		testCaller, domain.MissingAssetCreate,
 	)
 	if err != nil {
 		t.Fatalf("CreateAccount: %v", err)
@@ -156,7 +156,7 @@ func TestLocalNode_CreateAccountPreEngineReadFailureSkipsRebuild(
 		Code:        "blocked",
 		Blocked:     true,
 		BlockReason: "risk",
-	}, testCaller)
+	}, testCaller, domain.MissingAssetCreate)
 	if !errors.Is(err, cause) || !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("CreateAccount error = %v, want original classified read failure", err)
 	}
@@ -186,7 +186,7 @@ func TestLocalNode_CreateGroupPreEngineReadFailureSkipsRebuild(t *testing.T) {
 		Code:        "blocked",
 		Blocked:     true,
 		BlockReason: "risk",
-	}, testCaller)
+	}, testCaller, domain.MissingAssetCreate)
 	if !errors.Is(err, cause) || !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("CreateGroup error = %v, want original classified read failure", err)
 	}
@@ -231,19 +231,19 @@ func TestLocalNode_GroupCurrencyChainUpdatesWithoutRebuild(t *testing.T) {
 	seedTestPrincipal(t, n)
 
 	if _, err := n.CreateGroup(
-		ctx, NewMutationKey(), domain.AccountGroup{Code: "desk"}, testCaller,
+		ctx, NewMutationKey(), domain.AccountGroup{Code: "desk"}, testCaller, domain.MissingAssetCreate,
 	); err != nil {
 		t.Fatalf("CreateGroup: %v", err)
 	}
 	if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
 		Code: "account", GroupCode: "desk",
-	}, testCaller); err != nil {
+	}, testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
-	if err := n.SetGroupCurrency(ctx, NewMutationKey(), "desk", "EUR", testCaller); err != nil {
+	if err := n.SetGroupCurrency(ctx, NewMutationKey(), "desk", "EUR", testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("SetGroupCurrency initial: %v", err)
 	}
-	if err := n.SetGroupCurrency(ctx, NewMutationKey(), "desk", "USD", testCaller); err != nil {
+	if err := n.SetGroupCurrency(ctx, NewMutationKey(), "desk", "USD", testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("SetGroupCurrency update: %v", err)
 	}
 	group, ok, err := n.realm.GetGroup(ctx, "desk")
@@ -285,7 +285,7 @@ func TestLocalNode_GroupBlockChainUpdatesWithoutRebuild(t *testing.T) {
 	n := nodeRaw.(*localNode)
 	seedTestPrincipal(t, n)
 	if _, err := n.CreateGroup(
-		ctx, NewMutationKey(), domain.AccountGroup{Code: "desk"}, testCaller,
+		ctx, NewMutationKey(), domain.AccountGroup{Code: "desk"}, testCaller, domain.MissingAssetCreate,
 	); err != nil {
 		t.Fatalf("CreateGroup: %v", err)
 	}
@@ -308,7 +308,7 @@ func TestLocalNode_AccountRenameFailureCompensatesWithoutRebuild(t *testing.T) {
 	n, st := newTestNode(t, eng)
 	ctx := context.Background()
 	if _, err := n.CreateAccount(
-		ctx, NewMutationKey(), domain.Account{Code: "account-old"}, testCaller,
+		ctx, NewMutationKey(), domain.Account{Code: "account-old"}, testCaller, domain.MissingAssetCreate,
 	); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
@@ -339,7 +339,7 @@ func TestLocalNode_GroupRenameFailureCompensatesWithoutRebuild(t *testing.T) {
 	n, st := newTestNode(t, eng)
 	ctx := context.Background()
 	if _, err := n.CreateGroup(
-		ctx, NewMutationKey(), domain.AccountGroup{Code: "desk-old"}, testCaller,
+		ctx, NewMutationKey(), domain.AccountGroup{Code: "desk-old"}, testCaller, domain.MissingAssetCreate,
 	); err != nil {
 		t.Fatalf("CreateGroup: %v", err)
 	}
@@ -376,14 +376,14 @@ func TestLocalNode_AccountGroupCRUDRebuildsForCascadeDelete(t *testing.T) {
 	createdGroup, err := n.CreateGroup(ctx, NewMutationKey(), domain.AccountGroup{
 		Code:     "desk-old",
 		Currency: "USD",
-	}, testCaller)
+	}, testCaller, domain.MissingAssetCreate)
 	if err != nil {
 		t.Fatalf("CreateGroup: %v", err)
 	}
 	createdAccount, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
 		Code:      "account-old",
 		GroupCode: createdGroup.Code,
-	}, testCaller)
+	}, testCaller, domain.MissingAssetCreate)
 	if err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
@@ -434,10 +434,10 @@ func TestLocalNode_AccountGroupCRUDRebuildsForCascadeDelete(t *testing.T) {
 	); err != nil {
 		t.Fatalf("SetGroupBlocked: %v", err)
 	}
-	if err := n.SetGroupCurrency(ctx, NewMutationKey(), updatedGroup.Code, "EUR", testCaller); err != nil {
+	if err := n.SetGroupCurrency(ctx, NewMutationKey(), updatedGroup.Code, "EUR", testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("SetGroupCurrency: %v", err)
 	}
-	if err := n.SetDefaultGroupCurrency(ctx, NewMutationKey(), "USD", testCaller); err != nil {
+	if err := n.SetDefaultGroupCurrency(ctx, NewMutationKey(), "USD", testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("SetDefaultGroupCurrency: %v", err)
 	}
 	next := newFakeEngine()
@@ -480,7 +480,7 @@ func TestLocalNode_AccountRenameKeepsDependentsOnStableEngineIdentity(t *testing
 	created, err := n.CreateAccount(
 		ctx, NewMutationKey(),
 		domain.Account{Code: "account-old", Title: "Before"},
-		testCaller,
+		testCaller, domain.MissingAssetCreate,
 	)
 	if err != nil {
 		t.Fatalf("CreateAccount: %v", err)
@@ -559,14 +559,14 @@ func TestLocalNode_SetAccountGroupSectionRereadFailureKeepsPreviousGroup(
 
 	for _, code := range []string{"desk-old", "desk-new"} {
 		if _, err := n.CreateGroup(
-			ctx, NewMutationKey(), domain.AccountGroup{Code: code}, testCaller,
+			ctx, NewMutationKey(), domain.AccountGroup{Code: code}, testCaller, domain.MissingAssetCreate,
 		); err != nil {
 			t.Fatalf("CreateGroup(%s): %v", code, err)
 		}
 	}
 	if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
 		Code: "account", GroupCode: "desk-old",
-	}, testCaller); err != nil {
+	}, testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	// The third account read is the reread inside the exclusive section, before
@@ -615,14 +615,14 @@ func TestLocalNode_SetAccountGroupEngineFailureRebuilds(t *testing.T) {
 
 	for _, code := range []string{"desk-old", "desk-new"} {
 		if _, err := n.CreateGroup(
-			ctx, NewMutationKey(), domain.AccountGroup{Code: code}, testCaller,
+			ctx, NewMutationKey(), domain.AccountGroup{Code: code}, testCaller, domain.MissingAssetCreate,
 		); err != nil {
 			t.Fatalf("CreateGroup(%s): %v", code, err)
 		}
 	}
 	if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
 		Code: "account", GroupCode: "desk-old",
-	}, testCaller); err != nil {
+	}, testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	// Every engine call now fails, so the move fails once the engine is entered
@@ -798,20 +798,20 @@ func TestLocalNode_ClearAccountCurrencyRevealsCurrentGroupCurrency(t *testing.T)
 
 	if _, err := n.CreateGroup(ctx, NewMutationKey(), domain.AccountGroup{
 		Code: "desk", Currency: "USD",
-	}, testCaller); err != nil {
+	}, testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateGroup: %v", err)
 	}
 	account, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
 		Code: "account", GroupCode: "desk",
-	}, testCaller)
+	}, testCaller, domain.MissingAssetCreate)
 	if err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
-	if err := n.SetGroupCurrency(ctx, NewMutationKey(), "desk", "EUR", testCaller); err != nil {
+	if err := n.SetGroupCurrency(ctx, NewMutationKey(), "desk", "EUR", testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("SetGroupCurrency(EUR): %v", err)
 	}
 	if err := n.SetAccountCurrency(
-		ctx, NewMutationKey(), account.Code, "GBP", testCaller,
+		ctx, NewMutationKey(), account.Code, "GBP", testCaller, domain.MissingAssetCreate,
 	); err != nil {
 		t.Fatalf("SetAccountCurrency(GBP): %v", err)
 	}
@@ -821,7 +821,7 @@ func TestLocalNode_ClearAccountCurrencyRevealsCurrentGroupCurrency(t *testing.T)
 	}
 	assertFakeEffectiveCurrency(t, eng, account.Code, "GBP")
 	if err := n.SetAccountCurrency(
-		ctx, NewMutationKey(), account.Code, "", testCaller,
+		ctx, NewMutationKey(), account.Code, "", testCaller, domain.MissingAssetCreate,
 	); err != nil {
 		t.Fatalf("ClearAccountCurrency: %v", err)
 	}
@@ -844,7 +844,7 @@ func TestLocalNode_ForcedDeleteGroupAuditsDetachedAccounts(t *testing.T) {
 
 	if _, err := n.CreateGroup(ctx, NewMutationKey(), domain.AccountGroup{
 		Code: "desk", Currency: "USD",
-	}, testCaller); err != nil {
+	}, testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateGroup: %v", err)
 	}
 	// Each member owns its currency, so detaching them changes no effective
@@ -853,7 +853,7 @@ func TestLocalNode_ForcedDeleteGroupAuditsDetachedAccounts(t *testing.T) {
 	for _, code := range []domain.AccountID{"member-a", "member-b"} {
 		if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
 			Code: code, GroupCode: "desk", Currency: "USD",
-		}, testCaller); err != nil {
+		}, testCaller, domain.MissingAssetCreate); err != nil {
 			t.Fatalf("CreateAccount(%s): %v", code, err)
 		}
 	}
@@ -942,7 +942,7 @@ func TestLocalNode_DeleteGroupBuildFailureLeavesStoreAndEngineUntouched(t *testi
 	n, probe := newRebuildProbeNode(t, eng)
 	ctx := context.Background()
 
-	if _, err := n.CreateGroup(ctx, NewMutationKey(), domain.AccountGroup{Code: "desk"}, testCaller); err != nil {
+	if _, err := n.CreateGroup(ctx, NewMutationKey(), domain.AccountGroup{Code: "desk"}, testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateGroup: %v", err)
 	}
 	if _, err := n.PutSpotFundsPnlBoundsLimit(ctx, NewMutationKey(), domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject,
@@ -998,7 +998,7 @@ func TestLocalNode_ImplicitGroupPublicationStaysOnline(t *testing.T) {
 	n, probe := newRebuildProbeNode(t, eng)
 	ctx := context.Background()
 
-	account, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{Code: "account"}, testCaller)
+	account, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{Code: "account"}, testCaller, domain.MissingAssetCreate)
 	if err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
@@ -1027,7 +1027,7 @@ func TestLocalNode_DeleteAccountStillRebuilds(t *testing.T) {
 	n, probe := newRebuildProbeNode(t, eng)
 	ctx := context.Background()
 
-	account, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{Code: "retire-me"}, testCaller)
+	account, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{Code: "retire-me"}, testCaller, domain.MissingAssetCreate)
 	if err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
@@ -1068,11 +1068,11 @@ func TestLocalNode_GroupOperationsWaitForLaneWork(t *testing.T) {
 			name: "account group move",
 			prepare: func(ctx context.Context, n *localNode) error {
 				if _, err := n.CreateGroup(
-					ctx, NewMutationKey(), domain.AccountGroup{Code: "desk"}, testCaller,
+					ctx, NewMutationKey(), domain.AccountGroup{Code: "desk"}, testCaller, domain.MissingAssetCreate,
 				); err != nil {
 					return err
 				}
-				_, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("mover"), testCaller)
+				_, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("mover"), testCaller, domain.MissingAssetCreate)
 				return err
 			},
 			run: func(ctx context.Context, n *localNode) error {
@@ -1085,12 +1085,12 @@ func TestLocalNode_GroupOperationsWaitForLaneWork(t *testing.T) {
 			name: "group currency",
 			prepare: func(ctx context.Context, n *localNode) error {
 				_, err := n.CreateGroup(
-					ctx, NewMutationKey(), domain.AccountGroup{Code: "desk", Currency: "USD"}, testCaller,
+					ctx, NewMutationKey(), domain.AccountGroup{Code: "desk", Currency: "USD"}, testCaller, domain.MissingAssetCreate,
 				)
 				return err
 			},
 			run: func(ctx context.Context, n *localNode) error {
-				return n.SetGroupCurrency(ctx, NewMutationKey(), "desk", "EUR", testCaller)
+				return n.SetGroupCurrency(ctx, NewMutationKey(), "desk", "EUR", testCaller, domain.MissingAssetCreate)
 			},
 		},
 		{
@@ -1098,7 +1098,7 @@ func TestLocalNode_GroupOperationsWaitForLaneWork(t *testing.T) {
 			prepare: func(context.Context, *localNode) error { return nil },
 			run: func(ctx context.Context, n *localNode) error {
 				_, err := n.CreateGroup(
-					ctx, NewMutationKey(), domain.AccountGroup{Code: "desk", Currency: "USD"}, testCaller,
+					ctx, NewMutationKey(), domain.AccountGroup{Code: "desk", Currency: "USD"}, testCaller, domain.MissingAssetCreate,
 				)
 				return err
 			},
@@ -1107,14 +1107,14 @@ func TestLocalNode_GroupOperationsWaitForLaneWork(t *testing.T) {
 			name: "created account membership",
 			prepare: func(ctx context.Context, n *localNode) error {
 				_, err := n.CreateGroup(
-					ctx, NewMutationKey(), domain.AccountGroup{Code: "desk"}, testCaller,
+					ctx, NewMutationKey(), domain.AccountGroup{Code: "desk"}, testCaller, domain.MissingAssetCreate,
 				)
 				return err
 			},
 			run: func(ctx context.Context, n *localNode) error {
 				_, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
 					Code: "joiner", GroupCode: "desk",
-				}, testCaller)
+				}, testCaller, domain.MissingAssetCreate)
 				return err
 			},
 		},
@@ -1125,7 +1125,7 @@ func TestLocalNode_GroupOperationsWaitForLaneWork(t *testing.T) {
 			eng := newFakeEngine()
 			n, _ := newTestNode(t, eng)
 			if _, err := n.CreateAccount(
-				ctx, NewMutationKey(), testAccount("holder"), testCaller,
+				ctx, NewMutationKey(), testAccount("holder"), testCaller, domain.MissingAssetCreate,
 			); err != nil {
 				t.Fatalf("CreateAccount(holder): %v", err)
 			}

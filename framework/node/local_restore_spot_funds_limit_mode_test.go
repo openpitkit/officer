@@ -352,7 +352,7 @@ func TestLocalNode_RestoreBackupSpotFundsLimitModeRebuild(t *testing.T) {
 			st, realm := newSpotFundsLimitModeStore(t, before, true)
 			old := newFakeEngine()
 			n := newTestNodeWithStore(t, st, old, failOnFatal(t))
-			if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("delete-me"), testCaller); err != nil {
+			if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("delete-me"), testCaller, domain.MissingAssetCreate); err != nil {
 				t.Fatalf("CreateAccount: %v", err)
 			}
 			next := newFakeEngine()

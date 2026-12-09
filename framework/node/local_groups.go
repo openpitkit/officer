@@ -37,14 +37,17 @@ import (
 // CreateGroup persists a new account group, publishes its stable engine id, and
 // applies its group-owned runtime state without replacing the engine or sink.
 func (n *localNode) CreateGroup(
-	ctx context.Context, _ MutationKey, group domain.AccountGroup, caller domain.Caller,
+	ctx context.Context, _ MutationKey, group domain.AccountGroup, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
 ) (domain.AccountGroup, error) {
 	if err := n.beginLiveIdentityPublication(); err != nil {
 		return domain.AccountGroup{}, err
 	}
 	defer n.endLiveIdentityPublication()
 
-	if group.Currency != "" {
+	if err := n.checkAssetRegistration(ctx, group.Currency, missingAsset); err != nil {
+		return domain.AccountGroup{}, err
+	}
+	if group.Currency != "" && missingAsset == domain.MissingAssetCreate {
 		if _, err := n.ensureAutoCreatedAsset(
 			ctx, group.Currency, "create group currency", caller,
 		); err != nil {

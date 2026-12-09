@@ -128,7 +128,7 @@ func TestLimitKeySites(t *testing.T) {
 				}
 				if tc.axis == "account_group" {
 					for _, code := range []string{"first", "second"} {
-						if _, err := n.CreateGroup(ctx, NewMutationKey(), domain.AccountGroup{Code: code}, testCaller); err != nil {
+						if _, err := n.CreateGroup(ctx, NewMutationKey(), domain.AccountGroup{Code: code}, testCaller, domain.MissingAssetCreate); err != nil {
 							t.Fatal(err)
 						}
 					}
@@ -138,11 +138,11 @@ func TestLimitKeySites(t *testing.T) {
 					var err error
 					switch limit := limit.(type) {
 					case domain.LimitRate:
-						_, err = n.PutRateLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller)
+						_, err = n.PutRateLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 					case domain.LimitOrderSize:
-						_, err = n.PutOrderSizeLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller)
+						_, err = n.PutOrderSizeLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 					case domain.LimitPosition:
-						_, err = n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller)
+						_, err = n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 					case domain.LimitSpotFundsPnlBounds:
 						_, err = n.PutSpotFundsPnlBoundsLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller)
 					default:
@@ -183,7 +183,7 @@ func TestLimitKeySites(t *testing.T) {
 				}
 				if tc.axis == "account_group" {
 					for _, code := range []string{"first", "second"} {
-						if _, err := n.CreateGroup(ctx, NewMutationKey(), domain.AccountGroup{Code: code}, testCaller); err != nil {
+						if _, err := n.CreateGroup(ctx, NewMutationKey(), domain.AccountGroup{Code: code}, testCaller, domain.MissingAssetCreate); err != nil {
 							t.Fatal(err)
 						}
 					}
@@ -192,7 +192,7 @@ func TestLimitKeySites(t *testing.T) {
 				for _, key := range keys {
 					if key.Account() != "" {
 						if _, found, err := n.realm.GetAccount(ctx, key.Account()); err == nil && !found {
-							if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount(key.Account()), testCaller); err != nil {
+							if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount(key.Account()), testCaller, domain.MissingAssetCreate); err != nil {
 								t.Fatal(err)
 							}
 						} else if err != nil {
@@ -316,11 +316,11 @@ func putKeySiteLimit(n *localNode, limit domain.KeyedLimit) error {
 	var err error
 	switch limit := limit.(type) {
 	case domain.LimitRate:
-		_, err = n.PutRateLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller)
+		_, err = n.PutRateLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	case domain.LimitOrderSize:
-		_, err = n.PutOrderSizeLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller)
+		_, err = n.PutOrderSizeLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	case domain.LimitPosition:
-		_, err = n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller)
+		_, err = n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	case domain.LimitSpotFundsPnlBounds:
 		_, err = n.PutSpotFundsPnlBoundsLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller)
 	default:

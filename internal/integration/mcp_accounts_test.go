@@ -36,7 +36,7 @@ type accountsSource struct {
 	stored domain.Account
 }
 
-func (s *accountsSource) CreateAccount(_ context.Context, account domain.Account) (domain.Account, error) {
+func (s *accountsSource) CreateAccount(_ context.Context, account domain.Account, missingAsset domain.MissingAssetPolicy) (domain.Account, error) {
 	return s.stored, s.record("create", account)
 }
 
@@ -48,7 +48,7 @@ func (s *accountsSource) DeleteAccount(_ context.Context, id domain.AccountID, f
 	return s.record("delete", id, force)
 }
 
-func (s *accountsSource) SetAccountCurrency(_ context.Context, id domain.AccountID, currency string) error {
+func (s *accountsSource) SetAccountCurrency(_ context.Context, id domain.AccountID, currency string, missingAsset domain.MissingAssetPolicy) error {
 	return s.record("currency", id, currency)
 }
 

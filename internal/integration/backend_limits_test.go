@@ -51,7 +51,7 @@ func TestRESTDeleteOrderSizeLimitMode(t *testing.T) {
 			for _, mode := range []domain.RuleMode{domain.RuleModeReject, domain.RuleModeReviewWithoutHold} {
 				if _, err := svc.PutOrderSizeLimit(systemCtx(), domain.LimitOrderSize{
 					Mode: mode, Scope: domain.ScopeBroker, MaxQuantity: "10",
-				}, domain.LimitWriteAdd, domain.MissingAccountReject); err != nil {
+				}, domain.LimitWriteAdd, domain.MissingAccountReject, domain.MissingAssetCreate); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -145,7 +145,7 @@ func TestService_PutLimitValidatesBeforeRouting(t *testing.T) {
 		Account:     "acc-1",
 		MaxQuantity: "1",
 	}
-	if _, err := svc.PutOrderSizeLimit(ctx, bad, domain.LimitWriteReplace, domain.MissingAccountCreate); !errors.Is(err, domain.ErrInvalid) {
+	if _, err := svc.PutOrderSizeLimit(ctx, bad, domain.LimitWriteReplace, domain.MissingAccountCreate, domain.MissingAssetCreate); !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("want ErrInvalid, got %v", err)
 	}
 	if len(fn.putOrderSizeLimitCalls) != 0 {
@@ -163,7 +163,7 @@ func TestService_PutLimitValidatesBeforeRouting(t *testing.T) {
 	} {
 		t.Run("position/"+tc.name, func(t *testing.T) {
 			limit := domain.LimitPosition{Mode: domain.RuleModeReject, Scope: tc.scope, Account: "acc-1", Asset: "BTC", MaxPosition: tc.maxPosition}
-			if _, err := svc.PutPositionLimit(ctx, limit, domain.LimitWriteReplace, tc.missing); !errors.Is(err, domain.ErrInvalid) {
+			if _, err := svc.PutPositionLimit(ctx, limit, domain.LimitWriteReplace, tc.missing, domain.MissingAssetCreate); !errors.Is(err, domain.ErrInvalid) {
 				t.Fatalf("PutPositionLimit = %v, want ErrInvalid", err)
 			}
 			if len(fn.putPositionLimitCalls) != 0 {
@@ -188,14 +188,14 @@ func TestService_PutLimitAcceptsNonExistentAccount(t *testing.T) {
 		MaxOrders: 100,
 		Window:    time.Second,
 	}
-	if _, err := svc.PutRateLimit(ctx, limit, domain.LimitWriteReplace, domain.MissingAccountCreate); err != nil {
+	if _, err := svc.PutRateLimit(ctx, limit, domain.LimitWriteReplace, domain.MissingAccountCreate, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("PutRateLimit for non-existent account: %v", err)
 	}
 	if len(fn.putRateLimitCalls) != 1 {
 		t.Fatalf("want 1 PutRateLimit call, got %d", len(fn.putRateLimitCalls))
 	}
 	position := domain.LimitPosition{Mode: domain.RuleModeReject, Scope: domain.ScopeAccountAsset, Account: "acc-new", Asset: "BTC", MaxPosition: "0"}
-	if _, err := svc.PutPositionLimit(ctx, position, domain.LimitWriteReplace, domain.MissingAccountCreate); err != nil {
+	if _, err := svc.PutPositionLimit(ctx, position, domain.LimitWriteReplace, domain.MissingAccountCreate, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("PutPositionLimit for non-existent account: %v", err)
 	}
 	if len(fn.putPositionLimitCalls) != 1 || fn.putPositionLimitCalls[0] != position {
@@ -213,7 +213,7 @@ func TestService_PutLimitForwardsTypedBarrier(t *testing.T) {
 		MaxOrders: 100,
 		Window:    time.Second,
 	}
-	if _, err := svc.PutRateLimit(ctx, limit, domain.LimitWriteReplace, domain.MissingAccountCreate); err != nil {
+	if _, err := svc.PutRateLimit(ctx, limit, domain.LimitWriteReplace, domain.MissingAccountCreate, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("PutRateLimit: %v", err)
 	}
 	if len(fn.putRateLimitCalls) != 1 {
@@ -225,7 +225,7 @@ func TestService_PutLimitForwardsTypedBarrier(t *testing.T) {
 	}
 	for _, missing := range []domain.MissingAccountPolicy{domain.MissingAccountCreate, domain.MissingAccountReject} {
 		position := domain.LimitPosition{Mode: domain.RuleModeReject, Scope: domain.ScopeAccountAsset, Account: "acc-1", Asset: "BTC", MaxPosition: "123.000000000000000001"}
-		if _, err := svc.PutPositionLimit(ctx, position, domain.LimitWriteReplace, missing); err != nil {
+		if _, err := svc.PutPositionLimit(ctx, position, domain.LimitWriteReplace, missing, domain.MissingAssetCreate); err != nil {
 			t.Fatalf("PutPositionLimit: %v", err)
 		}
 		if got := fn.putPositionLimitCalls[len(fn.putPositionLimitCalls)-1]; got != position {
@@ -242,7 +242,7 @@ func TestService_PutPositionLimitScopesAccountAndMissingPolicy(t *testing.T) {
 	scope := &recordingScope{account: scopeResolvedAccount, policy: domain.MissingAccountReject}
 	svc, fn, _ := newScopeTestService(t, scope)
 	limit := domain.LimitPosition{Mode: domain.RuleModeReject, Scope: domain.ScopeAccountAsset, Account: scopeClientAccount, Asset: "BTC", MaxPosition: "10"}
-	if _, err := svc.PutPositionLimit(systemCtx(), limit, domain.LimitWriteReplace, domain.MissingAccountCreate); err != nil {
+	if _, err := svc.PutPositionLimit(systemCtx(), limit, domain.LimitWriteReplace, domain.MissingAccountCreate, domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 	limit.Account = scopeResolvedAccount
@@ -267,7 +267,7 @@ func TestService_PutLimitReconnectsMarketDataOnRebuild(t *testing.T) {
 		MaxOrders: 100,
 		Window:    time.Second,
 	}
-	if _, err := svc.PutRateLimit(ctx, limit, domain.LimitWriteReplace, domain.MissingAccountCreate); err != nil {
+	if _, err := svc.PutRateLimit(ctx, limit, domain.LimitWriteReplace, domain.MissingAccountCreate, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("PutRateLimit: %v", err)
 	}
 	if md.stops != 1 || md.restarts != 1 || md.sink != sink {
@@ -295,7 +295,7 @@ func TestService_PutLimitSerializesMarketDataReconnect(t *testing.T) {
 	}
 	putDone := make(chan error, 1)
 	go func() {
-		_, err := svc.PutRateLimit(systemCtx(), limit, domain.LimitWriteReplace, domain.MissingAccountCreate)
+		_, err := svc.PutRateLimit(systemCtx(), limit, domain.LimitWriteReplace, domain.MissingAccountCreate, domain.MissingAssetCreate)
 		putDone <- err
 	}()
 	select {
@@ -353,7 +353,7 @@ func TestService_PutLimitSerializesNodeMutationWithMarketDataReconnect(t *testin
 	go func() {
 		_, err := svc.PutRateLimit(systemCtx(), domain.LimitRate{Mode: domain.RuleModeReject,
 			Scope: domain.ScopeBroker, MaxOrders: 100, Window: time.Second,
-		}, domain.LimitWriteReplace, domain.MissingAccountCreate)
+		}, domain.LimitWriteReplace, domain.MissingAccountCreate, domain.MissingAssetCreate)
 		rateDone <- err
 	}()
 	select {
@@ -370,7 +370,7 @@ func TestService_PutLimitSerializesNodeMutationWithMarketDataReconnect(t *testin
 			Account:     "acc-1",
 			Asset:       "AAPL",
 			MaxQuantity: "1",
-		}, domain.LimitWriteReplace, domain.MissingAccountCreate)
+		}, domain.LimitWriteReplace, domain.MissingAccountCreate, domain.MissingAssetCreate)
 		orderDone <- err
 	}()
 	select {

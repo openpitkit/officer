@@ -67,7 +67,7 @@ async function writePath(
     requestBlob: vi.fn(),
   };
   await expect(
-    createOfficerApi(client)[operation](limitOf(policy), "reject"),
+    createOfficerApi(client)[operation](limitOf(policy), "reject", "reject"),
   ).rejects.toThrow("stop");
   return String(request.mock.calls[0][0]);
 }

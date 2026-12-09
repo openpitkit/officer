@@ -60,7 +60,7 @@ func TestMCPGuardPersistsOperatorPrincipal(t *testing.T) {
 	}
 	// The account exists, as an agent may not register one.
 	if _, err := target.CreateAccount(
-		ctx, node.NewMutationKey(), domain.Account{Code: "mcp-account"}, domain.Caller{Source: domain.SourceSystem},
+		ctx, node.NewMutationKey(), domain.Account{Code: "mcp-account"}, domain.Caller{Source: domain.SourceSystem}, domain.MissingAssetCreate,
 	); err != nil {
 		t.Fatalf("CreateAccount(mcp-account): %v", err)
 	}

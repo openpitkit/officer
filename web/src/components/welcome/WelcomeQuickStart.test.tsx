@@ -237,6 +237,7 @@ describe("WelcomeQuickStart", () => {
         values: { max_quantity: "2" },
       },
       "create",
+      "reject",
     );
     expect(putLimitMock).toHaveBeenCalledWith(
       {
@@ -249,6 +250,7 @@ describe("WelcomeQuickStart", () => {
         values: { max_notional: "150000" },
       },
       "create",
+      "reject",
     );
   });
 
@@ -476,8 +478,17 @@ describe("WelcomeQuickStart", () => {
     );
 
     await waitFor(() => {
-      expect(createAccountMock).toHaveBeenCalledWith("demo-main", "", "USD");
-      expect(setAccountCurrencyMock).toHaveBeenCalledWith("demo-main", "USD");
+      expect(createAccountMock).toHaveBeenCalledWith(
+        "demo-main",
+        "",
+        "USD",
+        "reject",
+      );
+      expect(setAccountCurrencyMock).toHaveBeenCalledWith(
+        "demo-main",
+        "USD",
+        "reject",
+      );
       expect(createAssetClassMock).toHaveBeenCalledWith(
         "crypto",
         "Crypto assets",
@@ -721,6 +732,7 @@ describe("WelcomeQuickStart while accounts are hidden", () => {
     expect(setAccountCurrencyMock).toHaveBeenCalledExactlyOnceWith(
       "main",
       "USD",
+      "reject",
     );
     expect(createAdjustmentMock).toHaveBeenCalledTimes(4);
     for (const [account] of createAdjustmentMock.mock.calls) {
@@ -811,6 +823,7 @@ describe("WelcomeQuickStart while accounts are hidden", () => {
         values: { max_quantity: "2" },
       },
       "create",
+      "reject",
     );
   });
 

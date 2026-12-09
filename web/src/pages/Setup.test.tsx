@@ -736,6 +736,7 @@ describe("Setup", () => {
         expect(putLimit).toHaveBeenCalledWith(
           { ...LIMIT, mode: null, values: { mode } },
           "reject",
+          "reject",
         );
         expect(reload).toHaveBeenCalledTimes(1);
         expect(putSetupProgress).toHaveBeenCalledTimes(1);
@@ -803,6 +804,7 @@ describe("Setup", () => {
       expect(putLimit).toHaveBeenCalledTimes(1);
       expect(putLimit).toHaveBeenCalledWith(
         { ...LIMIT, mode: null, values: { mode: "enforce" } },
+        "reject",
         "reject",
       );
     });

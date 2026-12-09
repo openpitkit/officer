@@ -125,7 +125,7 @@ func policyControlPlaneAt(t *testing.T, path string) (*backend.Service, node.Nod
 		}
 	}
 	for _, code := range []domain.AccountID{"test-desk", "venue-desk", "other", "fees"} {
-		if _, err := service.CreateAccount(systemCtx(), domain.Account{Code: code}); err != nil {
+		if _, err := service.CreateAccount(systemCtx(), domain.Account{Code: code}, domain.MissingAssetCreate); err != nil {
 			t.Fatal(err)
 		}
 	}

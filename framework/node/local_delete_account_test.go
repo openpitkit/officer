@@ -83,7 +83,7 @@ func TestDeleteAccountBuildFailureLeavesStoreAndOldEngineUntouched(t *testing.T)
 	ctx := context.Background()
 	old := newFakeEngine()
 	n, realm := newTestNode(t, old)
-	account, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("retained"), testCaller)
+	account, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("retained"), testCaller, domain.MissingAssetCreate)
 	if err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
@@ -136,7 +136,7 @@ func TestDeleteAccountStoreFailureKeepsPreparedEngineUncommitted(t *testing.T) {
 	})
 	old := newFakeEngine()
 	n := newTestNodeWithStore(t, wrapped, old, failOnFatal(t))
-	account, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("retained"), testCaller)
+	account, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("retained"), testCaller, domain.MissingAssetCreate)
 	if err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
@@ -185,7 +185,7 @@ func TestDeleteAccountAuditFailureFailsStopAfterSuccessfulRebuild(t *testing.T) 
 	n := newTestNodeWithStore(t, wrapped, old, func(err error) {
 		fatalErr = err
 	})
-	account, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("deleted"), testCaller)
+	account, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("deleted"), testCaller, domain.MissingAssetCreate)
 	if err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}

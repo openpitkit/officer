@@ -577,6 +577,7 @@ function Wizard({ pass }: { pass: WizardPass }) {
                           values: { mode: pick },
                         },
                         "reject",
+                        "reject",
                       );
                       fundsPoll.reload();
                     }

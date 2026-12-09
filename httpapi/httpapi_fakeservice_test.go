@@ -503,7 +503,7 @@ type accountNotesWrite struct {
 	Notes string
 }
 
-func (f *fakeService) CreateAccount(_ context.Context, account domain.Account) (domain.Account, error) {
+func (f *fakeService) CreateAccount(_ context.Context, account domain.Account, missingAsset domain.MissingAssetPolicy) (domain.Account, error) {
 	if f.createErr != nil {
 		return domain.Account{}, f.createErr
 	}
@@ -560,7 +560,7 @@ func (f *fakeService) ListPolicyRows(
 	}
 	return store.PolicyListPage{Rows: f.policyRows, Total: len(f.policyRows)}, nil
 }
-func (f *fakeService) PutRateLimit(ctx context.Context, l domain.LimitRate, _ domain.LimitWrite, missing domain.MissingAccountPolicy) (domain.LimitRate, error) {
+func (f *fakeService) PutRateLimit(ctx context.Context, l domain.LimitRate, _ domain.LimitWrite, missing domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy) (domain.LimitRate, error) {
 	f.rateLimitPut = l
 	f.missingAccount = missing
 	if f.putLimErr != nil {
@@ -568,7 +568,7 @@ func (f *fakeService) PutRateLimit(ctx context.Context, l domain.LimitRate, _ do
 	}
 	return f.rateLimitResult, nil
 }
-func (f *fakeService) PutOrderSizeLimit(ctx context.Context, l domain.LimitOrderSize, _ domain.LimitWrite, missing domain.MissingAccountPolicy) (domain.LimitOrderSize, error) {
+func (f *fakeService) PutOrderSizeLimit(ctx context.Context, l domain.LimitOrderSize, _ domain.LimitWrite, missing domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy) (domain.LimitOrderSize, error) {
 	f.orderSizeLimitPut = l
 	f.missingAccount = missing
 	if f.putLimErr != nil {
@@ -577,7 +577,7 @@ func (f *fakeService) PutOrderSizeLimit(ctx context.Context, l domain.LimitOrder
 	return f.orderSizeLimitResult, nil
 }
 
-func (f *fakeService) PutPositionLimit(ctx context.Context, l domain.LimitPosition, _ domain.LimitWrite, missing domain.MissingAccountPolicy) (domain.LimitPosition, error) {
+func (f *fakeService) PutPositionLimit(ctx context.Context, l domain.LimitPosition, _ domain.LimitWrite, missing domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy) (domain.LimitPosition, error) {
 	f.positionLimitPut = l
 	f.missingAccount = missing
 	if f.putLimErr != nil {
@@ -732,7 +732,7 @@ func (f *fakeService) SetAccountGroup(
 	return f.stateErr
 }
 func (f *fakeService) SetAccountCurrency(
-	_ context.Context, id domain.AccountID, currency string,
+	_ context.Context, id domain.AccountID, currency string, missingAsset domain.MissingAssetPolicy,
 ) error {
 	for i, account := range f.accounts {
 		if account.Code == id {
@@ -754,7 +754,7 @@ func (f *fakeService) SetAccountNotes(
 	return nil
 }
 func (f *fakeService) CreateGroup(
-	_ context.Context, g domain.AccountGroup,
+	_ context.Context, g domain.AccountGroup, missingAsset domain.MissingAssetPolicy,
 ) (domain.AccountGroup, error) {
 	if f.groupErr != nil {
 		return domain.AccountGroup{}, f.groupErr
@@ -774,7 +774,7 @@ func (f *fakeService) ListGroups(_ context.Context) ([]domain.AccountGroup, erro
 	return f.groups, f.groupErr
 }
 func (f *fakeService) SetGroupCurrency(
-	_ context.Context, code, currency string,
+	_ context.Context, code, currency string, missingAsset domain.MissingAssetPolicy,
 ) error {
 	for i, group := range f.groups {
 		if group.Code == code {
@@ -784,7 +784,7 @@ func (f *fakeService) SetGroupCurrency(
 	}
 	return f.groupErr
 }
-func (f *fakeService) SetDefaultGroupCurrency(_ context.Context, currency string) error {
+func (f *fakeService) SetDefaultGroupCurrency(_ context.Context, currency string, missingAsset domain.MissingAssetPolicy) error {
 	for i, group := range f.groups {
 		if group.Code == "" {
 			f.groups[i].Currency = currency

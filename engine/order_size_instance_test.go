@@ -457,14 +457,14 @@ func TestOrderSizeInstances_NodeLifecycle(t *testing.T) {
 	ctx := context.Background()
 	n, caller, builds := newOrderSizeInstanceNode(t)
 	limit := orderSize(domain.ScopeAccountUnderlyingAsset, "instance-account", "BTC", "10", "")
-	if _, err := n.PutOrderSizeLimit(ctx, node.NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountCreate, caller); err != nil {
+	if _, err := n.PutOrderSizeLimit(ctx, node.NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountCreate, caller, domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 	fundMissingAccount(t, n, caller, limit.Account)
 	assertOrderSizeNodeStatus(t, n, caller, "11", domain.OrderStatusRejected)
 	before := *builds
 	limit.Mode, limit.MaxQuantity = domain.RuleModeReviewWithoutHold, "5"
-	if sink, err := n.PutOrderSizeLimit(ctx, node.NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountReject, caller); err != nil || sink == nil || *builds != before+1 {
+	if sink, err := n.PutOrderSizeLimit(ctx, node.NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountReject, caller, domain.MissingAssetCreate); err != nil || sink == nil || *builds != before+1 {
 		t.Fatalf("first review barrier: sink %T, builds %d -> %d, error %v", sink, before, *builds, err)
 	}
 	assertOrderSizeNodeStatus(t, n, caller, "6", domain.OrderStatusAwaitingReview)
@@ -472,7 +472,7 @@ func TestOrderSizeInstances_NodeLifecycle(t *testing.T) {
 	before = *builds
 	second := limit
 	second.Scope, second.Account, second.Asset = domain.ScopeUnderlyingAsset, "", "USDT"
-	if sink, err := n.PutOrderSizeLimit(ctx, node.NewMutationKey(), second, domain.LimitWriteReplace, domain.MissingAccountReject, caller); err != nil || sink != nil || *builds != before {
+	if sink, err := n.PutOrderSizeLimit(ctx, node.NewMutationKey(), second, domain.LimitWriteReplace, domain.MissingAccountReject, caller, domain.MissingAssetCreate); err != nil || sink != nil || *builds != before {
 		t.Fatalf("second review barrier: sink %T, builds %d -> %d, error %v", sink, before, *builds, err)
 	}
 	otherTarget := missingAccountOrder(limit.Account, "6")
@@ -505,12 +505,12 @@ func TestOrderSizeInstances_OnlineRestoreAddsReview(t *testing.T) {
 	ctx := context.Background()
 	n, caller, builds := newOrderSizeInstanceNode(t)
 	limit := orderSize(domain.ScopeAccountUnderlyingAsset, "instance-account", "BTC", "10", "")
-	if _, err := n.PutOrderSizeLimit(ctx, node.NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountCreate, caller); err != nil {
+	if _, err := n.PutOrderSizeLimit(ctx, node.NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountCreate, caller, domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 	fundMissingAccount(t, n, caller, limit.Account)
 	limit.Mode, limit.MaxQuantity = domain.RuleModeReviewWithoutHold, "5"
-	if _, err := n.PutOrderSizeLimit(ctx, node.NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountReject, caller); err != nil {
+	if _, err := n.PutOrderSizeLimit(ctx, node.NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountReject, caller, domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 	archive, err := n.ExportBackup(ctx, node.NewMutationKey(), backup.Scope{All: true}, caller)

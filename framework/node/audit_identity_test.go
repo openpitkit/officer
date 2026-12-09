@@ -48,7 +48,7 @@ func TestAuditIdentityCapturedBeforeRenameAndDelete(t *testing.T) {
 	realm := &auditIdentityRealm{RealmStore: original}
 	n.realm = realm
 	ctx := context.Background()
-	account, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{Code: "before"}, testCaller)
+	account, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{Code: "before"}, testCaller, domain.MissingAssetCreate)
 	if err != nil {
 		t.Fatal(err)
 	}

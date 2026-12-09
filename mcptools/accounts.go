@@ -76,9 +76,10 @@ const (
 )
 
 type createAccountInput struct {
-	Code     string `json:"code" jsonschema:"Account code"`
-	Title    string `json:"title,omitempty" jsonschema:"Account title; omitted leaves the account untitled"`
-	Currency string `json:"currency,omitempty" jsonschema:"Realized P&L currency asset code; omitted sets none, so the account inherits its group's, then the default group's, and tracks no realized P&L when no tier is set"`
+	MissingAsset string `json:"missingAsset,omitempty" jsonschema:"Required when naming a currency or a rate, order-size or position limit asset: reject an unknown asset (asset_missing) or create it. Values: reject or create."`
+	Code         string `json:"code" jsonschema:"Account code"`
+	Title        string `json:"title,omitempty" jsonschema:"Account title; omitted leaves the account untitled"`
+	Currency     string `json:"currency,omitempty" jsonschema:"Realized P&L currency asset code; omitted sets none, so the account inherits its group's, then the default group's, and tracks no realized P&L when no tier is set"`
 }
 
 type updateAccountInput struct {
@@ -93,8 +94,9 @@ type deleteAccountInput struct {
 }
 
 type setAccountCurrencyInput struct {
-	Account  string `json:"account" jsonschema:"Account code"`
-	Currency string `json:"currency" jsonschema:"Realized P&L currency asset code; empty clears the account's own, so the account inherits its group's, then the default group's"`
+	MissingAsset string `json:"missingAsset,omitempty" jsonschema:"Required when naming a currency or a rate, order-size or position limit asset: reject an unknown asset (asset_missing) or create it. Values: reject or create."`
+	Account      string `json:"account" jsonschema:"Account code"`
+	Currency     string `json:"currency" jsonschema:"Realized P&L currency asset code; empty clears the account's own, so the account inherits its group's, then the default group's"`
 }
 
 // accountOutput is the REST account body, {"account": {...}}.
@@ -114,7 +116,7 @@ func createAccountHandler(
 			Code:     domain.AccountID(in.Code),
 			Title:    in.Title,
 			Currency: in.Currency,
-		})
+		}, domain.MissingAssetPolicy(in.MissingAsset))
 		if err != nil {
 			return "", accountOutput{}, toolError(err)
 		}
@@ -167,7 +169,7 @@ func setAccountCurrencyHandler(
 		in setAccountCurrencyInput,
 	) (string, accountOutput, error) {
 		id := domain.AccountID(in.Account)
-		if err := src.SetAccountCurrency(ctx, id, in.Currency); err != nil {
+		if err := src.SetAccountCurrency(ctx, id, in.Currency, domain.MissingAssetPolicy(in.MissingAsset)); err != nil {
 			return "", accountOutput{}, toolError(err)
 		}
 		account, _, err := src.GetAccountState(ctx, id)

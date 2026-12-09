@@ -84,7 +84,7 @@ func (s *countingModeSource) AccountFeatures() backend.AccountFeatures {
 	return backend.AccountFeatures{}
 }
 
-func (s *countingModeSource) PutRateLimit(ctx context.Context, limit domain.LimitRate, write domain.LimitWrite, _ domain.MissingAccountPolicy) (domain.LimitRate, error) {
+func (s *countingModeSource) PutRateLimit(ctx context.Context, limit domain.LimitRate, write domain.LimitWrite, _ domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy) (domain.LimitRate, error) {
 	s.write = write
 	if err := s.realm.PutRateLimit(ctx, limit); err != nil {
 		return domain.LimitRate{}, err
@@ -92,7 +92,7 @@ func (s *countingModeSource) PutRateLimit(ctx context.Context, limit domain.Limi
 	return s.rateResult, nil
 }
 
-func (s *countingModeSource) PutPositionLimit(ctx context.Context, limit domain.LimitPosition, write domain.LimitWrite, _ domain.MissingAccountPolicy) (domain.LimitPosition, error) {
+func (s *countingModeSource) PutPositionLimit(ctx context.Context, limit domain.LimitPosition, write domain.LimitWrite, _ domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy) (domain.LimitPosition, error) {
 	s.write = write
 	if err := s.realm.PutPositionLimit(ctx, limit); err != nil {
 		return domain.LimitPosition{}, err
@@ -284,7 +284,7 @@ type orderSizeModeSource struct {
 }
 
 func (s *orderSizeModeSource) PutOrderSizeLimit(
-	ctx context.Context, limit domain.LimitOrderSize, write domain.LimitWrite, _ domain.MissingAccountPolicy,
+	ctx context.Context, limit domain.LimitOrderSize, write domain.LimitWrite, _ domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy,
 ) (domain.LimitOrderSize, error) {
 	s.written, s.write = limit, write
 	return s.result, s.err

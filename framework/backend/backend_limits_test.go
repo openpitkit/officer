@@ -240,7 +240,7 @@ func (n *limitTestNode) PutSpotFundsPnlBoundsLimit(
 
 func (n *limitTestNode) PutRateLimit(
 	_ context.Context, _ node.MutationKey, limit domain.LimitRate, write domain.LimitWrite,
-	_ domain.MissingAccountPolicy, _ domain.Caller,
+	_ domain.MissingAccountPolicy, _ domain.Caller, missingAsset domain.MissingAssetPolicy,
 ) (marketdata.Sink, error) {
 	n.storageMu.Lock()
 	defer n.storageMu.Unlock()
@@ -252,7 +252,7 @@ func (n *limitTestNode) PutRateLimit(
 
 func (n *limitTestNode) PutOrderSizeLimit(
 	_ context.Context, _ node.MutationKey, limit domain.LimitOrderSize, write domain.LimitWrite,
-	_ domain.MissingAccountPolicy, _ domain.Caller,
+	_ domain.MissingAccountPolicy, _ domain.Caller, missingAsset domain.MissingAssetPolicy,
 ) (marketdata.Sink, error) {
 	n.storageMu.Lock()
 	defer n.storageMu.Unlock()
@@ -264,7 +264,7 @@ func (n *limitTestNode) PutOrderSizeLimit(
 
 func (n *limitTestNode) PutPositionLimit(
 	_ context.Context, _ node.MutationKey, limit domain.LimitPosition, write domain.LimitWrite,
-	_ domain.MissingAccountPolicy, _ domain.Caller,
+	_ domain.MissingAccountPolicy, _ domain.Caller, missingAsset domain.MissingAssetPolicy,
 ) (marketdata.Sink, error) {
 	n.storageMu.Lock()
 	defer n.storageMu.Unlock()
@@ -289,20 +289,20 @@ func TestServiceLimitWriteIntent(t *testing.T) {
 		{"rate", func(s *Service, write domain.LimitWrite) error {
 			_, err := s.PutRateLimit(systemCtx(), domain.LimitRate{Mode: domain.RuleModeReject,
 				Scope: domain.ScopeBroker, Window: time.Second, MaxOrders: 10,
-			}, write, "")
+			}, write, "", domain.MissingAssetCreate)
 			return err
 		}},
 		{"order-size", func(s *Service, write domain.LimitWrite) error {
 			_, err := s.PutOrderSizeLimit(systemCtx(), domain.LimitOrderSize{
 				Mode:  domain.RuleModeReject,
 				Scope: domain.ScopeBroker, MaxQuantity: "10",
-			}, write, "")
+			}, write, "", domain.MissingAssetCreate)
 			return err
 		}},
 		{"position", func(s *Service, write domain.LimitWrite) error {
 			_, err := s.PutPositionLimit(systemCtx(), domain.LimitPosition{Mode: domain.RuleModeReject,
 				Scope: domain.ScopeAccountAsset, Account: "acc", Asset: "AAPL", MaxPosition: "10",
-			}, write, domain.MissingAccountCreate)
+			}, write, domain.MissingAccountCreate, domain.MissingAssetCreate)
 			return err
 		}},
 		{"pnl", func(s *Service, write domain.LimitWrite) error {
@@ -407,7 +407,7 @@ func TestServiceLimitChangeRestoreFailureIsInternal(t *testing.T) {
 		svc.md = &marketDataDeleteTestRuntime{restartErr: restartErr}
 		_, err := svc.PutOrderSizeLimit(systemCtx(), domain.LimitOrderSize{
 			Mode: domain.RuleModeReject, Scope: domain.ScopeBroker, MaxQuantity: "10",
-		}, domain.LimitWriteAdd, "")
+		}, domain.LimitWriteAdd, "", domain.MissingAssetCreate)
 		if err == nil || !strings.Contains(err.Error(), restartErr.Error()) {
 			t.Fatalf("limit error = %v, want failed restart %q", err, restartErr)
 		}
@@ -728,11 +728,15 @@ func (r *persistedLimitReader) ListLimits(_ context.Context, account domain.Acco
 	return r.limits, r.err
 }
 
+func putPnlBarrier(s *Service, ctx context.Context, limit domain.LimitSpotFundsPnlBounds, write domain.LimitWrite, missing domain.MissingAccountPolicy, _ domain.MissingAssetPolicy) (domain.LimitSpotFundsPnlBounds, error) {
+	return s.PutSpotFundsPnlBoundsLimit(ctx, limit, write, missing)
+}
+
 func checkPersistedPair[Limit interface {
 	domain.KeyedLimit
 	comparable
 }](t *testing.T, rows []Limit, limits node.AccountLimits,
-	put func(*Service, context.Context, Limit, domain.LimitWrite, domain.MissingAccountPolicy) (Limit, error),
+	put func(*Service, context.Context, Limit, domain.LimitWrite, domain.MissingAccountPolicy, domain.MissingAssetPolicy) (Limit, error),
 ) {
 	t.Helper()
 	reader := &persistedLimitReader{limitTestNode: &limitTestNode{}, limits: limits}
@@ -749,7 +753,7 @@ func checkPersistedPair[Limit interface {
 		if key.Account() != "" {
 			missing = domain.MissingAccountReject
 		}
-		got, err := put(svc, ctx, target, domain.LimitWriteReplace, missing)
+		got, err := put(svc, ctx, target, domain.LimitWriteReplace, missing, domain.MissingAssetCreate)
 		if err != nil || got != target {
 			t.Fatalf("barrier %d: got %+v, error %v; want %+v", i, got, err, target)
 		}
@@ -763,7 +767,7 @@ func TestPersistedLimitIdentity(t *testing.T) {
 			{Mode: domain.RuleModeReject, Axis: domain.SpotFundsPnlAxisRealized, Scope: domain.ScopeGlobal, Currency: "USD", LowerBound: "-10"},
 			{Mode: domain.RuleModeReject, Axis: domain.SpotFundsPnlAxisUnrealized, Scope: domain.ScopeGlobal, Currency: "USD", LowerBound: "-10"},
 		}
-		checkPersistedPair(t, rows, node.AccountLimits{SpotFundsPnlBoundsLimits: rows}, (*Service).PutSpotFundsPnlBoundsLimit)
+		checkPersistedPair(t, rows, node.AccountLimits{SpotFundsPnlBoundsLimits: rows}, putPnlBarrier)
 	})
 	t.Run("mode", func(t *testing.T) {
 		rows := []domain.LimitOrderSize{
@@ -791,7 +795,7 @@ func TestPersistedLimitIdentity(t *testing.T) {
 			{Mode: domain.RuleModeReject, Axis: domain.SpotFundsPnlAxisRealized, Scope: domain.ScopeAccountGroup, AccountGroup: "group-alpha", Currency: "USD", LowerBound: "-10"},
 			{Mode: domain.RuleModeReject, Axis: domain.SpotFundsPnlAxisRealized, Scope: domain.ScopeAccountGroup, AccountGroup: "group-beta", Currency: "USD", LowerBound: "-10"},
 		}
-		checkPersistedPair(t, rows, node.AccountLimits{SpotFundsPnlBoundsLimits: rows}, (*Service).PutSpotFundsPnlBoundsLimit)
+		checkPersistedPair(t, rows, node.AccountLimits{SpotFundsPnlBoundsLimits: rows}, putPnlBarrier)
 	})
 	t.Run("asset", func(t *testing.T) {
 		rows := []domain.LimitRate{
@@ -811,7 +815,7 @@ func TestPersistedLimitIdentity(t *testing.T) {
 
 func checkPersistedErrors[Limit domain.KeyedLimit](t *testing.T,
 	target, corrupt Limit, limits node.AccountLimits,
-	put func(*Service, context.Context, Limit, domain.LimitWrite, domain.MissingAccountPolicy) (Limit, error),
+	put func(*Service, context.Context, Limit, domain.LimitWrite, domain.MissingAccountPolicy, domain.MissingAssetPolicy) (Limit, error),
 ) {
 	t.Helper()
 	ctx := auth.ContextWithCaller(context.Background(), domain.Caller{
@@ -827,13 +831,13 @@ func checkPersistedErrors[Limit domain.KeyedLimit](t *testing.T,
 	if key.Account() != "" {
 		missing = domain.MissingAccountReject
 	}
-	if _, err := put(svc, ctx, target, domain.LimitWriteReplace, missing); err == nil ||
+	if _, err := put(svc, ctx, target, domain.LimitWriteReplace, missing, domain.MissingAssetCreate); err == nil ||
 		domain.Internal(err) != err ||
 		!strings.Contains(err.Error(), "write was stored but its read-back did not find it") {
 		t.Fatalf("missing stored barrier must be internal: %v", err)
 	}
 	reader.limits = limits
-	_, err = put(svc, ctx, target, domain.LimitWriteReplace, missing)
+	_, err = put(svc, ctx, target, domain.LimitWriteReplace, missing, domain.MissingAssetCreate)
 	if err == nil || errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("stored key error must be corruption, not ErrInvalid: %v", err)
 	}
@@ -841,14 +845,14 @@ func checkPersistedErrors[Limit domain.KeyedLimit](t *testing.T,
 		t.Fatalf("stored key error does not name barrier %+v: %v", corrupt, err)
 	}
 	reader.listed = nil
-	if _, err := put(svc, ctx, corrupt, domain.LimitWriteReplace, missing); !errors.Is(err, domain.ErrInvalid) {
+	if _, err := put(svc, ctx, corrupt, domain.LimitWriteReplace, missing, domain.MissingAssetCreate); !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("target key error = %v, want ErrInvalid", err)
 	}
 	if len(reader.listed) != 0 {
 		t.Fatalf("invalid target called ListLimits: %v", reader.listed)
 	}
 	reader.err = errors.New("list failed")
-	if _, err := put(svc, ctx, target, domain.LimitWriteReplace, missing); err != reader.err {
+	if _, err := put(svc, ctx, target, domain.LimitWriteReplace, missing, domain.MissingAssetCreate); err != reader.err {
 		t.Fatalf("list error = %v, want %v", err, reader.err)
 	}
 }
@@ -873,7 +877,7 @@ func TestPersistedLimitErrors(t *testing.T) {
 	t.Run("pnl", func(t *testing.T) {
 		target := domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject, Axis: domain.SpotFundsPnlAxisRealized, Scope: domain.ScopeGlobal, Currency: "USD", LowerBound: "-10"}
 		corrupt := domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject, Axis: "corrupt-axis", Scope: domain.ScopeGlobal}
-		checkPersistedErrors(t, target, corrupt, node.AccountLimits{SpotFundsPnlBoundsLimits: []domain.LimitSpotFundsPnlBounds{corrupt}}, (*Service).PutSpotFundsPnlBoundsLimit)
+		checkPersistedErrors(t, target, corrupt, node.AccountLimits{SpotFundsPnlBoundsLimits: []domain.LimitSpotFundsPnlBounds{corrupt}}, putPnlBarrier)
 	})
 }
 
@@ -899,17 +903,17 @@ func TestServiceLimitWriteReadsStoredValues(t *testing.T) {
 		{"rate", func(s *Service) (any, error) {
 			request := rate
 			request.MaxOrders = 10
-			return s.PutRateLimit(ctx, request, domain.LimitWriteReplace, "")
+			return s.PutRateLimit(ctx, request, domain.LimitWriteReplace, "", domain.MissingAssetCreate)
 		}, rate},
 		{"order size", func(s *Service) (any, error) {
 			request := size
 			request.MaxQuantity = "10"
-			return s.PutOrderSizeLimit(ctx, request, domain.LimitWriteReplace, "")
+			return s.PutOrderSizeLimit(ctx, request, domain.LimitWriteReplace, "", domain.MissingAssetCreate)
 		}, size},
 		{"position", func(s *Service) (any, error) {
 			request := position
 			request.MaxPosition = "10"
-			return s.PutPositionLimit(ctx, request, domain.LimitWriteReplace, domain.MissingAccountReject)
+			return s.PutPositionLimit(ctx, request, domain.LimitWriteReplace, domain.MissingAccountReject, domain.MissingAssetCreate)
 		}, position},
 		{"pnl", func(s *Service) (any, error) {
 			request := pnl
@@ -1068,9 +1072,9 @@ func (n *interleavingLimitNode) afterFirstWrite(err error) {
 
 func (n *interleavingLimitNode) PutOrderSizeLimit(
 	ctx context.Context, mutationKey node.MutationKey,
-	limit domain.LimitOrderSize, write domain.LimitWrite, missing domain.MissingAccountPolicy, caller domain.Caller,
+	limit domain.LimitOrderSize, write domain.LimitWrite, missing domain.MissingAccountPolicy, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
 ) (marketdata.Sink, error) {
-	sink, err := n.Node.PutOrderSizeLimit(ctx, mutationKey, limit, write, missing, caller)
+	sink, err := n.Node.PutOrderSizeLimit(ctx, mutationKey, limit, write, missing, caller, missingAsset)
 	n.afterFirstWrite(err)
 	return sink, err
 }
@@ -1175,7 +1179,7 @@ func TestServiceLimitWriteAnswersBeforeCompetingWriter(t *testing.T) {
 			var got, want any
 			switch tc.first {
 			case "order-size":
-				got, err = svc.PutOrderSizeLimit(ctx, orderSize, domain.LimitWriteAdd, domain.MissingAccountReject)
+				got, err = svc.PutOrderSizeLimit(ctx, orderSize, domain.LimitWriteAdd, domain.MissingAccountReject, domain.MissingAssetCreate)
 				want = orderSize
 			case "pnl":
 				got, err = svc.PutSpotFundsPnlBoundsLimit(ctx, pnl, domain.LimitWriteAdd, "")

@@ -1,4 +1,9 @@
 {
+  "missingAssetConfirm": {
+    "title": "Asset not found",
+    "description": "Asset {{asset}} does not exist. Create it and continue?",
+    "confirm": "Create asset"
+  },
   "videoGuide": {
     "title": "Learn how this section works",
     "link": "Video: {{name}}",

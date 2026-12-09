@@ -111,7 +111,7 @@ func ListAccountRowsWithBlocks(
 
 // CreateAccount validates the account metadata and creates the account.
 func (s *Service) CreateAccount(
-	ctx context.Context, account domain.Account,
+	ctx context.Context, account domain.Account, missingAsset domain.MissingAssetPolicy,
 ) (domain.Account, error) {
 	caller, err := auth.CallerFromContext(ctx)
 	if err != nil {
@@ -135,7 +135,7 @@ func (s *Service) CreateAccount(
 	if err := validateOptionalCurrency(account.Currency); err != nil {
 		return domain.Account{}, err
 	}
-	return s.node.CreateAccount(ctx, node.NewMutationKey(), account, caller)
+	return s.node.CreateAccount(ctx, node.NewMutationKey(), account, caller, missingAsset)
 }
 
 // UpdateAccount validates the old and new account metadata and updates the
@@ -306,7 +306,7 @@ func (s *Service) SetAccountGroup(
 
 // SetAccountCurrency validates and sets or clears the account-level currency.
 func (s *Service) SetAccountCurrency(
-	ctx context.Context, id domain.AccountID, currency string,
+	ctx context.Context, id domain.AccountID, currency string, missingAsset domain.MissingAssetPolicy,
 ) error {
 	caller, err := auth.CallerFromContext(ctx)
 	if err != nil {
@@ -322,7 +322,7 @@ func (s *Service) SetAccountCurrency(
 	if err := validateOptionalCurrency(currency); err != nil {
 		return err
 	}
-	return s.node.SetAccountCurrency(ctx, node.NewMutationKey(), scopedAccount, currency, caller)
+	return s.node.SetAccountCurrency(ctx, node.NewMutationKey(), scopedAccount, currency, caller, missingAsset)
 }
 
 // SetAccountNotes validates the account id and notes and replaces the

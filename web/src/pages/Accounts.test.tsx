@@ -1990,7 +1990,12 @@ describe("CreateAccountDialog", () => {
     await waitFor(() => {
       expect(createAccountMock).toHaveBeenCalledTimes(1);
     });
-    expect(createAccountMock).toHaveBeenCalledWith("acc-aapl-desk", "", "");
+    expect(createAccountMock).toHaveBeenCalledWith(
+      "acc-aapl-desk",
+      "",
+      "",
+      "reject",
+    );
     expect(setAccountGroupMock).not.toHaveBeenCalled();
     expect(onCreated).toHaveBeenCalledTimes(1);
     await waitFor(() => {
@@ -2037,7 +2042,12 @@ describe("CreateAccountDialog", () => {
     await user.click(screen.getByRole("button", { name: /^create$/i }));
 
     await waitFor(() => {
-      expect(createAccountMock).toHaveBeenCalledWith("acc-spx", "", "");
+      expect(createAccountMock).toHaveBeenCalledWith(
+        "acc-spx",
+        "",
+        "",
+        "reject",
+      );
     });
     expect(setAccountGroupMock).toHaveBeenCalledTimes(1);
     expect(setAccountGroupMock).toHaveBeenCalledWith(
@@ -2224,7 +2234,13 @@ describe("Accounts business CSV", () => {
     await user.click(within(dialog).getByRole("button", { name: /^assign$/i }));
 
     await waitFor(() =>
-      expect(createGroupMock).toHaveBeenCalledWith("new-desk", "", ""),
+      expect(createGroupMock).toHaveBeenCalledWith(
+        "new-desk",
+        "",
+        "",
+        "",
+        "reject",
+      ),
     );
     expect(setAccountGroupMock).toHaveBeenCalledWith(
       "desk-default",
@@ -2273,7 +2289,11 @@ describe("Accounts business CSV", () => {
     await user.click(within(dialog).getByRole("button", { name: /^save$/i }));
 
     await waitFor(() =>
-      expect(setAccountCurrencyMock).toHaveBeenCalledWith("desk-alpha", "EUR"),
+      expect(setAccountCurrencyMock).toHaveBeenCalledWith(
+        "desk-alpha",
+        "EUR",
+        "reject",
+      ),
     );
   });
 
@@ -2438,7 +2458,11 @@ describe("Accounts business CSV", () => {
     await user.click(within(dialog).getByRole("button", { name: /^save$/i }));
 
     await waitFor(() =>
-      expect(setAccountCurrencyMock).toHaveBeenCalledWith("desk-alpha", ""),
+      expect(setAccountCurrencyMock).toHaveBeenCalledWith(
+        "desk-alpha",
+        "",
+        "reject",
+      ),
     );
   });
 
@@ -2474,6 +2498,7 @@ describe("Accounts business CSV", () => {
         "FX desks",
         "",
         "EUR",
+        "reject",
       ),
     );
   });
@@ -3648,7 +3673,11 @@ describe("Accounts business CSV", () => {
     await user.click(within(dialog).getByRole("button", { name: /^save$/i }));
 
     await waitFor(() =>
-      expect(setGroupCurrencyMock).toHaveBeenCalledWith("equity-desks", "EUR"),
+      expect(setGroupCurrencyMock).toHaveBeenCalledWith(
+        "equity-desks",
+        "EUR",
+        "reject",
+      ),
     );
   });
 
@@ -3687,7 +3716,7 @@ describe("Accounts business CSV", () => {
     await user.click(within(dialog).getByRole("button", { name: /^save$/i }));
 
     await waitFor(() =>
-      expect(setDefaultGroupCurrencyMock).toHaveBeenCalledWith("EUR"),
+      expect(setDefaultGroupCurrencyMock).toHaveBeenCalledWith("EUR", "reject"),
     );
   });
 
@@ -3839,7 +3868,12 @@ describe("Accounts split rights", () => {
     await user.click(screen.getByRole("button", { name: /^create$/i }));
 
     await waitFor(() => {
-      expect(createAccountMock).toHaveBeenCalledWith("acc-new", "", "");
+      expect(createAccountMock).toHaveBeenCalledWith(
+        "acc-new",
+        "",
+        "",
+        "reject",
+      );
     });
     expect(setAccountGroupMock).not.toHaveBeenCalled();
   });

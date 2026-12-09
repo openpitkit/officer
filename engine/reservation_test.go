@@ -960,7 +960,7 @@ func TestSubmitImmediate_SellCarriesReservationBaseBalance(t *testing.T) {
 	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{
 		Code:     accountID,
 		Currency: "USDT",
-	}, caller); err != nil {
+	}, caller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	if _, err := n.ApplyAdjustment(

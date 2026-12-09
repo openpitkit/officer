@@ -354,7 +354,7 @@ func accountScopeSites() []scopeSite {
 		{
 			name: "SetAccountCurrency",
 			run: func(ctx context.Context, svc *backend.Service, req scopeRequest) error {
-				return svc.SetAccountCurrency(ctx, req.account, "USD")
+				return svc.SetAccountCurrency(ctx, req.account, "USD", domain.MissingAssetCreate)
 			},
 			asked:   []scopeCall{account(scopeClientAccount)},
 			reached: []string{`SetAccountCurrency "scoped-acc"`},
@@ -373,7 +373,7 @@ func accountScopeSites() []scopeSite {
 				_, err := svc.PutRateLimit(ctx, domain.LimitRate{Mode: domain.RuleModeReject,
 					Scope: domain.ScopeAccount, Account: req.account,
 					Window: time.Second, MaxOrders: 10,
-				}, domain.LimitWriteReplace, req.policy)
+				}, domain.LimitWriteReplace, req.policy, domain.MissingAssetCreate)
 				return err
 			},
 			asked: []scopeCall{account(scopeClientAccount), policy(scopeClientPolicy)},
@@ -389,7 +389,7 @@ func accountScopeSites() []scopeSite {
 					Mode:    domain.RuleModeReject,
 					Scope:   domain.ScopeAccountSettlementAsset,
 					Account: req.account, Asset: "USD", MaxNotional: "1000",
-				}, domain.LimitWriteReplace, req.policy)
+				}, domain.LimitWriteReplace, req.policy, domain.MissingAssetCreate)
 				return err
 			},
 			asked: []scopeCall{account(scopeClientAccount), policy(scopeClientPolicy)},
@@ -662,7 +662,7 @@ func accountScopeSites() []scopeSite {
 		{
 			name: "CreateAccount",
 			run: func(ctx context.Context, svc *backend.Service, _ scopeRequest) error {
-				_, err := svc.CreateAccount(ctx, domain.Account{Code: "new-acc", Title: "New"})
+				_, err := svc.CreateAccount(ctx, domain.Account{Code: "new-acc", Title: "New"}, domain.MissingAssetCreate)
 				return err
 			},
 			asked:   []scopeCall{manage},
@@ -698,7 +698,7 @@ func accountScopeSites() []scopeSite {
 		{
 			name: "CreateGroup",
 			run: func(ctx context.Context, svc *backend.Service, _ scopeRequest) error {
-				_, err := svc.CreateGroup(ctx, domain.AccountGroup{Code: "desk", Title: "Desk"})
+				_, err := svc.CreateGroup(ctx, domain.AccountGroup{Code: "desk", Title: "Desk"}, domain.MissingAssetCreate)
 				return err
 			},
 			asked:   []scopeCall{manage},
@@ -726,7 +726,7 @@ func accountScopeSites() []scopeSite {
 		{
 			name: "SetGroupCurrency",
 			run: func(ctx context.Context, svc *backend.Service, _ scopeRequest) error {
-				return svc.SetGroupCurrency(ctx, "desk", "USD")
+				return svc.SetGroupCurrency(ctx, "desk", "USD", domain.MissingAssetCreate)
 			},
 			asked:   []scopeCall{manage},
 			reached: []string{`SetGroupCurrency "desk"`},
@@ -734,7 +734,7 @@ func accountScopeSites() []scopeSite {
 		{
 			name: "SetDefaultGroupCurrency",
 			run: func(ctx context.Context, svc *backend.Service, _ scopeRequest) error {
-				return svc.SetDefaultGroupCurrency(ctx, "USD")
+				return svc.SetDefaultGroupCurrency(ctx, "USD", domain.MissingAssetCreate)
 			},
 			asked:   []scopeCall{manage},
 			reached: []string{`SetDefaultGroupCurrency`},
@@ -859,7 +859,7 @@ func TestService_AccountScopeLeavesAxisFreeLimitsUnowned(t *testing.T) {
 			run: func(ctx context.Context, svc *backend.Service) error {
 				_, err := svc.PutRateLimit(ctx, domain.LimitRate{Mode: domain.RuleModeReject,
 					Scope: domain.ScopeBroker, Window: time.Second, MaxOrders: 10,
-				}, domain.LimitWriteReplace, "")
+				}, domain.LimitWriteReplace, "", domain.MissingAssetCreate)
 				return err
 			},
 			reached: []string{`PutRateLimit "" "reject"`, `ListLimits ""`},
@@ -870,7 +870,7 @@ func TestService_AccountScopeLeavesAxisFreeLimitsUnowned(t *testing.T) {
 				_, err := svc.PutOrderSizeLimit(ctx, domain.LimitOrderSize{
 					Mode:  domain.RuleModeReject,
 					Scope: domain.ScopeBroker, MaxQuantity: "10",
-				}, domain.LimitWriteReplace, "")
+				}, domain.LimitWriteReplace, "", domain.MissingAssetCreate)
 				return err
 			},
 			reached: []string{`PutOrderSizeLimit "" "reject"`, `ListLimits ""`},

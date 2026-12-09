@@ -15,6 +15,8 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import { useAssetConfirmation } from "@/components/useAssetConfirmation";
+import type { MissingAssetPolicy } from "@/framework";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ComponentProps, CSSProperties } from "react";
 import type { TFunction } from "i18next";
@@ -1149,7 +1151,8 @@ export function CreateAccountDialog({
     setBusy(false);
   };
 
-  const submit = async () => {
+  const registration = useAssetConfirmation();
+  const submit = async (missingAsset: MissingAssetPolicy = "reject") => {
     const v = validateAccountID(code);
     if (v) {
       setError(t(v.key, v.values));
@@ -1158,7 +1161,7 @@ export function CreateAccountDialog({
     setBusy(true);
     setError(null);
     try {
-      await createAccount(code, "", currency.trim());
+      await createAccount(code, "", currency.trim(), missingAsset);
       if (group.trim().length > 0) {
         // The account was just created above, so it is guaranteed to exist.
         await setAccountGroup(code, group.trim(), "reject");
@@ -1167,7 +1170,11 @@ export function CreateAccountDialog({
       reset();
       onCreated();
     } catch (err) {
-      setError(errMessage(err));
+      if (
+        missingAsset !== "reject" ||
+        !registration.ask(err, currency.trim(), () => void submit("create"))
+      )
+        setError(errMessage(err));
       setBusy(false);
     }
   };
@@ -1184,6 +1191,7 @@ export function CreateAccountDialog({
         <Plus className="h-3.5 w-3.5" />
         {ta("createAccount.trigger")}
       </Button>
+      {registration.dialog}
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{ta("createAccount.title")}</DialogTitle>
@@ -1327,7 +1335,8 @@ function CreateGroupDialog({ onCreated }: { onCreated: () => void }) {
     setBusy(false);
   };
 
-  const submit = async () => {
+  const registration = useAssetConfirmation();
+  const submit = async (missingAsset: MissingAssetPolicy = "reject") => {
     if (codeTrimmed.length === 0 || codeReserved) return;
     setBusy(true);
     setError(null);
@@ -1337,12 +1346,17 @@ function CreateGroupDialog({ onCreated }: { onCreated: () => void }) {
         titleTrimmed,
         notes.trim(),
         currency.trim(),
+        missingAsset,
       );
       setOpen(false);
       reset();
       onCreated();
     } catch (err) {
-      setError(errMessage(err));
+      if (
+        missingAsset !== "reject" ||
+        !registration.ask(err, currency.trim(), () => void submit("create"))
+      )
+        setError(errMessage(err));
       setBusy(false);
     }
   };
@@ -1359,6 +1373,7 @@ function CreateGroupDialog({ onCreated }: { onCreated: () => void }) {
         <Plus className="h-3.5 w-3.5" />
         {t("createGroup.trigger")}
       </Button>
+      {registration.dialog}
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{t("createGroup.title")}</DialogTitle>
@@ -2213,7 +2228,7 @@ export function AssignGroupDialog({
         !groupSuggestions.includes(trimmed)
       ) {
         try {
-          await createGroup(trimmed, "", "");
+          await createGroup(trimmed, "", "", "", "reject");
         } catch (err) {
           // The group may already exist outside the loaded suggestions, which
           // the assignment below handles. Every other failure is real and must
@@ -2307,24 +2322,30 @@ function GroupCurrencyDialog({
   const assetSuggestionResult = useAssetCodeSuggestions(currency, open);
   const hasOpenPositions = (group.positionCount ?? 0) > 0;
 
-  const submit = async () => {
+  const registration = useAssetConfirmation();
+  const submit = async (missingAsset: MissingAssetPolicy = "reject") => {
     setBusy(true);
     setError(null);
     try {
       if (group.code === DEFAULT_GROUP_CODE) {
-        await setDefaultGroupCurrency(currency.trim());
+        await setDefaultGroupCurrency(currency.trim(), missingAsset);
       } else {
-        await setGroupCurrency(group.code, currency.trim());
+        await setGroupCurrency(group.code, currency.trim(), missingAsset);
       }
       onDone();
     } catch (err) {
-      setError(errMessage(err));
+      if (
+        missingAsset !== "reject" ||
+        !registration.ask(err, currency.trim(), () => void submit("create"))
+      )
+        setError(errMessage(err));
       setBusy(false);
     }
   };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
+      {registration.dialog}
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{t("editGroupCurrency.title")}</DialogTitle>

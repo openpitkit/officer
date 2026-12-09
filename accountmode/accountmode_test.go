@@ -427,7 +427,7 @@ func TestApplyDuringSetup(t *testing.T) {
 			t.Fatalf("gate ran %d steps, live %v; want 1 and live", gate.runs, state.Live)
 		}
 		// The running control plane enforces single-account mode at once.
-		if _, err := cp.CreateAccount(ctx, domain.Account{Code: desk}); !errors.Is(
+		if _, err := cp.CreateAccount(ctx, domain.Account{Code: desk}, domain.MissingAssetCreate); !errors.Is(
 			err, domain.ErrAccountsNotManaged,
 		) {
 			t.Fatalf("CreateAccount after the switch = %v, want a single-account refusal", err)
@@ -435,7 +435,7 @@ func TestApplyDuringSetup(t *testing.T) {
 		// And back: multi-account mode takes effect at once as well.
 		state, err = ApplyDuringSetup(ctx, cp, scope, gate, Request{Mode: ModeMulti})
 		assertState(t, state, err, ModeMulti, "", "", false)
-		if _, err := cp.CreateAccount(ctx, domain.Account{Code: desk}); err != nil {
+		if _, err := cp.CreateAccount(ctx, domain.Account{Code: desk}, domain.MissingAssetCreate); err != nil {
 			t.Fatalf("CreateAccount after switching back = %v, want nil", err)
 		}
 	})
@@ -968,7 +968,7 @@ func TestSingleAccountLimitWriteAnswersStoredAccount(t *testing.T) {
 				stored, err := cp.PutRateLimit(ctx, domain.LimitRate{
 					Mode: domain.RuleModeReject, Scope: domain.ScopeAccount,
 					Window: time.Second, MaxOrders: 100,
-				}, domain.LimitWriteAdd, "")
+				}, domain.LimitWriteAdd, "", domain.MissingAssetCreate)
 				return stored.Account, err
 			},
 			desk,
@@ -979,7 +979,7 @@ func TestSingleAccountLimitWriteAnswersStoredAccount(t *testing.T) {
 				stored, err := cp.PutRateLimit(ctx, domain.LimitRate{
 					Mode: domain.RuleModeReject, Scope: domain.ScopeBroker,
 					Window: time.Second, MaxOrders: 100,
-				}, domain.LimitWriteAdd, "")
+				}, domain.LimitWriteAdd, "", domain.MissingAssetCreate)
 				return stored.Account, err
 			},
 			"",
@@ -991,7 +991,7 @@ func TestSingleAccountLimitWriteAnswersStoredAccount(t *testing.T) {
 					Mode:  domain.RuleModeReject,
 					Scope: domain.ScopeAccountUnderlyingAsset,
 					Asset: "AAPL", MaxQuantity: "10",
-				}, domain.LimitWriteAdd, "")
+				}, domain.LimitWriteAdd, "", domain.MissingAssetCreate)
 				return stored.Account, err
 			},
 			desk,
@@ -1002,7 +1002,7 @@ func TestSingleAccountLimitWriteAnswersStoredAccount(t *testing.T) {
 				stored, err := cp.PutPositionLimit(ctx, domain.LimitPosition{
 					Mode: domain.RuleModeReject, Scope: domain.ScopeAccountAsset,
 					Asset: "AAPL", MaxPosition: "10",
-				}, domain.LimitWriteAdd, "")
+				}, domain.LimitWriteAdd, "", domain.MissingAssetCreate)
 				return stored.Account, err
 			},
 			desk,
@@ -1040,7 +1040,7 @@ func TestSingleAccountLimitWriteAnswersStoredAccount(t *testing.T) {
 			n := newTestNode(t)
 			createAccounts(t, n, desk)
 			if err := n.SetAccountCurrency(
-				clientContext(), node.NewMutationKey(), desk, "USD", clientCaller,
+				clientContext(), node.NewMutationKey(), desk, "USD", clientCaller, domain.MissingAssetCreate,
 			); err != nil {
 				t.Fatalf("SetAccountCurrency: %v", err)
 			}
@@ -1075,7 +1075,7 @@ func createAccounts(t *testing.T, n node.Node, accounts ...domain.AccountID) {
 	t.Helper()
 	for _, account := range accounts {
 		if _, err := n.CreateAccount(
-			context.Background(), node.NewMutationKey(), domain.Account{Code: account}, clientCaller,
+			context.Background(), node.NewMutationKey(), domain.Account{Code: account}, clientCaller, domain.MissingAssetCreate,
 		); err != nil {
 			t.Fatalf("CreateAccount(%s): %v", account, err)
 		}

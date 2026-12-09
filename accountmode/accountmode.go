@@ -117,7 +117,7 @@ func ensureDefaultAccount(
 		// system action the node audits, so single-account mode keeps the
 		// account it acts on.
 		if _, err := n.CreateAccount(
-			ctx, node.NewMutationKey(), domain.Account{Code: account}, auth.SystemCaller(),
+			ctx, node.NewMutationKey(), domain.Account{Code: account}, auth.SystemCaller(), domain.MissingAssetReject,
 		); err != nil {
 			return fmt.Errorf(
 				"accountmode: recreate default account %q: %w", account, err,
@@ -645,7 +645,7 @@ func singleModeAccount(
 	case 0:
 		// The client chose single-account mode, so creating its account is
 		// the explicit, audited action of this request.
-		created, err := cp.CreateAccount(ctx, domain.Account{Code: defaultAccount})
+		created, err := cp.CreateAccount(ctx, domain.Account{Code: defaultAccount}, domain.MissingAssetReject)
 		if err != nil {
 			return "", err
 		}

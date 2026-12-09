@@ -1111,7 +1111,7 @@ func (s *customHostSource) SendLiveOrder(ctx context.Context, o domain.Order, de
 	return backend.VenueSendResult{}, domain.ErrNotImplemented
 }
 
-func (s *customHostSource) CreateAccount(ctx context.Context, account domain.Account) (domain.Account, error) {
+func (s *customHostSource) CreateAccount(ctx context.Context, account domain.Account, missingAsset domain.MissingAssetPolicy) (domain.Account, error) {
 	return domain.Account{}, domain.ErrNotImplemented
 }
 
@@ -1135,7 +1135,7 @@ func (s *customHostSource) DeleteAsset(ctx context.Context, code string, force b
 	return domain.ErrNotImplemented
 }
 
-func (s *customHostSource) CreateGroup(ctx context.Context, group domain.AccountGroup) (domain.AccountGroup, error) {
+func (s *customHostSource) CreateGroup(ctx context.Context, group domain.AccountGroup, missingAsset domain.MissingAssetPolicy) (domain.AccountGroup, error) {
 	return domain.AccountGroup{}, domain.ErrNotImplemented
 }
 
@@ -1147,7 +1147,7 @@ func (s *customHostSource) DeleteGroup(ctx context.Context, code string, force b
 	return domain.ErrNotImplemented
 }
 
-func (s *customHostSource) SetAccountCurrency(ctx context.Context, id domain.AccountID, currency string) error {
+func (s *customHostSource) SetAccountCurrency(ctx context.Context, id domain.AccountID, currency string, missingAsset domain.MissingAssetPolicy) error {
 	return domain.ErrNotImplemented
 }
 
@@ -1159,15 +1159,15 @@ func (s *customHostSource) ApplyAdjustment(ctx context.Context, account domain.A
 	return domain.AccountAdjustmentRecord{}, domain.ErrNotImplemented
 }
 
-func (s *customHostSource) PutRateLimit(ctx context.Context, limit domain.LimitRate, write domain.LimitWrite, missing domain.MissingAccountPolicy) (domain.LimitRate, error) {
+func (s *customHostSource) PutRateLimit(ctx context.Context, limit domain.LimitRate, write domain.LimitWrite, missing domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy) (domain.LimitRate, error) {
 	return domain.LimitRate{}, domain.ErrNotImplemented
 }
 
-func (s *customHostSource) PutOrderSizeLimit(ctx context.Context, limit domain.LimitOrderSize, write domain.LimitWrite, missing domain.MissingAccountPolicy) (domain.LimitOrderSize, error) {
+func (s *customHostSource) PutOrderSizeLimit(ctx context.Context, limit domain.LimitOrderSize, write domain.LimitWrite, missing domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy) (domain.LimitOrderSize, error) {
 	return domain.LimitOrderSize{}, domain.ErrNotImplemented
 }
 
-func (s *customHostSource) PutPositionLimit(ctx context.Context, limit domain.LimitPosition, write domain.LimitWrite, missing domain.MissingAccountPolicy) (domain.LimitPosition, error) {
+func (s *customHostSource) PutPositionLimit(ctx context.Context, limit domain.LimitPosition, write domain.LimitWrite, missing domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy) (domain.LimitPosition, error) {
 	return domain.LimitPosition{}, domain.ErrNotImplemented
 }
 

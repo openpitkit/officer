@@ -829,7 +829,7 @@ func seedReproductionAccount(t *testing.T, n node.Node, realm store.RealmStore) 
 		t.Fatal(err)
 	}
 	caller := auth.SystemCaller()
-	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "acc-1", Currency: "USD"}, caller); err != nil {
+	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "acc-1", Currency: "USD"}, caller, domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := n.CreateAsset(ctx, node.NewMutationKey(), domain.Asset{Code: "AAPL"}, caller); err != nil {

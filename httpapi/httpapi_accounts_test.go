@@ -296,7 +296,7 @@ func TestCreateAccount(t *testing.T) {
 		`{"code":"acc-1","title":"Account One","currency":"USD"}`,
 	)
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/accounts", body))
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/accounts?missingAsset=create", body))
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("want 201, got %d", rec.Code)
 	}
@@ -325,7 +325,7 @@ func TestCreateAccount_ValidationError(t *testing.T) {
 	// Empty code fails ValidateAccountID
 	body := bytes.NewBufferString(`{"code":""}`)
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/accounts", body))
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/accounts?missingAsset=create", body))
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("want 422, got %d", rec.Code)
 	}
@@ -352,7 +352,7 @@ func TestSetAccountCurrency_EconomicStateConflict(t *testing.T) {
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(
 		http.MethodPut,
-		"/api/v1/accounts/acc-1/currency",
+		"/api/v1/accounts/acc-1/currency?missingAsset=reject",
 		bytes.NewBufferString(`{"currency":"EUR"}`),
 	))
 	if rec.Code != http.StatusConflict {
@@ -376,7 +376,7 @@ func TestCreateAccount_Conflict(t *testing.T) {
 	}
 	body := bytes.NewBufferString(`{"code":"acc-1"}`)
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/accounts", body))
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/accounts?missingAsset=create", body))
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("want 409, got %d", rec.Code)
 	}
@@ -485,7 +485,7 @@ func TestSetAccountCurrency(t *testing.T) {
 	body := bytes.NewBufferString(`{"currency":"USD"}`)
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPut,
-		"/api/v1/accounts/acc-1/currency", body))
+		"/api/v1/accounts/acc-1/currency?missingAsset=reject", body))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("want 200, got %d", rec.Code)
 	}
@@ -511,7 +511,7 @@ func TestSetAccountCurrency_ServiceInvalid(t *testing.T) {
 	body := bytes.NewBufferString(`{"currency":"NOPE"}`)
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPut,
-		"/api/v1/accounts/acc-1/currency", body))
+		"/api/v1/accounts/acc-1/currency?missingAsset=reject", body))
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("want 422, got %d", rec.Code)
 	}

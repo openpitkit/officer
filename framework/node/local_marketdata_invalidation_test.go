@@ -491,7 +491,7 @@ func TestLocalNode_RestoreBackupRebuildClearsRemovedInstrument(t *testing.T) {
 	)
 	publishLifecycleQuote(t, sink, removed, "2")
 	publishLifecycleQuote(t, sink, untouched, "200")
-	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("delete-me"), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("delete-me"), testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 
@@ -554,7 +554,7 @@ func TestLocalNode_PolicyLifecycleRebuildPreservesQuotes(t *testing.T) {
 		rateLimit(domain.ScopeBroker, "", "", 100, time.Second),
 		domain.LimitWriteReplace,
 		domain.MissingAccountCreate,
-		testCaller,
+		testCaller, domain.MissingAssetCreate,
 	); err != nil {
 		t.Fatalf("PutRateLimit: %v", err)
 	}
@@ -654,7 +654,7 @@ func TestLocalNode_RestoreBackupDisablingInstanceClearsQuotes(t *testing.T) {
 			publishLifecycleQuote(t, sink, instrument, "2")
 			if tc.rebuild {
 				if _, err := n.CreateAccount(
-					ctx, NewMutationKey(), testAccount("delete-me"), testCaller,
+					ctx, NewMutationKey(), testAccount("delete-me"), testCaller, domain.MissingAssetCreate,
 				); err != nil {
 					t.Fatalf("CreateAccount: %v", err)
 				}

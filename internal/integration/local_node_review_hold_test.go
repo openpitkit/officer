@@ -49,7 +49,7 @@ func seedHeldReviewNode(t *testing.T, n node.Node, mixed bool) domain.Order {
 	for _, mode := range modes {
 		if _, err := n.PutOrderSizeLimit(ctx, node.NewMutationKey(), domain.LimitOrderSize{
 			Mode: mode, Scope: domain.ScopeBroker, MaxQuantity: "4",
-		}, domain.LimitWriteAdd, domain.MissingAccountReject, caller); err != nil {
+		}, domain.LimitWriteAdd, domain.MissingAccountReject, caller, domain.MissingAssetCreate); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -232,7 +232,7 @@ func TestLocalNodeHeldReviewCancelAfterRejectedConfirm(t *testing.T) {
 			if _, err := n.PutRateLimit(ctx, node.NewMutationKey(), domain.LimitRate{Mode: domain.RuleModeReject,
 				Scope: domain.ScopeAccount, Account: order.Account,
 				MaxOrders: 1, Window: time.Hour,
-			}, domain.LimitWriteAdd, domain.MissingAccountReject, caller); err != nil {
+			}, domain.LimitWriteAdd, domain.MissingAccountReject, caller, domain.MissingAssetCreate); err != nil {
 				t.Fatalf("put rate limit: %v", err)
 			}
 			waiting, err := submitReviewOrder(ctx, n, mode, order, caller)
@@ -320,7 +320,7 @@ func TestLocalNodeHeldReviewForce(t *testing.T) {
 					if _, err := n.PutRateLimit(ctx, node.NewMutationKey(), domain.LimitRate{Mode: domain.RuleModeReject,
 						Scope: domain.ScopeAccount, Account: order.Account,
 						MaxOrders: 1, Window: time.Hour,
-					}, domain.LimitWriteAdd, domain.MissingAccountReject, caller); err != nil {
+					}, domain.LimitWriteAdd, domain.MissingAccountReject, caller, domain.MissingAssetCreate); err != nil {
 						t.Fatal(err)
 					}
 					waiting, err := submitReviewOrder(ctx, n, mode, order, caller)
@@ -400,7 +400,7 @@ func TestLocalNodeHeldReviewForceBlocked(t *testing.T) {
 				order := seedHeldReviewNode(t, n, false)
 				ctx, caller := systemCtx(), auth.SystemCaller()
 				if tier == "group" {
-					if _, err := n.CreateGroup(ctx, node.NewMutationKey(), domain.AccountGroup{Code: "review-desk"}, caller); err != nil {
+					if _, err := n.CreateGroup(ctx, node.NewMutationKey(), domain.AccountGroup{Code: "review-desk"}, caller, domain.MissingAssetCreate); err != nil {
 						t.Fatal(err)
 					}
 					if err := n.SetAccountGroup(ctx, node.NewMutationKey(), order.Account, "review-desk", domain.MissingAccountReject, caller); err != nil {

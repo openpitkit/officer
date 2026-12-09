@@ -38,7 +38,7 @@ import (
 // identity publication. A tighten-only caller is refused with
 // domain.ErrLoosening before anything is read or written.
 func (n *localNode) CreateAccount(
-	ctx context.Context, _ MutationKey, account domain.Account, caller domain.Caller,
+	ctx context.Context, _ MutationKey, account domain.Account, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
 ) (result domain.Account, resultErr error) {
 	ctx, finish := PostCommitNotifications(ctx)
 	defer func() {
@@ -56,7 +56,10 @@ func (n *localNode) CreateAccount(
 	}
 	defer n.endLiveIdentityPublication()
 
-	if account.Currency != "" {
+	if err := n.checkAssetRegistration(ctx, account.Currency, missingAsset); err != nil {
+		return domain.Account{}, err
+	}
+	if account.Currency != "" && missingAsset == domain.MissingAssetCreate {
 		if _, err := n.ensureAutoCreatedAsset(
 			ctx, account.Currency, "create account currency", caller,
 		); err != nil {

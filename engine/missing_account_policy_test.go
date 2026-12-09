@@ -155,7 +155,7 @@ func TestPutOrderSizeLimit_CreatedAccountBarrierIsEnforced(t *testing.T) {
 		Account:     account,
 		Asset:       "BTC",
 		MaxQuantity: "1",
-	}, domain.LimitWriteReplace, domain.MissingAccountCreate, caller); err != nil {
+	}, domain.LimitWriteReplace, domain.MissingAccountCreate, caller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("PutOrderSizeLimit: %v", err)
 	}
 	assertAutoCreatedByBarrier(t, n, account)
@@ -190,7 +190,7 @@ func TestPutRateLimit_CreatedAccountBarrierIsEnforced(t *testing.T) {
 		Account:   account,
 		MaxOrders: 1,
 		Window:    time.Hour,
-	}, domain.LimitWriteReplace, domain.MissingAccountCreate, caller); err != nil {
+	}, domain.LimitWriteReplace, domain.MissingAccountCreate, caller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("PutRateLimit: %v", err)
 	}
 	assertAutoCreatedByBarrier(t, n, account)
@@ -224,7 +224,7 @@ func TestPutSpotFundsPnlBoundsLimit_CreatedAccountBarrierIsEnforced(t *testing.T
 	n, caller := newMissingAccountNode(t)
 	const account = domain.AccountID("pnl-acc")
 
-	if err := n.SetDefaultGroupCurrency(ctx, node.NewMutationKey(), "USDT", caller); err != nil {
+	if err := n.SetDefaultGroupCurrency(ctx, node.NewMutationKey(), "USDT", caller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("SetDefaultGroupCurrency: %v", err)
 	}
 	if _, err := n.PutSpotFundsPnlBoundsLimit(ctx, node.NewMutationKey(), domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject,
@@ -282,7 +282,7 @@ func TestPutSpotFundsPnlBoundsLimit_UnrealizedAndTotalBlockOnNextOrder(t *testin
 			}
 			const account = domain.AccountID("upnl-acc")
 
-			if err := n.SetDefaultGroupCurrency(ctx, node.NewMutationKey(), "USDT", caller); err != nil {
+			if err := n.SetDefaultGroupCurrency(ctx, node.NewMutationKey(), "USDT", caller, domain.MissingAssetCreate); err != nil {
 				t.Fatalf("SetDefaultGroupCurrency: %v", err)
 			}
 			if _, err := n.PutSpotFundsPnlBoundsLimit(ctx, node.NewMutationKey(), domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject,
@@ -349,7 +349,7 @@ func TestPutSpotFundsPnlBoundsLimit_RestartWithinBoundStaysUnblocked(t *testing.
 	caller := domain.Caller{Source: domain.SourcePanel, Principal: domain.PrincipalOperator}
 	const account = domain.AccountID("restart-acc")
 
-	if err := n.SetDefaultGroupCurrency(ctx, node.NewMutationKey(), "USDT", caller); err != nil {
+	if err := n.SetDefaultGroupCurrency(ctx, node.NewMutationKey(), "USDT", caller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("SetDefaultGroupCurrency: %v", err)
 	}
 	for _, axis := range []domain.SpotFundsPnlAxis{
@@ -384,7 +384,7 @@ func TestPutSpotFundsPnlBoundsLimit_RealizedBlocksAtPreTrade(t *testing.T) {
 	n, caller := newMissingAccountNode(t)
 	const account = domain.AccountID("rpnl-acc")
 
-	if err := n.SetDefaultGroupCurrency(ctx, node.NewMutationKey(), "USDT", caller); err != nil {
+	if err := n.SetDefaultGroupCurrency(ctx, node.NewMutationKey(), "USDT", caller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("SetDefaultGroupCurrency: %v", err)
 	}
 	if _, err := n.PutSpotFundsPnlBoundsLimit(ctx, node.NewMutationKey(), domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject,

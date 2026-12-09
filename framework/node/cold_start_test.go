@@ -146,7 +146,7 @@ func TestLocalNode_AdjustmentUnderOperatorCallerOnColdStore(t *testing.T) {
 	n, _ := newColdStartTestNode(t, newFakeEngine())
 	ctx := context.Background()
 
-	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("cold"), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("cold"), testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	if _, err := n.CreateAsset(ctx, NewMutationKey(), domain.Asset{Code: "USD"}, testCaller); err != nil {
@@ -182,7 +182,7 @@ func TestLocalNode_ReviewSurvivesRestart(t *testing.T) {
 				fakeEngine: base, verdict: domain.VerdictReview,
 				reviews: []domain.ReviewMark{{OrderReject: domain.OrderReject{Code: "order_size_limit"}, Mode: domain.RuleModeReviewWithoutHold}},
 			}
-			if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("cold-review"), testCaller); err != nil {
+			if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("cold-review"), testCaller, domain.MissingAssetCreate); err != nil {
 				t.Fatal(err)
 			}
 			if err := realm.UpsertBalance(ctx, domain.Balance{Account: "cold-review", Asset: "USD", Available: "10000", Held: "0", Incoming: "0"}); err != nil {
@@ -258,7 +258,7 @@ func TestLocalNode_ColdStartCreateAccountThenTrade(t *testing.T) {
 	n, _ := newColdStartTestNode(t, eng)
 	ctx := context.Background()
 
-	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("cold"), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("cold"), testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	for _, asset := range []string{"USD", "AAPL"} {
@@ -310,10 +310,10 @@ func TestLocalNode_ColdStartCreateGroupThenAssign(t *testing.T) {
 	n, _ := newTestNode(t, eng)
 	ctx := context.Background()
 
-	if _, err := n.CreateGroup(ctx, NewMutationKey(), domain.AccountGroup{Code: "vips"}, testCaller); err != nil {
+	if _, err := n.CreateGroup(ctx, NewMutationKey(), domain.AccountGroup{Code: "vips"}, testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateGroup: %v", err)
 	}
-	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("cold"), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("cold"), testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	if err := n.SetAccountGroup(ctx, NewMutationKey(), "cold", "vips", domain.MissingAccountCreate, testCaller); err != nil {

@@ -55,7 +55,7 @@ func TestEnsureAccountAndAssetsValidatesPolicyOnFastPath(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	n, _ := newTestNode(t, newFakeEngine())
-	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("acc-1"), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("acc-1"), testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 
@@ -298,7 +298,7 @@ func TestAutoCreateInheritsDefaultCurrencyWithoutAccountOverride(t *testing.T) {
 	if _, err := n.CreateAsset(ctx, NewMutationKey(), domain.Asset{Code: "USD"}, testCaller); err != nil {
 		t.Fatalf("CreateAsset(USD): %v", err)
 	}
-	if err := n.SetDefaultGroupCurrency(ctx, NewMutationKey(), "USD", testCaller); err != nil {
+	if err := n.SetDefaultGroupCurrency(ctx, NewMutationKey(), "USD", testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("SetDefaultGroupCurrency: %v", err)
 	}
 	eng.mu.Lock()
@@ -342,7 +342,7 @@ func TestAutoCreateDoesNotTouchAccountCurrencyOverride(t *testing.T) {
 	eng := newFakeEngine()
 	eng.enforceResolver = true
 	n, probe := newRebuildProbeNode(t, eng)
-	if err := n.SetDefaultGroupCurrency(ctx, NewMutationKey(), "USD", testCaller); err != nil {
+	if err := n.SetDefaultGroupCurrency(ctx, NewMutationKey(), "USD", testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("SetDefaultGroupCurrency: %v", err)
 	}
 	err := n.ensureAccountAndAssetsRegisteredExclusive(

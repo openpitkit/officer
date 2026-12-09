@@ -318,7 +318,54 @@ describe("AccountCurrencyDialog", () => {
 
     await enterCurrencyAndSave(user, " EUR ");
 
-    expect(setAccountCurrencyMock).toHaveBeenCalledWith("desk-alpha", "EUR");
+    expect(setAccountCurrencyMock).toHaveBeenCalledWith(
+      "desk-alpha",
+      "EUR",
+      "reject",
+    );
+    await waitFor(() => expect(onDone).toHaveBeenCalledOnce());
+  });
+
+  it("asks before registering a missing currency and retries the same write only on consent", async () => {
+    const user = userEvent.setup();
+    const onDone = vi.fn();
+    const missing = new ApiError(
+      "asset missing",
+      "asset_missing",
+      404,
+      undefined,
+      undefined,
+      "NEW",
+    );
+    setAccountCurrencyMock
+      .mockRejectedValueOnce(missing)
+      .mockRejectedValueOnce(missing)
+      .mockResolvedValueOnce(deskAccount({ currency: "NEW" }));
+    renderDialog(
+      <AccountCurrencyDialog
+        account={deskAccount()}
+        open
+        onOpenChange={vi.fn()}
+        onDone={onDone}
+      />,
+    );
+    await user.type(screen.getByLabelText("Account currency"), "NEW");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("alertdialog")).toHaveTextContent("NEW");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(setAccountCurrencyMock.mock.calls).toEqual([
+      ["desk-alpha", "NEW", "reject"],
+    ]);
+    expect(onDone).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Create asset" }),
+    );
+    expect(setAccountCurrencyMock.mock.calls).toEqual([
+      ["desk-alpha", "NEW", "reject"],
+      ["desk-alpha", "NEW", "reject"],
+      ["desk-alpha", "NEW", "create"],
+    ]);
     await waitFor(() => expect(onDone).toHaveBeenCalledOnce());
   });
 

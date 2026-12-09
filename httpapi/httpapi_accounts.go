@@ -63,11 +63,16 @@ func handleCreateAccount(svc backend.ControlPlane) http.HandlerFunc {
 		if !httpx.DecodeBody(w, r, &req) {
 			return
 		}
+		missingAsset, err := missingAssetQuery(r, req.Currency)
+		if err != nil {
+			httpx.WriteErr(w, err)
+			return
+		}
 		account, err := svc.CreateAccount(r.Context(), domain.Account{
 			Code:     domain.AccountID(req.Code),
 			Title:    req.Title,
 			Currency: req.Currency,
-		})
+		}, missingAsset)
 		if err != nil {
 			httpx.WriteErr(w, err)
 			return
@@ -289,7 +294,12 @@ func handleSetAccountCurrency(svc backend.ControlPlane) http.HandlerFunc {
 		if !httpx.DecodeBody(w, r, &req) {
 			return
 		}
-		if err := svc.SetAccountCurrency(r.Context(), id, req.Currency); err != nil {
+		missingAsset, err := missingAssetQuery(r, req.Currency)
+		if err != nil {
+			httpx.WriteErr(w, err)
+			return
+		}
+		if err := svc.SetAccountCurrency(r.Context(), id, req.Currency, missingAsset); err != nil {
 			httpx.WriteErr(w, err)
 			return
 		}

@@ -138,7 +138,7 @@ func TestAccountToolsOnControlPlane(t *testing.T) {
 		return map[string]any{"account": httpx.ToAccountDTO(account, block)}
 	}
 
-	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk-1", Title: "Desk one"}); err != nil {
+	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk-1", Title: "Desk one"}, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("create account desk-1: %v", err)
 	}
 
@@ -162,7 +162,7 @@ func TestSetAccountCurrencyOnControlPlane(t *testing.T) {
 	t.Parallel()
 	ctx := systemCtx()
 	service, src := controlPlaneTools(t)
-	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk-1"}); err != nil {
+	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk-1"}, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("create account desk-1: %v", err)
 	}
 	stored := func(code domain.AccountID) domain.Account {
@@ -179,13 +179,13 @@ func TestSetAccountCurrencyOnControlPlane(t *testing.T) {
 	// returns the service's refusal.
 	refusedAsREST := func(code domain.AccountID, currency, kept string) error {
 		t.Helper()
-		restErr := service.SetAccountCurrency(ctx, code, currency)
+		restErr := service.SetAccountCurrency(ctx, code, currency, domain.MissingAssetCreate)
 		rest := httpx.DescribeErr(restErr)
 		if rest.Code != "currency_change_blocked" {
 			t.Fatalf("service currency change of %s = %v, want currency_change_blocked", code, restErr)
 		}
 		res := callTool[map[string]any](t, src, "set_account_currency",
-			map[string]any{"account": string(code), "currency": currency})
+			map[string]any{"account": string(code), "missingAsset": "create", "currency": currency})
 		requireToolError(t, res.IsError)
 		if got, want := textContent(res.Content), "currency_change_blocked: "+rest.Message; got != want {
 			t.Fatalf("%s refusal = %q, want REST's %q", code, got, want)
@@ -197,7 +197,7 @@ func TestSetAccountCurrencyOnControlPlane(t *testing.T) {
 	}
 
 	wire := callToolOK(t, src, "set_account_currency",
-		map[string]any{"account": "desk-1", "currency": "USD"})
+		map[string]any{"account": "desk-1", "missingAsset": "create", "currency": "USD"})
 	account := stored("desk-1")
 	if account.Currency != "USD" {
 		t.Fatalf("account desk-1 currency = %q, want USD", account.Currency)
@@ -217,7 +217,7 @@ func TestSetAccountCurrencyOnControlPlane(t *testing.T) {
 
 	// desk-2 is economically empty, and an account-scoped Spot Funds P&L bound
 	// applies to it.
-	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk-2", Currency: "USD"}); err != nil {
+	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk-2", Currency: "USD"}, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("create account desk-2: %v", err)
 	}
 	if _, err := service.PutSpotFundsPnlBoundsLimit(ctx, domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject,
@@ -292,7 +292,7 @@ func TestGroupToolsOnControlPlane(t *testing.T) {
 	sent := domain.AccountGroup{Title: "Desks", Currency: "USD", Notes: "floor"}
 
 	wire := callToolOK(t, src, "create_group",
-		map[string]any{"code": "desks", "title": "Desks", "currency": "USD", "notes": "floor"})
+		map[string]any{"code": "desks", "title": "Desks", "missingAsset": "create", "currency": "USD", "notes": "floor"})
 	assertResultBody(t, wire, groupBody("desks", sent))
 
 	wire = callToolOK(t, src, "update_group",
@@ -316,7 +316,7 @@ func TestDeleteGroupToolRefusesBlockedGroup(t *testing.T) {
 	ctx := systemCtx()
 	service, src := controlPlaneTools(t)
 	for _, code := range []string{"blocked", "open"} {
-		if _, err := service.CreateGroup(ctx, domain.AccountGroup{Code: code}); err != nil {
+		if _, err := service.CreateGroup(ctx, domain.AccountGroup{Code: code}, domain.MissingAssetCreate); err != nil {
 			t.Fatalf("create group %s: %v", code, err)
 		}
 	}
@@ -349,7 +349,7 @@ func TestDeleteAccountToolRefusesBlockedAccount(t *testing.T) {
 	ctx := systemCtx()
 	service, src := controlPlaneTools(t)
 	for _, code := range []domain.AccountID{"blocked", "open"} {
-		if _, err := service.CreateAccount(ctx, domain.Account{Code: code}); err != nil {
+		if _, err := service.CreateAccount(ctx, domain.Account{Code: code}, domain.MissingAssetCreate); err != nil {
 			t.Fatalf("create account %s: %v", code, err)
 		}
 	}
@@ -386,7 +386,7 @@ func TestBlockedAccountCodeNeverComesBackUnblocked(t *testing.T) {
 	t.Parallel()
 	ctx := systemCtx()
 	service, src := controlPlaneTools(t)
-	if _, err := service.CreateAccount(ctx, domain.Account{Code: "blocked"}); err != nil {
+	if _, err := service.CreateAccount(ctx, domain.Account{Code: "blocked"}, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("create account blocked: %v", err)
 	}
 	if err := service.BlockAccount(ctx, "blocked", "risk", domain.MissingAccountReject); err != nil {
@@ -429,7 +429,7 @@ func TestDeletedAccountCodeNeverComesBack(t *testing.T) {
 	ctx := systemCtx()
 	service, chain, _ := reportFillChain(t)
 	src := enabledControlPlaneSource{chain}
-	if _, err := service.CreateAccount(ctx, domain.Account{Code: "open"}); err != nil {
+	if _, err := service.CreateAccount(ctx, domain.Account{Code: "open"}, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("create account open: %v", err)
 	}
 
@@ -462,7 +462,7 @@ func TestUpdateAssetToolRefusesCodeChangeOfBarrierAsset(t *testing.T) {
 	if _, err := service.PutOrderSizeLimit(ctx, domain.LimitOrderSize{
 		Mode:  domain.RuleModeReject,
 		Scope: domain.ScopeUnderlyingAsset, Asset: "ETH", MaxQuantity: "1",
-	}, domain.LimitWriteReplace, domain.MissingAccountReject); err != nil {
+	}, domain.LimitWriteReplace, domain.MissingAccountReject, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("cap ETH: %v", err)
 	}
 
@@ -592,7 +592,7 @@ func outcomeJSON(t *testing.T, outcome httpx.AdjustmentOutcomeDTO) string {
 func TestApplyAdjustmentArithmeticOnControlPlane(t *testing.T) {
 	t.Parallel()
 	service, src := controlPlaneTools(t)
-	if _, err := service.CreateAccount(systemCtx(), domain.Account{Code: "desk-1", Currency: "USD"}); err != nil {
+	if _, err := service.CreateAccount(systemCtx(), domain.Account{Code: "desk-1", Currency: "USD"}, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("create account desk-1: %v", err)
 	}
 	depositUSD(t, service, "desk-1", "0.7")
@@ -637,7 +637,7 @@ func TestApplyAdjustmentArithmeticOnControlPlane(t *testing.T) {
 // answer.
 func TestApplyAdjustmentBoundsOnControlPlane(t *testing.T) {
 	service, src := controlPlaneTools(t)
-	if _, err := service.CreateAccount(systemCtx(), domain.Account{Code: "desk-1", Currency: "USD"}); err != nil {
+	if _, err := service.CreateAccount(systemCtx(), domain.Account{Code: "desk-1", Currency: "USD"}, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("create account desk-1: %v", err)
 	}
 	depositUSD(t, service, "desk-1", "100")
@@ -737,7 +737,7 @@ func TestApplyAdjustmentRefusalsOnControlPlane(t *testing.T) {
 	t.Parallel()
 	ctx := systemCtx()
 	service, src := controlPlaneTools(t)
-	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk-1", Currency: "USD"}); err != nil {
+	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk-1", Currency: "USD"}, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("create account desk-1: %v", err)
 	}
 	depositUSD(t, service, "desk-1", "100")
@@ -820,7 +820,7 @@ func TestApplyAdjustmentMissingAccountWithOneAccount(t *testing.T) {
 	t.Parallel()
 	service, src := oneAccountControlPlaneTools(t)
 	if err := service.SetAccountCurrency(
-		systemCtx(), oneAccountFeatures.Account, "USD",
+		systemCtx(), oneAccountFeatures.Account, "USD", domain.MissingAssetCreate,
 	); err != nil {
 		t.Fatalf("set the currency of %s: %v", oneAccountFeatures.Account, err)
 	}
@@ -860,7 +860,7 @@ func TestApplyAdjustmentOnlyLowersOnControlPlane(t *testing.T) {
 	t.Parallel()
 	ctx := systemCtx()
 	service, src := controlPlaneTools(t)
-	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk-1", Currency: "USD"}); err != nil {
+	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk-1", Currency: "USD"}, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("create account desk-1: %v", err)
 	}
 	depositUSD(t, service, "desk-1", "100")
@@ -911,7 +911,7 @@ func TestApplyAdjustmentRefusesPositionAndBooksOnControlPlane(t *testing.T) {
 	t.Parallel()
 	ctx := systemCtx()
 	service, src := controlPlaneTools(t)
-	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk-1", Currency: "USD"}); err != nil {
+	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk-1", Currency: "USD"}, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("create account desk-1: %v", err)
 	}
 	depositUSD(t, service, "desk-1", "100")
@@ -982,7 +982,7 @@ func TestApplyAdjustmentRefusesTradingRuntimeIDOnControlPlane(t *testing.T) {
 	t.Parallel()
 	ctx := systemCtx()
 	service, src := controlPlaneTools(t)
-	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk-1", Currency: "USD"}); err != nil {
+	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk-1", Currency: "USD"}, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("create account desk-1: %v", err)
 	}
 	depositUSD(t, service, "desk-1", "100")

@@ -3306,7 +3306,7 @@ function ConnectionCard({
     if (busy || feeAccountCode === "") return;
     const ok = await run(async () => {
       if (create) {
-        await api.createAccount(feeAccountCode);
+        await api.createAccount(feeAccountCode, "", "", "reject");
         setFeeLookup({ code: feeAccountCode, exists: true });
         reload();
       }

@@ -141,7 +141,7 @@ func (s *Service) ListPolicyRows(
 // domain.ErrAccountMissing, and is ignored for a scope that names no account.
 func (s *Service) PutRateLimit(
 	ctx context.Context, limit domain.LimitRate, write domain.LimitWrite,
-	missing domain.MissingAccountPolicy,
+	missing domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy,
 ) (domain.LimitRate, error) {
 	caller, err := auth.CallerFromContext(ctx)
 	if err != nil {
@@ -168,7 +168,7 @@ func (s *Service) PutRateLimit(
 	s.marketDataMu.Lock()
 	defer s.marketDataMu.Unlock()
 	n := s.node
-	sink, err := n.PutRateLimit(ctx, node.NewMutationKey(), scoped, write, scopedMissing, caller)
+	sink, err := n.PutRateLimit(ctx, node.NewMutationKey(), scoped, write, scopedMissing, caller, missingAsset)
 	if err := s.finishLimitChangeLocked(sink, err); err != nil {
 		return domain.LimitRate{}, err
 	}
@@ -182,7 +182,7 @@ func (s *Service) PutOrderSizeLimit(
 	ctx context.Context,
 	limit domain.LimitOrderSize,
 	write domain.LimitWrite,
-	missing domain.MissingAccountPolicy,
+	missing domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy,
 ) (domain.LimitOrderSize, error) {
 	caller, err := auth.CallerFromContext(ctx)
 	if err != nil {
@@ -209,7 +209,7 @@ func (s *Service) PutOrderSizeLimit(
 	s.marketDataMu.Lock()
 	defer s.marketDataMu.Unlock()
 	n := s.node
-	sink, err := n.PutOrderSizeLimit(ctx, node.NewMutationKey(), scoped, write, scopedMissing, caller)
+	sink, err := n.PutOrderSizeLimit(ctx, node.NewMutationKey(), scoped, write, scopedMissing, caller, missingAsset)
 	if err := s.finishLimitChangeLocked(sink, err); err != nil {
 		return domain.LimitOrderSize{}, err
 	}
@@ -224,7 +224,7 @@ func (s *Service) PutPositionLimit(
 	ctx context.Context,
 	limit domain.LimitPosition,
 	write domain.LimitWrite,
-	missing domain.MissingAccountPolicy,
+	missing domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy,
 ) (domain.LimitPosition, error) {
 	caller, err := auth.CallerFromContext(ctx)
 	if err != nil {
@@ -251,7 +251,7 @@ func (s *Service) PutPositionLimit(
 	s.marketDataMu.Lock()
 	defer s.marketDataMu.Unlock()
 	n := s.node
-	sink, err := n.PutPositionLimit(ctx, node.NewMutationKey(), scoped, write, scopedMissing, caller)
+	sink, err := n.PutPositionLimit(ctx, node.NewMutationKey(), scoped, write, scopedMissing, caller, missingAsset)
 	if err := s.finishLimitChangeLocked(sink, err); err != nil {
 		return domain.LimitPosition{}, err
 	}

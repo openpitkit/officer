@@ -75,7 +75,7 @@ func TestLocalNode_PutRateLimitCreatesNamedAccount(t *testing.T) {
 
 	limit := rateLimit(domain.ScopeAccount, "fresh", "", 100, time.Second)
 	if _, err := n.PutRateLimit(
-		ctx, NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller,
+		ctx, NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate,
 	); err != nil {
 		t.Fatalf("PutRateLimit: %v", err)
 	}
@@ -108,7 +108,7 @@ func TestLocalNode_PutRateLimitRejectsMissingAccount(t *testing.T) {
 		rateLimit(domain.ScopeAccount, "fresh", "", 100, time.Second),
 		domain.LimitWriteReplace,
 		domain.MissingAccountReject,
-		testCaller,
+		testCaller, domain.MissingAssetCreate,
 	)
 	if !errors.Is(err, domain.ErrAccountMissing) {
 		t.Fatalf("PutRateLimit = %v, want ErrAccountMissing", err)
@@ -148,7 +148,7 @@ func TestLocalNode_PutOrderSizeLimitCreatesNamedAccount(t *testing.T) {
 		MaxQuantity: "10",
 	}
 	if _, err := n.PutOrderSizeLimit(
-		ctx, NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller,
+		ctx, NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate,
 	); err != nil {
 		t.Fatalf("PutOrderSizeLimit: %v", err)
 	}
@@ -182,7 +182,7 @@ func TestLocalNode_PutOrderSizeLimitRejectsMissingAccount(t *testing.T) {
 		Account:     "fresh",
 		Asset:       "AAPL",
 		MaxQuantity: "10",
-	}, domain.LimitWriteReplace, domain.MissingAccountReject, testCaller)
+	}, domain.LimitWriteReplace, domain.MissingAccountReject, testCaller, domain.MissingAssetCreate)
 	if !errors.Is(err, domain.ErrAccountMissing) {
 		t.Fatalf("PutOrderSizeLimit = %v, want ErrAccountMissing", err)
 	}
@@ -305,7 +305,7 @@ func TestLocalNode_PutBrokerRateLimitIgnoresMissingAccountChoice(t *testing.T) {
 	ctx := context.Background()
 
 	limit := rateLimit(domain.ScopeBroker, "", "", 100, time.Second)
-	if _, err := n.PutRateLimit(ctx, NewMutationKey(), limit, domain.LimitWriteReplace, "", testCaller); err != nil {
+	if _, err := n.PutRateLimit(ctx, NewMutationKey(), limit, domain.LimitWriteReplace, "", testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("PutRateLimit: %v", err)
 	}
 

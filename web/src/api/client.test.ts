@@ -111,7 +111,7 @@ describe("currency change diagnostics", () => {
         }),
       );
       const error = await client
-        .setAccountCurrency("default", "USD")
+        .setAccountCurrency("default", "USD", "reject")
         .catch((err: unknown) => err);
       expect(error).toBeInstanceOf(ApiError);
       const decoded = error as ApiError;
@@ -162,9 +162,9 @@ describe("currency change diagnostics", () => {
     const client = createOfficerApi(
       createApiClient({ baseUrl: "/api/v1", fetch }),
     );
-    await expect(client.setAccountCurrency("default", "USD")).rejects.toThrow(
-      "Account default: available USD balance = 1.25.",
-    );
+    await expect(
+      client.setAccountCurrency("default", "USD", "reject"),
+    ).rejects.toThrow("Account default: available USD balance = 1.25.");
   });
 
   it.each([
@@ -185,9 +185,9 @@ describe("currency change diagnostics", () => {
       const client = createOfficerApi(
         createApiClient({ baseUrl: "/api/v1", fetch }),
       );
-      await expect(client.setAccountCurrency("default", "USD")).rejects.toThrow(
-        "invalid currency-change diagnostics",
-      );
+      await expect(
+        client.setAccountCurrency("default", "USD", "reject"),
+      ).rejects.toThrow("invalid currency-change diagnostics");
     },
   );
 });
@@ -2471,6 +2471,7 @@ describe("limits client", () => {
           values: { max_quantity: "10" },
         },
         "reject",
+        "reject",
       );
       await expect(result).rejects.toBeInstanceOf(ApiError);
       await expect(result).rejects.toMatchObject({
@@ -2519,6 +2520,7 @@ describe("limits client", () => {
           asset: "",
           values: { max_quantity: "10" },
         },
+        "reject",
         "reject",
       );
       await expect(result).rejects.toThrow(ApiError);
@@ -2588,7 +2590,9 @@ describe("limits client", () => {
         vi.mocked(fetch).mockResolvedValueOnce(
           jsonResponse({ orderSizeLimit: row }),
         );
-        expect(await api()[method](expected, "reject")).toEqual(expected);
+        expect(await api()[method](expected, "reject", "reject")).toEqual(
+          expected,
+        );
         const request = vi.mocked(fetch).mock.lastCall![1] as RequestInit;
         expect(request.method).toBe(method === "putLimit" ? "PUT" : "POST");
         expect(JSON.parse(String(request.body))).toEqual(row);
@@ -2807,6 +2811,7 @@ describe("limits client", () => {
           values: { max_position: "10" },
         },
         "reject",
+        "reject",
       );
       await expect(result).rejects.toThrow(ApiError);
       await expect(result).rejects.toMatchObject({ message, code: "internal" });
@@ -2887,10 +2892,11 @@ describe("limits client", () => {
         values: { max_position: "+10.000000010" },
       },
       "reject",
+      "reject",
     );
 
     expect(fetch).toHaveBeenCalledWith(
-      "/app/api/v1/limits/position?missingAccount=reject",
+      "/app/api/v1/limits/position?missingAccount=reject&missingAsset=reject",
       expect.objectContaining({
         method: "PUT",
         body: JSON.stringify({
@@ -3222,6 +3228,7 @@ describe("limits client", () => {
           values: { max_orders: "20", window: "1m" },
         },
         "reject",
+        "reject",
       );
 
       expect(fetch).toHaveBeenCalledExactlyOnceWith(
@@ -3270,6 +3277,7 @@ describe("limits client", () => {
           values: { max_orders: "20", window: "1m" },
         },
         "reject",
+        "reject",
       ),
     ).rejects.toMatchObject({
       name: "ApiError",
@@ -3309,6 +3317,7 @@ describe("limits client", () => {
         values: { max_orders: "20", window: "1m" },
       },
       "create",
+      "reject",
     );
 
     expect(fetch).toHaveBeenCalledWith(
@@ -3343,10 +3352,11 @@ describe("limits client", () => {
         values: { max_quantity: "10" },
       },
       "reject",
+      "reject",
     );
 
     expect(fetch).toHaveBeenCalledWith(
-      "/app/api/v1/limits/order-size",
+      "/app/api/v1/limits/order-size?missingAsset=reject",
       expect.any(Object),
     );
     const request = vi.mocked(fetch).mock.calls[0][1] as RequestInit;
@@ -3387,6 +3397,7 @@ describe("limits client", () => {
         values: { currency: "USD", lower_bound: "-1000", upper_bound: "" },
       },
       "reject",
+      "reject",
     );
 
     expect(fetch).toHaveBeenCalledWith(
@@ -3409,6 +3420,7 @@ describe("limits client", () => {
           asset: "",
           values: { max_orders: "", window: "1m" },
         },
+        "reject",
         "reject",
       ),
     ).rejects.toThrow(
@@ -3446,6 +3458,7 @@ describe("limits client", () => {
           upper_bound: "500",
         },
       },
+      "reject",
       "reject",
     );
 
@@ -3517,6 +3530,7 @@ describe("limits client", () => {
           asset: "",
           values: { currency: "USD", lower_bound: "-1000", upper_bound: "" },
         },
+        "reject",
         "reject",
       );
 
@@ -3656,6 +3670,7 @@ describe("limits client", () => {
             values: { mode: "track_only" },
           },
           "reject",
+          "reject",
         ),
       ).rejects.toThrow(
         "Spot Funds limit mode has no add operation; change it with putLimit.",
@@ -3682,6 +3697,7 @@ describe("limits client", () => {
           values: { mode: "track_only" },
         },
         "create",
+        "reject",
       );
 
       const [url, init] = vi.mocked(fetch).mock.calls[0] as [
@@ -3723,6 +3739,7 @@ describe("limits client", () => {
             values,
           },
           "reject",
+          "reject",
         ),
       ).rejects.toThrow(
         "Spot Funds limit mode must be one of: enforce, review_without_hold, review_with_hold, track_only",
@@ -3762,6 +3779,7 @@ describe("limits client", () => {
             asset: "",
             values: { mode: "enforce" },
           },
+          "reject",
           "reject",
         ),
       ).rejects.toThrow(message);

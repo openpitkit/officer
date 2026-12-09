@@ -31,7 +31,7 @@ import (
 // CreateGroup validates the group metadata and creates the group, returning the
 // stored group with its engine group id populated.
 func (s *Service) CreateGroup(
-	ctx context.Context, group domain.AccountGroup,
+	ctx context.Context, group domain.AccountGroup, missingAsset domain.MissingAssetPolicy,
 ) (domain.AccountGroup, error) {
 	caller, err := auth.CallerFromContext(ctx)
 	if err != nil {
@@ -55,7 +55,7 @@ func (s *Service) CreateGroup(
 	if err := validateOptionalCurrency(group.Currency); err != nil {
 		return domain.AccountGroup{}, err
 	}
-	return s.node.CreateGroup(ctx, node.NewMutationKey(), group, caller)
+	return s.node.CreateGroup(ctx, node.NewMutationKey(), group, caller, missingAsset)
 }
 
 // UpdateGroup validates the old and new group metadata and updates the group.
@@ -203,7 +203,7 @@ func (s *Service) SetGroupNotes(ctx context.Context, code, notes string) error {
 }
 
 // SetGroupCurrency validates and sets or clears a group-level currency.
-func (s *Service) SetGroupCurrency(ctx context.Context, code, currency string) error {
+func (s *Service) SetGroupCurrency(ctx context.Context, code, currency string, missingAsset domain.MissingAssetPolicy) error {
 	caller, err := auth.CallerFromContext(ctx)
 	if err != nil {
 		return err
@@ -217,11 +217,11 @@ func (s *Service) SetGroupCurrency(ctx context.Context, code, currency string) e
 	if err := validateOptionalCurrency(currency); err != nil {
 		return err
 	}
-	return s.node.SetGroupCurrency(ctx, node.NewMutationKey(), code, currency, caller)
+	return s.node.SetGroupCurrency(ctx, node.NewMutationKey(), code, currency, caller, missingAsset)
 }
 
 // SetDefaultGroupCurrency sets or clears the reserved default group currency.
-func (s *Service) SetDefaultGroupCurrency(ctx context.Context, currency string) error {
+func (s *Service) SetDefaultGroupCurrency(ctx context.Context, currency string, missingAsset domain.MissingAssetPolicy) error {
 	caller, err := auth.CallerFromContext(ctx)
 	if err != nil {
 		return err
@@ -232,7 +232,7 @@ func (s *Service) SetDefaultGroupCurrency(ctx context.Context, currency string) 
 	if err := validateOptionalCurrency(currency); err != nil {
 		return err
 	}
-	return s.node.SetDefaultGroupCurrency(ctx, node.NewMutationKey(), currency, caller)
+	return s.node.SetDefaultGroupCurrency(ctx, node.NewMutationKey(), currency, caller, missingAsset)
 }
 
 // SetGroupBlocked validates the code and blocks or unblocks the group with

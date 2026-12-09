@@ -57,7 +57,7 @@ func TestLocalNode_ApplyAdjustmentRejectsAverageEntryPriceOnly(t *testing.T) {
 		Source:    domain.SourcePanel,
 		Principal: domain.PrincipalOperator,
 	}
-	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: testAccount, Currency: testQuote}, caller); err != nil {
+	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: testAccount, Currency: testQuote}, caller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	_, err = n.ApplyAdjustment(

@@ -853,6 +853,23 @@ MCP results for `submit_order`, `send_paper_order` and `send_live_order` also
 include the optional `alertFailure` member when the committed order's alert step
 fails.
 
+## Registering a missing asset
+
+Supply the `missingAsset` query parameter whenever you name a nonempty
+currency while creating an account or group, changing an account or group
+currency (including the default group), or naming an asset on a rate,
+order-size or position limit. This also applies to known codes. Omitting
+the choice returns 422. The corresponding MCP tools use the same argument.
+
+Start with `missingAsset=reject`. An unknown code returns 404
+`asset_missing` and identifies the asset. After checking that code, repeat
+the same request with `missingAsset=create` to register the asset and
+record its creation in the audit log. A limit can require both this choice
+and `missingAccount`. Clearing a currency needs no registration choice.
+
+Order registration still records unfamiliar traded assets. P&L bounds
+require an existing currency.
+
 ## Adding and editing keyed limits
 
 Send `POST` to add a barrier at a new key or `PUT` to create or replace the

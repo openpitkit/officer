@@ -59,7 +59,7 @@ func TestSubmitChecksAuthorityForTheAssignedOrder(t *testing.T) {
 			}
 			n, st := newTestNode(t, newFakeEngine(), WithOrderAuthorizer(authorize))
 			var err error
-			account, err = n.CreateAccount(ctx, NewMutationKey(), testAccount("acc-1"), testCaller)
+			account, err = n.CreateAccount(ctx, NewMutationKey(), testAccount("acc-1"), testCaller, domain.MissingAssetCreate)
 			if err != nil {
 				t.Fatal(err)
 			}

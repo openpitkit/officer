@@ -200,7 +200,7 @@ func TestAlpacaRuntimeEndToEnd(t *testing.T) {
 	must(err)
 	service, err := backend.New(n, nil, signer, engine.LockSettlementPrice)
 	must(err)
-	_, err = n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk", Currency: "USD"}, caller)
+	_, err = n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk", Currency: "USD"}, caller, domain.MissingAssetCreate)
 	must(err)
 	fundingID, err := domain.NewExternalID()
 	must(err)

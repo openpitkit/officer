@@ -34,7 +34,7 @@ func TestLocalNode_UpdateAccountAuditFilesRenameUnderBothCodes(t *testing.T) {
 
 	created, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
 		Code: "account-old", Title: "Before",
-	}, testCaller)
+	}, testCaller, domain.MissingAssetCreate)
 	if err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
@@ -90,7 +90,7 @@ func TestLocalNode_UpdateAccountTitleOnlyAuditsOnce(t *testing.T) {
 
 	created, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
 		Code: "account-a", Title: "Before",
-	}, testCaller)
+	}, testCaller, domain.MissingAssetCreate)
 	if err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}

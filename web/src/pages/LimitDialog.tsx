@@ -15,6 +15,8 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import { useAssetConfirmation } from "@/components/useAssetConfirmation";
+import type { MissingAssetPolicy } from "@/framework";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ShieldX, ClipboardCheck, LockKeyhole } from "lucide-react";
@@ -606,7 +608,12 @@ export function LimitDialog({
     void submit();
   };
 
-  const submit = async (missingAccount: MissingAccountPolicy = "reject") => {
+  const registration = useAssetConfirmation();
+  const [accountRetry, setAccountRetry] = useState<(() => void) | null>(null);
+  const submit = async (
+    missingAccount: MissingAccountPolicy = "reject",
+    missingAsset: MissingAssetPolicy = "reject",
+  ) => {
     if (validation) {
       setError(tv(validation.key, validation.values));
       setConfirmOpen(false);
@@ -616,18 +623,32 @@ export function LimitDialog({
     setError(null);
     try {
       const saveLimit = isEdit ? putLimit : addLimit;
-      await saveLimit(candidate, missingAccount);
+      await saveLimit(candidate, missingAccount, missingAsset);
       setConfirmOpen(false);
       setMissingAccountConfirmOpen(false);
       onOpenChange(false);
       onSaved();
     } catch (err) {
       if (
+        missingAsset === "reject" &&
+        registration.ask(
+          err,
+          candidate.asset,
+          () => void submit(missingAccount, "create"),
+        )
+      ) {
+        setConfirmOpen(false);
+        setMissingAccountConfirmOpen(false);
+        setBusy(false);
+        return;
+      }
+      if (
         missingAccount === "reject" &&
         err instanceof ApiError &&
         err.code === "account_missing"
       ) {
         setConfirmOpen(false);
+        setAccountRetry(() => () => void submit("create", missingAsset));
         setMissingAccountConfirmOpen(true);
         setBusy(false);
         return;
@@ -1020,6 +1041,7 @@ export function LimitDialog({
           )}
         </DialogContent>
       </Dialog>
+      {registration.dialog}
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -1072,7 +1094,7 @@ export function LimitDialog({
             <AlertDialogAction
               onClick={(e) => {
                 e.preventDefault();
-                void submit("create");
+                accountRetry?.();
               }}
               disabled={busy}
             >

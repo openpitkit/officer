@@ -433,6 +433,32 @@ func NewPnlBoundCurrencyMismatchError(account AccountID, accountCurrency, boundC
 // account registration makes the choice explicit.
 type MissingAccountPolicy string
 
+// MissingAssetPolicy is the registration decision for a named currency or limit asset.
+type MissingAssetPolicy string
+
+const (
+	// MissingAssetCreate authorizes registering the asset with an audit entry.
+	MissingAssetCreate MissingAssetPolicy = "create"
+	// MissingAssetReject requires an existing asset.
+	MissingAssetReject MissingAssetPolicy = "reject"
+)
+
+// ValidateFor requires an explicit policy whenever the operation names an asset.
+func (p MissingAssetPolicy) ValidateFor(asset string) error {
+	switch p {
+	case MissingAssetCreate, MissingAssetReject:
+		return nil
+	case "":
+		if asset == "" {
+			return nil
+		}
+		return invalidField("/missingAsset", "required", fmt.Errorf("missingAsset is required: %w", ErrInvalid))
+	default:
+		return invalidField("/missingAsset", "unsupported_value",
+			fmt.Errorf("missingAsset %q must be %q or %q: %w", p, MissingAssetCreate, MissingAssetReject, ErrInvalid))
+	}
+}
+
 const (
 	// MissingAccountCreate registers the named account with default settings (no
 	// group, no currency) before the request is applied.

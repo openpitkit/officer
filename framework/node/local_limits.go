@@ -122,7 +122,7 @@ func checkLimitWrite(write domain.LimitWrite, key domain.LimitKey, exists bool) 
 // missing decides whether an unknown account is registered or refused.
 func (n *localNode) PutRateLimit(
 	ctx context.Context, _ MutationKey, limit domain.LimitRate, write domain.LimitWrite,
-	missing domain.MissingAccountPolicy, caller domain.Caller,
+	missing domain.MissingAccountPolicy, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
 ) (marketdata.Sink, error) {
 	if err := n.beginLivePolicyConfiguration(); err != nil {
 		return nil, err
@@ -150,13 +150,16 @@ func (n *localNode) PutRateLimit(
 			return nil, fmt.Errorf("put rate limit: %w", err)
 		}
 	}
+	if err := n.checkAssetRegistration(ctx, limit.Asset, missingAsset); err != nil {
+		return nil, err
+	}
 	if err := n.ensureLimitAccount(
 		ctx, limit.Scope, limit.Account, missing, "put rate limit", caller,
 	); err != nil {
 		return nil, err
 	}
 	if err := n.ensureLimitAsset(
-		ctx, limit.Scope, limit.Asset, "rate limit", caller,
+		ctx, missingAsset, limit.Asset, "rate limit", caller,
 	); err != nil {
 		return nil, err
 	}
@@ -210,7 +213,7 @@ func (n *localNode) PutRateLimit(
 // handling of missing.
 func (n *localNode) PutOrderSizeLimit(
 	ctx context.Context, _ MutationKey, limit domain.LimitOrderSize, write domain.LimitWrite,
-	missing domain.MissingAccountPolicy, caller domain.Caller,
+	missing domain.MissingAccountPolicy, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
 ) (marketdata.Sink, error) {
 	if err := n.beginLivePolicyConfiguration(); err != nil {
 		return nil, err
@@ -233,13 +236,16 @@ func (n *localNode) PutOrderSizeLimit(
 	); err != nil {
 		return nil, fmt.Errorf("put order-size limit: %w", err)
 	}
+	if err := n.checkAssetRegistration(ctx, limit.Asset, missingAsset); err != nil {
+		return nil, err
+	}
 	if err := n.ensureLimitAccount(
 		ctx, limit.Scope, limit.Account, missing, "put order-size limit", caller,
 	); err != nil {
 		return nil, err
 	}
 	if err := n.ensureLimitAsset(
-		ctx, limit.Scope, limit.Asset, "order-size limit", caller,
+		ctx, missingAsset, limit.Asset, "order-size limit", caller,
 	); err != nil {
 		return nil, err
 	}
@@ -296,7 +302,7 @@ func (n *localNode) PutOrderSizeLimit(
 // including the missing-account handling of PutRateLimit.
 func (n *localNode) PutPositionLimit(
 	ctx context.Context, _ MutationKey, limit domain.LimitPosition, write domain.LimitWrite,
-	missing domain.MissingAccountPolicy, caller domain.Caller,
+	missing domain.MissingAccountPolicy, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
 ) (marketdata.Sink, error) {
 	if err := n.beginLivePolicyConfiguration(); err != nil {
 		return nil, err
@@ -318,10 +324,13 @@ func (n *localNode) PutPositionLimit(
 			return nil, fmt.Errorf("put position limit: %w", err)
 		}
 	}
+	if err := n.checkAssetRegistration(ctx, limit.Asset, missingAsset); err != nil {
+		return nil, err
+	}
 	if err := n.ensureLimitAccount(ctx, limit.Scope, limit.Account, missing, "put position limit", caller); err != nil {
 		return nil, err
 	}
-	if err := n.ensureLimitAsset(ctx, limit.Scope, limit.Asset, "position limit", caller); err != nil {
+	if err := n.ensureLimitAsset(ctx, missingAsset, limit.Asset, "position limit", caller); err != nil {
 		return nil, err
 	}
 	audit, err := n.captureAuditTarget(ctx, store.AuditEntry{
@@ -1038,24 +1047,13 @@ func (n *localNode) ensureLimitAccount(
 }
 
 func (n *localNode) ensureLimitAsset(
-	ctx context.Context,
-	scope domain.LimitScope,
-	asset string,
-	operation string,
-	caller domain.Caller,
+	ctx context.Context, policy domain.MissingAssetPolicy, asset string, operation string, caller domain.Caller,
 ) error {
-	switch scope {
-	case domain.ScopeAsset,
-		domain.ScopeAccountAsset,
-		domain.ScopeUnderlyingAsset,
-		domain.ScopeSettlementAsset,
-		domain.ScopeAccountUnderlyingAsset,
-		domain.ScopeAccountSettlementAsset:
-		_, err := n.ensureAutoCreatedAsset(ctx, asset, operation, caller)
-		return err
-	default:
+	if policy != domain.MissingAssetCreate || asset == "" {
 		return nil
 	}
+	_, err := n.ensureAutoCreatedAsset(ctx, asset, operation, caller)
+	return err
 }
 
 // revertRateBarrier restores the rate-limit barrier at key to its previous

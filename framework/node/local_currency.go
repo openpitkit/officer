@@ -38,10 +38,10 @@ import (
 // assignment may retain an available balance in the assigned currency and
 // the account P&L halt for a missing currency.
 func (n *localNode) SetAccountCurrency(
-	ctx context.Context, _ MutationKey, account domain.AccountID, currency string, caller domain.Caller,
+	ctx context.Context, _ MutationKey, account domain.AccountID, currency string, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
 ) error {
 	if err := n.ensureAccountCurrencyAssetRegisteredExclusive(
-		ctx, account, currency, caller,
+		ctx, account, currency, caller, missingAsset,
 	); err != nil {
 		return err
 	}
@@ -234,7 +234,11 @@ func (n *localNode) ensureAccountCurrencyAssetRegisteredExclusive(
 	account domain.AccountID,
 	currency string,
 	caller domain.Caller,
+	missingAsset domain.MissingAssetPolicy,
 ) error {
+	if err := missingAsset.ValidateFor(currency); err != nil {
+		return err
+	}
 	if currency == "" {
 		return nil
 	}
@@ -277,7 +281,7 @@ func (n *localNode) ensureAccountCurrencyAssetRegisteredExclusive(
 		return err
 	}
 	defer n.endLiveIdentityPublication()
-	return n.ensureCurrencyAsset(ctx, currency, "set account currency", caller)
+	return n.ensureCurrencyAsset(ctx, currency, "set account currency", caller, missingAsset)
 }
 
 func (n *localNode) administrativeCurrencyAsset(
@@ -331,17 +335,17 @@ func (n *localNode) administrativeAsset(
 // currency is an exclusive operation, so the engine change runs in one exclusive
 // section, and the store and audit are committed in it after the engine change.
 func (n *localNode) SetGroupCurrency(
-	ctx context.Context, _ MutationKey, code string, currency string, caller domain.Caller,
+	ctx context.Context, _ MutationKey, code string, currency string, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
 ) error {
-	return n.setGroupCurrency(ctx, code, currency, caller, false)
+	return n.setGroupCurrency(ctx, code, currency, caller, false, missingAsset)
 }
 
 // SetDefaultGroupCurrency sets or clears the reserved default group currency
 // the same way SetGroupCurrency does.
 func (n *localNode) SetDefaultGroupCurrency(
-	ctx context.Context, _ MutationKey, currency string, caller domain.Caller,
+	ctx context.Context, _ MutationKey, currency string, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
 ) error {
-	return n.setGroupCurrency(ctx, "", currency, caller, true)
+	return n.setGroupCurrency(ctx, "", currency, caller, true, missingAsset)
 }
 
 func (n *localNode) setGroupCurrency(
@@ -350,7 +354,11 @@ func (n *localNode) setGroupCurrency(
 	currency string,
 	caller domain.Caller,
 	defaultGroup bool,
+	missingAsset domain.MissingAssetPolicy,
 ) error {
+	if err := missingAsset.ValidateFor(currency); err != nil {
+		return err
+	}
 	operation := "set group currency"
 	if defaultGroup {
 		operation = "set default group currency"
@@ -411,7 +419,7 @@ func (n *localNode) setGroupCurrency(
 	if prevCurrency == currency {
 		return nil
 	}
-	if err := n.ensureCurrencyAsset(ctx, currency, operation, caller); err != nil {
+	if err := n.ensureCurrencyAsset(ctx, currency, operation, caller, missingAsset); err != nil {
 		return err
 	}
 	eng := n.currentEngine()
@@ -568,7 +576,11 @@ func (n *localNode) ensureCurrencyAsset(
 	currency string,
 	operation string,
 	caller domain.Caller,
+	missingAsset domain.MissingAssetPolicy,
 ) error {
+	if missingAsset != domain.MissingAssetCreate {
+		return n.checkAssetRegistration(ctx, currency, missingAsset)
+	}
 	if currency == "" {
 		return nil
 	}

@@ -67,12 +67,12 @@ func TestLocalNode_BrokerBarrierRemovalKeepsNativeEngineAndSink(t *testing.T) {
 
 	if sink, err := n.PutRateLimit(ctx, node.NewMutationKey(), domain.LimitRate{Mode: domain.RuleModeReject,
 		Scope: domain.ScopeBroker, MaxOrders: 100, Window: time.Second,
-	}, domain.LimitWriteReplace, domain.MissingAccountCreate, caller); err != nil || sink == nil {
+	}, domain.LimitWriteReplace, domain.MissingAccountCreate, caller, domain.MissingAssetCreate); err != nil || sink == nil {
 		t.Fatalf("PutRateLimit first barrier = (sink %T, %v), want one SDK-required rebuild", sink, err)
 	}
 	if sink, err := n.PutRateLimit(ctx, node.NewMutationKey(), domain.LimitRate{Mode: domain.RuleModeReject,
 		Scope: domain.ScopeAsset, Asset: "USD", MaxOrders: 50, Window: time.Second,
-	}, domain.LimitWriteReplace, domain.MissingAccountCreate, caller); err != nil || sink != nil {
+	}, domain.LimitWriteReplace, domain.MissingAccountCreate, caller, domain.MissingAssetCreate); err != nil || sink != nil {
 		t.Fatalf("PutRateLimit asset = (sink %T, %v), want online success", sink, err)
 	}
 	sinkBefore := n.CurrentMarketDataSink()
@@ -89,13 +89,13 @@ func TestLocalNode_BrokerBarrierRemovalKeepsNativeEngineAndSink(t *testing.T) {
 	if sink, err := n.PutOrderSizeLimit(ctx, node.NewMutationKey(), domain.LimitOrderSize{
 		Mode:  domain.RuleModeReject,
 		Scope: domain.ScopeBroker, MaxQuantity: "100",
-	}, domain.LimitWriteReplace, domain.MissingAccountCreate, caller); err != nil || sink == nil {
+	}, domain.LimitWriteReplace, domain.MissingAccountCreate, caller, domain.MissingAssetCreate); err != nil || sink == nil {
 		t.Fatalf("PutOrderSizeLimit first barrier = (sink %T, %v), want one SDK-required rebuild", sink, err)
 	}
 	if sink, err := n.PutOrderSizeLimit(ctx, node.NewMutationKey(), domain.LimitOrderSize{
 		Mode:  domain.RuleModeReject,
 		Scope: domain.ScopeUnderlyingAsset, Asset: "USD", MaxQuantity: "50",
-	}, domain.LimitWriteReplace, domain.MissingAccountCreate, caller); err != nil || sink != nil {
+	}, domain.LimitWriteReplace, domain.MissingAccountCreate, caller, domain.MissingAssetCreate); err != nil || sink != nil {
 		t.Fatalf("PutOrderSizeLimit asset = (sink %T, %v), want online success", sink, err)
 	}
 	sinkBefore = n.CurrentMarketDataSink()

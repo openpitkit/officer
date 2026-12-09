@@ -387,7 +387,7 @@ func TestFeeAccountThroughGroup(t *testing.T) {
 			f, v := newFeeFixture(t)
 			f.fund("fees", "1000")
 			f.fund("other", "1000")
-			_, err := f.n.CreateGroup(testCtx, node.NewMutationKey(), domain.AccountGroup{Code: "team"}, testCaller)
+			_, err := f.n.CreateGroup(testCtx, node.NewMutationKey(), domain.AccountGroup{Code: "team"}, testCaller, domain.MissingAssetCreate)
 			must(t, err)
 			for _, account := range members {
 				must(t, f.n.SetAccountGroup(testCtx, node.NewMutationKey(), account, "team", domain.MissingAccountReject, testCaller))

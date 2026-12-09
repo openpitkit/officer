@@ -55,7 +55,7 @@ func reportFillChain(t *testing.T) (*backend.Service, frameworkmcp.Source, strin
 			t.Fatalf("create asset %s: %v", code, err)
 		}
 	}
-	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk-1", Currency: "USD"}); err != nil {
+	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk-1", Currency: "USD"}, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("create account desk-1: %v", err)
 	}
 	for _, command := range []string{"submit_order", "submit_drop_copy_order", "report_fill"} {

@@ -130,7 +130,12 @@ func handleCreateGroup(svc backend.ControlPlane) http.HandlerFunc {
 			Currency: req.Currency,
 			Notes:    req.Notes,
 		}
-		if _, err := svc.CreateGroup(r.Context(), group); err != nil {
+		missingAsset, err := missingAssetQuery(r, req.Currency)
+		if err != nil {
+			httpx.WriteErr(w, err)
+			return
+		}
+		if _, err := svc.CreateGroup(r.Context(), group, missingAsset); err != nil {
 			writeGroupErr(w, err)
 			return
 		}
@@ -218,7 +223,12 @@ func handleSetGroupCurrency(svc backend.ControlPlane) http.HandlerFunc {
 		if !httpx.DecodeBody(w, r, &req) {
 			return
 		}
-		if err := svc.SetGroupCurrency(r.Context(), code, req.Currency); err != nil {
+		missingAsset, err := missingAssetQuery(r, req.Currency)
+		if err != nil {
+			httpx.WriteErr(w, err)
+			return
+		}
+		if err := svc.SetGroupCurrency(r.Context(), code, req.Currency, missingAsset); err != nil {
 			writeGroupErr(w, err)
 			return
 		}
@@ -235,7 +245,12 @@ func handleSetDefaultGroupCurrency(svc backend.ControlPlane) http.HandlerFunc {
 		if !httpx.DecodeBody(w, r, &req) {
 			return
 		}
-		if err := svc.SetDefaultGroupCurrency(r.Context(), req.Currency); err != nil {
+		missingAsset, err := missingAssetQuery(r, req.Currency)
+		if err != nil {
+			httpx.WriteErr(w, err)
+			return
+		}
+		if err := svc.SetDefaultGroupCurrency(r.Context(), req.Currency, missingAsset); err != nil {
 			httpx.WriteErr(w, err)
 			return
 		}

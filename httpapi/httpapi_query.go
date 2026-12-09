@@ -49,6 +49,18 @@ func missingAccountQuery(
 	return domain.ParseMissingAccountPolicy(r.URL.Query().Get("missingAccount"))
 }
 
+func missingAssetQuery(r *http.Request, code string) (domain.MissingAssetPolicy, error) {
+	values := r.URL.Query()["missingAsset"]
+	if len(values) > 1 {
+		return "", fmt.Errorf("missingAsset must be specified once: %w", domain.ErrInvalid)
+	}
+	var policy domain.MissingAssetPolicy
+	if len(values) == 1 {
+		policy = domain.MissingAssetPolicy(values[0])
+	}
+	return policy, policy.ValidateFor(code)
+}
+
 func externalIDFromQuery(q url.Values) (domain.ExternalID, error) {
 	value := q.Get("id")
 	if value == "" {

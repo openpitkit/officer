@@ -73,7 +73,7 @@ func prepareOrderReviewAlert(t *testing.T, cp backend.ControlPlane, ctx context.
 	}
 	if _, err := cp.PutOrderSizeLimit(ctx, domain.LimitOrderSize{
 		Mode: ruleMode, Scope: domain.ScopeAccountUnderlyingAsset, Account: "other", Asset: "AAPL", MaxQuantity: "1",
-	}, domain.LimitWriteReplace, domain.MissingAccountReject); err != nil {
+	}, domain.LimitWriteReplace, domain.MissingAccountReject, domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 	return domain.Order{
@@ -198,7 +198,7 @@ func TestOrderReviewAlertDecisions(t *testing.T) {
 					if action == "reject" {
 						if _, err := cp.PutOrderSizeLimit(ctx, domain.LimitOrderSize{
 							Mode: domain.RuleModeReject, Scope: domain.ScopeAccountUnderlyingAsset, Account: "other", Asset: "AAPL", MaxQuantity: "1",
-						}, domain.LimitWriteReplace, domain.MissingAccountReject); err != nil {
+						}, domain.LimitWriteReplace, domain.MissingAccountReject, domain.MissingAssetCreate); err != nil {
 							t.Fatal(err)
 						}
 					}
@@ -387,7 +387,7 @@ func TestOrderReviewAlertDecisionBeforePublication(t *testing.T) {
 	})
 	cp := app.Service()
 	ctx := auth.ContextWithCaller(t.Context(), domain.Caller{Source: domain.SourceAPI, Principal: domain.PrincipalOperator})
-	if _, err := cp.CreateAccount(ctx, domain.Account{Code: "other"}); err != nil {
+	if _, err := cp.CreateAccount(ctx, domain.Account{Code: "other"}, domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 	for _, code := range []string{"AAPL", "USD"} {

@@ -87,7 +87,7 @@ func TestLiveConnectionsObserverTransitions(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			n, realm, paper := newTradingFeeAccountNode(t)
 			ctx := t.Context()
-			group, err := n.CreateGroup(ctx, NewMutationKey(), domain.AccountGroup{Code: "desk"}, testCaller)
+			group, err := n.CreateGroup(ctx, NewMutationKey(), domain.AccountGroup{Code: "desk"}, testCaller, domain.MissingAssetCreate)
 			if err != nil {
 				t.Fatal(err)
 			}

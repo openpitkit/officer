@@ -43,14 +43,14 @@ type followingLimitWriteService struct {
 
 func (s followingLimitWriteService) PutOrderSizeLimit(
 	ctx context.Context, limit domain.LimitOrderSize, write domain.LimitWrite,
-	missing domain.MissingAccountPolicy,
+	missing domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy,
 ) (domain.LimitOrderSize, error) {
-	stored, err := s.ControlPlane.PutOrderSizeLimit(ctx, limit, write, missing)
+	stored, err := s.ControlPlane.PutOrderSizeLimit(ctx, limit, write, missing, missingAsset)
 	if err != nil {
 		return domain.LimitOrderSize{}, err
 	}
 	limit.MaxQuantity = "5"
-	_, err = s.ControlPlane.PutOrderSizeLimit(ctx, limit, domain.LimitWriteChange, missing)
+	_, err = s.ControlPlane.PutOrderSizeLimit(ctx, limit, domain.LimitWriteChange, missing, missingAsset)
 	return stored, err
 }
 
@@ -61,7 +61,7 @@ func TestLimitRESTWriteAnswersBeforeFollowingWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := callTestPolicy(t, router, "/api/v1", http.MethodPost,
-		"/limits/order-size?missingAccount=reject",
+		"/limits/order-size?missingAccount=reject&missingAsset=create",
 		`{"scope":"broker","maxQuantity":"10","mode":"review_without_hold"}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("POST = %d: %s", rec.Code, rec.Body)
@@ -169,7 +169,7 @@ func TestCountingLimitRESTModes(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				rec := callTestPolicy(t, router, "/api/v1", http.MethodPost, "/limits/"+policy+"?missingAccount=reject", string(raw))
+				rec := callTestPolicy(t, router, "/api/v1", http.MethodPost, "/limits/"+policy+"?missingAccount=reject&missingAsset=create", string(raw))
 				if mode == "unknown" {
 					if rec.Code != http.StatusUnprocessableEntity {
 						t.Fatalf("unknown mode = %d: %s", rec.Code, rec.Body)
@@ -190,7 +190,7 @@ func TestCountingLimitRESTModes(t *testing.T) {
 				if got := bodyMap(t, rec.Result())[field].(map[string]any)["mode"]; got != wantMode {
 					t.Fatalf("mode = %v, want %s", got, wantMode)
 				}
-				duplicate := callTestPolicy(t, router, "/api/v1", http.MethodPost, "/limits/"+policy+"?missingAccount=reject", string(raw))
+				duplicate := callTestPolicy(t, router, "/api/v1", http.MethodPost, "/limits/"+policy+"?missingAccount=reject&missingAsset=create", string(raw))
 				if duplicate.Code != http.StatusConflict {
 					t.Fatalf("duplicate POST = %d: %s", duplicate.Code, duplicate.Body)
 				}
@@ -219,7 +219,7 @@ func TestCountingLimitRESTWriteAnswersOwnMode(t *testing.T) {
 			if rec := callTestPolicy(t, router, "/api/v1", http.MethodPost, "/accounts", `{"code":"acc-1"}`); rec.Code != http.StatusCreated {
 				t.Fatalf("create account: %d %s", rec.Code, rec.Body)
 			}
-			path := "/limits/" + tc.path + "?missingAccount=reject"
+			path := "/limits/" + tc.path + "?missingAccount=reject&missingAsset=create"
 			for _, write := range []struct {
 				method, mode string
 				status       int
@@ -897,7 +897,7 @@ func TestKeyedLimitRESTWrites(t *testing.T) {
 		{
 			path: "order-size", policy: "order_size", scope: "account_underlying_asset",
 			resultField: "orderSizeLimit", valuesField: "orderSize",
-			asset: "AAPL", query: "?missingAccount=create",
+			asset: "AAPL", query: "?missingAccount=create&missingAsset=create",
 			first:         `{"scope":"account_underlying_asset","account":"acc-1","asset":"AAPL","maxQuantity":"10"}`,
 			changed:       `{"scope":"account_underlying_asset","account":"acc-1","asset":"AAPL","maxQuantity":"20"}`,
 			firstValues:   map[string]any{"maxQuantity": "10", "maxNotional": ""},
@@ -906,7 +906,7 @@ func TestKeyedLimitRESTWrites(t *testing.T) {
 		{
 			path: "position", policy: "position", scope: "account_asset",
 			resultField: "positionLimit", valuesField: "position",
-			asset: "AAPL", query: "?missingAccount=create",
+			asset: "AAPL", query: "?missingAccount=create&missingAsset=create",
 			first:         `{"scope":"account_asset","account":"acc-1","asset":"AAPL","maxPosition":"10"}`,
 			changed:       `{"scope":"account_asset","account":"acc-1","asset":"AAPL","maxPosition":"20"}`,
 			firstValues:   map[string]any{"maxPosition": "10"},
@@ -1022,7 +1022,7 @@ func TestPutRateLimit(t *testing.T) {
 		"windowMs":1000,"maxOrders":100
 	}`)
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/v1/limits/rate?missingAccount=create", body))
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/v1/limits/rate?missingAccount=create&missingAsset=create", body))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("want 200, got %d body=%s", rec.Code, rec.Body.String())
 	}
@@ -1058,7 +1058,7 @@ func TestPutOrderSizeLimit(t *testing.T) {
 		"maxQuantity":"","maxNotional":"50000"
 	}`)
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/v1/limits/order-size?missingAccount=create", body))
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/v1/limits/order-size?missingAccount=create&missingAsset=create", body))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("want 200, got %d body=%s", rec.Code, rec.Body.String())
 	}
@@ -1195,7 +1195,7 @@ func TestListLimitsModeFilter(t *testing.T) {
 		{"/assets", `{"code":"USD"}`},
 		{"/limits/order-size", `{"scope":"broker","maxQuantity":"10"}`},
 		{"/limits/order-size", `{"scope":"broker","mode":"review_without_hold","maxQuantity":"20"}`},
-		{"/limits/order-size", `{"scope":"underlying_asset","asset":"USD","mode":"review_without_hold","maxQuantity":"30"}`},
+		{"/limits/order-size?missingAsset=reject", `{"scope":"underlying_asset","asset":"USD","mode":"review_without_hold","maxQuantity":"30"}`},
 	} {
 		rec := callTestPolicy(t, router, "/api/v1", http.MethodPost, setup.path, setup.body)
 		if rec.Code != http.StatusCreated {
@@ -1244,7 +1244,7 @@ func TestPutPositionLimit(t *testing.T) {
 			}
 			body := bytes.NewBufferString(`{"scope":"account_asset","account":"acc-1","asset":"BTC","maxPosition":"` + value + `"}`)
 			rec := httptest.NewRecorder()
-			r.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/v1/limits/position?missingAccount=reject", body))
+			r.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/v1/limits/position?missingAccount=reject&missingAsset=create", body))
 			if rec.Code != http.StatusOK {
 				t.Fatalf("want 200, got %d body=%s", rec.Code, rec.Body)
 			}
@@ -1271,7 +1271,7 @@ func TestPutPositionLimit_ValidationError(t *testing.T) {
 			}
 			rec := httptest.NewRecorder()
 			body := bytes.NewBufferString(`{"scope":"account_asset","account":"acc-1","asset":"BTC","maxPosition":"` + value + `"}`)
-			r.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/v1/limits/position?missingAccount=create", body))
+			r.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/v1/limits/position?missingAccount=create&missingAsset=create", body))
 			if rec.Code != http.StatusUnprocessableEntity {
 				t.Fatalf("want 422, got %d body=%s", rec.Code, rec.Body)
 			}
@@ -1308,7 +1308,7 @@ func TestPutPositionLimitReadBackError(t *testing.T) {
 			}
 			rec := httptest.NewRecorder()
 			body := bytes.NewBufferString(`{"scope":"account_asset","account":"acc-1","asset":"BTC","maxPosition":"1"}`)
-			r.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/v1/limits/position?missingAccount=create", body))
+			r.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/v1/limits/position?missingAccount=create&missingAsset=create", body))
 			if rec.Code != tc.status {
 				t.Fatalf("want %d, got %d body=%s", tc.status, rec.Code, rec.Body)
 			}
@@ -1613,7 +1613,7 @@ func TestPutRateLimit_ValidationError(t *testing.T) {
 	}
 	body := bytes.NewBufferString(`{"scope":"broker","windowMs":1000,"maxOrders":100}`)
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/v1/limits/rate?missingAccount=create", body))
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/v1/limits/rate?missingAccount=create&missingAsset=create", body))
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("want 400, got %d", rec.Code)
 	}
@@ -1673,7 +1673,7 @@ func TestPutRateLimit_NotImplemented(t *testing.T) {
 	}
 	body := bytes.NewBufferString(`{"scope":"asset","asset":"AAPL","windowMs":1000,"maxOrders":100}`)
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/v1/limits/rate?missingAccount=create", body))
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/v1/limits/rate?missingAccount=create&missingAsset=create", body))
 	if rec.Code != http.StatusNotImplemented {
 		t.Fatalf("want 501, got %d", rec.Code)
 	}
@@ -1698,7 +1698,7 @@ func TestPutRateLimit_EngineRestarting(t *testing.T) {
 	}
 	body := bytes.NewBufferString(`{"scope":"asset","asset":"AAPL","windowMs":1000,"maxOrders":100}`)
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/v1/limits/rate?missingAccount=create", body))
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/v1/limits/rate?missingAccount=create&missingAsset=create", body))
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("want 503, got %d", rec.Code)
 	}

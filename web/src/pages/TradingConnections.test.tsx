@@ -3517,7 +3517,12 @@ describe("Trading connections", () => {
     expect(api.setTradingFeeAccount).not.toHaveBeenCalled();
     const callsBeforeCreate = api.fetchTrading.mock.calls.length;
     await user.click(create);
-    expect(api.createAccount).toHaveBeenCalledExactlyOnceWith("new-fees");
+    expect(api.createAccount).toHaveBeenCalledExactlyOnceWith(
+      "new-fees",
+      "",
+      "",
+      "reject",
+    );
     expect(api.setTradingFeeAccount).toHaveBeenCalledExactlyOnceWith(
       "alpaca-1",
       "new-fees",
@@ -3555,7 +3560,12 @@ describe("Trading connections", () => {
     expect(
       await scope.findByText("Account creation forbidden"),
     ).toBeInTheDocument();
-    expect(api.createAccount).toHaveBeenCalledExactlyOnceWith("new-fees");
+    expect(api.createAccount).toHaveBeenCalledExactlyOnceWith(
+      "new-fees",
+      "",
+      "",
+      "reject",
+    );
     expect(api.setTradingFeeAccount).not.toHaveBeenCalled();
     expect(api.fetchTrading.mock.calls.length).toBe(callsBeforeCreate);
   });

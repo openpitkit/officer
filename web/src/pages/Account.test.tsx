@@ -311,7 +311,11 @@ describe("Account page", () => {
     await user.type(field, "EUR");
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
 
-    expect(setAccountCurrencyMock).toHaveBeenCalledWith("main", "EUR");
+    expect(setAccountCurrencyMock).toHaveBeenCalledWith(
+      "main",
+      "EUR",
+      "reject",
+    );
     await waitFor(() =>
       expect(
         screen.queryByRole("dialog", { name: "Edit account currency" }),

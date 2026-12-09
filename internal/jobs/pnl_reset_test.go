@@ -167,7 +167,7 @@ func TestScheduleRecoveryCompletesReadbackAfterCommittedCancellation(t *testing.
 		t.Run(action, func(t *testing.T) {
 			r, n, _, host, jobs := resetTaskFixture(t)
 			ctx := context.Background()
-			if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "b", Currency: "USD"}, auth.SystemCaller()); err != nil {
+			if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "b", Currency: "USD"}, auth.SystemCaller(), domain.MissingAssetCreate); err != nil {
 				t.Fatal(err)
 			}
 			at := time.Date(2030, 1, 1, 9, 0, 0, 0, time.UTC)
@@ -222,7 +222,7 @@ func TestRestoreRejectsInvalidResultingResetDefinitionsBeforeCommit(t *testing.T
 						t.Fatal(err)
 					}
 				}
-				if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk", Currency: "USD"}, auth.SystemCaller()); err != nil {
+				if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk", Currency: "USD"}, auth.SystemCaller(), domain.MissingAssetCreate); err != nil {
 					t.Fatal(err)
 				}
 				full := backup.Scope{All: true}
@@ -327,7 +327,7 @@ func TestDailyResetPartialRetryRetainsSuccessfulAccountAfterRename(t *testing.T)
 		t.Fatal(err)
 	}
 	for _, code := range []domain.AccountID{"a", "b"} {
-		if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: code, Currency: "USD"}, caller); err != nil {
+		if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: code, Currency: "USD"}, caller, domain.MissingAssetCreate); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := n.ApplyAdjustment(ctx, node.NewMutationKey(), code, "", domain.AdjustmentRequest{Type: domain.AdjustmentTypeCorrection, Asset: "BTC", Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "2"}, AverageEntryPrice: "100"}, domain.MissingAccountReject, caller); err != nil {
@@ -469,7 +469,7 @@ func TestDailyResetSkipsMissedBoundaryWithoutSuccess(t *testing.T) {
 	r, n, st, _, _ := resetTaskFixture(t)
 	ctx := context.Background()
 	caller := auth.SystemCaller()
-	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk", Currency: "USD"}, caller); err != nil {
+	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk", Currency: "USD"}, caller, domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 	at := time.Now().UTC().Add(-24 * time.Hour).Truncate(time.Minute)
@@ -515,7 +515,7 @@ func TestDailyResetSamplesCurrentTimeAfterBlockedPreparation(t *testing.T) {
 		t.Run(map[bool]string{false: "first_attempt", true: "explicit_retry"}[retry], func(t *testing.T) {
 			_, n, st, host, jobs := resetTaskFixture(t)
 			ctx := context.Background()
-			if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk", Currency: "USD"}, auth.SystemCaller()); err != nil {
+			if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk", Currency: "USD"}, auth.SystemCaller(), domain.MissingAssetCreate); err != nil {
 				t.Fatal(err)
 			}
 			blocked := &blockedResetHistory{Store: jobs, entered: make(chan struct{}), release: make(chan struct{})}
@@ -593,7 +593,7 @@ func TestDailyResetOverwriteRestoresEarlierFailureAndAccountEvidence(t *testing.
 		t.Fatal(err)
 	}
 	for _, code := range []domain.AccountID{"a", "b"} {
-		if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: code, Currency: "USD"}, caller); err != nil {
+		if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: code, Currency: "USD"}, caller, domain.MissingAssetCreate); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := n.ApplyAdjustment(ctx, node.NewMutationKey(), code, "", domain.AdjustmentRequest{Type: domain.AdjustmentTypeCorrection, Asset: "BTC", Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "3"}, AverageEntryPrice: "100"}, domain.MissingAccountReject, caller); err != nil {
@@ -659,7 +659,7 @@ func TestProgressFreeSettingsRestoreWithLiveResetReceipts(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			account, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk", Currency: "USD"}, caller)
+			account, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk", Currency: "USD"}, caller, domain.MissingAssetCreate)
 			if err != nil {
 				t.Fatal(err)
 			}

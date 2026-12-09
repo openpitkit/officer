@@ -87,7 +87,7 @@ func submitShortcutOrder(
 ) domain.Order {
 	t.Helper()
 	ctx := context.Background()
-	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("acc-1"), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("acc-1"), testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	if err := realm.UpsertBalance(ctx, domain.Balance{

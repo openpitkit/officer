@@ -351,7 +351,7 @@ var tightenOnlyClassification = map[string]tightenOnlyEntry{
 func TestUpdateLimitPositionRefusesLooseningOnControlPlane(t *testing.T) {
 	t.Parallel()
 	service, src := controlPlaneTools(t)
-	if _, err := service.CreateAccount(systemCtx(), domain.Account{Code: "desk"}); err != nil {
+	if _, err := service.CreateAccount(systemCtx(), domain.Account{Code: "desk"}, domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := service.CreateAsset(systemCtx(), domain.Asset{Code: "ETH"}); err != nil {
@@ -362,20 +362,20 @@ func TestUpdateLimitPositionRefusesLooseningOnControlPlane(t *testing.T) {
 		Scope: domain.ScopeAccountAsset, Account: "desk", Asset: "ETH", MaxPosition: "5.0000000000000000001",
 	}
 	position.accepts("add_limit", map[string]any{
-		"policy": "position_limit", "scope": "account_asset", "account": "desk", "asset": "ETH",
+		"policy": "position_limit", "scope": "account_asset", "account": "desk", "missingAsset": "create", "asset": "ETH",
 		"maxPosition": stored.MaxPosition, "missingAccount": "reject",
 	}, "position_limit account_asset added", stored)
 	position.refuses("update_limit", map[string]any{
-		"policy": "position_limit", "scope": "account_asset", "account": "desk", "asset": "ETH",
+		"policy": "position_limit", "scope": "account_asset", "account": "desk", "missingAsset": "create", "asset": "ETH",
 		"maxPosition": "5.0000000000000000002", "missingAccount": "reject",
 	}, "loosening_refused", stored)
 	stored.MaxPosition = "4.0000000000000000001"
 	position.accepts("update_limit", map[string]any{
-		"policy": "position_limit", "scope": "account_asset", "account": "desk", "asset": "ETH",
+		"policy": "position_limit", "scope": "account_asset", "account": "desk", "missingAsset": "create", "asset": "ETH",
 		"maxPosition": stored.MaxPosition, "missingAccount": "reject",
 	}, "position_limit account_asset set", stored)
 	position.accepts("update_limit", map[string]any{
-		"policy": "position_limit", "scope": "account_asset", "account": "desk", "asset": "ETH",
+		"policy": "position_limit", "scope": "account_asset", "account": "desk", "missingAsset": "create", "asset": "ETH",
 		"maxPosition": stored.MaxPosition, "missingAccount": "reject",
 	}, "position_limit account_asset set", stored)
 }
@@ -519,7 +519,7 @@ func tradingControlPlaneTools(
 		}
 	}
 	for _, code := range []domain.AccountID{"desk", "other", "fees"} {
-		if _, err := service.CreateAccount(ctx, domain.Account{Code: code}); err != nil {
+		if _, err := service.CreateAccount(ctx, domain.Account{Code: code}, domain.MissingAssetCreate); err != nil {
 			t.Fatalf("create account %s: %v", code, err)
 		}
 	}

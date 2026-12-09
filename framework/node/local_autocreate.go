@@ -145,6 +145,24 @@ func (n *localNode) ensureAccount(
 	}
 }
 
+// Check the rejection path before registering any other identity in the request.
+func (n *localNode) checkAssetRegistration(
+	ctx context.Context, code string, policy domain.MissingAssetPolicy,
+) error {
+	if err := policy.ValidateFor(code); err != nil {
+		return err
+	}
+	if code == "" || policy == domain.MissingAssetCreate {
+		return nil
+	}
+	if _, ok, err := n.realm.GetAsset(ctx, code); err != nil {
+		return fmt.Errorf("read asset %q: %w", code, err)
+	} else if !ok {
+		return domain.NewAssetMissingError(code)
+	}
+	return nil
+}
+
 func (n *localNode) ensureAccountAndAssetsRegistered(
 	ctx context.Context, id domain.AccountID,
 	missing domain.MissingAccountPolicy, operation string,

@@ -427,10 +427,10 @@ export function WelcomeQuickStart() {
         },
       );
       if (demoMissing) {
-        await createAccount(DEMO_ACCOUNT_ID, "", "USD");
+        await createAccount(DEMO_ACCOUNT_ID, "", "USD", "reject");
         applied += 1;
       }
-      await setAccountCurrency(demoAccount, "USD");
+      await setAccountCurrency(demoAccount, "USD", "reject");
       applied += 1;
       if (showsAccounts) {
         await setAccountNotes(demoAccount, t("welcome.presets.accountNote"));
@@ -469,7 +469,7 @@ export function WelcomeQuickStart() {
         await requireNoDemoBarriers(defaultAccount, limits);
       }
       for (const limit of limits) {
-        await putLimit(limit, "create");
+        await putLimit(limit, "create", "reject");
         applied += 1;
       }
       return applied;

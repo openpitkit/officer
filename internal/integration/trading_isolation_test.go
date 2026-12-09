@@ -60,11 +60,11 @@ func newIsolationNode(t *testing.T) (node.Node, store.RealmStore, fwengine.Engin
 	}, isolationProviders()...)
 	ctx := systemCtx()
 	for _, code := range []string{"old", "opposite", "empty"} {
-		if _, err := n.CreateGroup(ctx, node.NewMutationKey(), domain.AccountGroup{Code: code}, auth.SystemCaller()); err != nil {
+		if _, err := n.CreateGroup(ctx, node.NewMutationKey(), domain.AccountGroup{Code: code}, auth.SystemCaller(), domain.MissingAssetCreate); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "A", GroupCode: "old"}, auth.SystemCaller()); err != nil {
+	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "A", GroupCode: "old"}, auth.SystemCaller(), domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 	for _, code := range []string{"AAPL", "USD"} {
@@ -165,7 +165,7 @@ func TestMixedTradingAccessTransitionSequence(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "new", GroupCode: "empty"}, auth.SystemCaller()); err != nil {
+	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "new", GroupCode: "empty"}, auth.SystemCaller(), domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 	if len(events) != wantEvents+1 || events[len(events)-1] != "new" {
@@ -244,7 +244,7 @@ func TestNodeTradingIsolationCreateHasNoAlias(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	_, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "refused", GroupCode: "empty"}, auth.SystemCaller())
+	_, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "refused", GroupCode: "empty"}, auth.SystemCaller(), domain.MissingAssetCreate)
 	if err != nil {
 		t.Fatalf("create mixed account: %v", err)
 	}
@@ -279,7 +279,7 @@ func TestBackendTradingIsolationPublicMessages(t *testing.T) {
 			ctx := systemCtx()
 			account := domain.AccountID(strings.Repeat("\U0001F600", 64))
 			if path != "CreateAccount" {
-				if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: account, GroupCode: "old"}, auth.SystemCaller()); err != nil {
+				if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: account, GroupCode: "old"}, auth.SystemCaller(), domain.MissingAssetCreate); err != nil {
 					t.Fatal(err)
 				}
 				if err := realm.PutTradingAccess(ctx, domain.TradingAccess{Account: account, Connection: c[0]}); err != nil {
@@ -326,7 +326,7 @@ func TestBackendTradingIsolationPublicMessages(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				_, err = svc.CreateAccount(ctx, domain.Account{Code: account, GroupCode: "empty"})
+				_, err = svc.CreateAccount(ctx, domain.Account{Code: account, GroupCode: "empty"}, domain.MissingAssetCreate)
 			}
 			requireIsolation409(t, err, account)
 		})
@@ -337,7 +337,7 @@ func TestMixedTradingAccessBatchFailureAndRestore(t *testing.T) {
 	t.Run("all affected accounts attempted after committed failure", func(t *testing.T) {
 		n, realm, _, _, connections := newIsolationNode(t)
 		ctx := systemCtx()
-		if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "B", GroupCode: "old"}, auth.SystemCaller()); err != nil {
+		if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "B", GroupCode: "old"}, auth.SystemCaller(), domain.MissingAssetCreate); err != nil {
 			t.Fatal(err)
 		}
 		for _, code := range []domain.AccountID{"A", "B"} {
@@ -516,7 +516,7 @@ func TestBackendTradingIsolationSingleCreateKeepsConnection(t *testing.T) {
 	n, realm, _, _, c := newIsolationNode(t)
 	ctx := systemCtx()
 	account := domain.AccountID(strings.Repeat("\U0001F600", 64))
-	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: account}, auth.SystemCaller()); err != nil {
+	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: account}, auth.SystemCaller(), domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 	runtime := &isolationRuntime{}

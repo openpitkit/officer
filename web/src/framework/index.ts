@@ -66,6 +66,7 @@ export {
   type GlobalAdjustmentsFilter,
   type MarketDataSymbolSearchInput,
   type MissingAccountPolicy,
+  type MissingAssetPolicy,
   type OfficerApi,
   type TradesFilter,
 } from "./api/officerApi";

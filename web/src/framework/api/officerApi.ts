@@ -162,6 +162,13 @@ type Json = Record<string, unknown>;
  */
 export type MissingAccountPolicy = "create" | "reject";
 
+/** Required for each write that names a currency or a limit asset. */
+export type MissingAssetPolicy = "create" | "reject";
+
+function assetQuery(code: string, policy: MissingAssetPolicy): string {
+  return code ? `?missingAsset=${policy}` : "";
+}
+
 function missingAccountQuery(missingAccount: MissingAccountPolicy): string {
   return `missingAccount=${missingAccount}`;
 }
@@ -1326,6 +1333,7 @@ function limitEndpointBody(
   client: ApiClient,
   limit: Limit,
   missingAccount: MissingAccountPolicy,
+  missingAsset: MissingAssetPolicy,
 ): { path: string; body: unknown } {
   if (limitPolicyHasMode(limit.policy) && !isRuleMode(limit.mode)) {
     throw new ApiError(
@@ -1334,13 +1342,11 @@ function limitEndpointBody(
       400,
     );
   }
-  // Only an account-carrying scope names an account the backend could need to
-  // create or reject; a broker/asset/group scope must not send the parameter
-  // at all, since the backend ignores it there.
-  const query =
-    limit.account.trim() !== ""
-      ? `?${missingAccountQuery(missingAccount)}`
-      : "";
+  const params = [];
+  if (limit.account) params.push(missingAccountQuery(missingAccount));
+  if (limit.asset && !isSpotFundsPnlPolicy(limit.policy))
+    params.push(`missingAsset=${missingAsset}`);
+  const query = params.length ? `?${params.join("&")}` : "";
   const segment = limitPathSegment(limit.policy);
   if (segment === undefined) {
     throw new ApiError(`unknown policy ${limit.policy}`, "validation", 400);
@@ -3253,13 +3259,17 @@ async function fetchAccounts(
 async function createAccount(
   client: ApiClient,
   code: string,
-  title = "",
-  currency = "",
+  title: string,
+  currency: string,
+  missingAsset: MissingAssetPolicy,
 ): Promise<Account> {
-  const v = await client.request(`${client.baseUrl}/accounts`, {
-    method: "POST",
-    body: { code, title, currency },
-  });
+  const v = await client.request(
+    `${client.baseUrl}/accounts${assetQuery(currency, missingAsset)}`,
+    {
+      method: "POST",
+      body: { code, title, currency },
+    },
+  );
   const o = isObject(v) ? v : {};
   return normalizeAccount(pick(o, "account", "Account"));
 }
@@ -3365,9 +3375,10 @@ async function setAccountCurrency(
   client: ApiClient,
   code: string,
   currency: string,
+  missingAsset: MissingAssetPolicy,
 ): Promise<Account> {
   const v = await client.request(
-    `${client.baseUrl}/accounts/${encode(code)}/currency`,
+    `${client.baseUrl}/accounts/${encode(code)}/currency${assetQuery(currency, missingAsset)}`,
     {
       method: "PUT",
       body: { currency },
@@ -3432,12 +3443,16 @@ async function createGroup(
   code: string,
   title: string,
   notes: string,
-  currency = "",
+  currency: string,
+  missingAsset: MissingAssetPolicy,
 ): Promise<Group> {
-  const v = await client.request(`${client.baseUrl}/groups`, {
-    method: "POST",
-    body: { code, title, notes, currency },
-  });
+  const v = await client.request(
+    `${client.baseUrl}/groups${assetQuery(currency, missingAsset)}`,
+    {
+      method: "POST",
+      body: { code, title, notes, currency },
+    },
+  );
   const o = isObject(v) ? v : {};
   return normalizeGroup(pick(o, "group", "Group"));
 }
@@ -3481,9 +3496,10 @@ async function setGroupCurrency(
   client: ApiClient,
   code: string,
   currency: string,
+  missingAsset: MissingAssetPolicy,
 ): Promise<Group> {
   const v = await client.request(
-    `${client.baseUrl}/groups/${encode(code)}/currency`,
+    `${client.baseUrl}/groups/${encode(code)}/currency${assetQuery(currency, missingAsset)}`,
     {
       method: "PUT",
       body: { currency },
@@ -3497,9 +3513,10 @@ async function setGroupCurrency(
 async function setDefaultGroupCurrency(
   client: ApiClient,
   currency: string,
+  missingAsset: MissingAssetPolicy,
 ): Promise<Group> {
   const v = await client.request(
-    `${client.baseUrl}/groups/-/default/currency`,
+    `${client.baseUrl}/groups/-/default/currency${assetQuery(currency, missingAsset)}`,
     {
       method: "PUT",
       body: { currency },
@@ -5075,8 +5092,14 @@ async function writeLimit(
   method: "POST" | "PUT",
   limit: Limit,
   missingAccount: MissingAccountPolicy,
+  missingAsset: MissingAssetPolicy,
 ): Promise<Limit> {
-  const { path, body } = limitEndpointBody(client, limit, missingAccount);
+  const { path, body } = limitEndpointBody(
+    client,
+    limit,
+    missingAccount,
+    missingAsset,
+  );
   const v = await client.request(path, { method, body });
   return normalizePutLimitResponse(limit.policy, v);
 }
@@ -5086,6 +5109,7 @@ async function addLimit(
   client: ApiClient,
   limit: Limit,
   missingAccount: MissingAccountPolicy,
+  missingAsset: MissingAssetPolicy,
 ): Promise<Limit> {
   if (limit.policy === "spot_funds_limit_mode") {
     throw new ApiError(
@@ -5094,7 +5118,7 @@ async function addLimit(
       400,
     );
   }
-  return writeLimit(client, "POST", limit, missingAccount);
+  return writeLimit(client, "POST", limit, missingAccount, missingAsset);
 }
 
 /** PUT /limits/{policy}: upsert a typed barrier. */
@@ -5102,8 +5126,9 @@ function putLimit(
   client: ApiClient,
   limit: Limit,
   missingAccount: MissingAccountPolicy,
+  missingAsset: MissingAssetPolicy,
 ): Promise<Limit> {
-  return writeLimit(client, "PUT", limit, missingAccount);
+  return writeLimit(client, "PUT", limit, missingAccount, missingAsset);
 }
 
 /** DELETE /limits identified by its target tuple. */

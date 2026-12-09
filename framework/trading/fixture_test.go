@@ -310,7 +310,7 @@ func must(t *testing.T, err error) {
 }
 func (f *fixture) fund(account domain.AccountID, amount string) {
 	f.t.Helper()
-	_, err := f.n.CreateAccount(testCtx, node.NewMutationKey(), domain.Account{Code: account, Currency: "USD"}, testCaller)
+	_, err := f.n.CreateAccount(testCtx, node.NewMutationKey(), domain.Account{Code: account, Currency: "USD"}, testCaller, domain.MissingAssetCreate)
 	must(f.t, err)
 	xid, err := domain.NewExternalID()
 	must(f.t, err)

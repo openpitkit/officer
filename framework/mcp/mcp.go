@@ -66,7 +66,7 @@ type Source interface {
 	// CreateAccount creates an account under its public code with its title and
 	// currency and returns the stored row. A tighten-only caller (an agent) is
 	// refused with domain.ErrLoosening.
-	CreateAccount(ctx context.Context, account domain.Account) (domain.Account, error)
+	CreateAccount(ctx context.Context, account domain.Account, missingAsset domain.MissingAssetPolicy) (domain.Account, error)
 	// UpdateAccount replaces the public code and title of the account oldID
 	// names and returns the stored row. A tighten-only caller (an agent) is
 	// refused a code change with domain.ErrLoosening for a blocked account, an
@@ -92,7 +92,7 @@ type Source interface {
 	// currency while the account is not economically empty, or while a
 	// currency-valued limit applies to it, is refused with a
 	// domain.CurrencyChangeBlockedError.
-	SetAccountCurrency(ctx context.Context, id domain.AccountID, currency string) error
+	SetAccountCurrency(ctx context.Context, id domain.AccountID, currency string, missingAsset domain.MissingAssetPolicy) error
 	// ApplyAdjustment applies one adjustment to an account's balances of one
 	// asset through the engine and returns the recorded adjustment: one the
 	// engine rejects is recorded with its reason and is not an error. A
@@ -139,7 +139,7 @@ type Source interface {
 	// CreateGroup creates an account group under its public code with its
 	// title, currency and notes and returns the stored row.
 	CreateGroup(
-		ctx context.Context, group domain.AccountGroup,
+		ctx context.Context, group domain.AccountGroup, missingAsset domain.MissingAssetPolicy,
 	) (domain.AccountGroup, error)
 	// UpdateGroup replaces the public code and title of the account group
 	// oldCode names and returns the stored row.
@@ -207,7 +207,7 @@ type Source interface {
 		ctx context.Context,
 		limit domain.LimitRate,
 		write domain.LimitWrite,
-		missing domain.MissingAccountPolicy,
+		missing domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy,
 	) (domain.LimitRate, error)
 	// PutOrderSizeLimit validates and writes the barrier with the given intent;
 	// write, missing and the returned barrier follow PutRateLimit.
@@ -220,7 +220,7 @@ type Source interface {
 		ctx context.Context,
 		limit domain.LimitOrderSize,
 		write domain.LimitWrite,
-		missing domain.MissingAccountPolicy,
+		missing domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy,
 	) (domain.LimitOrderSize, error)
 	// PutPositionLimit validates and writes the barrier with the given intent;
 	// write, missing and the returned barrier follow PutRateLimit.
@@ -230,7 +230,7 @@ type Source interface {
 		ctx context.Context,
 		limit domain.LimitPosition,
 		write domain.LimitWrite,
-		missing domain.MissingAccountPolicy,
+		missing domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy,
 	) (domain.LimitPosition, error)
 	// PutSpotFundsPnlBoundsLimit validates the Spot Funds P&L-bounds barrier
 	// and writes it with the given intent; write, missing and the returned
@@ -1041,9 +1041,9 @@ func (s controlPlaneSource) GetAccountState(
 }
 
 func (s controlPlaneSource) CreateAccount(
-	ctx context.Context, account domain.Account,
+	ctx context.Context, account domain.Account, missingAsset domain.MissingAssetPolicy,
 ) (domain.Account, error) {
-	return s.cp.CreateAccount(ctx, account)
+	return s.cp.CreateAccount(ctx, account, missingAsset)
 }
 
 func (s controlPlaneSource) UpdateAccount(
@@ -1059,9 +1059,9 @@ func (s controlPlaneSource) DeleteAccount(
 }
 
 func (s controlPlaneSource) SetAccountCurrency(
-	ctx context.Context, id domain.AccountID, currency string,
+	ctx context.Context, id domain.AccountID, currency string, missingAsset domain.MissingAssetPolicy,
 ) error {
-	return s.cp.SetAccountCurrency(ctx, id, currency)
+	return s.cp.SetAccountCurrency(ctx, id, currency, missingAsset)
 }
 
 func (s controlPlaneSource) ApplyAdjustment(
@@ -1093,9 +1093,9 @@ func (s controlPlaneSource) DeleteAsset(
 }
 
 func (s controlPlaneSource) CreateGroup(
-	ctx context.Context, group domain.AccountGroup,
+	ctx context.Context, group domain.AccountGroup, missingAsset domain.MissingAssetPolicy,
 ) (domain.AccountGroup, error) {
-	return s.cp.CreateGroup(ctx, group)
+	return s.cp.CreateGroup(ctx, group, missingAsset)
 }
 
 func (s controlPlaneSource) UpdateGroup(
@@ -1152,23 +1152,23 @@ func (s controlPlaneSource) ListLimits(
 
 func (s controlPlaneSource) PutRateLimit(
 	ctx context.Context, limit domain.LimitRate, write domain.LimitWrite,
-	missing domain.MissingAccountPolicy,
+	missing domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy,
 ) (domain.LimitRate, error) {
-	return s.cp.PutRateLimit(ctx, limit, write, missing)
+	return s.cp.PutRateLimit(ctx, limit, write, missing, missingAsset)
 }
 
 func (s controlPlaneSource) PutOrderSizeLimit(
 	ctx context.Context, limit domain.LimitOrderSize, write domain.LimitWrite,
-	missing domain.MissingAccountPolicy,
+	missing domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy,
 ) (domain.LimitOrderSize, error) {
-	return s.cp.PutOrderSizeLimit(ctx, limit, write, missing)
+	return s.cp.PutOrderSizeLimit(ctx, limit, write, missing, missingAsset)
 }
 
 func (s controlPlaneSource) PutPositionLimit(
 	ctx context.Context, limit domain.LimitPosition, write domain.LimitWrite,
-	missing domain.MissingAccountPolicy,
+	missing domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy,
 ) (domain.LimitPosition, error) {
-	return s.cp.PutPositionLimit(ctx, limit, write, missing)
+	return s.cp.PutPositionLimit(ctx, limit, write, missing, missingAsset)
 }
 
 func (s controlPlaneSource) PutSpotFundsPnlBoundsLimit(

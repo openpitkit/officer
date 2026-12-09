@@ -336,7 +336,7 @@ func newTradingE2E(t *testing.T, sealed bool, providers ...fwtrading.Provider) *
 	f.start()
 	t.Cleanup(f.close)
 	for _, code := range []string{"desk", "other", "fees"} {
-		f.rest(http.MethodPost, "/accounts", map[string]any{"code": code, "currency": "USD"}, http.StatusCreated)
+		f.rest(http.MethodPost, "/accounts?missingAsset=create", map[string]any{"code": code, "currency": "USD"}, http.StatusCreated)
 	}
 	f.rest(http.MethodPost, "/assets", map[string]any{"code": "AAPL"}, http.StatusCreated)
 	return f
@@ -2060,7 +2060,7 @@ func TestTestExecutionIsolationPublicMessageEndToEnd(t *testing.T) {
 		t.Run(path, func(t *testing.T) {
 			f, testID, _, _ := newTestExecutionScenario(t)
 			account := strings.Repeat("\U0001F600", 64)
-			f.rest(http.MethodPost, "/accounts", map[string]any{"code": account, "currency": "USD"}, http.StatusCreated)
+			f.rest(http.MethodPost, "/accounts?missingAsset=create", map[string]any{"code": account, "currency": "USD"}, http.StatusCreated)
 			f.rest(http.MethodPut, "/trading/connections/"+testID+"/access", map[string]any{"account": account}, http.StatusOK)
 			venue := f.createLiveREST()
 			venuePath := "/trading/connections/" + venue
@@ -2096,7 +2096,7 @@ func TestTestExecutionIsolationEscapedAccountEndToEnd(t *testing.T) {
 	if len([]rune(account)) != 64 {
 		t.Fatal("escape-heavy account must have exactly 64 code points")
 	}
-	f.rest(http.MethodPost, "/accounts", map[string]any{"code": account, "currency": "USD"}, http.StatusCreated)
+	f.rest(http.MethodPost, "/accounts?missingAsset=create", map[string]any{"code": account, "currency": "USD"}, http.StatusCreated)
 	f.rest(http.MethodPut, "/trading/connections/"+testID+"/access", map[string]any{"account": account}, http.StatusOK)
 	venue := f.createLiveREST()
 	f.rest(http.MethodPut, "/trading/connections/"+venue+"/access", map[string]any{"account": account}, http.StatusOK)
@@ -2114,7 +2114,7 @@ func (s testExecutionSingleScope) Features() backend.AccountFeatures {
 func TestTestExecutionIsolationCreatedMessageEndToEnd(t *testing.T) {
 	f, testID, _, _ := newTestExecutionScenario(t)
 	account := strings.Repeat("\U0001F600", 64)
-	f.rest(http.MethodPost, "/accounts", map[string]any{"code": account, "currency": "USD"}, http.StatusCreated)
+	f.rest(http.MethodPost, "/accounts?missingAsset=create", map[string]any{"code": account, "currency": "USD"}, http.StatusCreated)
 	f.rest(http.MethodPut, "/trading/connections/"+testID+"/access", map[string]any{"account": account}, http.StatusOK)
 	f.close()
 	f.builder.SetServiceFactory(func(_ context.Context, n node.Node, md backend.MarketDataRuntime, rt backend.TradingRuntime, signer fwsigning.Service, _ *marketdata.Registry, tools *frameworkmcp.ToolRegistry) (backend.ControlPlane, error) {
@@ -2608,7 +2608,7 @@ func (f *tradingE2E) group(code string, members ...string) {
 
 func TestTradingGroupAccessEndToEnd(t *testing.T) {
 	f := newTradingE2E(t, true)
-	f.rest(http.MethodPost, "/accounts", map[string]any{"code": "outside", "currency": "USD"}, http.StatusCreated)
+	f.rest(http.MethodPost, "/accounts?missingAsset=create", map[string]any{"code": "outside", "currency": "USD"}, http.StatusCreated)
 	f.group("team", "desk", "other")
 	f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject",
 		map[string]any{"type": "deposit", "asset": "USD", "averageEntryPrice": "1", "realizedPnl": "0",

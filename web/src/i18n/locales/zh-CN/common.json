@@ -1,4 +1,9 @@
 {
+  "missingAssetConfirm": {
+    "title": "未找到资产",
+    "description": "资产 {{asset}} 不存在。是否创建并继续？",
+    "confirm": "创建资产"
+  },
   "videoGuide": {
     "title": "了解本节的使用方法",
     "link": "视频：{{name}}",

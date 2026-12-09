@@ -93,7 +93,7 @@ func limitWriteCases() []limitWriteCase {
 				{RateLimits: []domain.LimitRate{rateLimit(domain.ScopeAccountAsset, "intent-account", "INTENT", 20, time.Second)}},
 			},
 			put: func(ctx context.Context, n Node, value AccountLimits, write domain.LimitWrite, caller domain.Caller) (marketdata.Sink, error) {
-				return n.PutRateLimit(ctx, NewMutationKey(), value.RateLimits[0], write, domain.MissingAccountCreate, caller)
+				return n.PutRateLimit(ctx, NewMutationKey(), value.RateLimits[0], write, domain.MissingAccountCreate, caller, domain.MissingAssetCreate)
 			},
 		},
 		{
@@ -103,7 +103,7 @@ func limitWriteCases() []limitWriteCase {
 				{OrderSizeLimits: []domain.LimitOrderSize{{Mode: domain.RuleModeReject, Scope: domain.ScopeAccountUnderlyingAsset, Account: "intent-account", Asset: "INTENT", MaxQuantity: "20"}}},
 			},
 			put: func(ctx context.Context, n Node, value AccountLimits, write domain.LimitWrite, caller domain.Caller) (marketdata.Sink, error) {
-				return n.PutOrderSizeLimit(ctx, NewMutationKey(), value.OrderSizeLimits[0], write, domain.MissingAccountCreate, caller)
+				return n.PutOrderSizeLimit(ctx, NewMutationKey(), value.OrderSizeLimits[0], write, domain.MissingAccountCreate, caller, domain.MissingAssetCreate)
 			},
 		},
 		{
@@ -113,7 +113,7 @@ func limitWriteCases() []limitWriteCase {
 				{PositionLimits: []domain.LimitPosition{{Mode: domain.RuleModeReject, Scope: domain.ScopeAccountAsset, Account: "intent-account", Asset: "INTENT", MaxPosition: "20"}}},
 			},
 			put: func(ctx context.Context, n Node, value AccountLimits, write domain.LimitWrite, caller domain.Caller) (marketdata.Sink, error) {
-				return n.PutPositionLimit(ctx, NewMutationKey(), value.PositionLimits[0], write, domain.MissingAccountCreate, caller)
+				return n.PutPositionLimit(ctx, NewMutationKey(), value.PositionLimits[0], write, domain.MissingAccountCreate, caller, domain.MissingAssetCreate)
 			},
 		},
 	}
@@ -372,7 +372,7 @@ func TestLocalNode_LimitAddPrecedesPnlCurrencyCheck(t *testing.T) {
 			first := tc.values[0].SpotFundsPnlBoundsLimits[0]
 			if _, err := n.CreateAccount(context.Background(), NewMutationKey(), domain.Account{
 				Code: first.Account,
-			}, testCaller); err != nil {
+			}, testCaller, domain.MissingAssetCreate); err != nil {
 				t.Fatal(err)
 			}
 			other := first

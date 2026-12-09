@@ -100,7 +100,7 @@ func newCoinbaseRuntimeTest(t *testing.T) *coinbaseRuntimeTest {
 	h.realm, err = st.ForRealm(ctx, domain.DefaultRealm)
 	h.must(err)
 	caller := domain.Caller{Principal: domain.PrincipalOperator, Source: domain.SourceAPI}
-	_, err = h.n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk", Currency: "USD"}, caller)
+	_, err = h.n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk", Currency: "USD"}, caller, domain.MissingAssetCreate)
 	h.must(err)
 	_, err = h.n.CreateAsset(ctx, node.NewMutationKey(), domain.Asset{Code: "BTC"}, caller)
 	h.must(err)

@@ -829,7 +829,7 @@ func TestAssertFakeEffectiveCurrencyRestoresPnl(t *testing.T) {
 	if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
 		Code:     account,
 		Currency: "USD",
-	}, testCaller); err != nil {
+	}, testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	accountID, err := eng.AccountID(account)
@@ -1936,7 +1936,7 @@ func TestLocalNode_SubmitOrderPersistsPreTradeBalances(t *testing.T) {
 	}
 	n, st := newTestNode(t, eng)
 	ctx := context.Background()
-	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("acc-1"), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("acc-1"), testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	if err := st.UpsertBalance(ctx, domain.Balance{
@@ -2073,7 +2073,7 @@ func TestLocalNode_SubmitImmediateNilPersistenceIsInternal(t *testing.T) {
 	var fatalErr error
 	n.fatal = func(err error) { fatalErr = err }
 	ctx := context.Background()
-	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("acc-1"), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("acc-1"), testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 
@@ -2112,7 +2112,7 @@ func TestLocalNode_VolumeOrderRecordsEngineOpeningLeaves(t *testing.T) {
 	}}
 	n, st := newTestNode(t, eng)
 	ctx := context.Background()
-	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("acc-1"), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("acc-1"), testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 
@@ -2154,7 +2154,7 @@ func TestLocalNode_CancelVolumeOrderUsesPreReportLeaves(t *testing.T) {
 	}}
 	n, _ := newTestNode(t, eng)
 	ctx := context.Background()
-	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("acc-1"), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("acc-1"), testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 
@@ -2258,7 +2258,7 @@ func TestLocalNode_SubmitImmediateSeparatesTradeAndLockPrices(t *testing.T) {
 	eng.submitSettlementLockPrice = "101"
 	n, st := newTestNode(t, eng)
 	ctx := context.Background()
-	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("acc-1"), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("acc-1"), testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 
@@ -2333,7 +2333,7 @@ func TestLocalNode_SubmitDropCopyPersistsBlockCallerAndAudit(t *testing.T) {
 	}}
 	n, st := newTestNode(t, eng)
 	ctx := context.Background()
-	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("acc-1"), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("acc-1"), testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	caller := domain.Caller{
@@ -3181,7 +3181,7 @@ func TestLocalNode_SubmitImmediatePanelDoesNotInferAccountPnl(t *testing.T) {
 	ctx := context.Background()
 	if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
 		Code: "acc-1", Currency: "USD",
-	}, testCaller); err != nil {
+	}, testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	panelCaller := testCaller
@@ -3228,7 +3228,7 @@ func TestLocalNode_SubmitImmediatePersistsAuthoritativeAccountPnl(t *testing.T) 
 		Currency:      "USD",
 		Pnl:           "7",
 		PnlHaltReason: domain.PnlHaltReasonMissingFx,
-	}, testCaller); err != nil {
+	}, testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	_, result, err := n.SubmitImmediate(ctx, NewMutationKey(), domain.Order{
@@ -3263,7 +3263,7 @@ func TestLocalNode_SubmitImmediatePersistsAuthoritativeAccountPnlHalt(t *testing
 	ctx := context.Background()
 	if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
 		Code: "acc-1", Currency: "USD", Pnl: "7",
-	}, testCaller); err != nil {
+	}, testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	_, result, err := n.SubmitImmediate(ctx, NewMutationKey(), domain.Order{
@@ -3305,7 +3305,7 @@ func TestLocalNode_SubmitImmediateLeavesAccountPnlWithoutMatchingOutcome(t *test
 	ctx := context.Background()
 	if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
 		Code: "acc-1", Currency: "USD", Pnl: "7",
-	}, testCaller); err != nil {
+	}, testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	_, _, err := n.SubmitImmediate(ctx, NewMutationKey(), domain.Order{
@@ -3350,7 +3350,7 @@ func TestLocalNode_SubmitImmediateDoesNotSelectAccountPnlFromBalanceOutcomes(t *
 	ctx := context.Background()
 	if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
 		Code: "acc-1", Currency: "USD",
-	}, testCaller); err != nil {
+	}, testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	_, _, err := n.SubmitImmediate(ctx, NewMutationKey(), domain.Order{
@@ -3395,7 +3395,7 @@ func TestLocalNode_SubmitImmediateDoesNotUseEffectiveCurrencyToInferAccountPnl(t
 	ctx := context.Background()
 	if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
 		Code: "acc-1", Currency: "USD",
-	}, testCaller); err != nil {
+	}, testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	n.engineMu.Lock()
@@ -3460,7 +3460,7 @@ func TestLocalNode_SubmitOrderPostEngineStoreFailureFatals(t *testing.T) {
 	n := newTestNodeWithStore(t, st, eng, func(err error) {
 		fatalErr = err
 	})
-	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("acc-1"), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("acc-1"), testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	_, err := n.SubmitOrder(ctx, NewMutationKey(), domain.Order{
@@ -3514,7 +3514,7 @@ func TestLocalNode_SubmitImmediateDoesNotReadAccountDuringSubmissionApply(
 
 	n := newTestNodeWithStore(t, st, newFakeEngine(), failOnFatal(t))
 	if _, err := n.CreateAccount(
-		ctx, NewMutationKey(), testAccount("acc-1"), testCaller,
+		ctx, NewMutationKey(), testAccount("acc-1"), testCaller, domain.MissingAssetCreate,
 	); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
@@ -3563,7 +3563,7 @@ func TestLocalNode_SubmitImmediatePostEngineStoreFailureFatals(t *testing.T) {
 	n := newTestNodeWithStore(t, st, eng, func(err error) {
 		fatalErr = err
 	})
-	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("acc-1"), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("acc-1"), testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	_, _, err := n.SubmitImmediate(ctx, NewMutationKey(), domain.Order{
@@ -3733,7 +3733,7 @@ func TestLocalNode_AutoCreatedAssetAuditSurvivesRequestCancellation(t *testing.T
 	if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
 		Code:     "asset-audit-cancel",
 		Currency: "GOLD",
-	}, testCaller); !errors.Is(err, context.Canceled) {
+	}, testCaller, domain.MissingAssetCreate); !errors.Is(err, context.Canceled) {
 		t.Fatalf("CreateAccount error = %v, want context cancellation", err)
 	}
 	if ctx.Err() == nil {
@@ -4131,7 +4131,7 @@ func testSubmissionDecisionPhases(t *testing.T, immediate bool) {
 			n.realm = &cancellationAwareOrderRealm{RealmStore: realm}
 			t.Cleanup(func() { _ = n.Close() })
 			background := context.Background()
-			if _, err := n.CreateAccount(background, NewMutationKey(), testAccount("phase-account"), testCaller); err != nil {
+			if _, err := n.CreateAccount(background, NewMutationKey(), testAccount("phase-account"), testCaller, domain.MissingAssetCreate); err != nil {
 				t.Fatal(err)
 			}
 			input := domain.Order{

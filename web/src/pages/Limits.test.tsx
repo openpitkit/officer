@@ -468,6 +468,7 @@ describe("Limits order-size barrier modes", () => {
             values: { max_quantity: "20" },
           }),
           "reject",
+          "reject",
         ),
       );
       expect(useLimitsMock).toHaveBeenCalledWith(
@@ -576,6 +577,7 @@ describe("Limits order-size barrier modes", () => {
           mode: "review_without_hold",
           values: { max_quantity: "25" },
         }),
+        "reject",
         "reject",
       ),
     );
@@ -1071,6 +1073,7 @@ describe("LimitDialog framework controls", () => {
           values: { max_position: "10.000000010" },
         },
         "reject",
+        "reject",
       ),
     );
     expect(putLimitMock).not.toHaveBeenCalled();
@@ -1223,6 +1226,7 @@ describe("LimitDialog framework controls", () => {
           values: { max_position: "0" },
         },
         "reject",
+        "reject",
       ),
     );
     expect(addLimitMock).not.toHaveBeenCalled();
@@ -1298,6 +1302,7 @@ describe("LimitDialog framework controls", () => {
           values: { max_quantity: "5" },
         },
         "reject",
+        "reject",
       ),
     );
   });
@@ -1358,6 +1363,7 @@ describe("LimitDialog framework controls", () => {
           asset: "USD",
           values: { max_notional: "1000" },
         },
+        "reject",
         "reject",
       ),
     );
@@ -1565,6 +1571,7 @@ describe("LimitDialog framework controls", () => {
             values: { currency: "USD", lower_bound: "-100" },
           },
           "reject",
+          "reject",
         ),
       );
     },
@@ -1595,6 +1602,7 @@ describe("LimitDialog framework controls", () => {
           account: "acc-inherited",
           values: { currency: "JPY", lower_bound: "-100" },
         }),
+        "reject",
         "reject",
       ),
     );
@@ -1731,6 +1739,7 @@ describe("LimitDialog framework controls", () => {
     expect(addLimitMock).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ account: "acc-new" }),
       "reject",
+      "reject",
     );
 
     await user.click(
@@ -1752,6 +1761,7 @@ describe("LimitDialog framework controls", () => {
         values: { currency: "USD", lower_bound: "-100" },
       },
       "create",
+      "reject",
     );
     expect(putLimitMock).not.toHaveBeenCalled();
   });
@@ -2090,6 +2100,7 @@ describe("LimitDialog funds limit mode", () => {
             values: { mode },
           },
           "reject",
+          "reject",
         ),
       );
     },
@@ -2222,6 +2233,7 @@ describe("Limits with accounts hidden", () => {
           account: "main",
           values: { currency: "EUR", lower_bound: "-100" },
         }),
+        "reject",
         "reject",
       ),
     );
@@ -2374,6 +2386,7 @@ describe("Limits with accounts hidden", () => {
           values: { max_orders: "5", window: "1.25s" },
         },
         "reject",
+        "reject",
       ),
     );
     expect(fetchAccountsMock).not.toHaveBeenCalled();
@@ -2402,6 +2415,7 @@ describe("Limits with accounts hidden", () => {
           asset: "",
           values: { max_orders: "5", window: "1s" },
         },
+        "reject",
         "reject",
       ),
     );

@@ -374,7 +374,7 @@ func corruptReviewFixture(t *testing.T) (path string, svc *backend.Service) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := svc.CreateAccount(ctx, domain.Account{Code: "review-desk", Currency: "USD"}); err != nil {
+	if _, err := svc.CreateAccount(ctx, domain.Account{Code: "review-desk", Currency: "USD"}, domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.SubmitDropCopyOrder(ctx, domain.Order{
@@ -673,7 +673,7 @@ func corruptEngineIdentityFixture(t *testing.T) (path string, svc *backend.Servi
 			t.Fatalf("create asset %s: %v", code, err)
 		}
 	}
-	if _, err := svc.CreateAccount(systemCtx(), domain.Account{Code: "desk"}); err != nil {
+	if _, err := svc.CreateAccount(systemCtx(), domain.Account{Code: "desk"}, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("create account desk: %v", err)
 	}
 	return path, svc
@@ -691,7 +691,7 @@ func TestRESTCorruptStoredEngineIdentityAnswersInternal(t *testing.T) {
 	t.Parallel()
 	path, svc := corruptEngineIdentityFixture(t)
 	router := restRouter(t, svc, nil)
-	currency := "/accounts/desk/currency"
+	currency := "/accounts/desk/currency?missingAsset=reject"
 	requireValidationREST(t, "PUT account currency of a malformed asset code",
 		restCall(t, router, personalREST, http.MethodPut, currency, `{"currency":"bad code"}`))
 
@@ -707,13 +707,13 @@ func TestMCPCorruptStoredEngineIdentityAnswersInternal(t *testing.T) {
 	path, svc := corruptEngineIdentityFixture(t)
 	session := controlPlaneSession(t, svc)
 	requireValidationTool(t, "set_account_currency of a malformed asset code",
-		toolCall(t, session, "set_account_currency", map[string]any{"account": "desk", "currency": "bad code"}))
+		toolCall(t, session, "set_account_currency", map[string]any{"account": "desk", "missingAsset": "reject", "currency": "bad code"}))
 
 	corruptAssetEngineIdentity(t, path)
 	requireInternalTool(t, "set_account_currency over a stored asset identity the engine does not know",
-		toolCall(t, session, "set_account_currency", map[string]any{"account": "desk", "currency": "USD"}))
+		toolCall(t, session, "set_account_currency", map[string]any{"account": "desk", "missingAsset": "reject", "currency": "USD"}))
 	requireValidationTool(t, "set_account_currency of a malformed asset code, stored identity corrupt",
-		toolCall(t, session, "set_account_currency", map[string]any{"account": "desk", "currency": "bad code"}))
+		toolCall(t, session, "set_account_currency", map[string]any{"account": "desk", "missingAsset": "reject", "currency": "bad code"}))
 }
 
 func TestRESTMissingLiveAssetAliasAnswersInternal(t *testing.T) {
@@ -722,7 +722,7 @@ func TestRESTMissingLiveAssetAliasAnswersInternal(t *testing.T) {
 	router := restRouter(t, svc, nil)
 	corruptDB(t, path, `UPDATE asset SET code = 'EUR' WHERE code = 'USD'`)
 	requireInternalREST(t, "set currency to a stored asset missing from the live dictionary",
-		restCall(t, router, personalREST, http.MethodPut, "/accounts/desk/currency", `{"currency":"EUR"}`))
+		restCall(t, router, personalREST, http.MethodPut, "/accounts/desk/currency?missingAsset=reject", `{"currency":"EUR"}`))
 }
 
 func TestMCPMissingLiveAssetAliasAnswersInternal(t *testing.T) {
@@ -731,7 +731,7 @@ func TestMCPMissingLiveAssetAliasAnswersInternal(t *testing.T) {
 	session := controlPlaneSession(t, svc)
 	corruptDB(t, path, `UPDATE asset SET code = 'EUR' WHERE code = 'USD'`)
 	requireInternalTool(t, "set currency to a stored asset missing from the live dictionary",
-		toolCall(t, session, "set_account_currency", map[string]any{"account": "desk", "currency": "EUR"}))
+		toolCall(t, session, "set_account_currency", map[string]any{"account": "desk", "missingAsset": "reject", "currency": "EUR"}))
 }
 
 func TestRESTMissingLiveGroupAliasAnswersInternal(t *testing.T) {
@@ -754,7 +754,7 @@ func corruptOrderSizeFixture(t *testing.T) (path string, svc *backend.Service) {
 		{Mode: domain.RuleModeReject, Scope: domain.ScopeBroker, MaxQuantity: "100"},
 		{Mode: domain.RuleModeReject, Scope: domain.ScopeUnderlyingAsset, Asset: "AAPL", MaxQuantity: "10"},
 	} {
-		if _, err := svc.PutOrderSizeLimit(systemCtx(), limit, domain.LimitWriteAdd, domain.MissingAccountReject); err != nil {
+		if _, err := svc.PutOrderSizeLimit(systemCtx(), limit, domain.LimitWriteAdd, domain.MissingAccountReject, domain.MissingAssetCreate); err != nil {
 			t.Fatalf("create order-size barrier: %v", err)
 		}
 	}

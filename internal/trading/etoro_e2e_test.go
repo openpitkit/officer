@@ -97,7 +97,7 @@ func newEtoroRuntimeTest(t *testing.T) *etoroRuntimeTest {
 	t.Cleanup(h.server.Close)
 	t.Cleanup(h.close)
 	h.open()
-	_, err := h.n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk", Currency: "USD"}, h.caller)
+	_, err := h.n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk", Currency: "USD"}, h.caller, domain.MissingAssetCreate)
 	h.must(err)
 	_, err = h.n.CreateAsset(ctx, node.NewMutationKey(), domain.Asset{Code: "AAPL"}, h.caller)
 	h.must(err)

@@ -34,7 +34,7 @@ type groupsSource struct {
 	stored domain.AccountGroup
 }
 
-func (s *groupsSource) CreateGroup(_ context.Context, group domain.AccountGroup) (domain.AccountGroup, error) {
+func (s *groupsSource) CreateGroup(_ context.Context, group domain.AccountGroup, missingAsset domain.MissingAssetPolicy) (domain.AccountGroup, error) {
 	return s.stored, s.record("create", group)
 }
 

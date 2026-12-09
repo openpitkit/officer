@@ -15,6 +15,8 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import { useAssetConfirmation } from "@/components/useAssetConfirmation";
+import type { MissingAssetPolicy } from "@/framework";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Ban } from "lucide-react";
@@ -269,14 +271,19 @@ export function AccountCurrencyDialog({
   const [busy, setBusy] = useState(false);
   const assetSuggestionResult = useAssetCodeSuggestions(currency, open);
 
-  const submit = async () => {
+  const registration = useAssetConfirmation();
+  const submit = async (missingAsset: MissingAssetPolicy = "reject") => {
     setBusy(true);
     setError(null);
     try {
-      await setAccountCurrency(account.code, currency.trim());
+      await setAccountCurrency(account.code, currency.trim(), missingAsset);
       onDone();
     } catch (err) {
-      setError(errMessage(err));
+      if (
+        missingAsset !== "reject" ||
+        !registration.ask(err, currency.trim(), () => void submit("create"))
+      )
+        setError(errMessage(err));
       setBusy(false);
     }
   };
@@ -286,6 +293,7 @@ export function AccountCurrencyDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
+      {registration.dialog}
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{t("editCurrency.title")}</DialogTitle>

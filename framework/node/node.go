@@ -236,7 +236,7 @@ type Node interface {
 	// It returns the stored account with its engine account id populated.
 	CreateAccount(
 		ctx context.Context, mutationKey MutationKey,
-		account domain.Account, caller domain.Caller,
+		account domain.Account, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
 	) (domain.Account, error)
 
 	// SetAccountBlocked blocks or unblocks the account in the store and engine
@@ -259,7 +259,7 @@ type Node interface {
 	// SetAccountCurrency sets or clears the account-level realized P&L currency.
 	SetAccountCurrency(
 		ctx context.Context, mutationKey MutationKey, account domain.AccountID, currency string,
-		caller domain.Caller,
+		caller domain.Caller, missingAsset domain.MissingAssetPolicy,
 	) error
 
 	// SetAccountNotes replaces the account's free-form notes in the store and
@@ -312,7 +312,7 @@ type Node interface {
 	// is published at once, so the barrier is live from this call.
 	PutRateLimit(
 		ctx context.Context, mutationKey MutationKey, limit domain.LimitRate, write domain.LimitWrite,
-		missing domain.MissingAccountPolicy, caller domain.Caller,
+		missing domain.MissingAccountPolicy, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
 	) (marketdata.Sink, error)
 
 	// PutOrderSizeLimit writes the order-size barrier with the given intent and
@@ -320,7 +320,7 @@ type Node interface {
 	// Intent errors follow PutRateLimit.
 	PutOrderSizeLimit(
 		ctx context.Context, mutationKey MutationKey, limit domain.LimitOrderSize, write domain.LimitWrite,
-		missing domain.MissingAccountPolicy, caller domain.Caller,
+		missing domain.MissingAccountPolicy, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
 	) (marketdata.Sink, error)
 
 	// PutPositionLimit writes the position ceiling with the given intent and
@@ -331,7 +331,7 @@ type Node interface {
 	// only when the engine was rebuilt.
 	PutPositionLimit(
 		ctx context.Context, mutationKey MutationKey, limit domain.LimitPosition, write domain.LimitWrite,
-		missing domain.MissingAccountPolicy, caller domain.Caller,
+		missing domain.MissingAccountPolicy, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
 	) (marketdata.Sink, error)
 
 	// PutSpotFundsPnlBoundsLimit writes the whole SpotFunds self-computed
@@ -373,7 +373,7 @@ type Node interface {
 	// accounts) and audits the action. It returns the stored group with its
 	// engine group id populated.
 	CreateGroup(
-		ctx context.Context, mutationKey MutationKey, group domain.AccountGroup, caller domain.Caller,
+		ctx context.Context, mutationKey MutationKey, group domain.AccountGroup, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
 	) (domain.AccountGroup, error)
 
 	// ListGroups returns every persisted group.
@@ -400,13 +400,13 @@ type Node interface {
 	// SetGroupCurrency sets or clears a group-level realized P&L currency.
 	SetGroupCurrency(
 		ctx context.Context, mutationKey MutationKey,
-		code, currency string, caller domain.Caller,
+		code, currency string, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
 	) error
 
 	// SetDefaultGroupCurrency sets or clears the reserved default group currency.
 	SetDefaultGroupCurrency(
 		ctx context.Context, mutationKey MutationKey,
-		currency string, caller domain.Caller,
+		currency string, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
 	) error
 
 	// UpdateGroup replaces the group's public code and display title in the store,

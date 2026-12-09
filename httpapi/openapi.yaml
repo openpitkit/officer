@@ -1027,6 +1027,8 @@ paths:
       operationId: createAccount
       summary: Create an account
       tags: [accounts]
+      parameters:
+        - $ref: "#/components/parameters/MissingAsset"
       requestBody:
         required: true
         content:
@@ -1059,6 +1061,8 @@ paths:
                     $ref: "#/components/schemas/Account"
         "400":
           $ref: "#/components/responses/MalformedRequestError"
+        "404":
+          $ref: "#/components/responses/CurrencyAssetMissingError"
         "422":
           $ref: "#/components/responses/ValidationError"
         "401":
@@ -1505,6 +1509,8 @@ paths:
         effective currency returns 409 when the account has any non-zero balance,
         position, cost-basis, or P&L value.
       tags: [accounts]
+      parameters:
+        - $ref: "#/components/parameters/MissingAsset"
       requestBody:
         required: true
         content:
@@ -1537,7 +1543,7 @@ paths:
         "415":
           $ref: "#/components/responses/UnsupportedMediaTypeError"
         "404":
-          $ref: "#/components/responses/NotFoundError"
+          $ref: "#/components/responses/CurrencyAssetMissingError"
         "409":
           $ref: "#/components/responses/CurrencyChangeBlockedError"
         "422":
@@ -1788,6 +1794,8 @@ paths:
       operationId: createGroup
       summary: Create an account group
       tags: [groups]
+      parameters:
+        - $ref: "#/components/parameters/MissingAsset"
       requestBody:
         required: true
         content:
@@ -1828,6 +1836,8 @@ paths:
                     $ref: "#/components/schemas/Group"
         "400":
           $ref: "#/components/responses/MalformedRequestError"
+        "404":
+          $ref: "#/components/responses/CurrencyAssetMissingError"
         "422":
           $ref: "#/components/responses/ValidationError"
         "401":
@@ -1990,6 +2000,8 @@ paths:
         rejected with 409 for accounts that resolve through this tier and have
         any non-zero balance, position, cost-basis, or P&L value.
       tags: [groups]
+      parameters:
+        - $ref: "#/components/parameters/MissingAsset"
       requestBody:
         required: true
         content:
@@ -2015,6 +2027,8 @@ paths:
                     $ref: "#/components/schemas/Group"
         "400":
           $ref: "#/components/responses/MalformedRequestError"
+        "404":
+          $ref: "#/components/responses/CurrencyAssetMissingError"
         "422":
           $ref: "#/components/responses/ValidationError"
         "401":
@@ -2042,6 +2056,8 @@ paths:
         returns 409 when any member account has a non-zero balance, position,
         cost-basis, or P&L value, including members with their own currency.
       tags: [groups]
+      parameters:
+        - $ref: "#/components/parameters/MissingAsset"
       requestBody:
         required: true
         content:
@@ -2074,7 +2090,7 @@ paths:
         "415":
           $ref: "#/components/responses/UnsupportedMediaTypeError"
         "404":
-          $ref: "#/components/responses/NotFoundError"
+          $ref: "#/components/responses/CurrencyAssetMissingError"
         "409":
           $ref: "#/components/responses/CurrencyChangeBlockedOrAccountsNotManagedError"
         "422":
@@ -3462,6 +3478,7 @@ paths:
       tags: [limits]
       parameters:
         - $ref: "#/components/parameters/MissingAccountOptional"
+        - $ref: "#/components/parameters/MissingAsset"
       requestBody:
         $ref: "#/components/requestBodies/RateLimitWrite"
       responses:
@@ -3478,7 +3495,7 @@ paths:
         "415":
           $ref: "#/components/responses/UnsupportedMediaTypeError"
         "404":
-          $ref: "#/components/responses/AccountMissingError"
+          $ref: "#/components/responses/LimitIdentityMissingError"
         "409":
           $ref: "#/components/responses/LimitExistsError"
         "501":
@@ -3502,6 +3519,7 @@ paths:
       tags: [limits]
       parameters:
         - $ref: "#/components/parameters/MissingAccountOptional"
+        - $ref: "#/components/parameters/MissingAsset"
       requestBody:
         $ref: "#/components/requestBodies/RateLimitWrite"
       responses:
@@ -3518,7 +3536,7 @@ paths:
         "415":
           $ref: "#/components/responses/UnsupportedMediaTypeError"
         "404":
-          $ref: "#/components/responses/AccountMissingError"
+          $ref: "#/components/responses/LimitIdentityMissingError"
         "501":
           $ref: "#/components/responses/NotImplementedError"
         "503":
@@ -3538,6 +3556,7 @@ paths:
       tags: [limits]
       parameters:
         - $ref: "#/components/parameters/MissingAccountOptional"
+        - $ref: "#/components/parameters/MissingAsset"
       requestBody:
         $ref: "#/components/requestBodies/OrderSizeLimitWrite"
       responses:
@@ -3554,7 +3573,7 @@ paths:
         "415":
           $ref: "#/components/responses/UnsupportedMediaTypeError"
         "404":
-          $ref: "#/components/responses/AccountMissingError"
+          $ref: "#/components/responses/LimitIdentityMissingError"
         "409":
           $ref: "#/components/responses/LimitExistsError"
         "501":
@@ -3584,6 +3603,7 @@ paths:
       tags: [limits]
       parameters:
         - $ref: "#/components/parameters/MissingAccountOptional"
+        - $ref: "#/components/parameters/MissingAsset"
       requestBody:
         $ref: "#/components/requestBodies/OrderSizeLimitWrite"
       responses:
@@ -3600,7 +3620,7 @@ paths:
         "415":
           $ref: "#/components/responses/UnsupportedMediaTypeError"
         "404":
-          $ref: "#/components/responses/AccountMissingError"
+          $ref: "#/components/responses/LimitIdentityMissingError"
         "501":
           $ref: "#/components/responses/NotImplementedError"
         "503":
@@ -3618,6 +3638,7 @@ paths:
       tags: [limits]
       parameters:
         - $ref: "#/components/parameters/MissingAccountOptional"
+        - $ref: "#/components/parameters/MissingAsset"
       requestBody:
         $ref: "#/components/requestBodies/PositionLimitWrite"
       responses:
@@ -3634,7 +3655,7 @@ paths:
         "415":
           $ref: "#/components/responses/UnsupportedMediaTypeError"
         "404":
-          $ref: "#/components/responses/AccountMissingError"
+          $ref: "#/components/responses/LimitIdentityMissingError"
         "409":
           $ref: "#/components/responses/LimitExistsError"
         "501":
@@ -3671,6 +3692,7 @@ paths:
       tags: [limits]
       parameters:
         - $ref: "#/components/parameters/MissingAccountOptional"
+        - $ref: "#/components/parameters/MissingAsset"
       requestBody:
         $ref: "#/components/requestBodies/PositionLimitWrite"
       responses:
@@ -3687,7 +3709,7 @@ paths:
         "415":
           $ref: "#/components/responses/UnsupportedMediaTypeError"
         "404":
-          $ref: "#/components/responses/AccountMissingError"
+          $ref: "#/components/responses/LimitIdentityMissingError"
         "501":
           $ref: "#/components/responses/NotImplementedError"
         "503":
@@ -6882,6 +6904,17 @@ components:
         type: boolean
         default: false
 
+    MissingAsset:
+      name: missingAsset
+      in: query
+      description: >
+        Required whenever a non-empty currency or limit asset is named,
+        even for a known asset. Use reject to return 404 asset_missing
+        with the unknown code, or create to register it and audit the creation.
+      schema:
+        type: string
+        enum: [create, reject]
+
     MissingAccount:
       name: missingAccount
       in: query
@@ -7346,6 +7379,29 @@ components:
             anyOf:
               - $ref: "#/components/schemas/Error"
               - $ref: "#/components/schemas/AccountMissingError"
+
+    LimitIdentityMissingError:
+      description: >
+        The barrier or its target was not found, or a request with reject
+        named a missing account (account_missing) or asset (asset_missing).
+      content:
+        application/json:
+          schema:
+            anyOf:
+              - $ref: "#/components/schemas/Error"
+              - $ref: "#/components/schemas/AccountMissingError"
+              - $ref: "#/components/schemas/AssetMissingError"
+
+    CurrencyAssetMissingError:
+      description: >
+        The target was not found, or the named currency does not exist
+        and missingAsset is reject (asset_missing).
+      content:
+        application/json:
+          schema:
+            anyOf:
+              - $ref: "#/components/schemas/Error"
+              - $ref: "#/components/schemas/AssetMissingError"
 
     AssetMissingOrNotFoundError:
       description: >

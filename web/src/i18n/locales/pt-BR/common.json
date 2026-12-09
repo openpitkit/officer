@@ -1,4 +1,9 @@
 {
+  "missingAssetConfirm": {
+    "title": "Ativo não encontrado",
+    "description": "O ativo {{asset}} não existe. Criar e continuar?",
+    "confirm": "Criar ativo"
+  },
   "videoGuide": {
     "title": "Como esta seção funciona",
     "link": "Vídeo: {{name}}",

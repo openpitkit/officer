@@ -30,7 +30,7 @@ func TestService_CreateAccountValidates(t *testing.T) {
 	svc, fn := newTestService(t)
 	ctx := systemCtx()
 
-	if _, err := svc.CreateAccount(ctx, domain.Account{}); !errors.Is(err, domain.ErrInvalid) {
+	if _, err := svc.CreateAccount(ctx, domain.Account{}, domain.MissingAssetCreate); !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("want ErrInvalid for empty id, got %v", err)
 	}
 	if len(fn.createCalls) != 0 {
@@ -40,7 +40,7 @@ func TestService_CreateAccountValidates(t *testing.T) {
 	if _, err := svc.CreateAccount(ctx, domain.Account{
 		Code:  "acc-1",
 		Title: "Account One",
-	}); err != nil {
+	}, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	if len(fn.createCalls) != 1 {

@@ -545,7 +545,7 @@ func TestDeleteAssetForceRejectsCurrencyDependentsBeforeBuild(t *testing.T) {
 				if _, err := n.CreateAccount(
 					context.Background(), NewMutationKey(),
 					domain.Account{Code: "currency-account", Currency: "AAPL"},
-					testCaller,
+					testCaller, domain.MissingAssetCreate,
 				); err != nil {
 					t.Fatalf("CreateAccount: %v", err)
 				}
@@ -559,7 +559,7 @@ func TestDeleteAssetForceRejectsCurrencyDependentsBeforeBuild(t *testing.T) {
 				if _, err := n.CreateGroup(
 					context.Background(), NewMutationKey(),
 					domain.AccountGroup{Code: "currency-group", Currency: "AAPL"},
-					testCaller,
+					testCaller, domain.MissingAssetCreate,
 				); err != nil {
 					t.Fatalf("CreateGroup: %v", err)
 				}
@@ -571,7 +571,7 @@ func TestDeleteAssetForceRejectsCurrencyDependentsBeforeBuild(t *testing.T) {
 			arrange: func(t *testing.T, n *localNode) {
 				t.Helper()
 				if err := n.SetDefaultGroupCurrency(
-					context.Background(), NewMutationKey(), "AAPL", testCaller,
+					context.Background(), NewMutationKey(), "AAPL", testCaller, domain.MissingAssetCreate,
 				); err != nil {
 					t.Fatalf("SetDefaultGroupCurrency: %v", err)
 				}
@@ -627,7 +627,7 @@ func TestLocalNode_DeleteAssetRemovesLiveResolver(t *testing.T) {
 		quote   string           = "USD"
 	)
 
-	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount(account), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount(account), testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 
@@ -1547,7 +1547,7 @@ func TestLocalNode_DeleteAssetAllowsOrderAutoCreation(t *testing.T) {
 		t.Fatalf("CreateAsset(GOLD): %v", err)
 	}
 
-	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount(account), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount(account), testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	if err := n.DeleteAsset(ctx, NewMutationKey(), deleted.Code, false, testCaller); err != nil {
@@ -1600,7 +1600,7 @@ func TestLocalNode_RefusedAssetDeleteDoesNotTouchLiveResolver(t *testing.T) {
 		asset   string           = "EUR"
 	)
 
-	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount(account), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount(account), testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	if err := n.realm.UpsertBalance(ctx, domain.Balance{

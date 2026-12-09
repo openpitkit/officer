@@ -39,12 +39,12 @@ import (
 func TestExclusiveOperationsBesideOrderFlow(t *testing.T) {
 	ctx := context.Background()
 	n, caller := newMissingAccountNode(t)
-	if err := n.SetDefaultGroupCurrency(ctx, node.NewMutationKey(), "USDT", caller); err != nil {
+	if err := n.SetDefaultGroupCurrency(ctx, node.NewMutationKey(), "USDT", caller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("SetDefaultGroupCurrency: %v", err)
 	}
 	for _, code := range []string{"grp-a", "grp-b"} {
 		if _, err := n.CreateGroup(
-			ctx, node.NewMutationKey(), domain.AccountGroup{Code: code, Title: code}, caller,
+			ctx, node.NewMutationKey(), domain.AccountGroup{Code: code, Title: code}, caller, domain.MissingAssetCreate,
 		); err != nil {
 			t.Fatalf("CreateGroup(%q): %v", code, err)
 		}

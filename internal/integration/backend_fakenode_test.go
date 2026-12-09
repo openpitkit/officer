@@ -557,7 +557,7 @@ func (n *fakeNode) DeleteAsset(
 }
 
 func (n *fakeNode) CreateAccount(
-	_ context.Context, _ node.MutationKey, account domain.Account, _ domain.Caller,
+	_ context.Context, _ node.MutationKey, account domain.Account, _ domain.Caller, missingAsset domain.MissingAssetPolicy,
 ) (domain.Account, error) {
 	n.recordCall("CreateAccount", account.Code)
 	n.createCalls = append(n.createCalls, account)
@@ -602,7 +602,7 @@ func (n *fakeNode) ListPolicyRows(
 
 func (n *fakeNode) PutRateLimit(
 	_ context.Context, _ node.MutationKey, limit domain.LimitRate, write domain.LimitWrite,
-	missing domain.MissingAccountPolicy, _ domain.Caller,
+	missing domain.MissingAccountPolicy, _ domain.Caller, missingAsset domain.MissingAssetPolicy,
 ) (marketdata.Sink, error) {
 	n.recordCall("PutRateLimit", limit.Account, missing)
 	n.missingAccountCalls = append(n.missingAccountCalls, missing)
@@ -617,7 +617,7 @@ func (n *fakeNode) PutRateLimit(
 
 func (n *fakeNode) PutPositionLimit(
 	_ context.Context, _ node.MutationKey, limit domain.LimitPosition, write domain.LimitWrite,
-	missing domain.MissingAccountPolicy, _ domain.Caller,
+	missing domain.MissingAccountPolicy, _ domain.Caller, missingAsset domain.MissingAssetPolicy,
 ) (marketdata.Sink, error) {
 	n.recordCall("PutPositionLimit", limit.Account, missing)
 	n.missingAccountCalls = append(n.missingAccountCalls, missing)
@@ -629,7 +629,7 @@ func (n *fakeNode) PutPositionLimit(
 
 func (n *fakeNode) PutOrderSizeLimit(
 	_ context.Context, _ node.MutationKey, limit domain.LimitOrderSize, write domain.LimitWrite,
-	missing domain.MissingAccountPolicy, _ domain.Caller,
+	missing domain.MissingAccountPolicy, _ domain.Caller, missingAsset domain.MissingAssetPolicy,
 ) (marketdata.Sink, error) {
 	n.recordCall("PutOrderSizeLimit", limit.Account, missing)
 	n.missingAccountCalls = append(n.missingAccountCalls, missing)
@@ -709,7 +709,7 @@ func (n *fakeNode) SetAccountGroup(
 }
 
 func (n *fakeNode) SetAccountCurrency(
-	_ context.Context, _ node.MutationKey, account domain.AccountID, _ string, _ domain.Caller,
+	_ context.Context, _ node.MutationKey, account domain.AccountID, _ string, _ domain.Caller, missingAsset domain.MissingAssetPolicy,
 ) error {
 	n.recordCall("SetAccountCurrency", account)
 	return nil
@@ -740,7 +740,7 @@ func (n *fakeNode) DeleteAccount(
 }
 
 func (n *fakeNode) CreateGroup(
-	_ context.Context, _ node.MutationKey, group domain.AccountGroup, _ domain.Caller,
+	_ context.Context, _ node.MutationKey, group domain.AccountGroup, _ domain.Caller, missingAsset domain.MissingAssetPolicy,
 ) (domain.AccountGroup, error) {
 	n.recordCall("CreateGroup", group.Code)
 	group.EngineGroupID = 1
@@ -777,14 +777,14 @@ func (n *fakeNode) SetGroupNotes(
 }
 
 func (n *fakeNode) SetGroupCurrency(
-	_ context.Context, _ node.MutationKey, code string, _ string, _ domain.Caller,
+	_ context.Context, _ node.MutationKey, code string, _ string, _ domain.Caller, missingAsset domain.MissingAssetPolicy,
 ) error {
 	n.recordCall("SetGroupCurrency", code)
 	return nil
 }
 
 func (n *fakeNode) SetDefaultGroupCurrency(
-	context.Context, node.MutationKey, string, domain.Caller,
+	context.Context, node.MutationKey, string, domain.Caller, domain.MissingAssetPolicy,
 ) error {
 	n.recordCall("SetDefaultGroupCurrency")
 	return nil

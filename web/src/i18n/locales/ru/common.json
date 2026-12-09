@@ -1,4 +1,9 @@
 {
+  "missingAssetConfirm": {
+    "title": "Актив не найден",
+    "description": "Актива {{asset}} нет в справочнике. Создать его и продолжить?",
+    "confirm": "Создать актив"
+  },
   "videoGuide": {
     "title": "Как работает этот раздел",
     "link": "Видео: {{name}}",

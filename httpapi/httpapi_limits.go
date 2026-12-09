@@ -105,7 +105,12 @@ func handlePutRateLimit(svc backend.ControlPlane, write domain.LimitWrite, statu
 			httpx.WriteErr(w, err)
 			return
 		}
-		persisted, err := svc.PutRateLimit(r.Context(), limit, write, missing)
+		missingAsset, err := missingAssetQuery(r, limit.Asset)
+		if err != nil {
+			httpx.WriteErr(w, err)
+			return
+		}
+		persisted, err := svc.PutRateLimit(r.Context(), limit, write, missing, missingAsset)
 		if err != nil {
 			httpx.WriteErr(w, err)
 			return
@@ -133,7 +138,12 @@ func handlePutOrderSizeLimit(svc backend.ControlPlane, write domain.LimitWrite, 
 			httpx.WriteErr(w, err)
 			return
 		}
-		persisted, err := svc.PutOrderSizeLimit(r.Context(), limit, write, missing)
+		missingAsset, err := missingAssetQuery(r, limit.Asset)
+		if err != nil {
+			httpx.WriteErr(w, err)
+			return
+		}
+		persisted, err := svc.PutOrderSizeLimit(r.Context(), limit, write, missing, missingAsset)
 		if err != nil {
 			httpx.WriteErr(w, err)
 			return
@@ -160,7 +170,12 @@ func handlePutPositionLimit(svc backend.ControlPlane, write domain.LimitWrite, s
 			httpx.WriteErr(w, err)
 			return
 		}
-		persisted, err := svc.PutPositionLimit(r.Context(), limit, write, missing)
+		missingAsset, err := missingAssetQuery(r, limit.Asset)
+		if err != nil {
+			httpx.WriteErr(w, err)
+			return
+		}
+		persisted, err := svc.PutPositionLimit(r.Context(), limit, write, missing, missingAsset)
 		if err != nil {
 			httpx.WriteErr(w, err)
 			return
