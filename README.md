@@ -12,6 +12,12 @@ risk engine checks each order before Officer sends it through a trading
 connection. You can also use Officer from trading software or AI agents.
 Watch [What is Pit Officer?](https://youtu.be/AILRFZbGxJs) for a video introduction.
 
+To limit what your AI trading agent can send to your broker, route its orders
+through Pit Officer. For example, a size limit can reject an oversized order
+before it reaches the broker. Keep broker and operator credentials, Officer
+files and other order routes out of the agent’s reach. [Try the Execution
+Simulator](docs/test_trading.md) or [see how to configure limits](https://officer.openpit.dev/policies).
+
 ## Run
 
 Watch the [video guide](https://officer.openpit.dev/video-guides/#quickstart)
