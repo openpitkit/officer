@@ -32,6 +32,7 @@ import (
 	"go.openpit.dev/officer/framework/backend"
 	"go.openpit.dev/officer/framework/domain"
 	frameworkmcp "go.openpit.dev/officer/framework/mcp"
+	"go.openpit.dev/officer/internal/polltest"
 )
 
 // textContentAccount is the account the successful calls below name where
@@ -278,6 +279,20 @@ func TestStandaloneQuotesTextCarriesStructuredContent(t *testing.T) {
 	if err := svc.RestartMarketData(ctx); err != nil {
 		t.Fatal(err)
 	}
+	polltest.Until(func() bool {
+		status, err := svc.ListMarketData(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, source := range status.Instances {
+			if source.Instance.ExternalID == instance.ExternalID {
+				return slices.ContainsFunc(source.Instruments, func(row backend.MarketDataInstrumentStatus) bool {
+					return row.Instrument.ExternalSymbol == "fixture" && row.Quote != nil
+				})
+			}
+		}
+		return false
+	})
 	result, wire := callSessionTool(t, session, "list_market_data_quotes", map[string]any{"pair": map[string]string{"baseAsset": "BASE", "quoteAsset": "CASH"}})
 	requireNotToolError(t, result.IsError)
 	requireTextCarriesStructuredContent(t, "list_market_data_quotes", textContent(result.Content), wire)

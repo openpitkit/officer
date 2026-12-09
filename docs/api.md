@@ -408,7 +408,7 @@ and its applied synthetic inverse, optionally filtered by
 and pair. A `fresh` or `stale` row carries the available decimal price fields,
 source and receipt timestamps, and source age in milliseconds. Disabled and
 unquoted instruments have no prices. `manual` identifies BYO data and
-`derived` identifies an inverse. Stale quotes are excluded from engine
+`derived` identifies an inverse. The engine excludes stale quotes from order
 pricing. For a specific order, `check_order` reports the settlement price the
 engine would lock, if any. With no enabled source the call returns
 `market_data_not_configured`. An unconfigured pair returns `not_found`.
