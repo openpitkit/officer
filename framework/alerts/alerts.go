@@ -30,6 +30,7 @@ import (
 	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/store"
+	"go.openpit.dev/officer/internal/alertdelivery"
 )
 
 // Event is immutable until a registered action resolves it. Producers assign
@@ -254,7 +255,10 @@ func (s *Service) Publish(ctx context.Context, e Event) error {
 			failures = append(failures, fmt.Errorf("alerts: delivery failed for channel %s", ch.Name))
 		}
 	}
-	return errors.Join(failures...)
+	if err := errors.Join(failures...); err != nil {
+		return &alertdelivery.Error{ID: e.ID, Cause: err}
+	}
+	return nil
 }
 
 // List never changes read state.

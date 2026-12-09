@@ -18,9 +18,17 @@
 package officer
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
+	"time"
+
+	"go.openpit.dev/officer/framework/alerts"
+	"go.openpit.dev/officer/framework/auth"
+	"go.openpit.dev/officer/framework/domain"
+	frameworkmcp "go.openpit.dev/officer/framework/mcp"
 )
 
 func TestAgentMessagePayload(t *testing.T) {
@@ -54,5 +62,68 @@ func TestAgentMessagePayload(t *testing.T) {
 	}
 	if err := typ.Validate([]byte("{\"title\":\"bad\xff\"}")); err == nil {
 		t.Fatal("accepted invalid UTF-8")
+	}
+}
+
+type uncertainAgentStore struct{ storedFailureAlert }
+
+func (uncertainAgentStore) CreateAlert(context.Context, alerts.Event) error {
+	return errors.New("write outcome unavailable")
+}
+
+func TestAgentMessageUncertainCreate(t *testing.T) {
+	e := alerts.Event{ID: "message", Type: agentMessage, At: time.Now().UTC(), Source: domain.SourceMCP, Payload: json.RawMessage(`{"title":"fixture"}`)}
+	ctx := auth.ContextWithCaller(t.Context(), domain.Caller{Source: e.Source, Principal: domain.PrincipalOperator})
+	for _, tc := range []struct {
+		name      string
+		visible   bool
+		payload   json.RawMessage
+		confirmed bool
+	}{
+		{"matching event", true, e.Payload, true},
+		{"different immutable payload", true, json.RawMessage(`{"title":"another"}`), false},
+		{"hidden event", false, e.Payload, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stored := e
+			stored.Payload = tc.payload
+			typ := agentMessageType()
+			typ.Visible = func(context.Context, alerts.Event) (bool, error) { return tc.visible, nil }
+			svc, err := alerts.New(uncertainAgentStore{storedFailureAlert{event: stored}}, []alerts.Type{typ}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, out, err := publishAgentMessage(ctx, svc, e)
+			if tc.confirmed {
+				if err != nil || out != (notificationReceipt{ID: e.ID, Status: "delivery_unconfirmed"}) {
+					t.Fatalf("receipt=%+v err=%v", out, err)
+				}
+			} else {
+				var failure *frameworkmcp.PublicToolError
+				if !errors.As(err, &failure) || failure.Body != (notificationReceipt{ID: e.ID, Status: "persistence_unknown"}) {
+					t.Fatalf("unconfirmed outcome=%v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestAgentMessageResolvedDuringDelivery(t *testing.T) {
+	var service *alerts.Service
+	channel := alerts.Channel{Name: "host", Deliver: func(ctx context.Context, e alerts.Event) error {
+		if _, err := service.Resolve(ctx, e.ID, "acknowledge", json.RawMessage(`{}`)); err != nil {
+			t.Fatal(err)
+		}
+		return errors.New("channel failed after acknowledgement")
+	}}
+	_, _, _, _, service = mixedAlertApp(t, []alerts.Channel{channel})
+	ctx := auth.ContextWithCaller(t.Context(), domain.Caller{Source: domain.SourceMCP, Principal: domain.PrincipalOperator})
+	e := alerts.Event{ID: "resolved", Type: agentMessage, At: time.Now().UTC(), Source: domain.SourceMCP, Payload: json.RawMessage(`{"title":"fixture"}`)}
+	_, receipt, err := publishAgentMessage(ctx, service, e)
+	if err != nil || receipt != (notificationReceipt{ID: e.ID, Status: "delivery_unconfirmed"}) {
+		t.Fatalf("receipt=%+v err=%v", receipt, err)
+	}
+	if _, err := service.Detail(ctx, e.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("resolved message visible: %v", err)
 	}
 }

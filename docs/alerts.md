@@ -169,11 +169,19 @@ The panel uses their `/app/api/v1` mirror; REST uses `/api/v1`.
 
 The guarded MCP tools are `list_alerts`, `get_alert`, `set_alert_read` and
 `resolve_alert`. The mutating `set_alert_read` and `resolve_alert` tools start
-disabled. The MCP-only `notify_operator` tool starts enabled. It accepts a
+disabled. The MCP-only `notify_operator` tool starts enabled when registered.
+Officer registers it only with its built-in SQLite realm handle, including
+when a replacement store factory returns that handle. It accepts a
 single-line `title` (1-120 Unicode code points) and optional plain `text`
 (up to 2000 code points, with line feeds). Officer assigns the ID, time,
 source and `agent_message` type. At most 20 agent messages may be open.
 Acknowledge one before sending another. Acknowledgement has no trading effect.
+
+A successful call returns the server-assigned `id`. If Officer stored the
+message but could not confirm delivery and its receipts, the result also
+contains `status: "delivery_unconfirmed"`. Resending would create a new
+message. If storage cannot be confirmed, the tool reports an error with the
+attempted ID and `persistence_unknown`. Do not automatically resend it.
 
 Host channels must keep the AI-agent attribution visible in every summary
 and detail, including notifications. Agent titles and bodies are unverified

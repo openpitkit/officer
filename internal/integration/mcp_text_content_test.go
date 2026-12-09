@@ -18,6 +18,7 @@
 package integration_test
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -309,4 +310,64 @@ func TestStandaloneNotificationTextCarriesStructuredContent(t *testing.T) {
 	result, wire := callSessionTool(t, session, "notify_operator", map[string]string{"title": "Fixture message"})
 	requireNotToolError(t, result.IsError)
 	requireTextCarriesStructuredContent(t, "notify_operator", textContent(result.Content), wire)
+}
+
+func TestStandaloneNotificationPublication(t *testing.T) {
+	for _, tc := range []struct {
+		name, table, status string
+		stored              bool
+	}{
+		{"normal delivery", "", "", true},
+		{"channel failure", "alert_delivery", "delivery_unconfirmed", true},
+		{"receipt failure", "audit", "delivery_unconfirmed", true},
+		{"creation failure", "actionable_alert", "persistence_unknown", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, session, path := standaloneSession(t, "multi")
+			db, err := sql.Open("sqlite", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			if tc.table != "" {
+				_, err := db.ExecContext(t.Context(), "CREATE TRIGGER refuse BEFORE INSERT ON "+tc.table+
+					" BEGIN SELECT RAISE(ABORT, 'fixture private error'); END")
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			result, wire := callSessionTool(t, session, "notify_operator", map[string]string{"title": "Fixture message"})
+			var receipt struct{ ID, Status string }
+			if err := json.Unmarshal(wire, &receipt); err != nil {
+				t.Fatal(err)
+			}
+			message := textContent(result.Content)
+			if tc.table == "" && string(wire) != `{"id":"`+receipt.ID+`"}` {
+				t.Fatalf("normal receipt changed: %s", wire)
+			}
+			if result.IsError == tc.stored || domain.ValidateExternalID(receipt.ID) != nil || receipt.Status != tc.status ||
+				!strings.Contains(message, receipt.ID) || strings.Contains(message, "fixture private error") {
+				t.Fatalf("isError=%t, receipt=%s, text=%q", result.IsError, wire, message)
+			}
+			if tc.table != "" && !strings.Contains(message, "Do not resend") {
+				t.Fatalf("missing retry guidance in %q", message)
+			}
+			detail, body := callSessionTool(t, session, "get_alert", map[string]string{"id": receipt.ID})
+			if detail.IsError == tc.stored || tc.stored && !strings.Contains(string(body), "Fixture message") {
+				t.Fatalf("get_alert isError=%t, body=%s", detail.IsError, body)
+			}
+		})
+	}
+}
+
+func TestStandaloneNotificationQuotaRefusal(t *testing.T) {
+	_, session, _ := standaloneSession(t, "multi")
+	for range 20 {
+		result, _ := callSessionTool(t, session, "notify_operator", map[string]string{"title": "Desk update"})
+		requireNotToolError(t, result.IsError)
+	}
+	result, _ := callSessionTool(t, session, "notify_operator", map[string]string{"title": "Overflow"})
+	if !result.IsError || !strings.HasPrefix(textContent(result.Content), "conflict:") || !strings.Contains(textContent(result.Content), "acknowledge") {
+		t.Fatalf("quota refusal = %+v", result)
+	}
 }

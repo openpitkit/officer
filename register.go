@@ -164,12 +164,13 @@ func Register(b *frameworkapp.Builder, cfg Config) error {
 	// Build sets these in the node hook and the service factory before the
 	// app serves; the resolver and the route config read them afterwards.
 	var (
-		sealReports   httpapi.SealReportSource
-		accessService *access.Service
-		alertService  *alerts.Service
-		quoteService  *fwbackend.Service
-		alertAccounts fwbackend.AccountRowReader
-		backupNode    node.Node
+		sealReports       httpapi.SealReportSource
+		accessService     *access.Service
+		alertService      *alerts.Service
+		agentMessageQuota bool
+		quoteService      *fwbackend.Service
+		alertAccounts     fwbackend.AccountRowReader
+		backupNode        node.Node
 		// Stays nil when a host replaces the service factory.
 		accountScope *accountmode.Scope
 		resetStore   jobs.StoreProvider
@@ -227,6 +228,7 @@ func Register(b *frameworkapp.Builder, cfg Config) error {
 		if !ok {
 			return errors.New("officer: the realm store does not implement alerts.Store")
 		}
+		agentMessageQuota = sqlite.SupportsAgentMessageQuota(alertState)
 		alertAccountVisible := func(ctx context.Context, account domain.AccountID) (bool, error) {
 			if alertAccounts == nil {
 				return false, errors.New("officer: alert account visibility is not bound")
@@ -412,7 +414,9 @@ func Register(b *frameworkapp.Builder, cfg Config) error {
 			mcptools.RegisterAccountPnlResetTools(reg, resetControl)
 		}
 		mcptools.RegisterAlertTools(reg, alertService)
-		registerNotifyOperator(reg, alertService)
+		if agentMessageQuota {
+			registerNotifyOperator(reg, alertService)
+		}
 		if quoteService != nil {
 			registerMarketDataQuotes(reg, quoteService)
 		}

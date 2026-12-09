@@ -18,8 +18,10 @@
 package officer
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -32,6 +34,7 @@ import (
 	"go.openpit.dev/officer/framework/domain"
 	frameworkmcp "go.openpit.dev/officer/framework/mcp"
 	httpx "go.openpit.dev/officer/framework/web/httpapi"
+	"go.openpit.dev/officer/internal/alertdelivery"
 )
 
 const agentMessage = "agent_message"
@@ -97,7 +100,8 @@ func agentMessageType() alerts.Type {
 }
 
 type notificationReceipt struct {
-	ID string `json:"id"`
+	ID     string `json:"id"`
+	Status string `json:"status,omitempty"`
 }
 
 func registerNotifyOperator(reg *frameworkmcp.ToolRegistry, s *alerts.Service) {
@@ -128,9 +132,30 @@ func registerNotifyOperator(reg *frameworkmcp.ToolRegistry, s *alerts.Service) {
 			return "", out, frameworkmcp.ToolError(err)
 		}
 		e := alerts.Event{ID: id.String(), Type: agentMessage, At: time.Now().UTC(), Source: caller.Source, Payload: payload}
-		if err := s.Publish(ctx, e); err != nil {
-			return "", out, frameworkmcp.ToolError(err)
-		}
-		return "Operator notified", notificationReceipt{ID: e.ID}, nil
+		return publishAgentMessage(ctx, s, e)
 	})
+}
+
+func publishAgentMessage(ctx context.Context, s *alerts.Service, e alerts.Event) (string, notificationReceipt, error) {
+	err := s.Publish(ctx, e)
+	if err == nil {
+		return "Operator notified", notificationReceipt{ID: e.ID}, nil
+	}
+	var delivery *alertdelivery.Error
+	if !errors.As(err, &delivery) || delivery.ID != e.ID {
+		if errors.Is(err, domain.ErrConflict) || errors.Is(err, domain.ErrAlreadyExists) {
+			return "", notificationReceipt{}, frameworkmcp.ToolError(err)
+		}
+		// A store can lose the result of its write. Only a visible, immutable
+		// match confirms creation; absence also covers a concurrent resolution.
+		a, readErr := s.Detail(ctx, e.ID)
+		if readErr != nil || a.ID != e.ID || a.Type != e.Type || !a.At.Equal(e.At) ||
+			a.Source != e.Source || !bytes.Equal(a.Payload, e.Payload) {
+			return "", notificationReceipt{}, &frameworkmcp.PublicToolError{
+				Body:    notificationReceipt{ID: e.ID, Status: "persistence_unknown"},
+				Message: fmt.Sprintf("%s. Could not confirm storage of notification %s. Do not resend automatically.", frameworkmcp.ToolError(err), e.ID),
+			}
+		}
+	}
+	return "Notification stored. Delivery or its receipt is incomplete. Do not resend.", notificationReceipt{ID: e.ID, Status: "delivery_unconfirmed"}, nil
 }
