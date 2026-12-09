@@ -208,7 +208,11 @@ func TestOrderAlertFailureMCP(t *testing.T) {
 				if step != "" {
 					src.alertFailure = &backend.AlertFailure{Step: step, Message: "alert service unavailable"}
 				}
-				raw := callReviewTool(t, src, tool.name, tool.input, orderReviewText("review-order", 2), false)
+				want := "order review-order: awaiting_review - 2 reason(s); Officer attempts venue delivery after operator approval"
+				if tool.name == "submit_order" {
+					want = "order review-order: awaiting_review - 2 reason(s); external routing requires operator approval; get_order reports the order status and approval"
+				}
+				raw := callReviewTool(t, src, tool.name, tool.input, want, false)
 				got, present := raw["alertFailure"]
 				if present != (src.alertFailure != nil) {
 					t.Fatalf("alertFailure=%s present=%t", got, present)
@@ -229,7 +233,7 @@ func TestOrderAlertFailureMCP(t *testing.T) {
 
 func TestSubmitOrderReviewText(t *testing.T) {
 	src := reviewToolSource{verdict: domain.VerdictReview, reviews: reviewToolMarks()}
-	want := "order review-order waits for operator review - 2 reason(s); do not send"
+	want := "order review-order: awaiting_review - 2 reason(s); external routing requires operator approval; get_order reports the order status and approval"
 	raw := callReviewTool(t, src, "submit_order", submitOrderInput{
 		Account: "desk", BaseAsset: "AAPL", QuoteAsset: "USD", Side: "buy",
 		AmountKind: "quantity", AmountValue: "1", Mode: "hold", MissingAccount: "reject",
@@ -248,7 +252,7 @@ func TestSendPaperOrderReviewText(t *testing.T) {
 		verdict: domain.VerdictReview, reviews: reviewToolMarks(),
 		send: &backend.VenueSend{Status: "must-not-be-shown"},
 	}
-	want := "order review-order waits for operator review - 2 reason(s); do not send"
+	want := "order review-order: awaiting_review - 2 reason(s); Officer attempts venue delivery after operator approval"
 	raw := callReviewTool(t, src, "send_paper_order", sendVenueOrderInput{
 		Account: "desk", BaseAsset: "AAPL", QuoteAsset: "USD", Side: "buy",
 		AmountKind: "quantity", AmountValue: "1", Destination: sendDestinationInput{Route: map[string]any{}},
@@ -268,16 +272,19 @@ func TestCheckOrderReview(t *testing.T) {
 		result domain.CheckResult
 		text   string
 	}{
-		{"review", domain.CheckResult{Passed: true, Reviews: reviewToolMarks()}, "check desk: review - 2 reason(s); do not send"},
-		{"pass", domain.CheckResult{Passed: true}, "check desk: pass"},
-		{"reject", domain.CheckResult{Rejects: []domain.OrderReject{{Code: "size"}}}, "check desk: reject - 1 reason(s)"},
-		{"reject with marks", domain.CheckResult{Rejects: []domain.OrderReject{{Code: "size"}}, Reviews: reviewToolMarks()}, "check desk: reject - 1 reason(s)"},
+		{"review", domain.CheckResult{Verdict: domain.VerdictReview, Passed: true, Reviews: reviewToolMarks()}, "check desk: review - 2 reason(s); submit_order would record awaiting_review without funds held"},
+		{"pass", domain.CheckResult{Verdict: domain.VerdictAccept, Passed: true}, "check desk: accept"},
+		{"reject", domain.CheckResult{Verdict: domain.VerdictReject, Rejects: []domain.OrderReject{{Code: "size"}}}, "check desk: reject - 1 reason(s)"},
+		{"reject with marks", domain.CheckResult{Verdict: domain.VerdictReject, Rejects: []domain.OrderReject{{Code: "size"}}, Reviews: reviewToolMarks()}, "check desk: reject - 1 reason(s)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			raw := callReviewTool(t, reviewToolSource{check: tc.result}, "check_order", checkOrderInput{
 				Account: "desk", BaseAsset: "AAPL", QuoteAsset: "USD", Side: "buy",
 				AmountKind: "quantity", AmountValue: "1",
 			}, tc.text, false)
+			if string(raw["verdict"]) != fmt.Sprintf("%q", tc.result.Verdict) || string(raw["held"]) != fmt.Sprint(tc.result.Held) {
+				t.Fatalf("unexpected preview decision: %s, held %s", raw["verdict"], raw["held"])
+			}
 			var passed bool
 			if err := json.Unmarshal(raw["passed"], &passed); err != nil {
 				t.Fatal(err)

@@ -755,6 +755,8 @@ type eventReproductionResponseDTO struct {
 // would-be account block on reject. The display price is an exact decimal
 // string, never the opaque lock blob.
 type checkResultDTO struct {
+	Verdict           domain.Verdict           `json:"verdict"`
+	Held              bool                     `json:"held"`
 	Reviews           []httpx.ReviewMarkDTO    `json:"reviews,omitempty"`
 	WouldBlock        *httpx.ExecutionBlockDTO `json:"wouldBlock"`
 	Rejects           []httpx.OrderRejectDTO   `json:"rejects"`
@@ -780,6 +782,8 @@ func toCheckResultDTO(r domain.CheckResult) checkResultDTO {
 		}
 	}
 	return checkResultDTO{
+		Verdict:           r.Verdict,
+		Held:              r.Held,
 		Reviews:           httpx.ToReviewMarkDTOs(r.Reviews),
 		WouldBlock:        block,
 		Rejects:           rejects,

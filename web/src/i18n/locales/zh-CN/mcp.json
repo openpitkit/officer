@@ -69,16 +69,16 @@
       "description": "列出账户组，支持筛选（包括按交易连接筛选）、排序和分页。"
     },
     "check_order": {
-      "description": "对订单执行非变更性的交易前模拟校验（通过/拒绝 + 原因；审核标记表示请勿发送），不改变任何状态。"
+      "description": "交易前检查显示订单将被接受、提交操作员审核或被拒绝。检查不会创建订单或冻结资金。"
     },
     "add_limit": {
-      "description": "在新地址添加风险屏障。如果该地址已有屏障，操作将返回 limit_exists。要更改现有屏障，请使用 update_limit。"
+      "description": "在新地址添加风险屏障。如果该地址已有屏障，操作将返回 limit_exists。update_limit 可修改现有屏障。"
     },
     "update_limit": {
-      "description": "收紧现有风险屏障，或将 Spot Funds 切换回“检查资金”模式。对于以键标识的策略，如果屏障不存在，操作将返回 not_found。要创建屏障，请使用 add_limit。"
+      "description": "收紧现有风险屏障，或将 Spot Funds 切换回“检查资金”模式。对于以键标识的策略，如果屏障不存在，操作将返回 not_found。add_limit 可创建新屏障。"
     },
     "submit_order": {
-      "description": "通过交易前校验提交订单意向，并获取批准信封。"
+      "description": "在本地提交订单并执行交易前检查，不向交易场所发送订单。"
     },
     "submit_drop_copy_order": {
       "description": "提交不签名的 drop-copy 订单。策略保留正常状态变更，但策略拒绝以及账户或账户组风控封锁不会阻止该订单。"

@@ -69,16 +69,16 @@
       "description": "Listar grupos de cuentas con filtros, incluido el filtro por conexión de negociación, ordenación y paginación."
     },
     "check_order": {
-      "description": "Ejecutar una simulación pre-negociación sin efectos para una orden (aprobación/rechazo + motivos; las marcas de revisión indican que no debe enviarse); no modifica ningún estado."
+      "description": "La comprobación previa indica si la orden se aceptaría, quedaría pendiente de revisión por el operador o se rechazaría. No crea una orden ni reserva fondos."
     },
     "add_limit": {
-      "description": "Añadir una barrera de riesgo en una dirección nueva. Si ya existe una barrera en esa dirección, se devuelve limit_exists. Para cambiarla, utilice update_limit."
+      "description": "Añadir una barrera de riesgo en una dirección nueva. Si ya existe una barrera en esa dirección, se devuelve limit_exists. update_limit modifica una barrera existente."
     },
     "update_limit": {
-      "description": "Endurecer una barrera de riesgo existente o devolver Spot Funds al modo Comprobar fondos. En las políticas con clave, si la barrera no existe, se devuelve not_found. Para crearla, utilice add_limit."
+      "description": "Endurecer una barrera de riesgo existente o devolver Spot Funds al modo Comprobar fondos. En las políticas con clave, si la barrera no existe, se devuelve not_found. add_limit crea una barrera nueva."
     },
     "submit_order": {
-      "description": "Enviar una intención de orden a través del control pre-negociación y obtener un sobre de aprobación."
+      "description": "La orden se registra localmente para el control previo a la negociación sin enviarse al centro de negociación."
     },
     "submit_drop_copy_order": {
       "description": "Enviar una orden drop-copy sin firmar. Las políticas mantienen sus cambios de estado normales, pero los rechazos de políticas y los bloqueos por interruptor de emergencia de cuenta o de grupo no detienen la orden."

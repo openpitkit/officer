@@ -125,7 +125,7 @@ func TestServerToolSnapshot(t *testing.T) {
 				"and its resolved mark at request time. A halt means the value cannot be " +
 				"computed, never zero: missing_account_currency requires an account currency; " +
 				"missing_fx requires a direct or reverse mark; missing_cost_basis requires " +
-				"an average entry price; arithmetic_overflow requires correcting values " +
+				"an average entry price; arithmetic_overflow means a value is " +
 				"outside SDK decimal range. Cash rows carry neither field. This is a " +
 				"snapshot; a later order may see a newer quote. updatedAt remains the " +
 				"holdings timestamp. Unrealized P&L is neither sortable nor filterable. " +
@@ -157,18 +157,15 @@ func TestServerToolSnapshot(t *testing.T) {
 		},
 		{
 			name: "check_order",
-			description: "Run a non-mutating pre-trade dry-run for an order: report " +
-				"whether it would pass the engine's risk checks plus the reasons " +
-				"(would-be lock prices on pass, structured rejects and any would-be " +
-				"account block on reject). Submits nothing and changes no state - no " +
-				"order is placed, no funds are reserved. Results can carry review marks, " +
-				"which mean do not send.",
+			description: "Preview the pre-trade verdict (accept, review or reject) without creating an order or reserving funds. " +
+				"The result includes the would-be lock price, any review marks or rejects, and any would-be account block. " +
+				"On review, held indicates whether submission with the same decision would reserve funds.",
 		},
 		{
 			name: "add_limit",
 			description: "Create a risk barrier at a new address and return it as stored. " +
 				"If a barrier already exists at that address, limit_exists is returned and nothing changes. " +
-				"Use update_limit to change a stored barrier. " +
+				"update_limit changes a stored barrier. " +
 				"The policy argument accepts rate_limit, order_size_limit, position_limit, " +
 				"spot_funds_pnl_bounds_kill_switch (realized P&L), " +
 				"spot_funds_unrealized_pnl_bounds_kill_switch (unrealized P&L) and " +
@@ -191,7 +188,7 @@ func TestServerToolSnapshot(t *testing.T) {
 		{
 			name: "update_limit",
 			description: "Change the risk barrier stored at the given address and return it as stored. " +
-				"For keyed policies, if no barrier exists there, not_found is returned. Use add_limit to create one. " +
+				"For keyed policies, if no barrier exists there, not_found is returned. add_limit creates a new barrier. " +
 				"The policy argument accepts rate_limit, order_size_limit, position_limit, " +
 				"spot_funds_pnl_bounds_kill_switch (realized P&L), " +
 				"spot_funds_unrealized_pnl_bounds_kill_switch (unrealized P&L) and " +
@@ -200,11 +197,11 @@ func TestServerToolSnapshot(t *testing.T) {
 				"Writes to rate, order-size, position and P&L-bound policies address the reject " +
 				"barrier and refuse a mode argument. Review barriers are read-only for an agent. " +
 				"Anything that loosens risk is refused with loosening_refused and changes nothing. " +
-				"For rate_limit, allow no more orders and keep, on the broker and asset " +
-				"scopes, the same window, on the account and account_asset scopes a " +
-				"window no shorter. For order_size_limit, keep every current cap and raise none. " +
-				"For position_limit, keep the ceiling at or below its current value. " +
-				"For a P&L-bound kill switch, keep the same currency and every current bound. " +
+				"For rate_limit, the maximum order count cannot increase. The broker and asset " +
+				"scopes require an unchanged window; the account and account_asset scopes require a " +
+				"window at least as long. For order_size_limit, existing caps cannot be removed or raised. " +
+				"For position_limit, the ceiling cannot increase. " +
+				"For a P&L-bound kill switch, the currency cannot change and existing bounds cannot be removed. " +
 				"The lower bound can only stay the same or rise, and the upper bound can only stay the same or fall. " +
 				"An account P&L bound must use the account's effective " +
 				"currency: its own, else its group's, else the default group's. A different " +
@@ -349,10 +346,9 @@ func TestServerToolSnapshot(t *testing.T) {
 		},
 		{
 			name: "submit_order",
-			description: "Submit an order intent through pre-trade and obtain an " +
-				"approval envelope. Mutates engine state and records the pre-trade " +
-				"lock; protected and disabled by default. Returns optional " +
-				"alertFailure (step and message) when the order succeeded but its alert failed.",
+			description: "Submit an order locally for a pre-trade decision without sending it to a venue. " +
+				"Returns the approval envelope. A review records awaiting_review pending operator approval. " +
+				"Protected and disabled by default. Returns optional alertFailure (step and message) when the order succeeded but its alert failed.",
 		},
 		{
 			name: "submit_drop_copy_order",
@@ -375,7 +371,7 @@ func TestServerToolSnapshot(t *testing.T) {
 				"approval Officer recorded at submit. Optional caller-reported " +
 				"leavesQuantity is recorded verbatim when supplied; the SDK receives " +
 				"the order's own recorded reservation remainder. After execution-report " +
-				"activity, submit an explicit report. " +
+				"activity, the shortcut is unavailable. " +
 				"Protected and disabled by default.",
 		},
 		{
@@ -399,7 +395,7 @@ func TestServerToolSnapshot(t *testing.T) {
 		struct {
 			name        string
 			description string
-		}{name: "send_paper_order", description: "Check, hold and send an order to a paper venue. Returns the approval and " +
+		}{name: "send_paper_order", description: "Run pre-trade risk checks and send an accepted order to a paper venue. Review defers venue delivery until operator approval. Returns the approval and " +
 			"acknowledged, refused or unknown send outcome. Mutating and enabled by " +
 			"default; the operator can disable it. send_live_order is the live " +
 			"counterpart. Returns optional alertFailure (step and message) when " +
@@ -407,7 +403,7 @@ func TestServerToolSnapshot(t *testing.T) {
 		struct {
 			name        string
 			description string
-		}{name: "send_live_order", description: "Check, hold and send an order to a live venue, with real money. Returns " +
+		}{name: "send_live_order", description: "Run pre-trade risk checks and send an accepted order to a live venue with real money. Review defers venue delivery until operator approval. Returns " +
 			"the approval and acknowledged, refused or unknown send outcome. " +
 			"Mutating, protected and disabled by default. Returns optional " +
 			"alertFailure (step and message) when the order succeeded but its alert failed."},

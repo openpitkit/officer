@@ -133,7 +133,7 @@ func TestCatalogParity(t *testing.T) {
 		{
 			Name:             "check_order",
 			Title:            "Check order",
-			AgentDescription: "Run a non-mutating pre-trade dry-run for an order (pass/reject + reasons; review marks mean do not send); changes no state.",
+			AgentDescription: "Preview the pre-trade verdict (accept, review or reject) without creating an order or reserving funds.",
 			Mutating:         false,
 			Protective:       false,
 			Implemented:      true,
@@ -142,7 +142,7 @@ func TestCatalogParity(t *testing.T) {
 		{
 			Name:             "add_limit",
 			Title:            "Add limit",
-			AgentDescription: "Add a risk barrier at a new address. A duplicate returns limit_exists. Use update_limit to change it.",
+			AgentDescription: "Add a risk barrier at a new address. A duplicate returns limit_exists. update_limit changes an existing barrier.",
 			Mutating:         true,
 			Protective:       true,
 			Implemented:      true,
@@ -151,7 +151,7 @@ func TestCatalogParity(t *testing.T) {
 		{
 			Name:             "update_limit",
 			Title:            "Update limit",
-			AgentDescription: "Tighten an existing risk barrier or switch Spot Funds back to Check funds. For keyed policies, a missing barrier returns not_found. Use add_limit to create it.",
+			AgentDescription: "Tighten an existing risk barrier or switch Spot Funds back to Check funds. For keyed policies, a missing barrier returns not_found. add_limit creates a new barrier.",
 			Mutating:         true,
 			Protective:       true,
 			Implemented:      true,
@@ -268,7 +268,7 @@ func TestCatalogParity(t *testing.T) {
 		{
 			Name:             "submit_order",
 			Title:            "Submit order",
-			AgentDescription: "Submit an order intent through pre-trade and obtain an approval envelope.",
+			AgentDescription: "Submit an order locally for a pre-trade decision without sending it to a venue.",
 			Mutating:         true,
 			Protective:       true,
 			Implemented:      true,
@@ -313,8 +313,8 @@ func TestCatalogParity(t *testing.T) {
 	}
 
 	want = append(want,
-		catalog.CatalogCommand{Name: "send_paper_order", Title: "Send paper order", AgentDescription: "Check, hold and send an order to a paper venue.", Mutating: true, Protective: false, Implemented: true, DefaultEnabled: true},
-		catalog.CatalogCommand{Name: "send_live_order", Title: "Send live order", AgentDescription: "Check, hold and send an order to a live venue, with real money.", Mutating: true, Protective: true, Implemented: true, DefaultEnabled: false},
+		catalog.CatalogCommand{Name: "send_paper_order", Title: "Send paper order", AgentDescription: "Run pre-trade risk checks and send an accepted order to a paper venue.", Mutating: true, Protective: false, Implemented: true, DefaultEnabled: true},
+		catalog.CatalogCommand{Name: "send_live_order", Title: "Send live order", AgentDescription: "Run pre-trade risk checks and send an accepted order to a live venue with real money.", Mutating: true, Protective: true, Implemented: true, DefaultEnabled: false},
 		catalog.CatalogCommand{Name: "get_trading", Title: "Get trading", AgentDescription: "Read trading providers and connections.", Mutating: false, Protective: false, Implemented: true, DefaultEnabled: true},
 		catalog.CatalogCommand{Name: "get_credential_storage", Title: "Get credential storage", AgentDescription: "Read whether stored credentials are sealed and which hold plaintext keys.", Mutating: false, Protective: false, Implemented: true, DefaultEnabled: true},
 		catalog.CatalogCommand{Name: "create_trading_connection", Title: "Create trading connection", AgentDescription: "Create a trading connection with write-only credentials; refused for an agent.", Mutating: true, Protective: true, Implemented: true, DefaultEnabled: false},

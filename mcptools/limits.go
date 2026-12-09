@@ -92,7 +92,7 @@ const limitLooseningDescription = "Anything that loosens risk is refused with " 
 
 const addLimitToolDescription = "Create a risk barrier at a new address and return it as stored. " +
 	"If a barrier already exists at that address, limit_exists is returned and nothing changes. " +
-	"Use update_limit to change a stored barrier. " +
+	"update_limit changes a stored barrier. " +
 	"The policy argument accepts " + keyedLimitPoliciesDescription + ". " +
 	limitPolicyFieldsDescription + limitLooseningDescription +
 	"A new account_underlying_asset or account_settlement_asset cap " +
@@ -105,14 +105,14 @@ const addLimitToolDescription = "Create a risk barrier at a new address and retu
 	"Mutates Officer control-plane config; protected and disabled by default."
 
 const updateLimitToolDescription = "Change the risk barrier stored at the given address and return it as stored. " +
-	"For keyed policies, if no barrier exists there, not_found is returned. Use add_limit to create one. " +
+	"For keyed policies, if no barrier exists there, not_found is returned. add_limit creates a new barrier. " +
 	"The policy argument accepts " + keyedLimitPoliciesDescription + ", or spot_funds_limit_mode. " +
 	limitPolicyFieldsDescription + limitLooseningDescription +
-	"For rate_limit, allow no more orders and keep, on the broker and asset " +
-	"scopes, the same window, on the account and account_asset scopes a " +
-	"window no shorter. For order_size_limit, keep every current cap and raise none. " +
-	"For position_limit, keep the ceiling at or below its current value. " +
-	"For a P&L-bound kill switch, keep the same currency and every current bound. " +
+	"For rate_limit, the maximum order count cannot increase. The broker and asset " +
+	"scopes require an unchanged window; the account and account_asset scopes require a " +
+	"window at least as long. For order_size_limit, existing caps cannot be removed or raised. " +
+	"For position_limit, the ceiling cannot increase. " +
+	"For a P&L-bound kill switch, the currency cannot change and existing bounds cannot be removed. " +
 	"The lower bound can only stay the same or rise, and the upper bound can only stay the same or fall. " +
 	limitAccountCurrencyDescription +
 	"spot_funds_limit_mode is global and takes the one field mode. This tool " +
@@ -140,7 +140,7 @@ type limitWriteInput struct {
 	Currency       string `json:"currency,omitempty" jsonschema:"P&L-bound kill switches: code of an existing asset that denominates both bounds"`
 	LowerBound     string `json:"lowerBound,omitempty" jsonschema:"P&L-bound kill switches: lower P&L bound as an exact decimal string in plain notation, without an exponent"`
 	UpperBound     string `json:"upperBound,omitempty" jsonschema:"P&L-bound kill switches: upper P&L bound, written as lowerBound is; at least one bound is set"`
-	Mode           string `json:"mode,omitempty" jsonschema:"spot_funds_limit_mode only: enforce or track_only. A switch down to track_only returns loosening_refused. Set review_with_hold or review_without_hold through REST or the panel"`
+	Mode           string `json:"mode,omitempty" jsonschema:"spot_funds_limit_mode only: enforce or track_only. A switch down to track_only returns loosening_refused. REST and the panel support review_with_hold and review_without_hold"`
 	MissingAccount string `json:"missingAccount,omitempty" jsonschema:"Needed when account is named: create or reject. For a missing account, add_limit refuses create with loosening_refused, and reject refuses the unknown account with account_missing unless another refusal comes first. update_limit returns not_found for an absent barrier before handling this option. Ignored when no account is named"`
 	// keys are the argument names the call sent, as it spelled them.
 	keys []string

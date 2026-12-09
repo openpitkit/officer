@@ -33,7 +33,7 @@ import (
 
 func TestCheckOrder_Pass(t *testing.T) {
 	svc := &fakeService{checkResult: domain.CheckResult{
-		Passed: true, WouldLockPrice: "100",
+		Verdict: domain.VerdictAccept, Passed: true, WouldLockPrice: "100",
 	}}
 	r, err := newRouter(svc)
 	if err != nil {
@@ -51,8 +51,8 @@ func TestCheckOrder_Pass(t *testing.T) {
 	if !ok {
 		t.Fatalf("want check object, got %v", m["check"])
 	}
-	if check["passed"] != true {
-		t.Fatalf("want passed=true, got %v", check["passed"])
+	if check["passed"] != true || check["verdict"] != "accept" || check["held"] != false {
+		t.Fatalf("unexpected accept preview: %v", check)
 	}
 	if check["wouldDisplayPrice"] != "100" {
 		t.Fatalf("want wouldDisplayPrice=100, got %v", check["wouldDisplayPrice"])
@@ -64,7 +64,7 @@ func TestCheckOrder_Pass(t *testing.T) {
 
 func TestCheckOrder_Reject(t *testing.T) {
 	svc := &fakeService{checkResult: domain.CheckResult{
-		Passed: false,
+		Verdict: domain.VerdictReject, Passed: false,
 		Rejects: []domain.OrderReject{
 			{Code: "insufficient_funds", Scope: "account", Policy: "spot_funds", Reason: "no funds"},
 		},
@@ -84,8 +84,8 @@ func TestCheckOrder_Reject(t *testing.T) {
 	}
 	m := bodyMap(t, rec.Result())
 	check, _ := m["check"].(map[string]any)
-	if check["passed"] != false {
-		t.Fatalf("want passed=false, got %v", check["passed"])
+	if check["passed"] != false || check["verdict"] != "reject" || check["held"] != false {
+		t.Fatalf("unexpected reject preview: %v", check)
 	}
 	rejects, ok := check["rejects"].([]any)
 	if !ok || len(rejects) != 1 {
@@ -107,7 +107,7 @@ func TestCheckOrder_PreservesEveryEngineRejectInOrder(t *testing.T) {
 		{Code: "second", Scope: "account", Policy: "funds", Reason: "r2", Details: "d2"},
 		{Code: "third", Scope: "group", Policy: "block", Reason: "r3", Details: "d3"},
 	}
-	svc := &fakeService{checkResult: domain.CheckResult{Rejects: want}}
+	svc := &fakeService{checkResult: domain.CheckResult{Verdict: domain.VerdictReject, Rejects: want}}
 	r, err := newRouter(svc)
 	if err != nil {
 		t.Fatal(err)

@@ -43,7 +43,10 @@ type textContentCall struct {
 // own success tests drive.
 var (
 	textContentFake = func(*testing.T) frameworkmcp.Source {
-		return &fakeSource{account: domain.Account{Code: textContentAccount}}
+		return &fakeSource{
+			account:     domain.Account{Code: textContentAccount},
+			checkResult: domain.CheckResult{Verdict: domain.VerdictAccept, Passed: true},
+		}
 	}
 	textContentLists       = func(*testing.T) frameworkmcp.Source { return listRowsFixture() }
 	textContentAccounts    = func(*testing.T) frameworkmcp.Source { return accountsFixture() }
@@ -224,7 +227,7 @@ func TestRejectedOrderTextNamesEveryReason(t *testing.T) {
 	}
 	t.Run("check_order", func(t *testing.T) {
 		t.Parallel()
-		src := &fakeSource{checkResult: domain.CheckResult{Rejects: textContentRejects}}
+		src := &fakeSource{checkResult: domain.CheckResult{Verdict: domain.VerdictReject, Rejects: textContentRejects}}
 		res := callTool[map[string]any](t, src, "check_order", order)
 		requireRejectReasonsInText(t, res.IsError, textContent(res.Content),
 			"check "+textContentAccount+": reject", `"passed":false`)

@@ -69,16 +69,16 @@
       "description": "Listar grupos de contas com filtros, incluindo o filtro por conexão de negociação, ordenação e paginação."
     },
     "check_order": {
-      "description": "Executar uma simulação pré-negociação sem efeitos para uma ordem (aprovação/rejeição + motivos; as marcas de revisão indicam que não deve ser enviada); não altera nenhum estado."
+      "description": "A verificação pré-negociação indica se a ordem seria aceita, ficaria pendente de revisão pelo operador ou seria rejeitada. A verificação não cria uma ordem nem reserva fundos."
     },
     "add_limit": {
-      "description": "Adicionar uma barreira de risco em um novo endereço. Se já houver uma barreira nesse endereço, a operação retorna limit_exists. Para alterá-la, use update_limit."
+      "description": "Adicionar uma barreira de risco em um novo endereço. Se já houver uma barreira nesse endereço, a operação retorna limit_exists. update_limit altera uma barreira existente."
     },
     "update_limit": {
-      "description": "Tornar uma barreira de risco existente mais rígida ou voltar o Spot Funds ao modo Verificar fundos. Nas políticas com chave, se a barreira não existir, a operação retorna not_found. Para criá-la, use add_limit."
+      "description": "Tornar uma barreira de risco existente mais rígida ou voltar o Spot Funds ao modo Verificar fundos. Nas políticas com chave, se a barreira não existir, a operação retorna not_found. add_limit cria uma nova barreira."
     },
     "submit_order": {
-      "description": "Enviar uma intenção de ordem pelo controle pré-negociação e obter um envelope de aprovação."
+      "description": "A ordem é submetida localmente à verificação pré-negociação sem envio ao ambiente de negociação."
     },
     "submit_drop_copy_order": {
       "description": "Enviar uma ordem drop-copy sem assinatura. As políticas mantêm suas alterações de estado normais, mas as rejeições de políticas e os bloqueios por interruptor de emergência de conta ou de grupo não impedem a ordem."

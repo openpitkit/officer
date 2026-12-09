@@ -282,14 +282,14 @@ func TestOmittedAccountReachesSourceWithOneAccount(t *testing.T) {
 	t.Run("check_order", func(t *testing.T) {
 		src := &fakeSource{
 			accountFeatures: oneAccountFeatures,
-			checkResult:     domain.CheckResult{Passed: true},
+			checkResult:     domain.CheckResult{Verdict: domain.VerdictAccept, Passed: true},
 		}
 		res := callTool[map[string]any](t, src, checkOrderToolName, orderInput(nil))
 		requireNotToolError(t, res.IsError)
 		if len(src.checkProbes) != 1 || src.checkProbes[0].Account != "" {
 			t.Fatalf("probes = %+v, want one with the account omitted", src.checkProbes)
 		}
-		if got := summaryText(res.Content); got != "check default: pass" {
+		if got := summaryText(res.Content); got != "check default: accept" {
 			t.Fatalf("summary = %q, want it to name the one account", got)
 		}
 	})
@@ -443,7 +443,7 @@ func TestRelaxedInputRefusalsWithOneAccount(t *testing.T) {
 	t.Run("undeclared field", func(t *testing.T) {
 		src := &fakeSource{
 			accountFeatures: oneAccountFeatures,
-			checkResult:     domain.CheckResult{Passed: true},
+			checkResult:     domain.CheckResult{Verdict: domain.VerdictAccept, Passed: true},
 		}
 		ctx := testCtx(t)
 		session, closeSession := officerSession(t, ctx, src)

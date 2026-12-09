@@ -302,7 +302,7 @@ func TestOrderReviewRESTSubmitSendAndCheck(t *testing.T) {
 			approval := backend.SignedApproval{Verdict: domain.VerdictReview, Reviews: restReviewMarks(), SignedApproval: "review-envelope", KeyID: "key"}
 			svc := &fakeService{
 				signedApproval: approval, venueSendResult: backend.VenueSendResult{Approval: approval},
-				checkResult: domain.CheckResult{Reviews: restReviewMarks()},
+				checkResult: domain.CheckResult{Verdict: domain.VerdictReview, Passed: true, Reviews: restReviewMarks()},
 			}
 			request := `{"account":"desk","baseAsset":"AAPL","quoteAsset":"USD","side":"buy","amountKind":"quantity","amountValue":"10"`
 			status := 201
@@ -325,6 +325,9 @@ func TestOrderReviewRESTSubmitSendAndCheck(t *testing.T) {
 			body := bodyMap(t, rec.Result())
 			if operation == "check" {
 				body = body["check"].(map[string]any)
+				if body["verdict"] != "review" || body["held"] != false || body["passed"] != true {
+					t.Fatalf("review preview=%v", body)
+				}
 			} else if body["verdict"] != "review" || body["signedApproval"] != "review-envelope" {
 				t.Fatalf("review response=%v", body)
 			}

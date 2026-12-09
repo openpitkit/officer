@@ -80,12 +80,9 @@ const getAuditToolDescription = "Return recent control-plane audit entries " +
 	"(default 50, max 500). Read-only - no secrets, no order-flow control."
 
 const checkOrderToolName = "check_order"
-const checkOrderToolDescription = "Run a non-mutating pre-trade dry-run for an " +
-	"order: report whether it would pass the engine's risk checks plus the " +
-	"reasons (would-be lock prices on pass, structured rejects and any " +
-	"would-be account block on reject). Submits nothing and changes no state - " +
-	"no order is placed, no funds are reserved. Results can carry review marks, " +
-	"which mean do not send."
+const checkOrderToolDescription = "Preview the pre-trade verdict (accept, review or reject) without creating an order or reserving funds. " +
+	"The result includes the would-be lock price, any review marks or rejects, and any would-be account block. " +
+	"On review, held indicates whether submission with the same decision would reserve funds."
 
 const setMarketDataInstrumentToolName = "set_market_data_instrument"
 const setMarketDataInstrumentToolDescription = "Enable or disable one " +
@@ -95,10 +92,9 @@ const setMarketDataInstrumentToolDescription = "Enable or disable one " +
 	"by default."
 
 const submitOrderToolName = "submit_order"
-const submitOrderToolDescription = "Submit an order intent through pre-trade " +
-	"and obtain an approval envelope. Mutates engine state and records the " +
-	"pre-trade lock; protected and disabled by default. Returns optional " +
-	"alertFailure (step and message) when the order succeeded but its alert failed."
+const submitOrderToolDescription = "Submit an order locally for a pre-trade decision without sending it to a venue. " +
+	"Returns the approval envelope. A review records awaiting_review pending operator approval. " +
+	"Protected and disabled by default. Returns optional alertFailure (step and message) when the order succeeded but its alert failed."
 
 const submitDropCopyOrderToolName = "submit_drop_copy_order"
 const submitDropCopyOrderToolDescription = "Submit a drop-copy order through " +
@@ -118,7 +114,7 @@ const cancelToolDescription = "Cancel an untouched workflow order from the " +
 	"signed hold approval Officer recorded at submit. Optional caller-reported " +
 	"leavesQuantity is recorded verbatim when supplied; the SDK receives the " +
 	"order's own recorded reservation remainder. After execution-report activity, " +
-	"submit an explicit report. " +
+	"the shortcut is unavailable. " +
 	"Protected and disabled by default."
 
 // RegisterTools registers the Pit Officer MCP tools and catalog entries.
@@ -241,7 +237,7 @@ func RegisterTools(reg *frameworkmcp.ToolRegistry, src frameworkmcp.Source) {
 		checkOrderToolName,
 		"Check order",
 		checkOrderToolDescription,
-		"Run a non-mutating pre-trade dry-run for an order (pass/reject + reasons; review marks mean do not send); changes no state.",
+		"Preview the pre-trade verdict (accept, review or reject) without creating an order or reserving funds.",
 		false,
 		false,
 		true,
@@ -251,7 +247,7 @@ func RegisterTools(reg *frameworkmcp.ToolRegistry, src frameworkmcp.Source) {
 		addLimitToolName,
 		"Add limit",
 		addLimitToolDescription,
-		"Add a risk barrier at a new address. A duplicate returns limit_exists. Use update_limit to change it.",
+		"Add a risk barrier at a new address. A duplicate returns limit_exists. update_limit changes an existing barrier.",
 		true,
 		true,
 		true,
@@ -261,7 +257,7 @@ func RegisterTools(reg *frameworkmcp.ToolRegistry, src frameworkmcp.Source) {
 		updateLimitToolName,
 		"Update limit",
 		updateLimitToolDescription,
-		"Tighten an existing risk barrier or switch Spot Funds back to Check funds. For keyed policies, a missing barrier returns not_found. Use add_limit to create it.",
+		"Tighten an existing risk barrier or switch Spot Funds back to Check funds. For keyed policies, a missing barrier returns not_found. add_limit creates a new barrier.",
 		true,
 		true,
 		true,
@@ -391,7 +387,7 @@ func RegisterTools(reg *frameworkmcp.ToolRegistry, src frameworkmcp.Source) {
 		submitOrderToolName,
 		"Submit order",
 		submitOrderToolDescription,
-		"Submit an order intent through pre-trade and obtain an approval envelope.",
+		"Submit an order locally for a pre-trade decision without sending it to a venue.",
 		true,
 		true,
 		true,
@@ -443,19 +439,19 @@ func RegisterTools(reg *frameworkmcp.ToolRegistry, src frameworkmcp.Source) {
 		false,
 	), reportFillHandler)
 	registerTool(reg, descriptor("send_paper_order", "Send paper order",
-		"Check, hold and send an order to a paper venue. Returns the approval and "+
+		"Run pre-trade risk checks and send an accepted order to a paper venue. Review defers venue delivery until operator approval. Returns the approval and "+
 			"acknowledged, refused or unknown send outcome. Mutating and enabled by "+
 			"default; the operator can disable it. send_live_order is the live "+
 			"counterpart. Returns optional alertFailure (step and message) when "+
 			"the order succeeded but its alert failed.",
-		"Check, hold and send an order to a paper venue.",
+		"Run pre-trade risk checks and send an accepted order to a paper venue.",
 		true, false, true, true), sendVenueOrderHandler(frameworkmcp.Source.SendPaperOrder))
 	registerTool(reg, descriptor("send_live_order", "Send live order",
-		"Check, hold and send an order to a live venue, with real money. Returns "+
+		"Run pre-trade risk checks and send an accepted order to a live venue with real money. Review defers venue delivery until operator approval. Returns "+
 			"the approval and acknowledged, refused or unknown send outcome. "+
 			"Mutating, protected and disabled by default. Returns optional "+
 			"alertFailure (step and message) when the order succeeded but its alert failed.",
-		"Check, hold and send an order to a live venue, with real money.",
+		"Run pre-trade risk checks and send an accepted order to a live venue with real money.",
 		true, true, true, false), sendVenueOrderHandler(frameworkmcp.Source.SendLiveOrder))
 	registerTool(reg, descriptor("get_trading", "Get trading",
 		"Read trading providers and connections. Read-only - credentials are never exposed.",
@@ -711,7 +707,7 @@ type getAccountStateOutput struct {
 }
 
 type getLimitsInput struct {
-	Account string `json:"account,omitempty" jsonschema:"Optional account-code filter; omit to return all barriers"`
+	Account string `json:"account,omitempty" jsonschema:"Optional account-code filter; an omitted account returns all barriers"`
 }
 
 type getLimitsOutput struct {
@@ -747,15 +743,17 @@ type checkOrderInput struct {
 	Side        string `json:"side" jsonschema:"buy or sell"`
 	AmountKind  string `json:"amountKind" jsonschema:"quantity or volume"`
 	AmountValue string `json:"amountValue" jsonschema:"Order size as an exact decimal string"`
-	Price       string `json:"price,omitempty" jsonschema:"Limit price as an exact decimal string; omit for market/unpriced"`
+	Price       string `json:"price,omitempty" jsonschema:"Limit price as an exact decimal string; omitted for an unpriced market order"`
 }
 
 type checkOrderOutput struct {
+	Verdict           domain.Verdict         `json:"verdict" jsonschema:"Pre-trade decision: accept, review or reject"`
+	Held              bool                   `json:"held" jsonschema:"Whether submission with this review verdict would hold funds; the check reserves nothing"`
 	WouldBlock        *checkOrderBlockDTO    `json:"wouldBlock"`
 	Rejects           []httpx.OrderRejectDTO `json:"rejects"`
 	Reviews           []httpx.ReviewMarkDTO  `json:"reviews,omitempty"`
 	WouldDisplayPrice string                 `json:"wouldDisplayPrice"`
-	Passed            bool                   `json:"passed"`
+	Passed            bool                   `json:"passed" jsonschema:"True for accept and review, false for reject"`
 }
 
 type setMarketDataInstrumentInput struct {
@@ -777,9 +775,9 @@ type submitOrderInput struct {
 	Side        string `json:"side" jsonschema:"buy or sell"`
 	AmountKind  string `json:"amountKind" jsonschema:"quantity or volume"`
 	AmountValue string `json:"amountValue" jsonschema:"Order size as an exact decimal string"`
-	Price       string `json:"price,omitempty" jsonschema:"Limit price as an exact decimal string; required for immediate, omit for a market order in hold"`
+	Price       string `json:"price,omitempty" jsonschema:"Limit price as an exact decimal string; required in immediate mode and omitted for a market order in hold mode"`
 	Mode        string `json:"mode" jsonschema:"Required: immediate commits and settles at the order price and requires price, hold waits for execution reports"`
-	ExternalID  string `json:"id,omitempty" jsonschema:"Optional caller-supplied unique order id; omit to have the server generate one"`
+	ExternalID  string `json:"id,omitempty" jsonschema:"Optional caller-supplied unique order id; the server generates one if omitted"`
 
 	MissingAccount string `json:"missingAccount" jsonschema:"Required: create or reject; for an account that does not exist yet, create is refused for an agent with loosening_refused, and reject fails the submit instead"`
 }
@@ -792,7 +790,7 @@ type submitDropCopyOrderInput struct {
 	AmountKind  string `json:"amountKind" jsonschema:"quantity or volume"`
 	AmountValue string `json:"amountValue" jsonschema:"Order size as an exact decimal string"`
 	Price       string `json:"price,omitempty" jsonschema:"Required limit price as an exact decimal string; market orders are rejected for drop-copy"`
-	ExternalID  string `json:"id,omitempty" jsonschema:"Optional caller-supplied unique order id; omit to have the store assign one"`
+	ExternalID  string `json:"id,omitempty" jsonschema:"Optional caller-supplied unique order id; the store assigns one if omitted"`
 
 	MissingAccount string `json:"missingAccount" jsonschema:"Required: must be create, as a drop-copy reports an execution that already happened and cannot reject an account that does not exist yet; for such an account, create is refused for an agent with loosening_refused"`
 }
@@ -1113,6 +1111,8 @@ func toCheckOrderOutput(r domain.CheckResult) checkOrderOutput {
 		}
 	}
 	return checkOrderOutput{
+		Verdict:           r.Verdict,
+		Held:              r.Held,
 		WouldBlock:        block,
 		Rejects:           rejects,
 		Reviews:           httpx.ToReviewMarkDTOs(r.Reviews),
@@ -1307,13 +1307,21 @@ func checkOrderHandler(
 		// The Source checked the composition's one account when none was named.
 		account = features.AccountFor(account)
 		out := toCheckOrderOutput(result)
-		summary := fmt.Sprintf("check %s: pass", account)
-		if !result.Passed {
-			summary = fmt.Sprintf("check %s: reject - %d reason(s)", account, len(result.Rejects))
-		} else if len(result.Reviews) > 0 {
-			summary = fmt.Sprintf("check %s: review - %d reason(s); do not send", account, len(result.Reviews))
+		switch result.Verdict {
+		case domain.VerdictAccept:
+			return fmt.Sprintf("check %s: accept", account), out, nil
+		case domain.VerdictReject:
+			return fmt.Sprintf("check %s: reject - %d reason(s)", account, len(result.Rejects)), out, nil
+		case domain.VerdictReview:
+			hold := "without funds held"
+			if result.Held {
+				hold = "with funds held"
+			}
+			return fmt.Sprintf("check %s: review - %d reason(s); submit_order would record awaiting_review %s",
+				account, len(result.Reviews), hold), out, nil
+		default:
+			return "", checkOrderOutput{}, fmt.Errorf("unknown check verdict %q", result.Verdict)
 		}
-		return summary, out, nil
 	}
 }
 
@@ -1435,15 +1443,12 @@ func submitOrderHandler(
 				len(res.Reasons),
 			), out, nil
 		case domain.VerdictReview:
-			return orderReviewText(res.OrderExternalID, len(res.Reviews)), out, nil
+			return fmt.Sprintf("order %s: awaiting_review - %d reason(s); external routing requires operator approval; get_order reports the order status and approval",
+				res.OrderExternalID, len(res.Reviews)), out, nil
 		default:
 			return "", submitOrderOutput{}, fmt.Errorf("unknown order verdict %q", res.Verdict)
 		}
 	}
-}
-
-func orderReviewText(orderID string, reasons int) string {
-	return fmt.Sprintf("order %s waits for operator review - %d reason(s); do not send", orderID, reasons)
 }
 
 func submitDropCopyOrderHandler(
@@ -2039,7 +2044,7 @@ type sendVenueOrderInput struct {
 	Side        string               `json:"side" jsonschema:"buy or sell"`
 	AmountKind  string               `json:"amountKind" jsonschema:"quantity or volume; built-in Alpaca, Binance, Bybit, Coinbase, IB, eToro, OKX and OpenAlgo require quantity; OpenAlgo requires whole numbers in multiples of the lot size"`
 	AmountValue string               `json:"amountValue" jsonschema:"Order size as an exact decimal string"`
-	Price       string               `json:"price,omitempty" jsonschema:"Limit price as an exact decimal string; omit for market; IB crypto buys require a limit price"`
+	Price       string               `json:"price,omitempty" jsonschema:"Limit price as an exact decimal string; omitted for market orders; IB crypto buys require a limit price"`
 	Destination sendDestinationInput `json:"destination" jsonschema:"Venue destination of the tool's mode (paper or live) with an explicit route"`
 }
 
@@ -2138,7 +2143,8 @@ func sendVenueOrder(ctx context.Context, src frameworkmcp.Source, send venueSend
 	case domain.VerdictReject:
 		return fmt.Sprintf("order %s: reject", approval.OrderExternalID), out, nil
 	case domain.VerdictReview:
-		return orderReviewText(approval.OrderExternalID, len(approval.Reviews)), out, nil
+		return fmt.Sprintf("order %s: awaiting_review - %d reason(s); Officer attempts venue delivery after operator approval",
+			approval.OrderExternalID, len(approval.Reviews)), out, nil
 	default:
 		return "", sendVenueOrderOutput{}, fmt.Errorf("unknown order verdict %q", approval.Verdict)
 	}

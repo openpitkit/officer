@@ -746,10 +746,7 @@ func toolOK[Out any](text string, out Out) *sdkmcp.CallToolResult {
 // tool error carrying the panel notice.
 func toolDisabled[Out any](command string) *sdkmcp.CallToolResult {
 	return toolErr[Out](fmt.Sprintf(
-		"Command %q is disabled in the Pit Officer panel by the operator. It is "+
-			"currently unavailable. Report this to your orchestrator: either adjust "+
-			"the task to avoid this command, or ask the operator to enable it in the "+
-			"panel.",
+		"Command %q is disabled in the Pit Officer panel by the operator.",
 		command,
 	))
 }

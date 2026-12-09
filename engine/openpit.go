@@ -1145,6 +1145,7 @@ func (e *openPitEngine) CheckedOrder(
 			return domain.CheckResult{}, err
 		}
 		return domain.CheckResult{
+			Verdict:    domain.VerdictReject,
 			Passed:     false,
 			Rejects:    rejects,
 			Reviews:    reviews,
@@ -1166,7 +1167,21 @@ func (e *openPitEngine) CheckedOrder(
 	lockPrice := settlementPrice(
 		pricesToStrings(prices), "dry-run:"+string(probe.Account),
 	)
-	return domain.CheckResult{Passed: true, Reviews: reviews, WouldLockPrice: lockPrice}, nil
+	held, err := domain.ReviewMarksHeld(reviews)
+	if err != nil {
+		return domain.CheckResult{}, err
+	}
+	verdict := domain.VerdictAccept
+	if len(reviews) > 0 {
+		verdict = domain.VerdictReview
+	}
+	return domain.CheckResult{
+		Verdict:        verdict,
+		Held:           held,
+		Passed:         true,
+		Reviews:        reviews,
+		WouldLockPrice: lockPrice,
+	}, nil
 }
 
 // SettledExecutionReport maps the canonical SDK post-trade result without
