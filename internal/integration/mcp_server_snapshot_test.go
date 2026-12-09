@@ -483,6 +483,16 @@ func TestServerToolSnapshot(t *testing.T) {
 	for _, got := range list.Tools {
 		gotByName[got.Name] = got
 	}
+	t.Run("check-order-held-schema", func(t *testing.T) {
+		tool := gotByName["check_order"]
+		if tool == nil {
+			t.Fatal("check_order tool is missing")
+		}
+		held := decodeSchema(t, tool.OutputSchema).Properties["held"]
+		if held == nil || held.Type != "boolean" || held.Description != "True if a permitted submission with the same risk result would hold funds while awaiting review. False for accept and reject. The check reserves nothing." {
+			t.Fatalf("check_order held schema = %+v", held)
+		}
+	})
 	t.Run("balances-schema", func(t *testing.T) {
 		tool := gotByName["list_balances"]
 		if tool == nil {
