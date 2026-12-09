@@ -464,7 +464,7 @@ func TestTradingSnapshotErrors(t *testing.T) {
 			svc := tradingFixture(t)
 			svc.tradingSnapshotErr = fmt.Errorf("snapshot failed: %w", domain.ErrUpstream)
 			rec := callTrading(t, svc, mount, "PUT", tradingPath+"/settings", `{"label":"Renamed"}`)
-			assertTradingJSON(t, rec, 502, `{"error":{"code":"upstream","message":"The provider couldn't complete the request. Check your provider access and the request, then try again."}}`)
+			assertTradingJSON(t, rec, 502, `{"error":{"code":"upstream","message":"The provider couldn't complete the request."}}`)
 			if strings.Join(svc.tradingCalls, ",") != "settings,get" || svc.tradingLabel != "Renamed" {
 				t.Fatalf("mutation did not precede the snapshot: calls=%v", svc.tradingCalls)
 			}
