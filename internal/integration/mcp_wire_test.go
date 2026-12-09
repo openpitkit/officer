@@ -21,6 +21,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
+	"net/http/httptest"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -29,6 +32,8 @@ import (
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"go.openpit.dev/officer"
+	frameworkapp "go.openpit.dev/officer/framework/app"
 	"go.openpit.dev/officer/framework/domain"
 	frameworkmcp "go.openpit.dev/officer/framework/mcp"
 	httpx "go.openpit.dev/officer/framework/web/httpapi"
@@ -433,4 +438,42 @@ func callSessionTool(
 		}
 	}
 	return res, wire
+}
+
+// standaloneSession exercises the real composition, including its private tool registrars.
+func standaloneSession(t *testing.T, mode string) (*frameworkapp.App, *sdkmcp.ClientSession, string) {
+	t.Helper()
+	ctx := testCtx(t)
+	path := filepath.Join(t.TempDir(), "officer.db")
+	b := frameworkapp.NewBuilder()
+	cfg := officer.Config{SQLitePath: path, InitialSetup: &officer.InitialSetup{AccountMode: mode, FundsLimitMode: domain.SpotFundsLimitModeEnforce, Encryption: "disabled", Signing: "disabled", Access: "open"}}
+	if err := officer.Register(b, cfg); err != nil {
+		t.Fatal(err)
+	}
+	app, err := b.Build(ctx, slog.Default(), func(err error) { t.Errorf("fatal: %v", err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := app.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	handler, err := app.BuildServeHandler(nil, "/mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := httptest.NewServer(handler)
+	t.Cleanup(host.Close)
+	client := sdkmcp.NewClient(&sdkmcp.Implementation{Name: "fixture"}, nil)
+	session, err := client.Connect(ctx, &sdkmcp.StreamableClientTransport{Endpoint: host.URL + "/mcp"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := session.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return app, session, path
 }

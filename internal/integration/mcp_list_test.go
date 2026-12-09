@@ -35,6 +35,7 @@ import (
 	frameworkmcp "go.openpit.dev/officer/framework/mcp"
 	"go.openpit.dev/officer/framework/store"
 	httpx "go.openpit.dev/officer/framework/web/httpapi"
+	"go.openpit.dev/officer/internal/store/sqlite"
 )
 
 func TestListBalancesAccountRestriction(t *testing.T) {
@@ -275,4 +276,84 @@ func TestListToolsSessionContract(t *testing.T) {
 			t.Fatalf("Source read %d time(s) for a string limit", src.reads)
 		}
 	})
+}
+
+func TestListBalancesIncludesClosedAndHeldOnlyRows(t *testing.T) {
+	for _, mode := range []string{"multi", "single"} {
+		t.Run(mode, func(t *testing.T) {
+			_, session, path := standaloneSession(t, mode)
+			ctx := testCtx(t)
+			st, err := sqlite.New(path, domain.DefaultRealm)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := st.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			if err := st.Migrate(ctx); err != nil {
+				t.Fatal(err)
+			}
+			realm, err := st.ForRealm(ctx, domain.DefaultRealm)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, account := range []domain.AccountID{"default", "other"} {
+				if mode == "single" && account == "default" {
+					continue
+				}
+				if _, err := realm.CreateAccount(ctx, domain.Account{Code: account}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, asset := range []string{"CASH", "CLOSED", "HELD"} {
+				if _, err := realm.CreateAsset(ctx, domain.Asset{Code: asset}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			values := []domain.Balance{
+				{Account: "default", Asset: "CASH", Available: "17", Held: "0", Incoming: "0"},
+				{Account: "default", Asset: "CLOSED", Available: "0", Held: "0", Incoming: "0", RealizedPnl: "138.66"},
+				{Account: "default", Asset: "HELD", Available: "0", Held: "3", Incoming: "0"},
+				{Account: "other", Asset: "CASH", Available: "1", Held: "0", Incoming: "0"},
+			}
+			for _, b := range values {
+				if err := realm.UpsertBalance(ctx, b); err != nil {
+					t.Fatal(err)
+				}
+			}
+			result, wire := callSessionTool(t, session, "list_balances", map[string]any{})
+			requireNotToolError(t, result.IsError)
+			var page listBalancesWire
+			if err := json.Unmarshal(wire, &page); err != nil {
+				t.Fatal(err)
+			}
+			want := values
+			if mode == "single" {
+				want = values[:3]
+				denied, _ := callSessionTool(t, session, "list_balances", map[string]any{"account": map[string]any{"fragments": []string{"", "other", ""}, "anchorStart": true, "anchorEnd": true}})
+				message := textContent(denied.Content)
+				if !denied.IsError || !strings.HasPrefix(message, "forbidden:") || strings.Contains(message, "other") {
+					t.Fatalf("foreign account refusal = %s", message)
+				}
+				unfiltered, rows := callSessionTool(t, session, "list_balances", map[string]any{"account": map[string]any{"fragments": []string{""}, "anchorStart": true, "anchorEnd": true}})
+				requireNotToolError(t, unfiltered.IsError)
+				var emptyMatch listBalancesWire
+				if err := json.Unmarshal(rows, &emptyMatch); err != nil || emptyMatch.Total != len(want) {
+					t.Fatalf("empty matcher = %s, error %v", rows, err)
+				}
+			}
+
+			if page.Total != len(want) || len(page.Balances) != len(want) {
+				t.Fatalf("page = %s", wire)
+			}
+			for i, b := range want {
+				r := page.Balances[i]
+				if r.Account != b.Account.String() || r.Asset != b.Asset || r.Available != b.Available || r.Held != b.Held || r.Incoming != b.Incoming || r.RealizedPnl != b.RealizedPnl {
+					t.Fatalf("row %d = %+v, want %+v", i, r, b)
+				}
+			}
+		})
+	}
 }

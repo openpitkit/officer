@@ -195,7 +195,9 @@ function CommandsTable({
                       : "text-sm font-medium text-text"
                   }
                 >
-                  {cmd.title}
+                  {t("command." + cmd.name + ".title", {
+                    defaultValue: cmd.title,
+                  })}
                 </p>
                 <p className="nums text-[0.6875rem] text-muted-lt">
                   {cmd.name}
