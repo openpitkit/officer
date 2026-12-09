@@ -2776,7 +2776,7 @@ func TestRecordOrderSettlementRejectsMissingOrderHandle(t *testing.T) {
 func TestRecordOrderSettlementPrunesEconomicallyEmptyBalance(t *testing.T) {
 	t.Parallel()
 	settle := func(
-		t *testing.T, realizedPnl string, haltReason domain.PnlHaltReason,
+		t *testing.T, initialPnl string, initialHalt, settlementHalt domain.PnlHaltReason,
 	) (domain.Balance, bool) {
 		t.Helper()
 		ctx, rs := seedOrderFixtures(t)
@@ -2784,19 +2784,12 @@ func TestRecordOrderSettlementPrunesEconomicallyEmptyBalance(t *testing.T) {
 		if err != nil {
 			t.Fatalf("CreateOrder: %v", err)
 		}
-		if realizedPnl != "" || haltReason != "" {
-			seedBalance(t, ctx, rs, "acc-1", "USD", "0", "0", "0", realizedPnl)
-		}
-		if haltReason != "" {
-			if _, err := rs.(*realmStore).rawDB().ExecContext(
-				ctx,
-				`UPDATE balance
-				 SET realized_pnl = NULL, realized_pnl_halt_reason = ?
-				 WHERE account_id = (SELECT id FROM account WHERE code = ?)
-				   AND asset_id = (SELECT id FROM asset WHERE code = ?)`,
-				haltReason, "acc-1", "USD",
-			); err != nil {
-				t.Fatalf("seed halted balance: %v", err)
+		if initialPnl != "" || initialHalt != "" || settlementHalt != "" {
+			if err := rs.UpsertBalance(ctx, domain.Balance{
+				Account: "acc-1", Asset: "USD", Held: "1",
+				RealizedPnl: initialPnl, RealizedPnlHaltReason: initialHalt,
+			}); err != nil {
+				t.Fatalf("UpsertBalance: %v", err)
 			}
 		}
 
@@ -2808,9 +2801,10 @@ func TestRecordOrderSettlementPrunesEconomicallyEmptyBalance(t *testing.T) {
 				{
 					Asset: "USD",
 					Outcome: domain.AdjustmentOutcomeAccepted{
-						BalanceResult:  "0",
-						HeldResult:     "0",
-						IncomingResult: "0",
+						BalanceResult:         "0",
+						HeldResult:            "0",
+						IncomingResult:        "0",
+						RealizedPnlHaltReason: settlementHalt,
 					},
 				},
 			},
@@ -2826,14 +2820,20 @@ func TestRecordOrderSettlementPrunesEconomicallyEmptyBalance(t *testing.T) {
 	}
 
 	type balanceCase struct {
-		name        string
-		realized    string
-		haltReason  domain.PnlHaltReason
-		wantPresent bool
+		name           string
+		realized       string
+		initialHalt    domain.PnlHaltReason
+		settlementHalt domain.PnlHaltReason
+		wantPresent    bool
 	}
 	tests := []balanceCase{
 		{name: "unset realized PnL"},
 		{name: "exact zero realized PnL", realized: "0"},
+		{name: "nonzero realized PnL", realized: "-0.01", wantPresent: true},
+		{
+			name: "halt reported at close", realized: "-0.01",
+			settlementHalt: domain.PnlHaltReasonMissingAccountCurrency,
+		},
 	}
 	for _, halt := range []domain.PnlHaltReason{
 		domain.PnlHaltReasonMissingFx,
@@ -2842,24 +2842,20 @@ func TestRecordOrderSettlementPrunesEconomicallyEmptyBalance(t *testing.T) {
 		domain.PnlHaltReasonMissingCostBasis,
 		domain.PnlHaltReasonArithmeticOverflow,
 	} {
-		tests = append(tests, balanceCase{
-			name: string(halt), haltReason: halt, wantPresent: true,
-		})
+		tests = append(tests, balanceCase{name: string(halt), initialHalt: halt})
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			balance, ok := settle(t, test.realized, test.haltReason)
+			balance, ok := settle(t, test.realized, test.initialHalt, test.settlementHalt)
 			if ok != test.wantPresent {
 				t.Fatalf("balance = %+v ok=%v, want present %v", balance, ok, test.wantPresent)
 			}
-			if ok && (balance.RealizedPnl != test.realized ||
-				balance.RealizedPnlHaltReason != test.haltReason) {
+			if ok && (balance.RealizedPnl != test.realized || balance.RealizedPnlHaltReason != "") {
 				t.Fatalf(
-					"balance = %+v, want realized PnL %q and halt %q",
+					"balance = %+v, want realized PnL %q without halt",
 					balance,
 					test.realized,
-					test.haltReason,
 				)
 			}
 		})
@@ -2880,11 +2876,8 @@ func TestBalanceAmountsEmptyRejectsEveryNonzeroEconomicValue(t *testing.T) {
 	}{
 		{name: "unset", want: true},
 		{name: "exact zero pnl", realized: "0", want: true},
-		{name: "missing fx halt", pnlHaltReason: "missing_fx"},
-		{name: "missing account currency halt", pnlHaltReason: "missing_account_currency"},
-		{name: "missing initial pnl halt", pnlHaltReason: "missing_initial_pnl"},
-		{name: "missing cost basis halt", pnlHaltReason: "missing_cost_basis"},
-		{name: "arithmetic overflow halt", pnlHaltReason: "arithmetic_overflow"},
+		{name: "halt without economic values", pnlHaltReason: "missing_fx", want: true},
+		{name: "historical pnl under halt", realized: "2", pnlHaltReason: "missing_fx", want: true},
 		{name: "available", available: "1"},
 		{name: "held", held: "-1"},
 		{name: "incoming", incoming: "0.1"},
@@ -2991,11 +2984,11 @@ func TestRecordOrderSettlementAccountPnlHaltLifecycle(t *testing.T) {
 	}
 }
 
-func TestRecordOrderSettlementPreservesHaltOnlyAndPrunesZeroBalance(t *testing.T) {
+func TestRecordOrderSettlementPreservesHaltWithRemainingQuantity(t *testing.T) {
 	t.Parallel()
 	ctx, rs := seedOrderFixtures(t)
 	if err := rs.UpsertBalance(ctx, domain.Balance{
-		Account: "acc-1", Asset: "USD",
+		Account: "acc-1", Asset: "USD", Available: "2",
 		RealizedPnlHaltReason: domain.PnlHaltReasonMissingCostBasis,
 	}); err != nil {
 		t.Fatalf("UpsertBalance: %v", err)
@@ -3009,7 +3002,7 @@ func TestRecordOrderSettlementPreservesHaltOnlyAndPrunesZeroBalance(t *testing.T
 		}
 		return order
 	}
-	settle := func(order domain.Order, realizedPnlResult string) {
+	settle := func(order domain.Order, available, realizedPnlResult string) {
 		t.Helper()
 		if _, err := rs.RecordOrderSettlement(ctx, domain.OrderSettlement{
 			Order: order.ExternalID, Account: "acc-1",
@@ -3017,7 +3010,7 @@ func TestRecordOrderSettlementPreservesHaltOnlyAndPrunesZeroBalance(t *testing.T
 			Balances: []domain.BalanceSettlement{{
 				Asset: "USD",
 				Outcome: domain.AdjustmentOutcomeAccepted{
-					BalanceResult: "0", HeldResult: "0", IncomingResult: "0",
+					BalanceResult: available, HeldResult: "0", IncomingResult: "0",
 					RealizedPnlResult: realizedPnlResult,
 				},
 			}},
@@ -3026,22 +3019,22 @@ func TestRecordOrderSettlementPreservesHaltOnlyAndPrunesZeroBalance(t *testing.T
 		}
 	}
 
-	settle(createOrder(), "")
+	settle(createOrder(), "1", "")
 	balance, ok, err := rs.GetBalance(ctx, "acc-1", "USD")
 	if err != nil || !ok {
 		t.Fatalf("GetBalance(halted): ok=%v err=%v", ok, err)
 	}
-	if balance.RealizedPnl != "" ||
+	if balance.Available != "1" || balance.RealizedPnl != "" ||
 		balance.RealizedPnlHaltReason != domain.PnlHaltReasonMissingCostBasis {
 		t.Fatalf("halted balance = %+v, want missing_cost_basis without value", balance)
 	}
 
-	settle(createOrder(), "0")
+	settle(createOrder(), "0", "")
 	if balance, ok, err := rs.GetBalance(ctx, "acc-1", "USD"); err != nil || ok {
 		t.Fatalf("GetBalance(zero) = %+v ok=%v err=%v, want no row", balance, ok, err)
 	}
 
-	settle(createOrder(), "1")
+	settle(createOrder(), "0", "1")
 	balance, ok, err = rs.GetBalance(ctx, "acc-1", "USD")
 	if err != nil || !ok {
 		t.Fatalf("GetBalance(nonzero): ok=%v err=%v", ok, err)

@@ -2351,8 +2351,7 @@ func balanceAmountsEmpty(
 	return decimalZeroOrEmpty(available) &&
 		decimalZeroOrEmpty(held) &&
 		decimalZeroOrEmpty(incoming) &&
-		decimalZeroOrEmpty(realized) &&
-		pnlHaltReason == "" &&
+		(pnlHaltReason != "" || decimalZeroOrEmpty(realized)) &&
 		decimalZeroOrEmpty(averageEntryPrice)
 }
 

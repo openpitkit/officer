@@ -559,8 +559,7 @@ func balanceIsEmpty(balance domain.Balance) bool {
 	return decimalZeroOrEmpty(balance.Available) &&
 		decimalZeroOrEmpty(balance.Held) &&
 		decimalZeroOrEmpty(balance.Incoming) &&
-		decimalZeroOrEmpty(balance.RealizedPnl) &&
-		balance.RealizedPnlHaltReason == "" &&
+		(balance.RealizedPnlHaltReason != "" || decimalZeroOrEmpty(balance.RealizedPnl)) &&
 		decimalZeroOrEmpty(balance.AverageEntryPrice)
 }
 

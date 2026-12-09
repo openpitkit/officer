@@ -278,6 +278,7 @@ func TestRecordAccountAdjustmentPersistsHaltedRealizedPnlWithoutValue(t *testing
 			_, err := rs.RecordAccountAdjustment(ctx, fwstore.AccountAdjustmentPersistence{
 				UpsertBalance: &domain.Balance{
 					Account: "acc-1", Asset: "AAPL",
+					Available:             "1",
 					RealizedPnlHaltReason: halt,
 				},
 				Adjustment: domain.AccountAdjustmentRecord{

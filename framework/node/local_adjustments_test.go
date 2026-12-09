@@ -721,21 +721,12 @@ func TestBalanceIsEmptyRequiresEveryEconomicValueToBeZero(t *testing.T) {
 	}{
 		{name: "unset", balance: domain.Balance{}, want: true},
 		{name: "exact zero pnl", balance: domain.Balance{RealizedPnl: "0"}, want: true},
-		{name: "missing fx halt", balance: domain.Balance{
+		{name: "halt without economic values", balance: domain.Balance{
 			RealizedPnlHaltReason: domain.PnlHaltReasonMissingFx,
-		}},
-		{name: "missing account currency halt", balance: domain.Balance{
-			RealizedPnlHaltReason: domain.PnlHaltReasonMissingAccountCurrency,
-		}},
-		{name: "missing initial pnl halt", balance: domain.Balance{
-			RealizedPnlHaltReason: domain.PnlHaltReasonMissingInitialPnl,
-		}},
-		{name: "missing cost basis halt", balance: domain.Balance{
-			RealizedPnlHaltReason: domain.PnlHaltReasonMissingCostBasis,
-		}},
-		{name: "arithmetic overflow halt", balance: domain.Balance{
-			RealizedPnlHaltReason: domain.PnlHaltReasonArithmeticOverflow,
-		}},
+		}, want: true},
+		{name: "historical pnl under halt", balance: domain.Balance{
+			RealizedPnl: "2", RealizedPnlHaltReason: domain.PnlHaltReasonMissingFx,
+		}, want: true},
 		{name: "available", balance: domain.Balance{Available: "1"}},
 		{name: "held", balance: domain.Balance{Held: "-1"}},
 		{name: "incoming", balance: domain.Balance{Incoming: "0.1"}},
