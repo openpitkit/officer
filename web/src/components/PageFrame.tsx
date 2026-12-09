@@ -22,6 +22,7 @@ import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
 import { useSidebar } from "@/components/sidebar-context";
+import { TopBarCompactLevel } from "@/components/topbar-context";
 import { cn } from "@/lib/utils";
 
 export interface PageFrameProps {
@@ -36,7 +37,7 @@ export interface PageFrameProps {
   children: ReactNode;
 }
 
-const MAX_COMPACT_LEVEL = 4;
+const MAX_COMPACT_LEVEL = 3;
 
 /**
  * The frame of a panel screen: the top bar with the navigation toggle, the
@@ -48,20 +49,27 @@ export function PageFrame({ title, controls, children }: PageFrameProps) {
   const { toggle, indicator, menuButtonRef } = useSidebar();
   const headerRef = useRef<HTMLElement | null>(null);
   const controlsRef = useRef<HTMLDivElement | null>(null);
+  const rowRef = useRef<HTMLDivElement | null>(null);
   const [compactLevel, setCompactLevel] = useState(0);
   const hasControls = controls != null;
 
   useLayoutEffect(() => {
     const header = headerRef.current;
     const controlsNode = controlsRef.current;
-    if (!header || !controlsNode || typeof ResizeObserver === "undefined") {
+    const row = rowRef.current;
+    if (
+      !header ||
+      !controlsNode ||
+      !row ||
+      typeof ResizeObserver === "undefined"
+    ) {
       return;
     }
 
     let frame = 0;
     const fits = (level: number) => {
       header.dataset.topbarCompactLevel = String(level);
-      return controlsNode.scrollWidth <= controlsNode.clientWidth + 1;
+      return row.scrollWidth <= controlsNode.clientWidth;
     };
     const measure = () => {
       window.cancelAnimationFrame(frame);
@@ -82,6 +90,7 @@ export function PageFrame({ title, controls, children }: PageFrameProps) {
     const observer = new ResizeObserver(measure);
     observer.observe(header);
     observer.observe(controlsNode);
+    observer.observe(row);
     measure();
     return () => {
       window.cancelAnimationFrame(frame);
@@ -130,9 +139,16 @@ export function PageFrame({ title, controls, children }: PageFrameProps) {
         {hasControls && (
           <div
             ref={controlsRef}
-            className="topbar-actions ml-auto flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-2 overflow-hidden whitespace-nowrap"
+            className="topbar-actions ml-auto flex min-w-0 flex-1 justify-end overflow-hidden whitespace-nowrap"
           >
-            {controls}
+            <div
+              ref={rowRef}
+              className="flex w-max shrink-0 items-center gap-2"
+            >
+              <TopBarCompactLevel.Provider value={compactLevel}>
+                {controls}
+              </TopBarCompactLevel.Provider>
+            </div>
           </div>
         )}
       </header>

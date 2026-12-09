@@ -49,10 +49,10 @@ const AUTO_CREATED_ASSET_CLASS = "auto-created";
 type ActionId = "account" | "policies" | "marketData" | "binance";
 
 interface PresetInstrument {
-  baseAsset: string;
+  baseAsset: PresetAssetCode;
   externalSymbol: string;
   manualPrice: string;
-  quoteAsset: string;
+  quoteAsset: PresetAssetCode;
 }
 
 interface PresetAsset {
@@ -107,12 +107,7 @@ const DEMO_POSITIONS = [
   { asset: "BTC", balance: "1", averageEntryPrice: "65000" },
   { asset: "ETH", balance: "10", averageEntryPrice: "3500" },
   { asset: "USDT", balance: "25000", averageEntryPrice: "1" },
-  { asset: "AAPL", balance: "100", averageEntryPrice: "200" },
-  { asset: "NVDA", balance: "50", averageEntryPrice: "150" },
-  { asset: "SPCX", balance: "10", averageEntryPrice: "300" },
-  { asset: "META", balance: "25", averageEntryPrice: "500" },
-  { asset: "KO", balance: "100", averageEntryPrice: "70" },
-];
+] as const;
 
 const STATIC_MARKET_DATA_PRESET: PresetInstrument[] = [
   {
@@ -216,15 +211,9 @@ const WELCOME_PRESET_ASSET_CLASSES: PresetAssetClass[] = [
     notes:
       "Native crypto assets used for demo balances and crypto venue risk checks.",
   },
-  {
-    code: "equity",
-    title: "Equities",
-    notes:
-      "Company shares and private-market equity positions used in demo portfolios.",
-  },
 ];
 
-const WELCOME_PRESET_ASSETS: PresetAsset[] = [
+const WELCOME_PRESET_ASSETS = [
   { code: "USD", title: "US Dollar", assetClass: "currency" },
   { code: "EUR", title: "Euro", assetClass: "currency" },
   { code: "BTC", title: "Bitcoin", assetClass: "crypto" },
@@ -233,12 +222,16 @@ const WELCOME_PRESET_ASSETS: PresetAsset[] = [
   { code: "USDC", title: "USD Coin", assetClass: "stablecoin" },
   { code: "EURI", title: "Eurite", assetClass: "stablecoin" },
   { code: "AEUR", title: "Anchored Coins AEUR", assetClass: "stablecoin" },
-  { code: "AAPL", title: "Apple Inc.", assetClass: "equity" },
-  { code: "NVDA", title: "NVIDIA Corp.", assetClass: "equity" },
-  { code: "SPCX", title: "SpaceX", assetClass: "equity" },
-  { code: "META", title: "Facebook / Meta Platforms", assetClass: "equity" },
-  { code: "KO", title: "The Coca-Cola Company", assetClass: "equity" },
-];
+] as const satisfies readonly PresetAsset[];
+
+type PresetAssetCode = (typeof WELCOME_PRESET_ASSETS)[number]["code"];
+
+function instrumentAssets(instruments: PresetInstrument[]): PresetAssetCode[] {
+  return instruments.flatMap(({ baseAsset, quoteAsset }) => [
+    baseAsset,
+    quoteAsset,
+  ]);
+}
 
 function apiErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
@@ -427,9 +420,12 @@ export function WelcomeQuickStart() {
         !(await fetchAccounts()).some(
           (account) => account.code === DEMO_ACCOUNT_ID,
         );
-      await ensureWelcomePresetAssets(() => {
-        applied += 1;
-      });
+      await ensureWelcomePresetAssets(
+        DEMO_POSITIONS.map(({ asset }) => asset),
+        () => {
+          applied += 1;
+        },
+      );
       if (demoMissing) {
         await createAccount(DEMO_ACCOUNT_ID, "", "USD");
         applied += 1;
@@ -521,9 +517,27 @@ export function WelcomeQuickStart() {
   // than MAX_LIST_LIMIT asset classes or assets would truncate the list and
   // could cause a preset to be recreated as a duplicate. Acceptable for the
   // first-run welcome flow, which targets fresh installs.
-  const ensureWelcomePresetAssets = async (onApplied: () => void) => {
+  const ensureWelcomePresetAssets = async (
+    codes: PresetAssetCode[],
+    onApplied: () => void,
+  ) => {
+    const existingAssets = await fetchAssets({ limit: MAX_LIST_LIMIT });
+    const assets = WELCOME_PRESET_ASSETS.filter(({ code }) =>
+      codes.includes(code),
+    )
+      .map((preset) => ({
+        preset,
+        existing: existingAssets.find(({ code }) => code === preset.code),
+      }))
+      .filter(
+        ({ preset, existing }) =>
+          existing === undefined ||
+          shouldReconcilePresetAsset(existing, preset),
+      );
     const existingClasses = await fetchAssetClasses({ limit: MAX_LIST_LIMIT });
     for (const preset of WELCOME_PRESET_ASSET_CLASSES) {
+      if (!assets.some(({ preset: asset }) => asset.assetClass === preset.code))
+        continue;
       const existing = existingClasses.find(
         (assetClass) => assetClass.code === preset.code,
       );
@@ -541,18 +555,11 @@ export function WelcomeQuickStart() {
       }
     }
 
-    const existingAssets = await fetchAssets({ limit: MAX_LIST_LIMIT });
-    for (const preset of WELCOME_PRESET_ASSETS) {
-      const existing = existingAssets.find(
-        (asset) => asset.code === preset.code,
-      );
+    for (const { preset, existing } of assets) {
       if (existing === undefined) {
         await createAsset(preset.code, preset.title, preset.assetClass);
         onApplied();
-      } else if (
-        shouldReconcilePresetAsset(existing, preset) &&
-        shouldUpdatePresetAsset(existing, preset)
-      ) {
+      } else if (shouldUpdatePresetAsset(existing, preset)) {
         await updateAsset(
           existing.code,
           preset.code,
@@ -585,9 +592,12 @@ export function WelcomeQuickStart() {
         await setMarketDataInstanceEnabled(instance.id, true);
         applied += 1;
       }
-      await ensureWelcomePresetAssets(() => {
-        applied += 1;
-      });
+      await ensureWelcomePresetAssets(
+        instrumentAssets(STATIC_MARKET_DATA_PRESET),
+        () => {
+          applied += 1;
+        },
+      );
       for (const instrument of STATIC_MARKET_DATA_PRESET) {
         await upsertMarketDataInstrument(instance.id, {
           ...instrument,
@@ -623,9 +633,12 @@ export function WelcomeQuickStart() {
         await setMarketDataInstanceEnabled(instance.id, true);
         applied += 1;
       }
-      await ensureWelcomePresetAssets(() => {
-        applied += 1;
-      });
+      await ensureWelcomePresetAssets(
+        instrumentAssets(BINANCE_MARKET_DATA_PRESET),
+        () => {
+          applied += 1;
+        },
+      );
       for (const instrument of BINANCE_MARKET_DATA_PRESET) {
         await upsertMarketDataInstrument(instance.id, {
           ...instrument,

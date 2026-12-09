@@ -31,10 +31,10 @@ export function TopBarControls({ actions }: TopBarControlsProps) {
   return (
     <>
       <DisplaySwitches />
-      <div className="topbar-page-actions flex shrink-0 items-center gap-2 [&_button]:max-sm:w-[var(--dens-button-icon)] [&_button]:max-sm:overflow-hidden [&_button]:max-sm:px-0 [&_button]:max-sm:text-[0px]">
+      <div className="topbar-page-actions flex shrink-0 items-center gap-2 empty:hidden">
         {actions}
       </div>
-      <div className="topbar-language hidden shrink-0 sm:block">
+      <div className="shrink-0">
         <LanguageSwitch />
       </div>
       <ThemeSwitch />

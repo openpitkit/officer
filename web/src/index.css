@@ -466,18 +466,28 @@ Please see https://officer.openpit.dev and the OWNERS file for details.
     overflow: hidden;
   }
 
-  [data-topbar-compact-level="3"] .topbar-page-actions button,
-  [data-topbar-compact-level="4"] .topbar-page-actions button {
+  .display-switch-menu,
+  [data-topbar-compact-level]:not([data-topbar-compact-level="0"])
+    .trade-style-row,
+  :is([data-topbar-compact-level="2"], [data-topbar-compact-level="3"])
+    .density-row {
+    display: none;
+  }
+
+  [data-topbar-compact-level]:not([data-topbar-compact-level="0"])
+    .trade-style-menu,
+  :is([data-topbar-compact-level="2"], [data-topbar-compact-level="3"])
+    .density-menu {
+    display: inline-flex;
+  }
+
+  [data-topbar-compact-level="3"] .topbar-page-actions button {
     font-size: 0;
     gap: 0;
     overflow: hidden;
     padding-left: 0;
     padding-right: 0;
     width: var(--dens-button-icon);
-  }
-
-  [data-topbar-compact-level="4"] .topbar-language {
-    display: none;
   }
 
   .ledger-rule {
