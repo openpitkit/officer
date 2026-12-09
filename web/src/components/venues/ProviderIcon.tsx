@@ -308,7 +308,7 @@ export function ProviderIcon({ type, className }: ProviderIconProps) {
   if (type === "openalgo") {
     return <OpenAlgoIcon className={className} />;
   }
-  if (type === "mock" || type === "test") {
+  if (type === "mock" || type === "test" || type === "execution") {
     return <FlaskConical className={className} />;
   }
   if (type === "byo") {

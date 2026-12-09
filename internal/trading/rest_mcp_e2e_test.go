@@ -1036,11 +1036,17 @@ func (f *tradingE2E) sendVenue(surface string, mode domain.TradingMode, input ma
 func (f *tradingE2E) setupSend() string {
 	f.t.Helper()
 	id := f.createREST()
+	f.configureSend(id)
+	return id
+}
+
+// configureSend maps AAPL and grants desk access on an existing connection.
+func (f *tradingE2E) configureSend(id string) {
+	f.t.Helper()
 	path := "/trading/connections/" + id
 	f.rest(http.MethodPut, path+"/instruments", map[string]any{"externalSymbol": "AAPL",
 		"baseAsset": "AAPL", "quoteAsset": "USD", "enabled": true}, http.StatusOK)
 	f.rest(http.MethodPut, path+"/access", map[string]any{"account": "desk"}, http.StatusOK)
-	return id
 }
 
 func tradingE2ESendInput(connection string) map[string]any {
@@ -1048,6 +1054,81 @@ func tradingE2ESendInput(connection string) map[string]any {
 		"side": "buy", "amountKind": "quantity", "amountValue": "10", "price": "2",
 		"destination": map[string]any{"connection": connection,
 			"route": map[string]any{"timeInForce": "day"}}}
+}
+
+func TestTradingSendLiveExecutionMCP(t *testing.T) {
+	f := newTradingE2E(t, true, ExecutionProvider())
+	created := tradingE2EDecode[tradingE2ECreated](t, f.rest(http.MethodPost, "/trading/connections", map[string]any{
+		"provider": "execution", "label": "Execution", "mode": "live", "credentials": map[string]any{}, "enabled": true,
+	}, http.StatusCreated)).Connection
+	id := created.ID
+	identityProvider, identityID, _ := strings.Cut(created.VenueIdentity, ":")
+	if id == "" || identityProvider != "execution" || identityID == "" {
+		t.Fatalf("REST execution connection = %+v", created)
+	}
+	f.configureSend(id)
+	f.rest(http.MethodPut, "/mcp-access/send_live_order", map[string]any{"enabled": true}, http.StatusOK)
+	f.rest(http.MethodPut, "/mcp-access/send_paper_order", map[string]any{"enabled": true}, http.StatusOK)
+	f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject", map[string]any{
+		"type": "deposit", "asset": "USD", "averageEntryPrice": "1", "realizedPnl": "0",
+		"balance": map[string]any{"mode": "absolute", "value": "1000"},
+	}, http.StatusCreated)
+	f.rest(http.MethodPut, "/trading/connections/"+id+"/test-policy", map[string]any{"rules": []any{
+		map[string]any{"mask": map[string]any{"baseAsset": "AAPL", "quoteAsset": "USD"}, "mode": "reject_even", "priceVariant": "normal"},
+	}}, http.StatusOK)
+
+	type sendResponse struct {
+		ID, Verdict string
+		VenueSend   struct {
+			Status     string
+			VenueOrder struct {
+				Connection, ClientOrderID, VenueOrderID string
+				SendAttempted                           bool
+			}
+			Refusal *fwtrading.TestExecutionRefusal
+		}
+	}
+	send := func(input map[string]any) sendResponse {
+		t.Helper()
+		raw := f.sendVenue("MCP", domain.TradingModeLive, input, http.StatusCreated, "")
+		venue := tradingE2EDecode[struct{ VenueSend json.RawMessage }](t, raw)
+		result := tradingE2EDecode[sendResponse](t, raw)
+		wire := strings.ReplaceAll(string(venue.VenueSend), id, "<connection>")
+		if clientID := result.VenueSend.VenueOrder.ClientOrderID; clientID != "" {
+			wire = strings.ReplaceAll(wire, clientID, "<order>")
+		}
+		requireExecutionName(t, "MCP live venue send", wire)
+		return result
+	}
+	input := tradingE2ESendInput(id)
+	input["destination"].(map[string]any)["route"] = map[string]any{}
+	f.sendPaper("MCP", input, http.StatusConflict, "trading_mode_mismatch")
+	sent := send(input)
+	link := sent.VenueSend.VenueOrder
+	if sent.ID == "" || sent.Verdict != "accept" || sent.VenueSend.Status != "acknowledged" || sent.VenueSend.Refusal != nil ||
+		link.Connection != id || link.ClientOrderID == "" || link.VenueOrderID != "execution:"+id+":"+link.ClientOrderID || !link.SendAttempted {
+		t.Fatalf("execution live acknowledgement = %+v", sent)
+	}
+	f.assertTestExecutionFill(sent.ID, "2", map[string]int{"10": 1})
+	if detail := f.testExecutionOrder(sent.ID); detail.Order.Source != string(domain.SourceMCP) {
+		t.Errorf("execution order source = %q, want MCP", detail.Order.Source)
+	}
+	refused := send(input)
+	if refusal := refused.VenueSend.Refusal; refused.VenueSend.Status != "refused" || refusal == nil ||
+		refusal.Code != "execution_policy_even_rejected" || refusal.Message != "Execution policy rejected every second order" {
+		t.Fatalf("execution live refusal = %+v", refused)
+	}
+
+	snapshot := f.mcp("get_trading", map[string]any{}, false)
+	raw, err := json.Marshal(snapshot.StructuredContent)
+	tradingE2EMust(t, err)
+	ids := strings.NewReplacer(id, "<connection>", identityID, "<account>")
+	requireExecutionName(t, "MCP get_trading", ids.Replace(string(raw)))
+	connections := tradingE2EStructured[tradingE2ESnapshot](t, snapshot).Connections
+	if len(connections) != 1 || connections[0].ID != id || connections[0].Provider != "execution" ||
+		connections[0].Mode != "live" || !strings.HasPrefix(connections[0].VenueIdentity, "execution:") {
+		t.Fatalf("MCP execution connection = %+v", connections)
+	}
 }
 
 func TestTradingSendPaperEndToEnd(t *testing.T) {

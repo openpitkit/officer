@@ -6862,7 +6862,7 @@ describe("Trading provider credential fields", () => {
       };
       const message =
         code === "trading_access_notification_failed"
-          ? "access change was saved, but its mixed paper/live warning could not be published or delivered; review current access and alerts before retrying"
+          ? "access change was saved, but its trading access warning could not be published or delivered; review current access and alerts before retrying"
           : "access change was saved, but operation completion failed; review current access, alerts and service status before retrying";
       const transport = vi.fn<typeof fetch>(async (_input, init) => {
         const body = JSON.parse(init!.body as string) as { label: string };
@@ -6978,6 +6978,51 @@ describe("Trading provider credential fields", () => {
       provider: "test",
       label: "Test desk",
       mode: "paper",
+      credentials: {},
+      enabled: false,
+    });
+  });
+
+  it("creates an execution connection with a choice of paper or live mode", async () => {
+    const user = userEvent.setup();
+    snapshot = {
+      providers: [
+        {
+          ...provider,
+          type: "execution",
+          title: "Execution",
+          executionPolicy: true,
+        },
+      ],
+      connections: [],
+    };
+    api.createTradingConnection.mockResolvedValue(
+      connection({
+        id: "execution-new",
+        provider: "execution",
+        executionPolicy: true,
+        label: "Execution",
+        mode: "live",
+        secrets: {},
+      }),
+    );
+    renderTrading();
+    const dialog = await openProviderCreate(user, "Execution");
+    const mode = within(dialog.getByRole("group", { name: "Mode" }));
+    expect(mode.getByRole("button", { name: "Paper" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    const preparation = dialog.getByRole("listitem").textContent;
+    const live = mode.getByRole("button", { name: "Live" });
+    await user.click(live);
+    expect(live).toHaveAttribute("aria-pressed", "true");
+    expect(dialog.getByRole("listitem").textContent).toBe(preparation);
+    await user.click(dialog.getByRole("button", { name: "Create" }));
+    expect(api.createTradingConnection).toHaveBeenCalledExactlyOnceWith({
+      provider: "execution",
+      label: "Execution",
+      mode: "live",
       credentials: {},
       enabled: false,
     });

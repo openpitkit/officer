@@ -21,7 +21,10 @@ import { createElement } from "react";
 import { registerNav } from "@/framework/registries/nav";
 import { AlertsLauncher } from "./AlertsLauncher";
 import { registerAlertRenderer } from "./registry";
-import { summary, Detail } from "./TradingAccessAlert";
+import {
+  mixedTradingAccess,
+  multipleLiveConnections,
+} from "./TradingAccessAlert";
 import {
   summary as orderReviewSummary,
   Detail as OrderReviewDetail,
@@ -33,10 +36,8 @@ export function registerAlerts(): void {
     summary: orderReviewSummary,
     Detail: OrderReviewDetail,
   });
-  registerAlertRenderer("mixed_trading_access", {
-    summary,
-    Detail,
-  });
+  registerAlertRenderer("mixed_trading_access", mixedTradingAccess);
+  registerAlertRenderer("multiple_live_connections", multipleLiveConnections);
   registerNav({
     id: "actionable-alerts",
     to: "#alerts",

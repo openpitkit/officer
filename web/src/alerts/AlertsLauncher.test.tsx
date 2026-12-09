@@ -32,10 +32,7 @@ import {
   summary as orderReviewSummary,
 } from "./OrderReviewAlert";
 import { registerAlertRenderer, type ActionableAlert } from "./registry";
-import {
-  Detail as TradingAccessDetail,
-  summary as tradingAccessSummary,
-} from "./TradingAccessAlert";
+import { mixedTradingAccess } from "./TradingAccessAlert";
 
 registerAlertRenderer("test-ui", {
   summary: (alert, t) => `${t("alerts:title")}: ${String(alert.payload)}`,
@@ -55,10 +52,7 @@ registerAlertRenderer("order_awaiting_review", {
   summary: orderReviewSummary,
   Detail: OrderReviewDetail,
 });
-registerAlertRenderer("mixed_trading_access", {
-  summary: tradingAccessSummary,
-  Detail: TradingAccessDetail,
-});
+registerAlertRenderer("mixed_trading_access", mixedTradingAccess);
 
 const initial: ActionableAlert = {
   id: "event",

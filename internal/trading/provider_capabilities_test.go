@@ -30,7 +30,7 @@ func TestFirstPartyProviderPolicyCapabilities(t *testing.T) {
 			if err := registry.Register(provider); err != nil {
 				t.Fatal(err)
 			}
-			want := provider.Type == "test"
+			want := provider.Type == "test" || provider.Type == "execution"
 			if provider.ExecutionPolicy != want {
 				t.Fatalf("execution policy capability=%v", provider.ExecutionPolicy)
 			}

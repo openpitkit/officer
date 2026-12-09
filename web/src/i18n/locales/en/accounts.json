@@ -1,5 +1,12 @@
 {
-  "mixedTradingAccess": "This account has access to both paper and live venue accounts, including group access and disabled connections. Check the destination mode before sending orders.",
+  "multipleLiveConnections": {
+    "account": "This account has access to more than one live connection. They share one balance and one set of limits in Officer.",
+    "group": "This group's grants give each member account access to more than one live connection. Those connections share that account's balance and limits in Officer."
+  },
+  "mixedTradingAccess": {
+    "account": "This account has access to both paper and live venue accounts, including group access and disabled connections. Check the destination mode before sending orders.",
+    "group": "This group's grants give each member account access to both paper and live venue accounts, including through disabled connections. Check the destination mode before sending orders."
+  },
   "inheritedVenueAccess": "Includes access inherited from the account group.",
   "page": {
     "title": "Accounts",

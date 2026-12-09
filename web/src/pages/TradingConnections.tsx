@@ -301,11 +301,16 @@ const OPENALGO_ANALYZER_LINK = {
  */
 const VENUE_VIDEOS = new Map<string, VideoKey>([
   ["test", "testConnection"],
+  ["execution", "testConnection"],
   ["alpaca", "alpacaMcp"],
   ["bybit", "newTradingConnections"],
   ["okx", "newTradingConnections"],
   ["coinbase", "newTradingConnections"],
 ]);
+
+const EXECUTION_PREPARATION_STEPS: TradingGuideStep[] = [
+  { textKey: "create.test.prepare", links: [] },
+];
 
 /**
  * Venue links and account preparation steps for each supported trading mode.
@@ -355,8 +360,14 @@ const TRADING_PROVIDER_GUIDES: Record<
   },
   test: {
     steps: {
-      paper: [{ textKey: "create.test.prepare", links: [] }],
+      paper: EXECUTION_PREPARATION_STEPS,
       live: [],
+    },
+  },
+  execution: {
+    steps: {
+      paper: EXECUTION_PREPARATION_STEPS,
+      live: EXECUTION_PREPARATION_STEPS,
     },
   },
   ib: {
@@ -710,6 +721,7 @@ const TRADING_PROVIDER_CREDENTIAL_FIELDS = new Map<
   TradingCredentialField[]
 >([
   ["test", []],
+  ["execution", []],
   ["alpaca", API_KEY_SECRET_FIELDS],
   ["binance", API_KEY_SECRET_FIELDS],
   ["bybit", API_KEY_SECRET_FIELDS],
@@ -1164,7 +1176,7 @@ function AddTradingConnectionDialog({
               onChange={(event) => setLabel(event.target.value)}
             />
           </div>
-          {provider.executionPolicy !== true && (
+          {provider.type !== "test" && (
             <fieldset className="flex flex-col gap-y-2" disabled={busy}>
               <Label asChild>
                 <legend>{t("create.mode")}</legend>

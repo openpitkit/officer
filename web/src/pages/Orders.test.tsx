@@ -4944,6 +4944,47 @@ describe("Orders venue sending", () => {
     ).toHaveClass("border-[var(--ok)]");
   });
 
+  it("sends a live Execution order with an empty route", async () => {
+    const user = userEvent.setup();
+    const destination: TradingDestination = {
+      ...alpacaDestination,
+      provider: "execution",
+      connection: "execution-live",
+      label: "Execution desk",
+      mode: "live",
+      venueAccount: "",
+    };
+    fetchTradingDestinationsMock.mockResolvedValue([destination]);
+    sendLiveOrderMock.mockRejectedValue(
+      new ApiError("Request inspected", "upstream", 502),
+    );
+    renderOrders("/orders");
+    const dialog = await openDialog(user);
+    await fillOrderFields(user, dialog);
+    await user.click(
+      within(dialog).getByRole("tab", { name: "Send to venue" }),
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Live" }));
+    expect(
+      await within(dialog).findByRole("combobox", { name: "Target" }),
+    ).toHaveTextContent(destination.label);
+    const submit = within(dialog).getByRole("button", {
+      name: "Submit LIVE order",
+    });
+    expect(submit).toBeEnabled();
+    await user.click(submit);
+    expect(sendLiveOrderMock).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        destination: {
+          connection: destination.connection,
+          venueAccount: "",
+          route: {},
+        },
+      }),
+      expect.any(AbortSignal),
+    );
+  });
+
   it("keeps the existing submit request unchanged while sending is off", async () => {
     const user = userEvent.setup();
     createOrderMock.mockRejectedValue(

@@ -52,15 +52,105 @@ func (r committedAccessRealm) AppendAudit(ctx context.Context, entry store.Audit
 
 func TestTradingAccessObserverWiringFailuresAreInternal(t *testing.T) {
 	n := &localNode{}
-	if err := n.InstallTradingAccessObserver(nil); err == nil || errors.Is(err, domain.ErrInvalid) {
-		t.Fatalf("missing observer = %v, want internal error", err)
+	for _, test := range []struct {
+		name    string
+		install func(func(context.Context, domain.Account, domain.Caller) error) error
+	}{
+		{"mixed", n.InstallTradingAccessObserver},
+		{"multiple live", n.InstallLiveConnectionsObserver},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if err := test.install(nil); err == nil || errors.Is(err, domain.ErrInvalid) {
+				t.Fatalf("missing observer = %v, want internal error", err)
+			}
+			observer := func(context.Context, domain.Account, domain.Caller) error { return nil }
+			if err := test.install(observer); err != nil {
+				t.Fatal(err)
+			}
+			if err := test.install(observer); err == nil || errors.Is(err, domain.ErrInvalid) {
+				t.Fatalf("duplicate observer = %v, want internal error", err)
+			}
+		})
 	}
-	observer := func(context.Context, domain.Account, domain.Caller) error { return nil }
-	if err := n.InstallTradingAccessObserver(observer); err != nil {
-		t.Fatal(err)
-	}
-	if err := n.InstallTradingAccessObserver(observer); err == nil || errors.Is(err, domain.ErrInvalid) {
-		t.Fatalf("duplicate observer = %v, want internal error", err)
+}
+
+func TestLiveConnectionsObserverTransitions(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		group   bool
+		enabled bool
+	}{
+		{name: "own second grant", enabled: true},
+		{name: "group second grant", group: true, enabled: true},
+		{name: "disabled second connection"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			n, realm, paper := newTradingFeeAccountNode(t)
+			ctx := t.Context()
+			group, err := n.CreateGroup(ctx, NewMutationKey(), domain.AccountGroup{Code: "desk"}, testCaller)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := realm.SetAccountGroup(ctx, "first", group.Code); err != nil {
+				t.Fatal(err)
+			}
+			createLive := func(label string, enabled bool) domain.ExternalID {
+				t.Helper()
+				connection, err := realm.CreateTradingConnection(ctx, domain.TradingConnection{
+					Provider: domain.TradingProviderAlpaca, Label: label, Mode: domain.TradingModeLive,
+					VenueIdentity: label, Credentials: `{}`, Enabled: enabled,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return connection.ExternalID
+			}
+			first, second, third := createLive("first-live", true), createLive("second-live", test.enabled), createLive("third-live", true)
+			calls := 0
+			if err := n.InstallLiveConnectionsObserver(func(_ context.Context, account domain.Account, caller domain.Caller) error {
+				calls++
+				if account.Code != "first" || caller != testCaller {
+					t.Errorf("observer received account %s and caller %+v", account.Code, caller)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			grant := func(access domain.TradingAccess) {
+				t.Helper()
+				if err := n.PutTradingAccess(ctx, NewMutationKey(), access, false, testCaller); err != nil {
+					t.Fatal(err)
+				}
+			}
+			check := func(step string, want int) {
+				t.Helper()
+				if calls != want {
+					t.Fatalf("%s: live connections observer called %d times, want %d", step, calls, want)
+				}
+			}
+			grant(domain.TradingAccess{Account: "first", Connection: first})
+			check("one live connection", 0)
+			grant(domain.TradingAccess{Account: "first", Connection: paper.ExternalID})
+			check("paper plus live", 0)
+			grant(domain.TradingAccess{AccountGroup: group.Code, Connection: first})
+			check("overlapping grants for one live connection", 0)
+			secondGrant := domain.TradingAccess{Account: "first", Connection: second}
+			if test.group {
+				secondGrant.Account, secondGrant.AccountGroup = "", group.Code
+			}
+			grant(secondGrant)
+			check("second live connection", 1)
+			grant(domain.TradingAccess{Account: "first", Connection: third})
+			check("third live connection", 1)
+			for _, access := range []domain.TradingAccess{secondGrant, {Account: "first", Connection: third}} {
+				if err := n.RemoveTradingAccess(ctx, NewMutationKey(), access.Connection, access.Account, access.AccountGroup, false, testCaller); err != nil {
+					t.Fatal(err)
+				}
+			}
+			check("back to one live connection", 1)
+			grant(secondGrant)
+			check("second crossing", 2)
+		})
 	}
 }
 

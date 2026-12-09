@@ -92,6 +92,7 @@
     "ariaLabel": "Change language"
   },
   "actions": {
+    "acknowledge": "Acknowledge",
     "expand": "Expand",
     "collapse": "Collapse",
     "refresh": "Refresh",

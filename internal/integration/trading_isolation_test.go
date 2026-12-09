@@ -381,19 +381,7 @@ func TestMixedTradingAccessBatchFailureAndRestore(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		scope := backup.Scope{Sections: []backup.Section{backup.SectionAccountsGroups}}
-		archive, err := realm.ExportBackup(ctx, scope)
-		if err != nil {
-			t.Fatal(err)
-		}
-		archive.Manifest.Source = "mixed-access restore test"
-		archive.CredentialForm = backup.CredentialFormPlaintext
-		for index := range archive.Data.Accounts {
-			if archive.Data.Accounts[index].Code == "A" {
-				archive.Data.Accounts[index].GroupCode = "empty"
-			}
-		}
-		options := backup.RestoreOptions{Scope: scope, Mode: backup.RestoreModeOverwrite}
+		archive, options := isolationGroupRestore(t, ctx, realm)
 		if _, _, err := n.RestoreBackup(ctx, node.NewMutationKey(), archive, options, auth.SystemCaller()); err != nil {
 			t.Fatal(err)
 		}
@@ -414,6 +402,94 @@ func TestMixedTradingAccessBatchFailureAndRestore(t *testing.T) {
 			t.Fatalf("failed restore emitted: %v", events)
 		}
 	})
+}
+
+func isolationGroupRestore(t *testing.T, ctx context.Context, realm store.RealmStore) (backup.Archive, backup.RestoreOptions) {
+	t.Helper()
+	scope := backup.Scope{Sections: []backup.Section{backup.SectionAccountsGroups}}
+	archive, err := realm.ExportBackup(ctx, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive.Manifest.Source = "trading access restore test"
+	archive.CredentialForm = backup.CredentialFormPlaintext
+	for index := range archive.Data.Accounts {
+		if archive.Data.Accounts[index].Code == "A" {
+			archive.Data.Accounts[index].GroupCode = "empty"
+		}
+	}
+	return archive, backup.RestoreOptions{Scope: scope, Mode: backup.RestoreModeOverwrite}
+}
+
+func TestTradingAccessObserversAfterGroupMoveAndRestore(t *testing.T) {
+	for _, operation := range []string{"group move", "restore"} {
+		t.Run(operation, func(t *testing.T) {
+			n, realm, _, _, connections := newIsolationNode(t)
+			ctx := systemCtx()
+			caller := auth.SystemCaller()
+			live, err := realm.CreateTradingConnection(ctx, domain.TradingConnection{
+				Provider: "isolation-venue", Label: "second live", Mode: domain.TradingModeLive,
+				VenueIdentity: "second-live", Credentials: `{}`,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, connection := range []domain.ExternalID{connections[0], connections[1], live.ExternalID} {
+				if err := n.PutTradingAccess(ctx, node.NewMutationKey(), domain.TradingAccess{AccountGroup: "empty", Connection: connection}, false, caller); err != nil {
+					t.Fatal(err)
+				}
+			}
+			mixedFailure := errors.New("mixed observer failed")
+			liveFailure := errors.New("live observer failed")
+			var mixedEvents, liveEvents []domain.AccountID
+			observe := func(events *[]domain.AccountID, failure error) func(context.Context, domain.Account, domain.Caller) error {
+				return func(_ context.Context, account domain.Account, _ domain.Caller) error {
+					*events = append(*events, account.Code)
+					if operation == "group move" {
+						return failure
+					}
+					return nil
+				}
+			}
+			if err := n.(node.TradingAccessObserverHost).InstallTradingAccessObserver(observe(&mixedEvents, mixedFailure)); err != nil {
+				t.Fatal(err)
+			}
+			if err := n.(node.LiveConnectionsObserverHost).InstallLiveConnectionsObserver(observe(&liveEvents, liveFailure)); err != nil {
+				t.Fatal(err)
+			}
+			var repeat func() error
+			switch operation {
+			case "group move":
+				repeat = func() error {
+					return n.SetAccountGroup(ctx, node.NewMutationKey(), "A", "empty", domain.MissingAccountReject, caller)
+				}
+				err := repeat()
+				var notification *domain.TradingAccessNotificationError
+				if !errors.As(err, &notification) || !domain.OnlyTradingAccessNotification(err) ||
+					!errors.Is(err, mixedFailure) || !errors.Is(err, liveFailure) {
+					t.Fatalf("group move did not report both committed notification failures: %v", err)
+				}
+			case "restore":
+				archive, options := isolationGroupRestore(t, ctx, realm)
+				repeat = func() error {
+					_, _, err := n.RestoreBackup(ctx, node.NewMutationKey(), archive, options, caller)
+					return err
+				}
+				if err := repeat(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if len(mixedEvents) != 1 || mixedEvents[0] != "A" || len(liveEvents) != 1 || liveEvents[0] != "A" {
+				t.Fatalf("observer calls after %s: mixed=%v live=%v, want [A] each", operation, mixedEvents, liveEvents)
+			}
+			if access, err := realm.ListTradingAccess(ctx, "A"); err != nil || len(access) != 3 {
+				t.Fatalf("access after %s: %+v, %v, want all three connections committed", operation, access, err)
+			}
+			if err := repeat(); err != nil || len(mixedEvents) != 1 || len(liveEvents) != 1 {
+				t.Fatalf("repeat %s: mixed=%v live=%v err=%v", operation, mixedEvents, liveEvents, err)
+			}
+		})
+	}
 }
 
 type isolationSingleScope struct {

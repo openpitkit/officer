@@ -75,18 +75,19 @@ func (e *engineRebuildError) Unwrap() error {
 // window is open, new mutating requests are rejected rather than queued behind
 // the rebuild.
 type localNode struct {
-	engineMu              sync.RWMutex
-	engine                engine.Engine
-	build                 engine.BuildFunc
-	db                    store.Store
-	realm                 store.RealmStore
-	realmID               domain.RealmID
-	fatal                 func(error)
-	pnlResetOwner         PnlResetSchedulerOwner
-	tradingAccessObserver func(context.Context, domain.Account, domain.Caller) error
-	orderReviewObserver   OrderReviewObserver
-	orderAuthorizer       OrderAuthorizer
-	orderAttestor         atomic.Pointer[OrderAttestorFactory]
+	engineMu                sync.RWMutex
+	engine                  engine.Engine
+	build                   engine.BuildFunc
+	db                      store.Store
+	realm                   store.RealmStore
+	realmID                 domain.RealmID
+	fatal                   func(error)
+	pnlResetOwner           PnlResetSchedulerOwner
+	tradingAccessObserver   func(context.Context, domain.Account, domain.Caller) error
+	liveConnectionsObserver func(context.Context, domain.Account, domain.Caller) error
+	orderReviewObserver     OrderReviewObserver
+	orderAuthorizer         OrderAuthorizer
+	orderAttestor           atomic.Pointer[OrderAttestorFactory]
 
 	mutate     sync.Mutex
 	reportMu   sync.Mutex
