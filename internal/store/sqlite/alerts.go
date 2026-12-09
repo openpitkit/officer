@@ -80,8 +80,14 @@ func (r *realmStore) CreateAlert(ctx context.Context, e alerts.Event) error {
 	if err != nil {
 		return err
 	}
-	result, err := db.ExecContext(ctx, `INSERT INTO actionable_alert(external_id,type,at,source,payload)
-	 SELECT ?,?,?,?,? WHERE NOT EXISTS(`+resolvedAlertAudit+`)`, e.ID, e.Type, relational.TimeString(e.At), e.Source, string(e.Payload), e.ID)
+	// The count and insert share a SQLite write statement, including when a
+	// stdio process and the HTTP server publish against the same realm.
+	query := `INSERT INTO actionable_alert(external_id,type,at,source,payload)
+	 SELECT ?,?,?,?,? WHERE NOT EXISTS(` + resolvedAlertAudit + `)`
+	if e.Type == "agent_message" {
+		query += ` AND (SELECT COUNT(*) FROM actionable_alert WHERE type='agent_message') < 20`
+	}
+	result, err := db.ExecContext(ctx, query, e.ID, e.Type, relational.TimeString(e.At), e.Source, string(e.Payload), e.ID)
 	if err != nil {
 		if isSQLiteUnique(err) {
 			return fmt.Errorf("store: duplicate alert: %w", domain.ErrAlreadyExists)
@@ -94,6 +100,9 @@ func (r *realmStore) CreateAlert(ctx context.Context, e alerts.Event) error {
 		return err
 	}
 	if n == 0 {
+		if e.Type == "agent_message" {
+			return fmt.Errorf("acknowledge open agent alerts before sending another: %w", domain.ErrConflict)
+		}
 		return fmt.Errorf("store: alert already resolved: %w", domain.ErrConflict)
 	}
 	return nil

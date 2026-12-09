@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"reflect"
 	"strings"
@@ -507,5 +508,38 @@ func TestAlertsLateDeliveryAfterResolution(t *testing.T) {
 	var unknown int
 	if err := r.rawDB().QueryRow(`SELECT COUNT(*) FROM audit WHERE json_extract(detail_params,'$.alert')='unknown'`).Scan(&unknown); err != nil || unknown != 0 {
 		t.Fatalf("unknown receipt created audit: %d %v", unknown, err)
+	}
+}
+
+func TestAgentMessageLimitIsAtomic(t *testing.T) {
+	t.Parallel()
+	_, rs := newTestStore(t)
+	r := rs.(*realmStore)
+	ctx := t.Context()
+	results := make(chan error, 30)
+	for n := range 30 {
+		go func() {
+			event := alertEvent(fmt.Sprintf("agent-%d", n))
+			event.Type = "agent_message"
+			results <- r.CreateAlert(ctx, event)
+		}()
+	}
+	var created, conflicts int
+	for range 30 {
+		err := <-results
+		switch {
+		case err == nil:
+			created++
+		case errors.Is(err, domain.ErrConflict):
+			conflicts++
+		default:
+			t.Fatalf("unexpected creation error: %v", err)
+		}
+	}
+	if created != 20 || conflicts != 10 {
+		t.Fatalf("created=%d conflicts=%d", created, conflicts)
+	}
+	if err := r.CreateAlert(ctx, alertEvent("other-type")); err != nil {
+		t.Fatal(err)
 	}
 }

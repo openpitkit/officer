@@ -883,7 +883,7 @@ func TestStandaloneToolSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, fields := range map[string][]string{"list_market_data_quotes": {"pair"}} {
+	for name, fields := range map[string][]string{"notify_operator": {"title", "text"}, "list_market_data_quotes": {"pair"}} {
 		idx := slices.IndexFunc(result.Tools, func(tool *sdkmcp.Tool) bool { return tool.Name == name })
 		if idx < 0 {
 			t.Fatalf("missing %s", name)

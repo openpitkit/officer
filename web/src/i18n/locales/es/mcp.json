@@ -99,6 +99,10 @@
     "list_market_data_quotes": {
       "title": "Listar cotizaciones",
       "description": "Consultar las cotizaciones y su vigencia por conexión de datos de mercado."
+    },
+    "notify_operator": {
+      "title": "Notificar al operador",
+      "description": "Enviar al operador un mensaje identificado como escrito por un agente de IA."
     }
   },
   "connect": {

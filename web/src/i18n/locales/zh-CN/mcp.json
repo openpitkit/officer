@@ -99,6 +99,10 @@
     "list_market_data_quotes": {
       "title": "列出行情报价",
       "description": "按行情连接查看报价及其时效性。"
+    },
+    "notify_operator": {
+      "title": "通知操作员",
+      "description": "向操作员发送标明由智能体编写的消息。"
     }
   },
   "connect": {

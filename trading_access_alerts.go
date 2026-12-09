@@ -56,12 +56,7 @@ func tradingAccessAlertType(alertType, name string, visible func(context.Context
 			return domain.Internal(domain.ValidateAccountID(*payload.Account))
 		},
 		Actions: map[string]alerts.Action{
-			"acknowledge": {
-				Validate: validateEmptyAlertInput,
-				Resolve: func(context.Context, alerts.Event, json.RawMessage) (json.RawMessage, error) {
-					return json.RawMessage(`{"acknowledged":true}`), nil
-				},
-			},
+			"acknowledge": acknowledgeAction(),
 		},
 	}
 }
@@ -78,6 +73,15 @@ func accountAlertVisibility(visible func(context.Context, domain.AccountID) (boo
 			return false, err
 		}
 		return visible(ctx, payload.Account)
+	}
+}
+
+func acknowledgeAction() alerts.Action {
+	return alerts.Action{
+		Validate: validateEmptyAlertInput,
+		Resolve: func(context.Context, alerts.Event, json.RawMessage) (json.RawMessage, error) {
+			return json.RawMessage(`{"acknowledged":true}`), nil
+		},
 	}
 }
 

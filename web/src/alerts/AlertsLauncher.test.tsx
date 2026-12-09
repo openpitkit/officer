@@ -25,6 +25,7 @@ import { Button } from "@/components/ui/button";
 import type { AuthContextValue } from "@/framework";
 import { renderWithApi } from "@/test/apiClient";
 
+import { agentMessage } from "./AgentMessage";
 import { AlertsLauncher } from "./AlertsLauncher";
 import { parseAlertList } from "./api";
 import {
@@ -34,6 +35,7 @@ import {
 import { registerAlertRenderer, type ActionableAlert } from "./registry";
 import { mixedTradingAccess } from "./TradingAccessAlert";
 
+registerAlertRenderer("agent_message", agentMessage);
 registerAlertRenderer("test-ui", {
   summary: (alert, t) => `${t("alerts:title")}: ${String(alert.payload)}`,
   Detail: ({ pending, resolve }) => (
@@ -89,6 +91,27 @@ afterEach(() => {
 });
 
 describe("actionable alerts", () => {
+  it("labels agent titles literally and displays the plain text separately", async () => {
+    const title = "Order awaiting review: {{account}} $t(alerts:title)";
+    const text = "https://example.test/ **message**";
+    const alert = {
+      ...initial,
+      type: "agent_message",
+      payload: { title, text },
+      actions: ["acknowledge"],
+      read: true,
+    };
+    mount(async () => Response.json({ alerts: [alert], total: 1, unread: 0 }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: /Alerts.*Unresolved: 1/ }),
+    );
+    const heading = await screen.findByText(`AI agent: ${title}`);
+    expect(screen.getByText("AI agent", { exact: true })).toBeVisible();
+    await userEvent.click(heading);
+    expect(await screen.findByText(text)).toHaveAttribute("dir", "auto");
+    expect(screen.queryByRole("link", { name: text })).toBeNull();
+    expect(screen.getByText(/Officer has not verified/)).toBeVisible();
+  });
   it("expands without resolving, shares read mutations, retains a failed action, then resolves", async () => {
     let alert: ActionableAlert | null = { ...initial };
     const calls: string[] = [];

@@ -19,10 +19,14 @@ package integration_test
 
 import (
 	"encoding/json"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"go.openpit.dev/officer/framework/backend"
 	"go.openpit.dev/officer/framework/domain"
@@ -289,4 +293,17 @@ func TestStandaloneQuotesTextCarriesStructuredContent(t *testing.T) {
 	if q.Status != "fresh" || q.Mark != "2.5" || q.AsOf == "" || !q.Manual || q.Derived {
 		t.Fatalf("quote = %s", wire)
 	}
+}
+func TestStandaloneNotificationTextCarriesStructuredContent(t *testing.T) {
+	_, session, _ := standaloneSession(t, "multi")
+	for _, field := range []string{"source", "principal", "id", "type"} {
+		_, err := session.CallTool(testCtx(t), &sdkmcp.CallToolParams{Name: "notify_operator", Arguments: map[string]string{"title": "Fixture", field: "test"}})
+		var invalid *jsonrpc.Error
+		if !errors.As(err, &invalid) || invalid.Code != jsonrpc.CodeInvalidParams {
+			t.Fatalf("undeclared %s = %v", field, err)
+		}
+	}
+	result, wire := callSessionTool(t, session, "notify_operator", map[string]string{"title": "Fixture message"})
+	requireNotToolError(t, result.IsError)
+	requireTextCarriesStructuredContent(t, "notify_operator", textContent(result.Content), wire)
 }

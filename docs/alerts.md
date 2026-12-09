@@ -168,8 +168,16 @@ The panel uses their `/app/api/v1` mirror; REST uses `/api/v1`.
 | POST | `/alerts/{id}/actions/{action}` | Execute a registered action with the required `input` member |
 
 The guarded MCP tools are `list_alerts`, `get_alert`, `set_alert_read` and
-`resolve_alert`. Mutating tools follow the existing command-enable policy and
-start disabled. Neither surface accepts a caller principal parameter.
+`resolve_alert`. The mutating `set_alert_read` and `resolve_alert` tools start
+disabled. The MCP-only `notify_operator` tool starts enabled. It accepts a
+single-line `title` (1-120 Unicode code points) and optional plain `text`
+(up to 2000 code points, with line feeds). Officer assigns the ID, time,
+source and `agent_message` type. At most 20 agent messages may be open.
+Acknowledge one before sending another. Acknowledgement has no trading effect.
+
+Host channels must keep the AI-agent attribution visible in every summary
+and detail, including notifications. Agent titles and bodies are unverified
+plain text and must never be rendered as markup or links. Neither surface accepts a caller principal parameter.
 
 ## Operator verification
 

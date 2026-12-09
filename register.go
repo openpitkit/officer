@@ -248,6 +248,7 @@ func Register(b *frameworkapp.Builder, cfg Config) error {
 			tradingAccessAlertType(mixedTradingAccessAlert, "mixed trading access", alertAccountVisible),
 			tradingAccessAlertType(multipleLiveConnectionsAlert, "multiple live connections", alertAccountVisible),
 			orderAwaitingReviewType(alertAccountVisible, n),
+			agentMessageType(),
 		}, cfg.AlertTypes...)
 		alertService, err = alerts.New(alertState, alertTypes, cfg.AlertChannels)
 		if err != nil {
@@ -411,6 +412,7 @@ func Register(b *frameworkapp.Builder, cfg Config) error {
 			mcptools.RegisterAccountPnlResetTools(reg, resetControl)
 		}
 		mcptools.RegisterAlertTools(reg, alertService)
+		registerNotifyOperator(reg, alertService)
 		if quoteService != nil {
 			registerMarketDataQuotes(reg, quoteService)
 		}

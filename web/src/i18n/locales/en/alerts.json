@@ -39,5 +39,11 @@
   "unsupportedAction": "This action is not registered for the alert.",
   "deliveryFailed": "Delivery failed: {{channel}}. The alert remains available here.",
   "markRead": "Mark read",
-  "markUnread": "Mark unread"
+  "markUnread": "Mark unread",
+  "agentMessage": {
+    "summary": "AI agent: {{title}}",
+    "badge": "AI agent",
+    "detail": "Written by an AI agent through MCP. Officer has not verified this message.",
+    "invalid": "AI agent: invalid message"
+  }
 }

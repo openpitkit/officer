@@ -39,5 +39,11 @@
   "unsupportedAction": "此提醒未注册该操作。",
   "deliveryFailed": "发送失败：{{channel}}。仍可在此处查看提醒。",
   "markRead": "标记为已读",
-  "markUnread": "标记为未读"
+  "markUnread": "标记为未读",
+  "agentMessage": {
+    "summary": "智能体：{{title}}",
+    "badge": "智能体",
+    "detail": "此消息由智能体通过 MCP 编写。Officer 未核实其内容。",
+    "invalid": "智能体：消息无效"
+  }
 }

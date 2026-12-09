@@ -19,6 +19,7 @@ import { Bell } from "lucide-react";
 import { createElement } from "react";
 
 import { registerNav } from "@/framework/registries/nav";
+import { agentMessage } from "./AgentMessage";
 import { AlertsLauncher } from "./AlertsLauncher";
 import { registerAlertRenderer } from "./registry";
 import {
@@ -32,6 +33,7 @@ import {
 
 /** Standalone registration stays separate from shared Officer defaults. */
 export function registerAlerts(): void {
+  registerAlertRenderer("agent_message", agentMessage);
   registerAlertRenderer("order_awaiting_review", {
     summary: orderReviewSummary,
     Detail: OrderReviewDetail,

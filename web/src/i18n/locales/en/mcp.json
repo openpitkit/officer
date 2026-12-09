@@ -99,6 +99,10 @@
     "list_market_data_quotes": {
       "title": "List market data quotes",
       "description": "Read quotes and freshness by market data connection."
+    },
+    "notify_operator": {
+      "title": "Notify operator",
+      "description": "Send a labelled AI agent message to the operator."
     }
   },
   "connect": {
