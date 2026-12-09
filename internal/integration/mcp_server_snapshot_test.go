@@ -157,9 +157,9 @@ func TestServerToolSnapshot(t *testing.T) {
 		},
 		{
 			name: "check_order",
-			description: "Preview the pre-trade verdict (accept, review or reject) without creating an order or reserving funds. " +
+			description: "Preview the current pre-trade verdict (accept, review or reject) without creating an order or reserving funds. " +
 				"The result includes the would-be lock price, any review marks or rejects, and any would-be account block. " +
-				"On review, held indicates whether submission with the same decision would reserve funds.",
+				"On review, held indicates whether a permitted submission with the same risk result would reserve funds. A disabled or unauthorized submit_order creates no order.",
 		},
 		{
 			name: "add_limit",
@@ -347,7 +347,7 @@ func TestServerToolSnapshot(t *testing.T) {
 		{
 			name: "submit_order",
 			description: "Submit an order locally for a pre-trade decision without sending it to a venue. " +
-				"Returns the approval envelope. A review records awaiting_review pending operator approval. " +
+				"Returns the approval envelope. A permitted submission that returns review records awaiting_review pending operator approval. " +
 				"Protected and disabled by default. Returns optional alertFailure (step and message) when the order succeeded but its alert failed.",
 		},
 		{

@@ -80,9 +80,9 @@ const getAuditToolDescription = "Return recent control-plane audit entries " +
 	"(default 50, max 500). Read-only - no secrets, no order-flow control."
 
 const checkOrderToolName = "check_order"
-const checkOrderToolDescription = "Preview the pre-trade verdict (accept, review or reject) without creating an order or reserving funds. " +
+const checkOrderToolDescription = "Preview the current pre-trade verdict (accept, review or reject) without creating an order or reserving funds. " +
 	"The result includes the would-be lock price, any review marks or rejects, and any would-be account block. " +
-	"On review, held indicates whether submission with the same decision would reserve funds."
+	"On review, held indicates whether a permitted submission with the same risk result would reserve funds. A disabled or unauthorized submit_order creates no order."
 
 const setMarketDataInstrumentToolName = "set_market_data_instrument"
 const setMarketDataInstrumentToolDescription = "Enable or disable one " +
@@ -93,7 +93,7 @@ const setMarketDataInstrumentToolDescription = "Enable or disable one " +
 
 const submitOrderToolName = "submit_order"
 const submitOrderToolDescription = "Submit an order locally for a pre-trade decision without sending it to a venue. " +
-	"Returns the approval envelope. A review records awaiting_review pending operator approval. " +
+	"Returns the approval envelope. A permitted submission that returns review records awaiting_review pending operator approval. " +
 	"Protected and disabled by default. Returns optional alertFailure (step and message) when the order succeeded but its alert failed."
 
 const submitDropCopyOrderToolName = "submit_drop_copy_order"
@@ -237,7 +237,7 @@ func RegisterTools(reg *frameworkmcp.ToolRegistry, src frameworkmcp.Source) {
 		checkOrderToolName,
 		"Check order",
 		checkOrderToolDescription,
-		"Preview the pre-trade verdict (accept, review or reject) without creating an order or reserving funds.",
+		"Preview the current pre-trade verdict (accept, review or reject) without creating an order or reserving funds.",
 		false,
 		false,
 		true,
@@ -747,8 +747,8 @@ type checkOrderInput struct {
 }
 
 type checkOrderOutput struct {
-	Verdict           domain.Verdict         `json:"verdict" jsonschema:"Pre-trade decision: accept, review or reject"`
-	Held              bool                   `json:"held" jsonschema:"Whether submission with this review verdict would hold funds; the check reserves nothing"`
+	Verdict           domain.Verdict         `json:"verdict" jsonschema:"Current pre-trade decision: accept, review or reject"`
+	Held              bool                   `json:"held" jsonschema:"Whether a permitted submission with the same risk result would hold funds; the check reserves nothing"`
 	WouldBlock        *checkOrderBlockDTO    `json:"wouldBlock"`
 	Rejects           []httpx.OrderRejectDTO `json:"rejects"`
 	Reviews           []httpx.ReviewMarkDTO  `json:"reviews,omitempty"`
@@ -1317,7 +1317,7 @@ func checkOrderHandler(
 			if result.Held {
 				hold = "with funds held"
 			}
-			return fmt.Sprintf("check %s: review - %d reason(s); submit_order would record awaiting_review %s",
+			return fmt.Sprintf("check %s: review - %d reason(s); if submit_order is permitted and the risk result is unchanged, it records awaiting_review %s",
 				account, len(result.Reviews), hold), out, nil
 		default:
 			return "", checkOrderOutput{}, fmt.Errorf("unknown check verdict %q", result.Verdict)

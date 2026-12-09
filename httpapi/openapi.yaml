@@ -2750,7 +2750,8 @@ paths:
       description: >
         Runs the order through the engine pre-trade checks as a dry-run and
         returns the verdict, review marks or reject reasons, and whether a review
-        would hold funds. The check creates no order and reserves nothing.
+        would hold funds on a permitted submission with the same risk result.
+        The check creates no order and reserves nothing.
         A risk rejection is a successful call with `passed` = `false`. The request body uses the
         same order economics as `POST /orders/submit`, without its
         caller-supplied request id.
@@ -9371,7 +9372,7 @@ components:
           description: Pre-trade decision at the time of this check.
         held:
           type: boolean
-          description: True for a review that would hold funds on submission. The check reserves nothing.
+          description: True for a review that would hold funds on a permitted submission with the same risk result. The check reserves nothing.
         rejects:
           type: array
           items:

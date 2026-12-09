@@ -69,7 +69,7 @@
       "description": "Listar grupos de cuentas con filtros, incluido el filtro por conexión de negociación, ordenación y paginación."
     },
     "check_order": {
-      "description": "La comprobación previa indica si la orden se aceptaría, quedaría pendiente de revisión por el operador o se rechazaría. No crea una orden ni reserva fondos."
+      "description": "La comprobación previa devuelve la decisión de riesgo actual: aceptación, revisión por el operador o rechazo. No crea una orden ni reserva fondos."
     },
     "add_limit": {
       "description": "Añadir una barrera de riesgo en una dirección nueva. Si ya existe una barrera en esa dirección, se devuelve limit_exists. update_limit modifica una barrera existente."

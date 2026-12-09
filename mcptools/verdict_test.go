@@ -272,7 +272,7 @@ func TestCheckOrderReview(t *testing.T) {
 		result domain.CheckResult
 		text   string
 	}{
-		{"review", domain.CheckResult{Verdict: domain.VerdictReview, Passed: true, Reviews: reviewToolMarks()}, "check desk: review - 2 reason(s); submit_order would record awaiting_review without funds held"},
+		{"review", domain.CheckResult{Verdict: domain.VerdictReview, Passed: true, Reviews: reviewToolMarks()}, "check desk: review - 2 reason(s); if submit_order is permitted and the risk result is unchanged, it records awaiting_review without funds held"},
 		{"pass", domain.CheckResult{Verdict: domain.VerdictAccept, Passed: true}, "check desk: accept"},
 		{"reject", domain.CheckResult{Verdict: domain.VerdictReject, Rejects: []domain.OrderReject{{Code: "size"}}}, "check desk: reject - 1 reason(s)"},
 		{"reject with marks", domain.CheckResult{Verdict: domain.VerdictReject, Rejects: []domain.OrderReject{{Code: "size"}}, Reviews: reviewToolMarks()}, "check desk: reject - 1 reason(s)"},
