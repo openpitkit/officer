@@ -225,7 +225,12 @@ func handleUpsertMarketDataInstrument(svc backend.ControlPlane) http.HandlerFunc
 			ManualPrice:    *req.ManualPrice,
 			Enabled:        *req.Enabled,
 		}
-		if err := svc.UpsertMarketDataInstrument(r.Context(), instrument); err != nil {
+		missingAsset, err := missingAssetQuery(r, req.BaseAsset)
+		if err != nil {
+			httpx.WriteErr(w, err)
+			return
+		}
+		if err := svc.UpsertMarketDataInstrument(r.Context(), instrument, missingAsset); err != nil {
 			httpx.WriteErr(w, err)
 			return
 		}

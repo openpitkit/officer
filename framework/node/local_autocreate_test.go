@@ -82,6 +82,50 @@ func TestEnsureAccountRejectValidatesAccountIDBeforeExistence(t *testing.T) {
 	}
 }
 
+func vanishAfterFirstRead(t *testing.T, n *localNode, code string) {
+	t.Helper()
+	memory, ok := n.realm.(*memoryRealm)
+	if !ok {
+		t.Fatalf("realm %T, want the memory store", n.realm)
+	}
+	if _, err := memory.CreateAsset(context.Background(), domain.Asset{Code: code}); err != nil {
+		t.Fatal(err)
+	}
+	n.realm = &vanishingAssetRealm{RealmStore: memory, memory: memory, code: code}
+}
+
+func TestAdjustmentRechecksAssetBeforeCreatingAccount(t *testing.T) {
+	t.Parallel()
+	for _, policy := range []domain.MissingAssetPolicy{domain.MissingAssetCreate, domain.MissingAssetReject} {
+		t.Run(string(policy), func(t *testing.T) {
+			ctx := context.Background()
+			eng := newFakeEngine()
+			eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{BalanceResult: "10"}
+			n, realm := newTestNode(t, eng)
+			vanishAfterFirstRead(t, n, "XAU")
+			_, err := n.ApplyAdjustment(ctx, NewMutationKey(), "fresh", "", domain.AdjustmentRequest{
+				Type: domain.AdjustmentTypeDeposit, Asset: "XAU",
+				Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeDelta, Value: "10"},
+			}, domain.MissingAccountCreate, testCaller, policy)
+			if policy == domain.MissingAssetReject {
+				if !errors.Is(err, domain.ErrAssetMissing) {
+					t.Fatalf("adjustment error = %v, want ErrAssetMissing", err)
+				}
+				if _, ok, err := realm.GetAccount(ctx, "fresh"); err != nil || ok {
+					t.Fatalf("refused adjustment left account: ok=%v err=%v", ok, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, ok, err := realm.GetAsset(ctx, "XAU"); err != nil || !ok {
+				t.Fatalf("adjustment did not recreate XAU: ok=%v err=%v", ok, err)
+			}
+		})
+	}
+}
+
 func TestUpsertMarketDataInstrumentCreatesAssets(t *testing.T) {
 	t.Parallel()
 	n, realm := newTestNode(t, newFakeEngine())
@@ -95,11 +139,12 @@ func TestUpsertMarketDataInstrumentCreatesAssets(t *testing.T) {
 		t.Fatalf("CreateMarketDataInstance: %v", err)
 	}
 
+	vanishAfterFirstRead(t, n, "BTC")
 	instrument := domain.MarketDataInstrument{
 		Instance: instance.ExternalID, ExternalSymbol: "BTCUSDT",
 		BaseAsset: "BTC", QuoteAsset: "USDT", Enabled: true,
 	}
-	if err := n.UpsertMarketDataInstrument(ctx, NewMutationKey(), instrument, testCaller); err != nil {
+	if err := n.UpsertMarketDataInstrument(ctx, NewMutationKey(), instrument, testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("UpsertMarketDataInstrument: %v", err)
 	}
 	for _, code := range []string{"BTC", "USDT"} {
@@ -147,14 +192,14 @@ func TestUpsertInstrumentUnknownTargetCreatesNoAsset(t *testing.T) {
 	err = n.UpsertMarketDataInstrument(ctx, NewMutationKey(), domain.MarketDataInstrument{
 		Instance: unknown, ExternalSymbol: "BTCUSDT",
 		BaseAsset: "BTC", QuoteAsset: "USDT", Enabled: true,
-	}, testCaller)
+	}, testCaller, domain.MissingAssetCreate)
 	if !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("UpsertMarketDataInstrument(unknown instance) = %v, want ErrNotFound", err)
 	}
 	err = n.UpsertTradingInstrument(ctx, NewMutationKey(), domain.TradingInstrument{
 		Connection: unknown, ExternalSymbol: "ETHUSDT",
 		BaseAsset: "ETH", QuoteAsset: "USDT", Enabled: true,
-	}, testCaller)
+	}, testCaller, domain.MissingAssetCreate)
 	if !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("UpsertTradingInstrument(unknown connection) = %v, want ErrNotFound", err)
 	}
@@ -177,7 +222,7 @@ func TestUpsertTradingInstrumentCreatesAssets(t *testing.T) {
 		Connection: connection.ExternalID, ExternalSymbol: "BTCUSDT",
 		BaseAsset: "BTC", QuoteAsset: "USDT", Enabled: true,
 	}
-	if err := n.UpsertTradingInstrument(ctx, NewMutationKey(), instrument, testCaller); err != nil {
+	if err := n.UpsertTradingInstrument(ctx, NewMutationKey(), instrument, testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("UpsertTradingInstrument: %v", err)
 	}
 	for _, code := range []string{"BTC", "USDT"} {
@@ -317,7 +362,7 @@ func TestAutoCreateInheritsDefaultCurrencyWithoutAccountOverride(t *testing.T) {
 			},
 		},
 		domain.MissingAccountCreate,
-		testCaller,
+		testCaller, domain.MissingAssetCreate,
 	); err != nil {
 		t.Fatalf("ApplyAdjustment: %v", err)
 	}
@@ -384,7 +429,7 @@ func TestAutoCreatePublishesAccountWithoutRebuild(t *testing.T) {
 			},
 		},
 		domain.MissingAccountCreate,
-		testCaller,
+		testCaller, domain.MissingAssetCreate,
 	); err != nil {
 		t.Fatalf("ApplyAdjustment on fresh account: %v", err)
 	}

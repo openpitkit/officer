@@ -38,7 +38,7 @@ func seedHeldReviewNode(t *testing.T, n node.Node, mixed bool) domain.Order {
 	deposit, err := n.ApplyAdjustment(ctx, node.NewMutationKey(), "held-review-account", "held-review-deposit", domain.AdjustmentRequest{
 		Type: domain.AdjustmentTypeDeposit, Asset: "USD",
 		Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "500"},
-	}, domain.MissingAccountCreate, caller)
+	}, domain.MissingAccountCreate, caller, domain.MissingAssetCreate)
 	if err != nil || deposit.Accepted == nil {
 		t.Fatalf("deposit = %+v, %v", deposit, err)
 	}

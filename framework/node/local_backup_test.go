@@ -413,7 +413,7 @@ func TestLocalNode_RestoreBackupPublishesInsertedAccountOnline(t *testing.T) {
 			},
 		},
 		domain.MissingAccountReject,
-		testCaller,
+		testCaller, domain.MissingAssetCreate,
 	); err != nil {
 		t.Fatalf("ApplyAdjustment after restore: %v", err)
 	}
@@ -472,7 +472,7 @@ func TestLocalNode_RestoreBackupSettingsOnlyPublishesInsertedAssetOnline(
 			},
 		},
 		domain.MissingAccountReject,
-		testCaller,
+		testCaller, domain.MissingAssetCreate,
 	); err != nil {
 		t.Fatalf("ApplyAdjustment after settings restore: %v", err)
 	}
@@ -627,7 +627,7 @@ func TestLocalNode_RestoreBackupAssetOnlyRuntimeDeltaPublishesOnline(
 			},
 		},
 		domain.MissingAccountReject,
-		testCaller,
+		testCaller, domain.MissingAssetCreate,
 	); err != nil {
 		t.Fatalf("ApplyAdjustment after asset-only runtime restore: %v", err)
 	}

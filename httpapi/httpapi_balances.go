@@ -67,12 +67,17 @@ func handleSetBalanceRealizedPnl(svc backend.ControlPlane) http.HandlerFunc {
 		if !httpx.DecodeBody(w, r, &req) {
 			return
 		}
+		missingAsset, err := missingAssetQuery(r, req.Asset)
+		if err != nil {
+			httpx.WriteErr(w, err)
+			return
+		}
 		balance, err := svc.SetBalanceRealizedPnl(
 			r.Context(),
 			id,
 			req.Asset,
 			req.RealizedPnl,
-			missing,
+			missing, missingAsset,
 		)
 		if err != nil {
 			httpx.WriteErr(w, err)
@@ -85,7 +90,7 @@ func handleSetBalanceRealizedPnl(svc backend.ControlPlane) http.HandlerFunc {
 }
 
 // handleApplyAdjustment handles
-// POST /api/v1/accounts/{id}/adjustments?missingAccount=create|reject. A policy
+// POST /api/v1/accounts/{id}/adjustments with both registration choices. A policy
 // reject is a successful call: the rejected record is returned in the body.
 func handleApplyAdjustment(svc backend.ControlPlane) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -115,8 +120,13 @@ func handleApplyAdjustment(svc backend.ControlPlane) http.HandlerFunc {
 				return
 			}
 		}
+		missingAsset, err := missingAssetQuery(r, req.Asset)
+		if err != nil {
+			httpx.WriteErr(w, err)
+			return
+		}
 		record, err := svc.ApplyAdjustment(
-			r.Context(), id, externalID, httpx.FromAdjustmentRequestDTO(req), missing)
+			r.Context(), id, externalID, httpx.FromAdjustmentRequestDTO(req), missing, missingAsset)
 		if err != nil {
 			if errors.Is(err, domain.ErrNoChange) {
 				w.WriteHeader(http.StatusNoContent)

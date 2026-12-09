@@ -33,7 +33,7 @@ import (
 // error, and is persisted to the adjustment history and audit log like an
 // accepted one. missing is the caller's required choice for an account that does
 // not exist yet: register it with no group and no currency, or fail with
-// domain.ErrAccountMissing.
+// domain.ErrAccountMissing. missingAsset applies to the adjustment asset.
 //
 // externalID is the caller-supplied external id for the adjustment record. When
 // non-zero it is used verbatim and must be canonical; a duplicate is rejected by
@@ -44,6 +44,7 @@ func (s *Service) ApplyAdjustment(
 	externalID domain.ExternalID,
 	req domain.AdjustmentRequest,
 	missing domain.MissingAccountPolicy,
+	missingAsset domain.MissingAssetPolicy,
 ) (domain.AccountAdjustmentRecord, error) {
 	caller, err := auth.CallerFromContext(ctx)
 	if err != nil {
@@ -71,7 +72,7 @@ func (s *Service) ApplyAdjustment(
 		req.RealizedPnl = normalized
 	}
 	return s.node.ApplyAdjustment(
-		ctx, node.NewMutationKey(), scopedAccount, externalID, req, scopedMissing, caller,
+		ctx, node.NewMutationKey(), scopedAccount, externalID, req, scopedMissing, caller, missingAsset,
 	)
 }
 
@@ -85,6 +86,7 @@ func (s *Service) SetBalanceRealizedPnl(
 	asset string,
 	realizedPnl string,
 	missing domain.MissingAccountPolicy,
+	missingAsset domain.MissingAssetPolicy,
 ) (domain.Balance, error) {
 	caller, err := auth.CallerFromContext(ctx)
 	if err != nil {
@@ -117,7 +119,7 @@ func (s *Service) SetBalanceRealizedPnl(
 		asset,
 		normalized,
 		scopedMissing,
-		caller,
+		caller, missingAsset,
 	)
 }
 

@@ -162,7 +162,7 @@ type Json = Record<string, unknown>;
  */
 export type MissingAccountPolicy = "create" | "reject";
 
-/** Required for each write that names a currency or a limit asset. */
+/** Registration choice for writes naming an asset. */
 export type MissingAssetPolicy = "create" | "reject";
 
 function assetQuery(code: string, policy: MissingAssetPolicy): string {
@@ -1343,7 +1343,11 @@ function limitEndpointBody(
     );
   }
   const params = [];
-  if (limit.account) params.push(missingAccountQuery(missingAccount));
+  // Only an account-carrying scope names an account the backend could need to
+  // create or reject; a broker/asset/group scope must not send the parameter
+  // at all, since the backend ignores it there.
+  if (limit.account.trim() !== "")
+    params.push(missingAccountQuery(missingAccount));
   if (limit.asset && !isSpotFundsPnlPolicy(limit.policy))
     params.push(`missingAsset=${missingAsset}`);
   const query = params.length ? `?${params.join("&")}` : "";
@@ -2564,9 +2568,10 @@ async function upsertTradingInstrument(
   client: ApiClient,
   id: string,
   body: TradingInstrument,
+  missingAsset: MissingAssetPolicy,
 ): Promise<TradingSnapshot> {
   const v = await client.request(
-    `${client.baseUrl}/trading/connections/${encode(id)}/instruments`,
+    `${client.baseUrl}/trading/connections/${encode(id)}/instruments?missingAsset=${missingAsset}`,
     { method: "PUT", body },
   );
   return normalizeTradingSnapshot(v);
@@ -2789,9 +2794,10 @@ async function upsertMarketDataInstrument(
     manualPrice: string;
     enabled: boolean;
   },
+  missingAsset: MissingAssetPolicy,
 ): Promise<MarketDataStatus> {
   const v = await client.request(
-    `${client.baseUrl}/market-data/instances/${encode(id)}/instruments`,
+    `${client.baseUrl}/market-data/instances/${encode(id)}/instruments?missingAsset=${missingAsset}`,
     { method: "PUT", body },
   );
   const o = isObject(v) ? v : {};
@@ -3865,9 +3871,10 @@ async function setBalanceRealizedPnl(
   accountCode: string,
   body: BalanceRealizedPnlBody,
   missingAccount: MissingAccountPolicy,
+  missingAsset: MissingAssetPolicy,
 ): Promise<Balance> {
   const v = await client.request(
-    `${client.baseUrl}/accounts/${encode(accountCode)}/balances/realized-pnl?${missingAccountQuery(missingAccount)}`,
+    `${client.baseUrl}/accounts/${encode(accountCode)}/balances/realized-pnl?${missingAccountQuery(missingAccount)}&missingAsset=${missingAsset}`,
     {
       method: "PUT",
       body,
@@ -3883,9 +3890,10 @@ async function createAdjustment(
   accountCode: string,
   body: AdjustmentBody,
   missingAccount: MissingAccountPolicy,
+  missingAsset: MissingAssetPolicy,
 ): Promise<Adjustment | null> {
   const v = await client.request(
-    `${client.baseUrl}/accounts/${encode(accountCode)}/adjustments?${missingAccountQuery(missingAccount)}`,
+    `${client.baseUrl}/accounts/${encode(accountCode)}/adjustments?${missingAccountQuery(missingAccount)}&missingAsset=${missingAsset}`,
     {
       method: "POST",
       body,

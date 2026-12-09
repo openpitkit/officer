@@ -1846,6 +1846,7 @@ describe("Trading connections", () => {
           quoteAsset: "USD",
           enabled: true,
         },
+        "reject",
       );
       await waitFor(() => expect(symbol).toHaveValue(""));
       expect(base).toHaveValue("");
@@ -2421,6 +2422,7 @@ describe("Trading connections", () => {
         quoteAsset: "USD",
         enabled: true,
       },
+      "reject",
     );
     await waitFor(() =>
       expect(api.fetchTrading.mock.calls.length).toBeGreaterThan(
@@ -2448,6 +2450,7 @@ describe("Trading connections", () => {
           quoteAsset: "USD",
           enabled: true,
         },
+        "reject",
       ],
       [
         "alpaca-1",
@@ -2457,6 +2460,7 @@ describe("Trading connections", () => {
           quoteAsset: "USD",
           enabled: true,
         },
+        "reject",
       ],
     ]);
   });
@@ -2712,15 +2716,25 @@ describe("Trading connections", () => {
         quoteAsset: "USD",
         enabled: true,
       },
+      "reject",
     );
     expect(form.getByPlaceholderText("External symbol")).toHaveValue("AAPL");
     expect(api.fetchTrading.mock.calls.length).toBe(callsBeforeSave);
   });
 
-  // As on a market-data feed, the server creates an asset Officer does not
-  // know yet, so the panel saves once and creates nothing itself.
-  it("adds an instrument with an unknown asset in one save, as a feed does", async () => {
+  it("confirms both instrument assets before retrying the same mapping", async () => {
     const user = userEvent.setup();
+    const missing = new ApiError(
+      "missing BTC",
+      "asset_missing",
+      404,
+      undefined,
+      undefined,
+      "BTC",
+    );
+    api.upsertTradingInstrument
+      .mockRejectedValueOnce(missing)
+      .mockRejectedValueOnce(missing);
     renderTrading();
     const scope = await card();
     const form = within(scope.getByRole("region", { name: "Instruments" }));
@@ -2730,11 +2744,28 @@ describe("Trading connections", () => {
     await user.type(form.getByPlaceholderText("Base"), "BTC");
     await user.clear(quote);
     await user.type(quote, "USDT");
-    await user.click(form.getByRole("button", { name: "Add instrument" }));
+    const save = form.getByRole("button", { name: "Add instrument" });
+    const calls = api.fetchTrading.mock.calls.length;
+    await user.click(save);
+    const consent = await screen.findByRole("alertdialog");
+    await user.click(within(consent).getByRole("button", { name: "Cancel" }));
+    expect(api.fetchTrading.mock.calls).toHaveLength(calls);
+    expect(form.getByPlaceholderText("External symbol")).toHaveValue(
+      "BTC/USDT",
+    );
+    await user.click(save);
+    expect(await screen.findByRole("alertdialog")).toHaveTextContent(
+      "BTC, USDT",
+    );
+    expect(api.upsertTradingInstrument).toHaveBeenCalledTimes(2);
+    await user.click(
+      screen.getByRole("button", { name: "Create missing assets" }),
+    );
     await waitFor(() =>
       expect(form.getByPlaceholderText("External symbol")).toHaveValue(""),
     );
-    expect(api.upsertTradingInstrument).toHaveBeenCalledExactlyOnceWith(
+    expect(api.upsertTradingInstrument).toHaveBeenNthCalledWith(
+      1,
       "alpaca-1",
       {
         externalSymbol: "BTC/USDT",
@@ -2742,6 +2773,13 @@ describe("Trading connections", () => {
         quoteAsset: "USDT",
         enabled: true,
       },
+      "reject",
+    );
+    expect(api.upsertTradingInstrument).toHaveBeenNthCalledWith(
+      3,
+      "alpaca-1",
+      api.upsertTradingInstrument.mock.calls[0][1],
+      "create",
     );
     expect(api.createAsset).not.toHaveBeenCalled();
     expect(quote).toHaveValue("USD");
@@ -2784,6 +2822,7 @@ describe("Trading connections", () => {
         quoteAsset: "USD",
         enabled: false,
       },
+      "reject",
     );
     await waitFor(() =>
       expect(form.getByRole("button", { name: "Enabled" })).toBeInTheDocument(),
@@ -2833,6 +2872,7 @@ describe("Trading connections", () => {
     expect(api.upsertTradingInstrument).toHaveBeenCalledExactlyOnceWith(
       "alpaca-1",
       { ...instrument, enabled: false },
+      "reject",
     );
     await waitFor(() =>
       expect(api.fetchTrading.mock.calls.length).toBeGreaterThan(

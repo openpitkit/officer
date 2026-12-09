@@ -18,6 +18,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithApi as render } from "@/test/apiClient";
+import { deferred } from "@/test/deferred";
 import { I18nextProvider } from "react-i18next";
 import { MemoryRouter } from "react-router-dom";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1401,6 +1402,52 @@ describe("IB instrument persistence (full-map send)", () => {
       await screen.findByRole("button", { name: "IB Gateway" }),
     );
   }
+
+  it("keeps the IB draft and settings intact on cancelled asset consent", async () => {
+    const user = userEvent.setup();
+    const missing = new ApiError(
+      "missing AAPL",
+      "asset_missing",
+      404,
+      undefined,
+      undefined,
+      "AAPL",
+    );
+    const pending = deferred<void>();
+    upsertMock
+      .mockReturnValueOnce(pending.promise)
+      .mockRejectedValueOnce(missing);
+    fetchMarketDataMock.mockResolvedValue(status(ibInstance()));
+    renderMarketDataPage();
+    await waitForCard();
+    await user.click(screen.getByRole("button", { name: /add instrument/i }));
+    const dialog = within(await screen.findByRole("dialog"));
+    await user.type(dialog.getByLabelText("External symbol"), "AAPL");
+    await user.type(dialog.getByLabelText("Base"), "AAPL");
+    await user.type(dialog.getByLabelText("Currency"), "USD");
+    const save = dialog.getByRole("button", { name: /add instrument/i });
+    await user.click(save);
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("dialog")).toBeVisible();
+    await act(async () => pending.reject(missing));
+    const consent = await screen.findByRole("alertdialog");
+    expect(consent).toHaveTextContent("AAPL, USD");
+    await user.click(within(consent).getByRole("button", { name: "Cancel" }));
+    expect(updateSettingsMock).not.toHaveBeenCalled();
+    expect(upsertMock).toHaveBeenCalledTimes(1);
+    expect(dialog.getByLabelText("Base")).toHaveValue("AAPL");
+    await user.click(save);
+    await user.click(
+      await screen.findByRole("button", { name: "Create missing assets" }),
+    );
+    await waitFor(() => expect(updateSettingsMock).toHaveBeenCalledTimes(1));
+    const [, body] = upsertMock.mock.calls[0];
+    expect(upsertMock.mock.calls).toEqual([
+      ["ib-1", body, "reject"],
+      ["ib-1", body, "reject"],
+      ["ib-1", body, "create"],
+    ]);
+  });
 
   it("issues instrument upsert then a settings PUT carrying the full prior contracts map plus the new key", async () => {
     const user = userEvent.setup();

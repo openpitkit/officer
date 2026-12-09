@@ -358,7 +358,7 @@ func (b *Builder) Build(
 			return err
 		},
 		func(ctx context.Context, account domain.AccountID, id domain.ExternalID, req domain.AdjustmentRequest) error {
-			record, err := service.ApplyAdjustment(auth.ContextWithCaller(ctx, auth.SystemCaller()), account, id, req, domain.MissingAccountReject)
+			record, err := service.ApplyAdjustment(auth.ContextWithCaller(ctx, auth.SystemCaller()), account, id, req, domain.MissingAccountReject, domain.MissingAssetCreate)
 			if err == nil && record.Rejected != nil {
 				return fmt.Errorf("%s: %w", record.Rejected.Reason, trading.ErrAdjustmentRejected)
 			}

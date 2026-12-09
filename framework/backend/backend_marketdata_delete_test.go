@@ -84,6 +84,7 @@ func (n *marketDataDeleteTestNode) DeleteMarketDataInstrument(
 
 func (n *marketDataDeleteTestNode) UpsertMarketDataInstrument(
 	_ context.Context, _ node.MutationKey, instrument domain.MarketDataInstrument, _ domain.Caller,
+	_ domain.MissingAssetPolicy,
 ) error {
 	n.upsertCalls++
 	instrument.BaseAssetID = 1
@@ -286,7 +287,7 @@ func TestServiceUpsertMarketDataInstrumentDoesNotRestartMarketData(t *testing.T)
 		BaseAsset:      "AAPL",
 		QuoteAsset:     "USD",
 		Enabled:        true,
-	})
+	}, domain.MissingAssetCreate)
 	if err != nil {
 		t.Fatalf("UpsertMarketDataInstrument: %v", err)
 	}

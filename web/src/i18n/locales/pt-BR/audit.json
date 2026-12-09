@@ -101,6 +101,7 @@
     "delete_group_currency_refused": "Exclusão do grupo {{group}} com moeda {{currency}} recusada: {{refusal}}",
     "create_asset": "Criação do ativo {{asset}}",
     "auto_create_asset": "Criação automática do ativo {{asset}} por {{operation}}",
+    "create_asset_on_request": "Criação do ativo {{asset}} mediante solicitação em {{operation}}",
     "update_asset": "Atualização do ativo {{asset}}",
     "rename_asset_new_record": "Atualização do ativo {{from}} → {{to}} (registro sob o novo código)",
     "rename_asset_old_record": "Atualização do ativo {{from}} → {{to}} (registro sob o código anterior)",

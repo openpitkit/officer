@@ -272,16 +272,7 @@ func (n *localNode) ensureAccountCurrencyAssetRegisteredExclusive(
 			domain.ScopeAccount, account.String(), err,
 		))
 	}
-	if _, ok, err := n.realm.GetAsset(ctx, currency); err != nil {
-		return fmt.Errorf("read currency asset for registration: %w", err)
-	} else if ok {
-		return nil
-	}
-	if err := n.beginLiveIdentityPublication(); err != nil {
-		return err
-	}
-	defer n.endLiveIdentityPublication()
-	return n.ensureCurrencyAsset(ctx, currency, "set account currency", caller, missingAsset)
+	return n.registerRequestedAssetsExclusive(ctx, missingAsset, "set account currency", caller, currency)
 }
 
 func (n *localNode) administrativeCurrencyAsset(
@@ -419,7 +410,11 @@ func (n *localNode) setGroupCurrency(
 	if prevCurrency == currency {
 		return nil
 	}
-	if err := n.ensureCurrencyAsset(ctx, currency, operation, caller, missingAsset); err != nil {
+	assets, err := n.requestedAssets(ctx, missingAsset, currency)
+	if err != nil {
+		return err
+	}
+	if err := n.registerRequestedAssets(ctx, assets, operation, caller); err != nil {
 		return err
 	}
 	eng := n.currentEngine()
@@ -569,23 +564,6 @@ func (n *localNode) validateGroupCurrencyChange(
 	), domain.NewCurrencyChangeBlockedError(
 		domain.ScopeAccountGroup, code, guardErr,
 	))
-}
-
-func (n *localNode) ensureCurrencyAsset(
-	ctx context.Context,
-	currency string,
-	operation string,
-	caller domain.Caller,
-	missingAsset domain.MissingAssetPolicy,
-) error {
-	if missingAsset != domain.MissingAssetCreate {
-		return n.checkAssetRegistration(ctx, currency, missingAsset)
-	}
-	if currency == "" {
-		return nil
-	}
-	_, err := n.ensureAutoCreatedAsset(ctx, currency, operation, caller)
-	return err
 }
 
 func (n *localNode) guardGroupCurrencyChange(

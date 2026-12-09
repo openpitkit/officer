@@ -271,7 +271,7 @@ func (f *fakeService) CheckTradingConnection(_ context.Context, id string) (trad
 	return f.tradingCheck, f.tradingErr
 }
 
-func (f *fakeService) UpsertTradingInstrument(_ context.Context, inst domain.TradingInstrument) error {
+func (f *fakeService) UpsertTradingInstrument(_ context.Context, inst domain.TradingInstrument, _ domain.MissingAssetPolicy) error {
 	f.tradingCalls = append(f.tradingCalls, "instrument")
 	f.tradingInstrument = inst
 	return f.tradingErr
@@ -693,6 +693,7 @@ func (f *fakeService) DeleteMarketDataInstance(
 }
 func (f *fakeService) UpsertMarketDataInstrument(
 	_ context.Context, instrument domain.MarketDataInstrument,
+	_ domain.MissingAssetPolicy,
 ) error {
 	f.mdUpsertInstrument = instrument
 	f.mdCalls = append(f.mdCalls, "upsert-instrument:"+instrument.ExternalSymbol)
@@ -836,6 +837,7 @@ func (f *fakeService) DeleteGroup(_ context.Context, _ string, force bool) error
 func (f *fakeService) ApplyAdjustment(
 	_ context.Context, _ domain.AccountID, externalID domain.ExternalID,
 	_ domain.AdjustmentRequest, missing domain.MissingAccountPolicy,
+	_ domain.MissingAssetPolicy,
 ) (domain.AccountAdjustmentRecord, error) {
 	f.adjustmentExternalID = externalID
 	f.missingAccount = missing
@@ -844,6 +846,7 @@ func (f *fakeService) ApplyAdjustment(
 func (f *fakeService) SetBalanceRealizedPnl(
 	_ context.Context, account domain.AccountID, asset string, realizedPnl string,
 	missing domain.MissingAccountPolicy,
+	_ domain.MissingAssetPolicy,
 ) (domain.Balance, error) {
 	f.realizedPnlAsset = asset
 	f.realizedPnlValue = realizedPnl

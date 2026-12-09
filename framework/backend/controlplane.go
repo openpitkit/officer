@@ -175,7 +175,7 @@ type ControlPlane interface {
 		ctx context.Context, id, label, credentials string,
 	) error
 	DeleteMarketDataInstance(ctx context.Context, id string) error
-	UpsertMarketDataInstrument(ctx context.Context, instrument domain.MarketDataInstrument) error
+	UpsertMarketDataInstrument(ctx context.Context, instrument domain.MarketDataInstrument, missingAsset domain.MissingAssetPolicy) error
 	SetMarketDataInstrumentEnabled(
 		ctx context.Context, instanceID, externalSymbol string, enabled bool,
 	) error
@@ -194,7 +194,7 @@ type ControlPlane interface {
 	// only for a panel caller; a release build does not need it.
 	SetTradingConnectionEnabled(ctx context.Context, id string, enabled, nonReleaseConfirmed bool) error
 	CheckTradingConnection(ctx context.Context, id string) (trading.AccountInfo, error)
-	UpsertTradingInstrument(ctx context.Context, instrument domain.TradingInstrument) error
+	UpsertTradingInstrument(ctx context.Context, instrument domain.TradingInstrument, missingAsset domain.MissingAssetPolicy) error
 	DeleteTradingInstrument(ctx context.Context, connection, externalSymbol string) error
 	DeleteTradingConnection(ctx context.Context, connection string) error
 	VerifyTradingSymbol(ctx context.Context, id, external string) (TradingSymbolVerification, error)
@@ -229,6 +229,7 @@ type ControlPlane interface {
 		externalID domain.ExternalID,
 		req domain.AdjustmentRequest,
 		missing domain.MissingAccountPolicy,
+		missingAsset domain.MissingAssetPolicy,
 	) (domain.AccountAdjustmentRecord, error)
 	SetBalanceRealizedPnl(
 		ctx context.Context,
@@ -236,6 +237,7 @@ type ControlPlane interface {
 		asset string,
 		realizedPnl string,
 		missing domain.MissingAccountPolicy,
+		missingAsset domain.MissingAssetPolicy,
 	) (domain.Balance, error)
 	ListBalances(ctx context.Context, account domain.AccountID, asset string) ([]domain.Balance, error)
 	ListBalanceRows(

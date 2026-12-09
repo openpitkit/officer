@@ -101,7 +101,7 @@ func fundMissingAccount(
 			},
 		},
 		domain.MissingAccountCreate,
-		caller,
+		caller, domain.MissingAssetCreate,
 	); err != nil {
 		t.Fatalf("fund %q: %v", account, err)
 	}

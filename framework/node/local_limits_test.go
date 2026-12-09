@@ -295,8 +295,8 @@ func TestLocalNode_PutAssetRateLimitAutoCreatesUnknownAsset(t *testing.T) {
 	}
 	if len(rows) != 1 ||
 		rows[0].Asset != "GOLD" ||
-		!strings.Contains(rows[0].Detail.Text, "Asset GOLD created automatically by rate limit") {
-		t.Fatalf("create-asset audit rows = %+v, want limit auto-create", rows)
+		!strings.Contains(rows[0].Detail.Text, "Asset GOLD created on request by rate limit") {
+		t.Fatalf("create-asset audit rows = %+v, want creation on request", rows)
 	}
 }
 

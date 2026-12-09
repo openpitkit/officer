@@ -60,7 +60,7 @@ func TestLocalNode_ApplyAdjustmentHonorsSuppliedExternalID(t *testing.T) {
 			Mode: domain.AdjustmentModeDelta, Value: "100",
 		},
 	}
-	rec, err := n.ApplyAdjustment(ctx, NewMutationKey(), "acc-1", supplied, req, domain.MissingAccountCreate, testCaller)
+	rec, err := n.ApplyAdjustment(ctx, NewMutationKey(), "acc-1", supplied, req, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	if err != nil {
 		t.Fatalf("ApplyAdjustment: %v", err)
 	}
@@ -76,7 +76,7 @@ func TestLocalNode_ApplyAdjustmentHonorsSuppliedExternalID(t *testing.T) {
 	}
 
 	// A second adjustment reusing the supplied id conflicts.
-	_, err = n.ApplyAdjustment(ctx, NewMutationKey(), "acc-1", supplied, req, domain.MissingAccountCreate, testCaller)
+	_, err = n.ApplyAdjustment(ctx, NewMutationKey(), "acc-1", supplied, req, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	if !errors.Is(err, domain.ErrAlreadyExists) {
 		t.Fatalf("duplicate supplied id error = %v, want ErrAlreadyExists", err)
 	}
@@ -95,7 +95,7 @@ func TestLocalNode_ApplyAdjustmentNoChangeDoesNotPersist(t *testing.T) {
 			Type:    domain.AdjustmentTypeCorrection,
 			Asset:   "USD",
 			Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeDelta, Value: "0"},
-		}, domain.MissingAccountCreate, testCaller)
+		}, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	if !errors.Is(err, domain.ErrNoChange) {
 		t.Fatalf("ApplyAdjustment error = %v, want ErrNoChange", err)
 	}
@@ -154,7 +154,7 @@ func TestLocalNode_ApplyAdjustmentRefusesMissingOrUnknownType(t *testing.T) {
 					Type:    test.typ,
 					Asset:   "GOLD",
 					Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeDelta, Value: "100"},
-				}, domain.MissingAccountCreate, testCaller)
+				}, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 			if !errors.Is(err, domain.ErrInvalid) {
 				t.Fatalf("ApplyAdjustment(type %q) = %v, want ErrInvalid", test.typ, err)
 			}
@@ -208,7 +208,7 @@ func TestLocalNode_ApplyAdjustmentAuditCarriesTypeAndSuppliedID(t *testing.T) {
 			Type:    domain.AdjustmentTypeVenueFee,
 			Asset:   "USD",
 			Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeDelta, Value: "-1"},
-		}, domain.MissingAccountCreate, testCaller); err != nil {
+		}, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("ApplyAdjustment(venue fee): %v", err)
 	}
 	if _, err := n.ApplyAdjustment(ctx, NewMutationKey(), "acc-1", domain.ExternalID(""),
@@ -216,7 +216,7 @@ func TestLocalNode_ApplyAdjustmentAuditCarriesTypeAndSuppliedID(t *testing.T) {
 			Type:    domain.AdjustmentTypeDeposit,
 			Asset:   "USD",
 			Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeDelta, Value: "5"},
-		}, domain.MissingAccountCreate, testCaller); err != nil {
+		}, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("ApplyAdjustment(deposit): %v", err)
 	}
 
@@ -250,7 +250,7 @@ func TestLocalNode_ApplyAdjustmentRejectsAverageOnlyForMissingBalance(t *testing
 	seedTestAccount(t, st, "acc-1")
 
 	_, err := n.ApplyAdjustment(ctx, NewMutationKey(), "acc-1", domain.ExternalID(""),
-		domain.AdjustmentRequest{Type: domain.AdjustmentTypeCorrection, Asset: "USD", AverageEntryPrice: "1"}, domain.MissingAccountCreate, testCaller)
+		domain.AdjustmentRequest{Type: domain.AdjustmentTypeCorrection, Asset: "USD", AverageEntryPrice: "1"}, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	if !errors.Is(err, domain.ErrNoChange) {
 		t.Fatalf("ApplyAdjustment error = %v, want ErrNoChange", err)
 	}
@@ -282,7 +282,7 @@ func TestLocalNode_ApplyAdjustmentDoesNotInventRealizedPnl(t *testing.T) {
 			Type:  domain.AdjustmentTypeCorrection,
 			Asset: "BTC", AverageEntryPrice: "99",
 			Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "1"},
-		}, domain.MissingAccountCreate, testCaller)
+		}, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	if err != nil {
 		t.Fatalf("ApplyAdjustment: %v", err)
 	}
@@ -422,7 +422,7 @@ func TestLocalNode_ApplyAdjustmentDoesNotReplayStoredRealizedPnl(t *testing.T) {
 			Type:  domain.AdjustmentTypeCorrection,
 			Asset: "USD", AverageEntryPrice: "101",
 			Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "1"},
-		}, domain.MissingAccountCreate, testCaller)
+		}, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	if err != nil {
 		t.Fatalf("ApplyAdjustment: %v", err)
 	}
@@ -479,7 +479,7 @@ func TestLocalNode_SetBalanceRealizedPnlPersistsAdjustmentRecord(t *testing.T) {
 		"acc-1",
 		"USD",
 		"-12.50",
-		domain.MissingAccountCreate, testCaller,
+		domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate,
 	)
 	if err != nil {
 		t.Fatalf("SetBalanceRealizedPnl: %v", err)
@@ -545,7 +545,7 @@ func TestLocalNode_SetBalanceRealizedPnlKeepsAccountCurrencyAfterDeletingFinalRo
 	}
 
 	balance, err := n.SetBalanceRealizedPnl(
-		ctx, NewMutationKey(), "acc-1", "USD", "0", domain.MissingAccountCreate, testCaller,
+		ctx, NewMutationKey(), "acc-1", "USD", "0", domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate,
 	)
 	if err != nil {
 		t.Fatalf("SetBalanceRealizedPnl: %v", err)
@@ -587,7 +587,7 @@ func TestLocalNode_SetBalanceRealizedPnlClearsOnlyPositionHalt(t *testing.T) {
 		"acc-1",
 		"USD",
 		"5",
-		domain.MissingAccountCreate, testCaller,
+		domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate,
 	)
 	if err != nil {
 		t.Fatalf("SetBalanceRealizedPnl: %v", err)
@@ -639,7 +639,7 @@ func TestLocalNode_RealizedPnlPersistenceUsesOneWriterPerRequest(t *testing.T) {
 			Asset:       "USD",
 			RealizedPnl: "-12.50",
 			Balance:     &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "10"},
-		}, domain.MissingAccountCreate, testCaller)
+		}, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	if err != nil {
 		t.Fatalf("ApplyAdjustment: %v", err)
 	}
@@ -669,7 +669,7 @@ func TestLocalNode_RealizedPnlPersistenceUsesOneWriterPerRequest(t *testing.T) {
 		RealizedPnlDelta:  "5.25",
 		RealizedPnlResult: "5.25",
 	}
-	balance, err := n.SetBalanceRealizedPnl(ctx, NewMutationKey(), "acc-1", "JPY", "5.25", domain.MissingAccountCreate, testCaller)
+	balance, err := n.SetBalanceRealizedPnl(ctx, NewMutationKey(), "acc-1", "JPY", "5.25", domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	if err != nil {
 		t.Fatalf("SetBalanceRealizedPnl(create): %v", err)
 	}
@@ -688,7 +688,7 @@ func TestLocalNode_RealizedPnlPersistenceUsesOneWriterPerRequest(t *testing.T) {
 		RealizedPnlDelta:  "-5.25",
 		RealizedPnlResult: "0",
 	}
-	balance, err = n.SetBalanceRealizedPnl(ctx, NewMutationKey(), "acc-1", "JPY", "0", domain.MissingAccountCreate, testCaller)
+	balance, err = n.SetBalanceRealizedPnl(ctx, NewMutationKey(), "acc-1", "JPY", "0", domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	if err != nil {
 		t.Fatalf("SetBalanceRealizedPnl(zero): %v", err)
 	}
@@ -779,7 +779,7 @@ func TestLocalNode_ApplyAdjustmentNoEngineChangePersistsNothing(t *testing.T) {
 			Asset:       "USD",
 			RealizedPnl: "-12.50",
 			Balance:     &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "0"},
-		}, domain.MissingAccountCreate, testCaller)
+		}, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	if !errors.Is(err, domain.ErrNoChange) {
 		t.Fatalf("ApplyAdjustment(no engine outcome) = %v, want ErrNoChange", err)
 	}
@@ -795,7 +795,7 @@ func TestLocalNode_ApplyAdjustmentNoEngineChangePersistsNothing(t *testing.T) {
 			Type:    domain.AdjustmentTypeCorrection,
 			Asset:   "USD",
 			Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeDelta, Value: "0"},
-		}, domain.MissingAccountCreate, testCaller)
+		}, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	if !errors.Is(err, domain.ErrNoChange) {
 		t.Fatalf("pure no-op error = %v, want ErrNoChange", err)
 	}
@@ -839,7 +839,7 @@ func TestLocalNode_ApplyAdjustmentStoreFailureFatalsWithoutCompensation(t *testi
 			Asset:             "USD",
 			AverageEntryPrice: "99",
 			Balance:           &domain.AdjustmentAmount{Mode: domain.AdjustmentModeDelta, Value: "5"},
-		}, domain.MissingAccountCreate, testCaller)
+		}, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	if !errors.Is(err, storeErr) {
 		t.Fatalf("ApplyAdjustment error = %v, want store failure", err)
 	}
@@ -909,7 +909,7 @@ func TestLocalNode_ApplyAdjustmentRecoveredPersistencePanicFatals(t *testing.T) 
 			},
 		},
 		domain.MissingAccountCreate,
-		testCaller,
+		testCaller, domain.MissingAssetCreate,
 	)
 	if !errors.Is(err, cause) || !strings.Contains(err.Error(), cause.Error()) {
 		t.Fatalf("ApplyAdjustment = %v, want panic cause", err)
@@ -940,7 +940,7 @@ func TestLocalNode_ApplyAdjustmentGeneratesExternalIDWhenAbsent(t *testing.T) {
 		Balance: &domain.AdjustmentAmount{
 			Mode: domain.AdjustmentModeDelta, Value: "100",
 		},
-	}, domain.MissingAccountCreate, testCaller)
+	}, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	if err != nil {
 		t.Fatalf("ApplyAdjustment: %v", err)
 	}
@@ -969,7 +969,7 @@ func TestLocalNode_ApplyAdjustmentRejectedIsRecorded(t *testing.T) {
 			Type:    domain.AdjustmentTypeDeposit,
 			Asset:   "USD",
 			Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeDelta, Value: "100"},
-		}, domain.MissingAccountCreate, testCaller)
+		}, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	if err != nil {
 		t.Fatalf("ApplyAdjustment: %v", err)
 	}
@@ -1020,7 +1020,7 @@ func TestLocalNode_ApplyAdjustmentAutoCreatesUnknownAccount(t *testing.T) {
 			Type:    domain.AdjustmentTypeDeposit,
 			Asset:   "USD",
 			Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "100"},
-		}, domain.MissingAccountCreate, testCaller)
+		}, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	if err != nil {
 		t.Fatalf("ApplyAdjustment: %v", err)
 	}
@@ -1076,7 +1076,7 @@ func TestLocalNode_ApplyAdjustmentAutoCreateThenReject(t *testing.T) {
 			Type:    domain.AdjustmentTypeDeposit,
 			Asset:   "USD",
 			Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeDelta, Value: "100"},
-		}, domain.MissingAccountCreate, testCaller)
+		}, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	if err != nil {
 		t.Fatalf("ApplyAdjustment: %v", err)
 	}
@@ -1121,7 +1121,7 @@ func TestLocalNode_ApplyAdjustmentRejectsMalformedAccountID(t *testing.T) {
 			Type:    domain.AdjustmentTypeDeposit,
 			Asset:   "GOLD",
 			Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeDelta, Value: "100"},
-		}, domain.MissingAccountCreate, testCaller)
+		}, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	if !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("ApplyAdjustment(malformed) = %v, want ErrInvalid", err)
 	}
@@ -1150,7 +1150,7 @@ func TestLocalNode_ApplyAdjustmentAutoCreatesUnknownAsset(t *testing.T) {
 			Type:    domain.AdjustmentTypeDeposit,
 			Asset:   "GOLD",
 			Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "100"},
-		}, domain.MissingAccountCreate, testCaller)
+		}, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	if err != nil {
 		t.Fatalf("ApplyAdjustment: %v", err)
 	}
@@ -1175,7 +1175,7 @@ func TestLocalNode_ApplyAdjustmentAutoCreatesUnknownAsset(t *testing.T) {
 	}
 	if len(createRows) != 1 ||
 		createRows[0].Asset != "GOLD" ||
-		!strings.Contains(createRows[0].Detail.Text, "Asset GOLD created automatically by adjustment") {
+		!strings.Contains(createRows[0].Detail.Text, "Asset GOLD created on request by adjustment") {
 		t.Fatalf("create-asset audit rows = %+v, want one for GOLD", createRows)
 	}
 }
@@ -1200,7 +1200,7 @@ func TestLocalNode_ApplyAdjustmentAutoCreateAssetThenReject(t *testing.T) {
 			Type:    domain.AdjustmentTypeDeposit,
 			Asset:   "GOLD",
 			Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeDelta, Value: "100"},
-		}, domain.MissingAccountCreate, testCaller)
+		}, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	if err != nil {
 		t.Fatalf("ApplyAdjustment: %v", err)
 	}
@@ -1250,7 +1250,7 @@ func TestLocalNode_ApplyAdjustmentRejectsMalformedAsset(t *testing.T) {
 			Type:    domain.AdjustmentTypeDeposit,
 			Asset:   bad,
 			Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeDelta, Value: "100"},
-		}, domain.MissingAccountCreate, testCaller)
+		}, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	if !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("ApplyAdjustment(malformed asset) = %v, want ErrInvalid", err)
 	}
@@ -1286,7 +1286,7 @@ func TestLocalNode_ApplyAdjustmentPersistsEngineRealizedPnl(t *testing.T) {
 			AverageEntryPrice: "77",
 			RealizedPnl:       "-12.5",
 			Balance:           &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "10"},
-		}, domain.MissingAccountCreate, testCaller)
+		}, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	if err != nil {
 		t.Fatalf("ApplyAdjustment: %v", err)
 	}
@@ -1335,7 +1335,7 @@ func TestLocalNode_ApplyAdjustmentPersistsEngineRealizedPnlAbsolute(t *testing.T
 			Type:    domain.AdjustmentTypeCorrection,
 			Asset:   "USD",
 			Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "10"},
-		}, domain.MissingAccountCreate, testCaller)
+		}, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	if err != nil {
 		t.Fatalf("ApplyAdjustment: %v", err)
 	}
@@ -1369,7 +1369,7 @@ func TestLocalNode_ApplyAdjustmentRejectsEmptyAssetOnRealizedPnlOnly(t *testing.
 	seedTestAccount(t, st, "acc-1")
 
 	_, err := n.ApplyAdjustment(ctx, NewMutationKey(), "acc-1", domain.ExternalID(""),
-		domain.AdjustmentRequest{Type: domain.AdjustmentTypeCorrection, Asset: "", RealizedPnl: "10"}, domain.MissingAccountCreate, testCaller)
+		domain.AdjustmentRequest{Type: domain.AdjustmentTypeCorrection, Asset: "", RealizedPnl: "10"}, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	if !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("ApplyAdjustment(empty asset) = %v, want ErrInvalid", err)
 	}
@@ -1414,7 +1414,7 @@ func TestLocalNode_ApplyAdjustmentMirrorsEngineAccountBlock(t *testing.T) {
 
 	if _, err := n.ApplyAdjustment(ctx, NewMutationKey(), "acc-1", domain.ExternalID(""),
 		domain.AdjustmentRequest{Type: domain.AdjustmentTypeCorrection, Asset: "USD", RealizedPnl: "-500"},
-		domain.MissingAccountCreate, testCaller); err != nil {
+		domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("ApplyAdjustment: %v", err)
 	}
 
@@ -1462,7 +1462,7 @@ func TestLocalNode_ApplyAdjustmentMirrorsBlockWithoutOutcome(t *testing.T) {
 	seedTestAccount(t, st, "acc-1")
 
 	_, err := n.ApplyAdjustment(ctx, NewMutationKey(), "acc-1", domain.ExternalID(""),
-		domain.AdjustmentRequest{Type: domain.AdjustmentTypeCorrection, Asset: "USD", RealizedPnl: "-500"}, domain.MissingAccountCreate, testCaller)
+		domain.AdjustmentRequest{Type: domain.AdjustmentTypeCorrection, Asset: "USD", RealizedPnl: "-500"}, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	if !errors.Is(err, domain.ErrNoChange) {
 		t.Fatalf("ApplyAdjustment = %v, want ErrNoChange", err)
 	}
@@ -1490,7 +1490,7 @@ func TestLocalNode_ApplyAdjustmentWithoutBlocksLeavesBlockState(t *testing.T) {
 			Type:    domain.AdjustmentTypeDeposit,
 			Asset:   "USD",
 			Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeDelta, Value: "100"},
-		}, domain.MissingAccountCreate, testCaller); err != nil {
+		}, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("ApplyAdjustment: %v", err)
 	}
 

@@ -330,7 +330,7 @@ func TestDailyResetPartialRetryRetainsSuccessfulAccountAfterRename(t *testing.T)
 		if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: code, Currency: "USD"}, caller, domain.MissingAssetCreate); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := n.ApplyAdjustment(ctx, node.NewMutationKey(), code, "", domain.AdjustmentRequest{Type: domain.AdjustmentTypeCorrection, Asset: "BTC", Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "2"}, AverageEntryPrice: "100"}, domain.MissingAccountReject, caller); err != nil {
+		if _, err := n.ApplyAdjustment(ctx, node.NewMutationKey(), code, "", domain.AdjustmentRequest{Type: domain.AdjustmentTypeCorrection, Asset: "BTC", Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "2"}, AverageEntryPrice: "100"}, domain.MissingAccountReject, caller, domain.MissingAssetCreate); err != nil {
 			t.Fatal(err)
 		}
 		taskFill(t, n, code, "88")
@@ -596,7 +596,7 @@ func TestDailyResetOverwriteRestoresEarlierFailureAndAccountEvidence(t *testing.
 		if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: code, Currency: "USD"}, caller, domain.MissingAssetCreate); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := n.ApplyAdjustment(ctx, node.NewMutationKey(), code, "", domain.AdjustmentRequest{Type: domain.AdjustmentTypeCorrection, Asset: "BTC", Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "3"}, AverageEntryPrice: "100"}, domain.MissingAccountReject, caller); err != nil {
+		if _, err := n.ApplyAdjustment(ctx, node.NewMutationKey(), code, "", domain.AdjustmentRequest{Type: domain.AdjustmentTypeCorrection, Asset: "BTC", Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "3"}, AverageEntryPrice: "100"}, domain.MissingAccountReject, caller, domain.MissingAssetCreate); err != nil {
 			t.Fatal(err)
 		}
 		taskFill(t, n, code, "88")

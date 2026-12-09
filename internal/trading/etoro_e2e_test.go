@@ -107,7 +107,7 @@ func newEtoroRuntimeTest(t *testing.T) *etoroRuntimeTest {
 		funding, err := h.n.ApplyAdjustment(ctx, node.NewMutationKey(), "desk", id, domain.AdjustmentRequest{
 			Type: domain.AdjustmentTypeDeposit, Asset: asset, AverageEntryPrice: "1", RealizedPnl: "0",
 			Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: amount},
-		}, domain.MissingAccountReject, h.caller)
+		}, domain.MissingAccountReject, h.caller, domain.MissingAssetCreate)
 		h.must(err)
 		if funding.Accepted == nil {
 			t.Fatalf("funding rejected: %+v", funding)

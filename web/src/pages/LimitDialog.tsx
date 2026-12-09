@@ -169,10 +169,12 @@ function DurationPicker({
   id,
   value,
   onChange,
+  disabled,
 }: {
   id: string;
   value: string; // Go-duration string (may be empty)
   onChange: (goStr: string) => void;
+  disabled: boolean;
 }) {
   const { t } = useTranslation("policies");
   const { t: tc } = useTranslation();
@@ -219,6 +221,7 @@ function DurationPicker({
         />
         <Select
           value={parts.unit}
+          disabled={disabled}
           onValueChange={(v) => update({ ...parts, unit: v as DurationUnit })}
         >
           <SelectTrigger className="flex-1">
@@ -380,8 +383,6 @@ export function LimitDialog({
   const [busy, setBusy] = useState(false);
   const [choosingPolicy, setChoosingPolicy] = useState(editing === null);
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [missingAccountConfirmOpen, setMissingAccountConfirmOpen] =
-    useState(false);
   const [dialogAccountSuggestions, setDialogAccountSuggestions] = useState<
     Account[]
   >([]);
@@ -423,9 +424,7 @@ export function LimitDialog({
       setForm(editing ? fromLimit(editing) : emptyForm(seededAccount));
       setChoosingPolicy(editing === null);
       setError(null);
-      setBusy(false);
       setConfirmOpen(false);
-      setMissingAccountConfirmOpen(false);
       setDialogAccountSuggestions([]);
     }
   }, [open, editing, seededAccount]);
@@ -608,8 +607,9 @@ export function LimitDialog({
     void submit();
   };
 
-  const registration = useAssetConfirmation();
-  const [accountRetry, setAccountRetry] = useState<(() => void) | null>(null);
+  // An account lookup can change the candidate currency during a write.
+  const snapshot = JSON.stringify([open, form, choosingPolicy, isEdit]);
+  const registration = useAssetConfirmation(snapshot);
   const submit = async (
     missingAccount: MissingAccountPolicy = "reject",
     missingAsset: MissingAssetPolicy = "reject",
@@ -619,41 +619,35 @@ export function LimitDialog({
       setConfirmOpen(false);
       return;
     }
+    const current = registration.begin();
     setBusy(true);
     setError(null);
     try {
       const saveLimit = isEdit ? putLimit : addLimit;
       await saveLimit(candidate, missingAccount, missingAsset);
-      setConfirmOpen(false);
-      setMissingAccountConfirmOpen(false);
-      onOpenChange(false);
+      if (current()) {
+        setConfirmOpen(false);
+        onOpenChange(false);
+      }
       onSaved();
     } catch (err) {
+      if (!current()) return;
       if (
-        missingAsset === "reject" &&
-        registration.ask(
+        registration.askWrite(
           err,
+          candidate.account,
           candidate.asset,
-          () => void submit(missingAccount, "create"),
+          missingAccount,
+          missingAsset,
+          submit,
+          "policies",
         )
       ) {
         setConfirmOpen(false);
-        setMissingAccountConfirmOpen(false);
-        setBusy(false);
-        return;
-      }
-      if (
-        missingAccount === "reject" &&
-        err instanceof ApiError &&
-        err.code === "account_missing"
-      ) {
-        setConfirmOpen(false);
-        setAccountRetry(() => () => void submit("create", missingAsset));
-        setMissingAccountConfirmOpen(true);
-        setBusy(false);
         return;
       }
       setError(errMessage(err));
+    } finally {
       setBusy(false);
     }
   };
@@ -692,7 +686,7 @@ export function LimitDialog({
             />
           ) : (
             <>
-              <div className="flex flex-col gap-y-4">
+              <fieldset disabled={busy} className="flex flex-col gap-y-4">
                 {isSpotFundsPnl && (
                   <p className="text-xs text-muted-lt">
                     {form.policy === "spot_funds_pnl_bounds_kill_switch"
@@ -733,7 +727,7 @@ export function LimitDialog({
                     <Select
                       value={form.scope}
                       onValueChange={setScope}
-                      disabled={isEdit}
+                      disabled={isEdit || busy}
                     >
                       <SelectTrigger>
                         <SelectValue />
@@ -904,6 +898,7 @@ export function LimitDialog({
                             id={`kind-${kind}`}
                             value={form.values[kind] ?? ""}
                             onChange={(v) => setValue(kind, v)}
+                            disabled={busy}
                           />
                         ) : isCurrency ? (
                           <>
@@ -1018,7 +1013,7 @@ export function LimitDialog({
                     onDismiss={() => setError(null)}
                   />
                 )}
-              </div>
+              </fieldset>
 
               <DialogFooter>
                 <Button
@@ -1065,40 +1060,6 @@ export function LimitDialog({
               disabled={busy}
             >
               {t("restartConfirm.confirm")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-      <AlertDialog
-        open={missingAccountConfirmOpen}
-        onOpenChange={setMissingAccountConfirmOpen}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t("missingAccountConfirm.title")}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {t("missingAccountConfirm.description", {
-                account: candidate.account,
-              })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          {error && (
-            <ErrorBanner message={error} onDismiss={() => setError(null)} />
-          )}
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={busy}>
-              {tc("actions.cancel")}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              onClick={(e) => {
-                e.preventDefault();
-                accountRetry?.();
-              }}
-              disabled={busy}
-            >
-              {t("missingAccountConfirm.confirm")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

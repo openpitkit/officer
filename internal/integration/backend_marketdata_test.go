@@ -1158,7 +1158,7 @@ func TestService_ApplyAdjustmentHonorsSuppliedExternalID(t *testing.T) {
 
 	supplied := mdID("supplied-adj-id")
 	rec, err := svc.ApplyAdjustment(
-		systemCtx(), "acc-1", supplied, sampleAdjustmentRequest(), domain.MissingAccountCreate)
+		systemCtx(), "acc-1", supplied, sampleAdjustmentRequest(), domain.MissingAccountCreate, domain.MissingAssetCreate)
 	if err != nil {
 		t.Fatalf("ApplyAdjustment: %v", err)
 	}
@@ -1177,7 +1177,7 @@ func TestService_ApplyAdjustmentGeneratesExternalIDWhenAbsent(t *testing.T) {
 	svc, fn := newTestService(t)
 
 	rec, err := svc.ApplyAdjustment(
-		systemCtx(), "acc-1", domain.ExternalID(""), sampleAdjustmentRequest(), domain.MissingAccountCreate)
+		systemCtx(), "acc-1", domain.ExternalID(""), sampleAdjustmentRequest(), domain.MissingAccountCreate, domain.MissingAssetCreate)
 	if err != nil {
 		t.Fatalf("ApplyAdjustment: %v", err)
 	}
@@ -1198,7 +1198,7 @@ func TestService_ApplyAdjustmentDuplicateSuppliedIDConflicts(t *testing.T) {
 	fn.adjustmentErr = fmt.Errorf("append adjustment: %w", domain.ErrAlreadyExists)
 
 	_, err := svc.ApplyAdjustment(
-		systemCtx(), "acc-1", mdID("dup-adj-id"), sampleAdjustmentRequest(), domain.MissingAccountCreate)
+		systemCtx(), "acc-1", mdID("dup-adj-id"), sampleAdjustmentRequest(), domain.MissingAccountCreate, domain.MissingAssetCreate)
 	if !errors.Is(err, domain.ErrAlreadyExists) {
 		t.Fatalf("duplicate supplied id error = %v, want ErrAlreadyExists", err)
 	}

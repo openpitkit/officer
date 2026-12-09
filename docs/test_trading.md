@@ -38,14 +38,15 @@ The operator prepares the following before an agent sends orders:
 
 1. Create a dedicated test account, or a dedicated account group and its member
    accounts. Set the account currency and fund the account with paper balances.
-   The scenarios below use `BTC/USD`. Create the account with `POST /accounts`:
+   The scenarios below use `BTC/USD`. Create the account with
+   `POST /accounts?missingAsset=create`:
 
    ```json
    {"code": "ACCOUNT_CODE", "currency": "USD"}
    ```
 
    Fund it before trading setup with
-   `POST /accounts/ACCOUNT_CODE/adjustments?missingAccount=reject`:
+   `POST /accounts/ACCOUNT_CODE/adjustments?missingAccount=reject&missingAsset=create`:
 
    ```json
    {
@@ -84,7 +85,7 @@ The operator prepares the following before an agent sends orders:
    ```
 
    It answers `201`; save `instance.id` as `INSTANCE_ID`. Add the instrument
-   with `PUT /market-data/instances/INSTANCE_ID/instruments`:
+   with `PUT /market-data/instances/INSTANCE_ID/instruments?missingAsset=create`:
 
    ```json
    {
@@ -487,8 +488,8 @@ trade. A quote that becomes stale during the wait similarly refuses with
 `test_quote_stale`. There is no automatic retry on the next quote.
 
 To continue testing, add the instrument row again with
-`PUT /market-data/instances/INSTANCE_ID/instruments` and the setup body, then
-call `POST /market-data/restart`.
+`PUT /market-data/instances/INSTANCE_ID/instruments?missingAsset=create` and
+the setup body, then call `POST /market-data/restart`.
 
 ## Waits and restarts
 

@@ -203,6 +203,7 @@ func (n *tradingTestNode) ListTradingInstruments(_ context.Context, id domain.Ex
 func (n *tradingTestNode) UpsertTradingInstrument(
 	_ context.Context, _ node.MutationKey,
 	inst domain.TradingInstrument, caller domain.Caller,
+	_ domain.MissingAssetPolicy,
 ) error {
 	if err := n.write("instrument", caller); err != nil {
 		return err
@@ -1616,7 +1617,7 @@ func TestTradingMutations(t *testing.T) {
 	n.connections = []domain.TradingConnection{tradingTestConnection()}
 	ctx := auth.ContextWithCaller(context.Background(), domain.Caller{Source: domain.SourceAPI, Principal: "operator"})
 	inst := domain.TradingInstrument{Connection: "connection-1", ExternalSymbol: " AAPL ", BaseAsset: " AAPL ", QuoteAsset: " USD ", Enabled: true}
-	if err := s.UpsertTradingInstrument(ctx, inst); err != nil {
+	if err := s.UpsertTradingInstrument(ctx, inst, domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 	if n.instruments[0].ExternalSymbol != "AAPL" || n.instruments[0].BaseAsset != "AAPL" || n.instruments[0].QuoteAsset != "USD" {
@@ -1626,7 +1627,7 @@ func TestTradingMutations(t *testing.T) {
 		t.Fatal("instrument deletion failed")
 	}
 	inst.BaseAsset = "USD"
-	if err := s.UpsertTradingInstrument(ctx, inst); !errors.Is(err, domain.ErrInvalid) {
+	if err := s.UpsertTradingInstrument(ctx, inst, domain.MissingAssetCreate); !errors.Is(err, domain.ErrInvalid) {
 		t.Fatal("invalid instrument accepted")
 	}
 	if err := s.DeleteTradingInstrument(ctx, "connection-1", " "); !errors.Is(err, domain.ErrInvalid) {
@@ -1664,7 +1665,7 @@ func tradingTestCalls(s *Service, ctx context.Context) map[string]func() error {
 		"enable": func() error { return s.SetTradingConnectionEnabled(ctx, "connection-1", true, false) },
 		"check":  func() error { _, err := s.CheckTradingConnection(ctx, "connection-1"); return err },
 		"instrument": func() error {
-			return s.UpsertTradingInstrument(ctx, domain.TradingInstrument{Connection: "connection-1", ExternalSymbol: "AAPL", BaseAsset: "AAPL", QuoteAsset: "USD"})
+			return s.UpsertTradingInstrument(ctx, domain.TradingInstrument{Connection: "connection-1", ExternalSymbol: "AAPL", BaseAsset: "AAPL", QuoteAsset: "USD"}, domain.MissingAssetCreate)
 		},
 		"delete-instrument": func() error { return s.DeleteTradingInstrument(ctx, "connection-1", "AAPL") },
 		"verify":            func() error { _, err := s.VerifyTradingSymbol(ctx, "connection-1", "AAPL"); return err },

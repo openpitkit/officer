@@ -15,6 +15,7 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import { useAssetConfirmation } from "@/components/useAssetConfirmation";
 import {
   settingString,
   isOptionalInt64,
@@ -2154,7 +2155,7 @@ export function InstanceCard({
             onOpenChange={(next) => {
               if (next) {
                 setInstrumentDialogOpen(true);
-              } else {
+              } else if (!busy) {
                 closeInstrumentDialog();
               }
             }}
@@ -2547,14 +2548,20 @@ export function MarketData() {
   const pairUsageMap =
     load.state === "ready" ? buildPairUsageMap(load.data.instances) : {};
 
+  const registration = useAssetConfirmation();
+  const saveInstrument = (id: string, draft: InstrumentDraft) =>
+    registration.instrument(draft, (policy) =>
+      upsertMarketDataInstrument(id, draft, policy),
+    );
+
   const run = async (
-    fn: () => Promise<void>,
+    fn: () => Promise<void | boolean>,
     options: { reload?: boolean } = {},
   ): Promise<boolean> => {
     setBusy(true);
     setMutationError("");
     try {
-      await fn();
+      if ((await fn()) === false) return false;
       if (options.reload !== false) {
         reload();
       }
@@ -2630,13 +2637,14 @@ export function MarketData() {
   ) =>
     run(async () => {
       const externalSymbol = draft.externalSymbol.trim();
-      await upsertMarketDataInstrument(instance.id, {
+      const saved = await saveInstrument(instance.id, {
         externalSymbol,
         baseAsset: draft.baseAsset.trim(),
         quoteAsset: draft.quoteAsset.trim(),
         manualPrice: "",
         enabled: draft.enabled,
       });
+      if (!saved) return false;
       const contracts = {
         ...readIBContractsFromInstance(instance),
         [externalSymbol]: contract,
@@ -2734,6 +2742,7 @@ export function MarketData() {
         </>
       }
     >
+      {registration.dialog}
       <div className="flex items-center gap-2">
         <div className="min-w-0 flex-1">
           {canCreate && (
@@ -2844,11 +2853,7 @@ export function MarketData() {
                 setDeleteInstanceTarget(target);
               }}
               onUpsertInstrument={(target, draft, options) =>
-                run(
-                  () =>
-                    upsertMarketDataInstrument(target.id, draft).then(() => {}),
-                  options,
-                )
+                run(() => saveInstrument(target.id, draft), options)
               }
               onUpsertIBInstrument={upsertIBInstrument}
               onToggleInstrument={(target, externalSymbol, enabled) =>

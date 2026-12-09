@@ -230,7 +230,7 @@ func TestLocalNode_CreateAssetPublishesLiveResolver(t *testing.T) {
 			},
 		},
 		domain.MissingAccountReject,
-		testCaller,
+		testCaller, domain.MissingAssetCreate,
 	); err != nil {
 		t.Fatalf("ApplyAdjustment with created asset: %v", err)
 	}
@@ -1701,7 +1701,7 @@ func TestLocalNode_SetAccountCurrencyCreatesAndPublishesMissingAsset(t *testing.
 					},
 				},
 				domain.MissingAccountReject,
-				testCaller,
+				testCaller, domain.MissingAssetCreate,
 			); err != nil {
 				t.Fatalf("ApplyAdjustment with published CHF asset: %v", err)
 			}

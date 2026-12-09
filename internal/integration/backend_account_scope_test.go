@@ -457,7 +457,7 @@ func accountScopeSites() []scopeSite {
 			run: func(ctx context.Context, svc *backend.Service, req scopeRequest) error {
 				_, err := svc.ApplyAdjustment(
 					ctx, req.account, "", domain.AdjustmentRequest{Asset: "USD"},
-					req.policy,
+					req.policy, domain.MissingAssetCreate,
 				)
 				return err
 			},
@@ -468,7 +468,7 @@ func accountScopeSites() []scopeSite {
 			name: "SetBalanceRealizedPnl",
 			run: func(ctx context.Context, svc *backend.Service, req scopeRequest) error {
 				_, err := svc.SetBalanceRealizedPnl(
-					ctx, req.account, "USD", "1", req.policy,
+					ctx, req.account, "USD", "1", req.policy, domain.MissingAssetCreate,
 				)
 				return err
 			},
@@ -948,7 +948,7 @@ func TestService_AccountScopeAsksForSystemCaller(t *testing.T) {
 			run: func(ctx context.Context, svc *backend.Service, _ scopeRequest) error {
 				_, err := svc.ApplyAdjustment(
 					ctx, scopeClientAccount, "", domain.AdjustmentRequest{Asset: "USD"},
-					domain.MissingAccountReject,
+					domain.MissingAccountReject, domain.MissingAssetCreate,
 				)
 				return err
 			},

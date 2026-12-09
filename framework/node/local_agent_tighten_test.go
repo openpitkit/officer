@@ -2057,7 +2057,7 @@ func TestLocalNode_AgentAdjustmentOnlyLowersBalances(t *testing.T) {
 			"one field of two":  adjust("USD", delta("-1"), delta("1"), nil),
 		} {
 			_, err := n.ApplyAdjustment(
-				ctx, NewMutationKey(), "acc", "", raising, domain.MissingAccountReject, agentCaller,
+				ctx, NewMutationKey(), "acc", "", raising, domain.MissingAccountReject, agentCaller, domain.MissingAssetCreate,
 			)
 			requireLoosening(t, "ApplyAdjustment("+name+")", err)
 		}
@@ -2073,7 +2073,7 @@ func TestLocalNode_AgentAdjustmentOnlyLowersBalances(t *testing.T) {
 		}
 		for name, request := range lowering {
 			rec, err := n.ApplyAdjustment(
-				ctx, NewMutationKey(), "acc", "", request, domain.MissingAccountReject, agentCaller,
+				ctx, NewMutationKey(), "acc", "", request, domain.MissingAccountReject, agentCaller, domain.MissingAssetCreate,
 			)
 			if err != nil || rec.Accepted == nil {
 				t.Fatalf("ApplyAdjustment(%s) = %+v, %v, want it accepted", name, rec, err)
@@ -2095,7 +2095,7 @@ func TestLocalNode_AgentAdjustmentOnlyLowersBalances(t *testing.T) {
 			}
 			rec, err := n.ApplyAdjustment(
 				ctx, NewMutationKey(), "acc", "", adjust("USD", delta("50"), nil, nil),
-				domain.MissingAccountReject, caller,
+				domain.MissingAccountReject, caller, domain.MissingAssetCreate,
 			)
 			if err != nil || rec.Accepted == nil {
 				t.Fatalf("ApplyAdjustment = %+v, %v, want it accepted", rec, err)
@@ -2129,7 +2129,7 @@ func TestLocalNode_AgentRealizedPnlRefusedOnHaltedPosition(t *testing.T) {
 		n, probe, eng := newFundsNode(t, halted)
 		unchanged := refusalKeepsRiskState(t, n, probe)
 		_, err := n.ApplyAdjustment(
-			ctx, NewMutationKey(), "acc", "", restart, domain.MissingAccountReject, agentCaller,
+			ctx, NewMutationKey(), "acc", "", restart, domain.MissingAccountReject, agentCaller, domain.MissingAssetCreate,
 		)
 		requireLoosening(t, "ApplyAdjustment(halted)", err)
 		unchanged()
@@ -2143,7 +2143,7 @@ func TestLocalNode_AgentRealizedPnlRefusedOnHaltedPosition(t *testing.T) {
 				RealizedPnlDelta: "0", RealizedPnlResult: "-1",
 			}
 			rec, err := n.ApplyAdjustment(
-				ctx, NewMutationKey(), "acc", "", restart, domain.MissingAccountReject, caller,
+				ctx, NewMutationKey(), "acc", "", restart, domain.MissingAccountReject, caller, domain.MissingAssetCreate,
 			)
 			if err != nil || rec.Accepted == nil {
 				t.Fatalf("ApplyAdjustment = %+v, %v, want it accepted", rec, err)
@@ -2221,7 +2221,7 @@ func TestLocalNode_AgentAdjustmentOnlyOfAccountCurrency(t *testing.T) {
 		unchanged := refusalKeepsRiskState(t, n, probe)
 		for name, tc := range requests {
 			_, err := n.ApplyAdjustment(
-				ctx, NewMutationKey(), tc.account, "", tc.request, domain.MissingAccountReject, agentCaller,
+				ctx, NewMutationKey(), tc.account, "", tc.request, domain.MissingAccountReject, agentCaller, domain.MissingAssetCreate,
 			)
 			requireLoosening(t, "ApplyAdjustment("+name+")", err)
 		}
@@ -2234,7 +2234,7 @@ func TestLocalNode_AgentAdjustmentOnlyOfAccountCurrency(t *testing.T) {
 			n, _, eng := newNode(t)
 			for request, tc := range requests {
 				rec, err := n.ApplyAdjustment(
-					ctx, NewMutationKey(), tc.account, "", tc.request, domain.MissingAccountReject, caller,
+					ctx, NewMutationKey(), tc.account, "", tc.request, domain.MissingAccountReject, caller, domain.MissingAssetCreate,
 				)
 				if err != nil || rec.Accepted == nil {
 					t.Fatalf("ApplyAdjustment(%s) = %+v, %v, want it accepted", request, rec, err)
@@ -2315,7 +2315,7 @@ func TestLocalNode_AgentAdjustmentOfMissingAssetRefused(t *testing.T) {
 		n, probe, eng := newVaultNode(t)
 		unchanged := refusalKeepsRiskState(t, n, probe)
 		_, err := n.ApplyAdjustment(
-			ctx, NewMutationKey(), "vault", "", withdrawal("XAU"), domain.MissingAccountReject, agentCaller,
+			ctx, NewMutationKey(), "vault", "", withdrawal("XAU"), domain.MissingAccountReject, agentCaller, domain.MissingAssetCreate,
 		)
 		requireLoosening(t, "ApplyAdjustment(XAU)", err)
 		unchanged()
@@ -2336,7 +2336,7 @@ func TestLocalNode_AgentAdjustmentOfMissingAssetRefused(t *testing.T) {
 		unchanged := refusalLeavesNoTrace(t, n, probe)
 		n.realm = &vanishingAssetRealm{RealmStore: memory, memory: memory, code: "USD"}
 		_, err := n.ApplyAdjustment(
-			ctx, NewMutationKey(), "acc", "", withdrawal("USD"), domain.MissingAccountReject, agentCaller,
+			ctx, NewMutationKey(), "acc", "", withdrawal("USD"), domain.MissingAccountReject, agentCaller, domain.MissingAssetCreate,
 		)
 		requireLoosening(t, "ApplyAdjustment(USD deleted)", err)
 		unchanged()
@@ -2348,7 +2348,7 @@ func TestLocalNode_AgentAdjustmentOfMissingAssetRefused(t *testing.T) {
 			t.Parallel()
 			n, _, _ := newVaultNode(t)
 			rec, err := n.ApplyAdjustment(
-				ctx, NewMutationKey(), "vault", "", withdrawal("XAU"), domain.MissingAccountReject, caller,
+				ctx, NewMutationKey(), "vault", "", withdrawal("XAU"), domain.MissingAccountReject, caller, domain.MissingAssetCreate,
 			)
 			if err != nil || rec.Accepted == nil {
 				t.Fatalf("ApplyAdjustment = %+v, %v, want it accepted", rec, err)
@@ -2386,7 +2386,7 @@ func TestLocalNode_AgentAdjustmentUnderTradingRuntimeIDRefused(t *testing.T) {
 			accountErr: readErr, assetErr: readErr, balanceErr: readErr,
 		}
 		_, err := n.ApplyAdjustment(
-			ctx, NewMutationKey(), "acc", feeID, withdrawal, domain.MissingAccountReject, agentCaller,
+			ctx, NewMutationKey(), "acc", feeID, withdrawal, domain.MissingAccountReject, agentCaller, domain.MissingAssetCreate,
 		)
 		if !errors.Is(err, domain.ErrLoosening) || errors.Is(err, readErr) {
 			t.Fatalf("ApplyAdjustment(%s) = %v, want ErrLoosening before any read", feeID, err)
@@ -2399,7 +2399,7 @@ func TestLocalNode_AgentAdjustmentUnderTradingRuntimeIDRefused(t *testing.T) {
 			t.Parallel()
 			n, _, _ := newFundsNode(t, funded)
 			rec, err := n.ApplyAdjustment(
-				ctx, NewMutationKey(), "acc", feeID, withdrawal, domain.MissingAccountReject, caller,
+				ctx, NewMutationKey(), "acc", feeID, withdrawal, domain.MissingAccountReject, caller, domain.MissingAssetCreate,
 			)
 			if err != nil || rec.Accepted == nil || rec.ExternalID != feeID {
 				t.Fatalf(
@@ -2439,7 +2439,7 @@ func TestLocalNode_AgentAdjustmentKeepsBooks(t *testing.T) {
 		unchanged := refusalKeepsRiskState(t, n, probe)
 		for name, request := range changed {
 			_, err := n.ApplyAdjustment(
-				ctx, NewMutationKey(), "acc", "", request, domain.MissingAccountReject, agentCaller,
+				ctx, NewMutationKey(), "acc", "", request, domain.MissingAccountReject, agentCaller, domain.MissingAssetCreate,
 			)
 			requireLoosening(t, "ApplyAdjustment("+name+")", err)
 		}
@@ -2450,7 +2450,7 @@ func TestLocalNode_AgentAdjustmentKeepsBooks(t *testing.T) {
 			"realized P&L":        books("", "5.00"),
 		} {
 			rec, err := n.ApplyAdjustment(
-				ctx, NewMutationKey(), "acc", "", request, domain.MissingAccountReject, agentCaller,
+				ctx, NewMutationKey(), "acc", "", request, domain.MissingAccountReject, agentCaller, domain.MissingAssetCreate,
 			)
 			if err != nil || rec.Accepted == nil {
 				t.Fatalf("ApplyAdjustment(%s at the stored value) = %+v, %v, want it accepted",
@@ -2464,7 +2464,7 @@ func TestLocalNode_AgentAdjustmentKeepsBooks(t *testing.T) {
 			n, _, eng := newFundsNode(t, stored)
 			for request, adjustment := range changed {
 				rec, err := n.ApplyAdjustment(
-					ctx, NewMutationKey(), "acc", "", adjustment, domain.MissingAccountReject, caller,
+					ctx, NewMutationKey(), "acc", "", adjustment, domain.MissingAccountReject, caller, domain.MissingAssetCreate,
 				)
 				if err != nil || rec.Accepted == nil {
 					t.Fatalf("ApplyAdjustment(%s) = %+v, %v, want it accepted", request, rec, err)
@@ -2507,7 +2507,7 @@ func TestLocalNode_AgentAdjustmentDecidedInsideChain(t *testing.T) {
 			Balance: &domain.AdjustmentAmount{
 				Mode: domain.AdjustmentModeAbsolute, Value: "50",
 			},
-		}, domain.MissingAccountReject, agentCaller)
+		}, domain.MissingAccountReject, agentCaller, domain.MissingAssetCreate)
 		return err
 	})
 }
@@ -2603,7 +2603,7 @@ func TestLocalNode_AgentAdjustmentFailsOnUnreadableState(t *testing.T) {
 			tc.failed.RealmStore = n.realm
 			n.realm = tc.failed
 			_, err := n.ApplyAdjustment(
-				ctx, NewMutationKey(), "acc", "", tc.request, domain.MissingAccountReject, agentCaller,
+				ctx, NewMutationKey(), "acc", "", tc.request, domain.MissingAccountReject, agentCaller, domain.MissingAssetCreate,
 			)
 			if !errors.Is(err, tc.want) || errors.Is(err, domain.ErrLoosening) {
 				t.Fatalf("ApplyAdjustment = %v, want %v and no loosening", err, tc.want)
@@ -2679,7 +2679,7 @@ func TestLocalNode_AgentAutoCreateAccountRefused(t *testing.T) {
 				Balance: &domain.AdjustmentAmount{
 					Mode: domain.AdjustmentModeDelta, Value: "-1",
 				},
-			}, domain.MissingAccountCreate, agentCaller)
+			}, domain.MissingAccountCreate, agentCaller, domain.MissingAssetCreate)
 			return err
 		},
 		"rate barrier": func(n *localNode, account domain.AccountID, _ string) error {

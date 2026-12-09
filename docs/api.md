@@ -690,11 +690,12 @@ or market-data sources hold keys in plain text. `GET /credential-storage` also
 reports `sealedAt`, when the database was sealed, and `resealedSecrets`, how
 many stored secret values that sealing re-sealed - `null` and `0` for a
 database never sealed; the MCP tool reports neither.
-An instrument mapping whose base or quote asset Officer does not know creates
-that asset, as a market-data instrument mapping does; each created asset is
-audited as `create_asset`. An asset code Officer cannot accept is refused with
-`validation`, and an unknown connection or market-data source with `not_found`;
-neither creates an asset.
+Trading and market-data instrument writes require `missingAsset` for the
+base and quote together. Both codes are checked before either is registered.
+With `reject`, an unknown code returns `asset_missing`. With `create`, each
+new asset is audited as `create_asset` with detail `create_asset_on_request`.
+An invalid code returns `validation` and an unknown connection or source
+returns `not_found`. Neither registers an asset.
 
 In a non-release build, creating a trading connection enabled or enabling an
 existing one requires `nonReleaseConfirmed: true`, accepted only on the panel
@@ -855,26 +856,31 @@ fails.
 
 ## Registering a missing asset
 
-Supply the `missingAsset` query parameter whenever you name a nonempty
-currency while creating an account or group, changing an account or group
-currency (including the default group), or naming an asset on a rate,
-order-size or position limit. This also applies to known codes. Omitting
-the choice returns 422. The corresponding MCP tools use the same argument.
+Supply `missingAsset=reject|create` on adjustments, manual realized P&L
+corrections, instrument mappings and position limits. It is also required
+for a nonempty currency on account or group creation or currency changes
+(including the default group), and for rate or order-size limits naming
+an asset. Known codes require the same choice. Omitting it returns 422.
+The corresponding MCP tools take `missingAsset` as a separate argument.
 
-Start with `missingAsset=reject`. An unknown code returns 404
-`asset_missing` and identifies the asset. After checking that code, repeat
-the same request with `missingAsset=create` to register the asset and
-record its creation in the audit log. A limit can require both this choice
-and `missingAccount`. Clearing a currency needs no registration choice.
+Start with `reject`. An unknown code returns 404 `asset_missing` with the
+asset code. Check it before retrying with `create`. Creation on request
+is audited as `create_asset` with detail `create_asset_on_request`.
+An agent cannot register an adjustment asset or write instrument mappings.
+Clearing a currency needs no asset choice. P&L bounds require an existing
+currency and ignore this choice.
 
-Order registration still records unfamiliar traded assets. P&L bounds
-require an existing currency.
+Order intake and execution-report recording (including commission currency)
+register unfamiliar assets without this argument. The trading runtime
+explicitly selects `create` when recording venue fees. Backup restore and
+startup hydration do not ask for registration consent.
 
 ## Adding and editing keyed limits
 
 Send `POST` to add a barrier at a new key or `PUT` to create or replace the
-barrier at that key. Both methods accept the same request body and
-`missingAccount` query parameter on these paths:
+barrier at that key. Both methods accept the same request body and query
+parameters. Use `missingAccount` for a named account and `missingAsset` for
+an asset on rate, order-size and position limits on these paths:
 
 - `/limits/rate`
 - `/limits/order-size`
@@ -946,7 +952,8 @@ the account is not blocked.
 `{scope, account, asset, maxPosition, mode}` with scope `account_asset`, a
 required asset, an optional rule mode and a required non-negative exact decimal
 `maxPosition` in plain notation; zero is valid. A negative or non-decimal
-ceiling answers `422` `validation`. `?missingAccount=create|reject` is
+ceiling answers `422` `validation`. `missingAsset=create|reject` is always
+required. `missingAccount=create|reject` is
 required when an account is named, choosing whether to register a missing
 account or refuse with `404`. In single-account mode an omitted or empty
 account stands for that account. The answer is

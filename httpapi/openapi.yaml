@@ -1028,7 +1028,7 @@ paths:
       summary: Create an account
       tags: [accounts]
       parameters:
-        - $ref: "#/components/parameters/MissingAsset"
+        - $ref: "#/components/parameters/MissingAssetOptional"
       requestBody:
         required: true
         content:
@@ -1510,7 +1510,7 @@ paths:
         position, cost-basis, or P&L value.
       tags: [accounts]
       parameters:
-        - $ref: "#/components/parameters/MissingAsset"
+        - $ref: "#/components/parameters/MissingAssetOptional"
       requestBody:
         required: true
         content:
@@ -1642,7 +1642,7 @@ paths:
       description: >
         Runs the adjustment through the engine. A policy reject is a successful
         call: the rejected record is returned in the body with `status` =
-        `"rejected"`. HTTP errors indicate only system-level failures. The request
+        `"rejected"`. The request
         may carry an optional `id`: when supplied it is used as-is and a
         duplicate is rejected with 409; when omitted the server generates one and
         returns it on the record. If the engine returns no account modifications,
@@ -1650,6 +1650,7 @@ paths:
       tags: [adjustments]
       parameters:
         - $ref: "#/components/parameters/MissingAccount"
+        - $ref: "#/components/parameters/MissingAsset"
       requestBody:
         required: true
         content:
@@ -1680,7 +1681,7 @@ paths:
         "415":
           $ref: "#/components/responses/UnsupportedMediaTypeError"
         "404":
-          $ref: "#/components/responses/AccountMissingOrNotFoundError"
+          $ref: "#/components/responses/WriteIdentityMissingError"
         "409":
           $ref: "#/components/responses/ConflictError"
         "500":
@@ -1795,7 +1796,7 @@ paths:
       summary: Create an account group
       tags: [groups]
       parameters:
-        - $ref: "#/components/parameters/MissingAsset"
+        - $ref: "#/components/parameters/MissingAssetOptional"
       requestBody:
         required: true
         content:
@@ -2001,7 +2002,7 @@ paths:
         any non-zero balance, position, cost-basis, or P&L value.
       tags: [groups]
       parameters:
-        - $ref: "#/components/parameters/MissingAsset"
+        - $ref: "#/components/parameters/MissingAssetOptional"
       requestBody:
         required: true
         content:
@@ -2057,7 +2058,7 @@ paths:
         cost-basis, or P&L value, including members with their own currency.
       tags: [groups]
       parameters:
-        - $ref: "#/components/parameters/MissingAsset"
+        - $ref: "#/components/parameters/MissingAssetOptional"
       requestBody:
         required: true
         content:
@@ -2250,12 +2251,13 @@ paths:
       summary: Set realized P&L for a balance row
       description: >
         Stores the current realized P&L snapshot for one per-(account, asset)
-        balance row as an Officer control-plane record. This endpoint does not
-        call the SDK account adjustment API and does not seed the SpotFunds
+        balance row through the SDK account adjustment API as a correction.
+        This does not seed the SpotFunds
         account-currency P&L kill-switch accumulator.
       tags: [balances]
       parameters:
         - $ref: "#/components/parameters/MissingAccount"
+        - $ref: "#/components/parameters/MissingAsset"
       requestBody:
         required: true
         content:
@@ -2284,7 +2286,7 @@ paths:
         "415":
           $ref: "#/components/responses/UnsupportedMediaTypeError"
         "404":
-          $ref: "#/components/responses/AccountMissingOrNotFoundError"
+          $ref: "#/components/responses/WriteIdentityMissingError"
         "500":
           $ref: "#/components/responses/InternalError"
         "503":
@@ -3478,7 +3480,7 @@ paths:
       tags: [limits]
       parameters:
         - $ref: "#/components/parameters/MissingAccountOptional"
-        - $ref: "#/components/parameters/MissingAsset"
+        - $ref: "#/components/parameters/MissingAssetOptional"
       requestBody:
         $ref: "#/components/requestBodies/RateLimitWrite"
       responses:
@@ -3495,7 +3497,7 @@ paths:
         "415":
           $ref: "#/components/responses/UnsupportedMediaTypeError"
         "404":
-          $ref: "#/components/responses/LimitIdentityMissingError"
+          $ref: "#/components/responses/WriteIdentityMissingError"
         "409":
           $ref: "#/components/responses/LimitExistsError"
         "501":
@@ -3519,7 +3521,7 @@ paths:
       tags: [limits]
       parameters:
         - $ref: "#/components/parameters/MissingAccountOptional"
-        - $ref: "#/components/parameters/MissingAsset"
+        - $ref: "#/components/parameters/MissingAssetOptional"
       requestBody:
         $ref: "#/components/requestBodies/RateLimitWrite"
       responses:
@@ -3536,7 +3538,7 @@ paths:
         "415":
           $ref: "#/components/responses/UnsupportedMediaTypeError"
         "404":
-          $ref: "#/components/responses/LimitIdentityMissingError"
+          $ref: "#/components/responses/WriteIdentityMissingError"
         "501":
           $ref: "#/components/responses/NotImplementedError"
         "503":
@@ -3556,7 +3558,7 @@ paths:
       tags: [limits]
       parameters:
         - $ref: "#/components/parameters/MissingAccountOptional"
-        - $ref: "#/components/parameters/MissingAsset"
+        - $ref: "#/components/parameters/MissingAssetOptional"
       requestBody:
         $ref: "#/components/requestBodies/OrderSizeLimitWrite"
       responses:
@@ -3573,7 +3575,7 @@ paths:
         "415":
           $ref: "#/components/responses/UnsupportedMediaTypeError"
         "404":
-          $ref: "#/components/responses/LimitIdentityMissingError"
+          $ref: "#/components/responses/WriteIdentityMissingError"
         "409":
           $ref: "#/components/responses/LimitExistsError"
         "501":
@@ -3603,7 +3605,7 @@ paths:
       tags: [limits]
       parameters:
         - $ref: "#/components/parameters/MissingAccountOptional"
-        - $ref: "#/components/parameters/MissingAsset"
+        - $ref: "#/components/parameters/MissingAssetOptional"
       requestBody:
         $ref: "#/components/requestBodies/OrderSizeLimitWrite"
       responses:
@@ -3620,7 +3622,7 @@ paths:
         "415":
           $ref: "#/components/responses/UnsupportedMediaTypeError"
         "404":
-          $ref: "#/components/responses/LimitIdentityMissingError"
+          $ref: "#/components/responses/WriteIdentityMissingError"
         "501":
           $ref: "#/components/responses/NotImplementedError"
         "503":
@@ -3655,7 +3657,7 @@ paths:
         "415":
           $ref: "#/components/responses/UnsupportedMediaTypeError"
         "404":
-          $ref: "#/components/responses/LimitIdentityMissingError"
+          $ref: "#/components/responses/WriteIdentityMissingError"
         "409":
           $ref: "#/components/responses/LimitExistsError"
         "501":
@@ -3709,7 +3711,7 @@ paths:
         "415":
           $ref: "#/components/responses/UnsupportedMediaTypeError"
         "404":
-          $ref: "#/components/responses/LimitIdentityMissingError"
+          $ref: "#/components/responses/WriteIdentityMissingError"
         "501":
           $ref: "#/components/responses/NotImplementedError"
         "503":
@@ -5658,10 +5660,11 @@ paths:
       summary: Create or replace a venue symbol mapping
       tags: [trading]
       description: >
-        A base or quote asset Officer does not know is created, as a
-        market-data instrument mapping does, and audited as `create_asset`. An
+        The missingAsset choice covers both base and quote assets. An
         asset code Officer cannot accept is refused with `validation`, and an
         unknown connection with `not_found`; neither creates an asset.
+      parameters:
+        - $ref: "#/components/parameters/MissingAsset"
       requestBody:
         required: true
         content:
@@ -6346,6 +6349,8 @@ paths:
       operationId: upsertMarketDataInstrument
       summary: Add or replace one market-data instrument mapping
       tags: [market-data]
+      parameters:
+        - $ref: "#/components/parameters/MissingAsset"
       requestBody:
         required: true
         content:
@@ -6365,6 +6370,8 @@ paths:
                     $ref: "#/components/schemas/MarketData"
         "400":
           $ref: "#/components/responses/MalformedRequestError"
+        "404":
+          $ref: "#/components/responses/AssetMissingOrNotFoundError"
         "422":
           $ref: "#/components/responses/ValidationError"
         "401":
@@ -6907,6 +6914,17 @@ components:
     MissingAsset:
       name: missingAsset
       in: query
+      required: true
+      description: >
+        Use reject to return 404 asset_missing for an unknown asset or create
+        to register and audit each missing asset named by this write.
+      schema:
+        type: string
+        enum: [create, reject]
+
+    MissingAssetOptional:
+      name: missingAsset
+      in: query
       description: >
         Required whenever a non-empty currency or limit asset is named,
         even for a known asset. Use reject to return 404 asset_missing
@@ -7380,9 +7398,9 @@ components:
               - $ref: "#/components/schemas/Error"
               - $ref: "#/components/schemas/AccountMissingError"
 
-    LimitIdentityMissingError:
+    WriteIdentityMissingError:
       description: >
-        The barrier or its target was not found, or a request with reject
+        The target was not found, or a request with reject
         named a missing account (account_missing) or asset (asset_missing).
       content:
         application/json:
@@ -7407,8 +7425,7 @@ components:
       description: >
         Either the addressed resource does not exist (`not_found`) or the
         request named an asset Officer does not know (`asset_missing`, with
-        the asset code in the envelope). Officer never creates the asset
-        itself: create it, then repeat the request.
+        the asset code in the envelope). Check the code before retrying.
       content:
         application/json:
           schema:

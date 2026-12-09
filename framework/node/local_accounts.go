@@ -56,15 +56,15 @@ func (n *localNode) CreateAccount(
 	}
 	defer n.endLiveIdentityPublication()
 
-	if err := n.checkAssetRegistration(ctx, account.Currency, missingAsset); err != nil {
+	if err := domain.ValidateAccountID(account.Code); err != nil {
 		return domain.Account{}, err
 	}
-	if account.Currency != "" && missingAsset == domain.MissingAssetCreate {
-		if _, err := n.ensureAutoCreatedAsset(
-			ctx, account.Currency, "create account currency", caller,
-		); err != nil {
-			return domain.Account{}, err
-		}
+	assets, err := n.requestedAssets(ctx, missingAsset, account.Currency)
+	if err != nil {
+		return domain.Account{}, err
+	}
+	if err := n.registerRequestedAssets(ctx, assets, "create account currency", caller); err != nil {
+		return domain.Account{}, err
 	}
 	eng := n.currentEngine()
 	resolver := eng

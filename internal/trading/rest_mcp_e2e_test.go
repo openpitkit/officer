@@ -659,7 +659,7 @@ func TestTradingRESTEndToEnd(t *testing.T) {
 			if check.Check.VenueIdentity != "paper-account" || check.Check.VenueStatus != "ACTIVE" {
 				t.Fatalf("check = %+v", check)
 			}
-			f.rest(http.MethodPut, path+"/instruments", map[string]any{"externalSymbol": "AAPL", "baseAsset": "AAPL", "quoteAsset": "USD", "enabled": true}, http.StatusOK)
+			f.rest(http.MethodPut, path+"/instruments?missingAsset=create", map[string]any{"externalSymbol": "AAPL", "baseAsset": "AAPL", "quoteAsset": "USD", "enabled": true}, http.StatusOK)
 			verification := tradingE2EDecode[struct {
 				Verification struct {
 					Supported bool
@@ -960,7 +960,7 @@ func TestTradingMissingAssetEndToEnd(t *testing.T) {
 	f := newTradingE2E(t, false)
 	id := f.createREST()
 	f.rest(http.MethodPost, "/assets", map[string]any{"code": "BTC"}, http.StatusCreated)
-	path := "/trading/connections/" + id + "/instruments"
+	path := "/trading/connections/" + id + "/instruments?missingAsset=create"
 	hasAsset := func(code string) bool {
 		assets, err := f.realm.ListAssets(f.ctx)
 		tradingE2EMust(t, err)
@@ -973,7 +973,7 @@ func TestTradingMissingAssetEndToEnd(t *testing.T) {
 	}
 	f.rest(http.MethodPut, "/mcp-access/set_trading_instrument", map[string]any{"enabled": true}, http.StatusOK)
 	// The agent is refused before its assets are looked up.
-	f.mcpLoosening("set_trading_instrument", map[string]any{"connection": id, "externalSymbol": "BTC/USDT", "baseAsset": "BTC", "quoteAsset": "USDT", "enabled": true})
+	f.mcpLoosening("set_trading_instrument", map[string]any{"missingAsset": "create", "connection": id, "externalSymbol": "BTC/USDT", "baseAsset": "BTC", "quoteAsset": "USDT", "enabled": true})
 	if hasAsset("USDT") {
 		t.Fatal("refused instrument created its missing asset")
 	}
@@ -1044,7 +1044,7 @@ func (f *tradingE2E) setupSend() string {
 func (f *tradingE2E) configureSend(id string) {
 	f.t.Helper()
 	path := "/trading/connections/" + id
-	f.rest(http.MethodPut, path+"/instruments", map[string]any{"externalSymbol": "AAPL",
+	f.rest(http.MethodPut, path+"/instruments?missingAsset=create", map[string]any{"externalSymbol": "AAPL",
 		"baseAsset": "AAPL", "quoteAsset": "USD", "enabled": true}, http.StatusOK)
 	f.rest(http.MethodPut, path+"/access", map[string]any{"account": "desk"}, http.StatusOK)
 }
@@ -1069,7 +1069,7 @@ func TestTradingSendLiveExecutionMCP(t *testing.T) {
 	f.configureSend(id)
 	f.rest(http.MethodPut, "/mcp-access/send_live_order", map[string]any{"enabled": true}, http.StatusOK)
 	f.rest(http.MethodPut, "/mcp-access/send_paper_order", map[string]any{"enabled": true}, http.StatusOK)
-	f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject", map[string]any{
+	f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject&missingAsset=create", map[string]any{
 		"type": "deposit", "asset": "USD", "averageEntryPrice": "1", "realizedPnl": "0",
 		"balance": map[string]any{"mode": "absolute", "value": "1000"},
 	}, http.StatusCreated)
@@ -1137,7 +1137,7 @@ func TestTradingSendPaperEndToEnd(t *testing.T) {
 			f := newTradingE2E(t, true)
 			id := f.setupSend()
 			for _, account := range []string{"desk", "fees"} {
-				f.rest(http.MethodPost, "/accounts/"+account+"/adjustments?missingAccount=reject",
+				f.rest(http.MethodPost, "/accounts/"+account+"/adjustments?missingAccount=reject&missingAsset=create",
 					map[string]any{"type": "deposit", "asset": "USD", "averageEntryPrice": "1", "realizedPnl": "0",
 						"balance": map[string]any{"mode": "absolute", "value": "1000"}}, http.StatusCreated)
 			}
@@ -1307,14 +1307,14 @@ func TestTestExecutionPipelineEndToEnd(t *testing.T) {
 				t.Fatalf("local identity = %s", created.Connection.VenueIdentity)
 			}
 			path := "/trading/connections/" + id
-			f.rest(http.MethodPut, path+"/instruments", map[string]any{"externalSymbol": "opaque-route-id",
+			f.rest(http.MethodPut, path+"/instruments?missingAsset=create", map[string]any{"externalSymbol": "opaque-route-id",
 				"baseAsset": "AAPL", "quoteAsset": "USD", "enabled": true}, http.StatusOK)
 			f.rest(http.MethodPut, path+"/access", map[string]any{"account": "desk"}, http.StatusOK)
-			f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject", map[string]any{
+			f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject&missingAsset=create", map[string]any{
 				"type": "deposit", "asset": "USD", "averageEntryPrice": "1", "realizedPnl": "0",
 				"balance": map[string]any{"mode": "absolute", "value": "1000"},
 			}, http.StatusCreated)
-			f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject", map[string]any{
+			f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject&missingAsset=create", map[string]any{
 				"type": "correction", "asset": "AAPL", "averageEntryPrice": "100", "realizedPnl": "0",
 				"balance": map[string]any{"mode": "absolute", "value": "0"},
 			}, http.StatusCreated)
@@ -1663,7 +1663,7 @@ func TestTestExecutionLostBookDisabledEndToEnd(t *testing.T) {
 			<-connected // Test source connected.
 			id := created.Connection.ID
 			path := "/trading/connections/" + id
-			f.rest(http.MethodPut, path+"/instruments", map[string]any{"externalSymbol": "route-id",
+			f.rest(http.MethodPut, path+"/instruments?missingAsset=create", map[string]any{"externalSymbol": "route-id",
 				"baseAsset": "AAPL", "quoteAsset": "USD", "enabled": true}, http.StatusOK)
 			f.rest(http.MethodPut, path+"/access", map[string]any{"account": "desk"}, http.StatusOK)
 			rule := map[string]any{"mask": map[string]any{"baseAsset": "AAPL", "quoteAsset": "USD"}, "mode": "rest",
@@ -1673,7 +1673,7 @@ func TestTestExecutionLostBookDisabledEndToEnd(t *testing.T) {
 					"mode": "split", "fills": 3, "priceVariant": "normal"}
 			}
 			f.rest(http.MethodPut, path+"/test-policy", map[string]any{"rules": []any{rule}}, http.StatusOK)
-			f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject", map[string]any{
+			f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject&missingAsset=create", map[string]any{
 				"type": "deposit", "asset": "USD", "averageEntryPrice": "1", "realizedPnl": "0",
 				"balance": map[string]any{"mode": "absolute", "value": "1000"},
 			}, http.StatusCreated)
@@ -1743,14 +1743,14 @@ func newTestExecutionScenario(t *testing.T) (*tradingE2E, string, *testQuotes, *
 	}, http.StatusCreated))
 	id := created.Connection.ID
 	path := "/trading/connections/" + id
-	f.rest(http.MethodPut, path+"/instruments", map[string]any{"externalSymbol": "opaque-route-id",
+	f.rest(http.MethodPut, path+"/instruments?missingAsset=create", map[string]any{"externalSymbol": "opaque-route-id",
 		"baseAsset": "AAPL", "quoteAsset": "USD", "enabled": true}, http.StatusOK)
 	f.rest(http.MethodPut, path+"/access", map[string]any{"account": "desk"}, http.StatusOK)
-	f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject", map[string]any{
+	f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject&missingAsset=create", map[string]any{
 		"type": "deposit", "asset": "USD", "averageEntryPrice": "1", "realizedPnl": "0",
 		"balance": map[string]any{"mode": "absolute", "value": "1000"},
 	}, http.StatusCreated)
-	f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject", map[string]any{
+	f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject&missingAsset=create", map[string]any{
 		"type": "correction", "asset": "AAPL", "averageEntryPrice": "100", "realizedPnl": "0",
 		"balance": map[string]any{"mode": "absolute", "value": "0"},
 	}, http.StatusCreated)
@@ -2206,11 +2206,11 @@ func TestTradingSendLiveEndToEnd(t *testing.T) {
 				t.Fatalf("live connection = %+v", created)
 			}
 			id, path := created.ID, "/trading/connections/"+created.ID
-			f.rest(http.MethodPut, path+"/instruments", map[string]any{"externalSymbol": "AAPL",
+			f.rest(http.MethodPut, path+"/instruments?missingAsset=create", map[string]any{"externalSymbol": "AAPL",
 				"baseAsset": "AAPL", "quoteAsset": "USD", "enabled": true}, http.StatusOK)
 			f.rest(http.MethodPut, path+"/access", map[string]any{"account": "desk"}, http.StatusOK)
 			for _, account := range []string{"desk", "fees"} {
-				f.rest(http.MethodPost, "/accounts/"+account+"/adjustments?missingAccount=reject",
+				f.rest(http.MethodPost, "/accounts/"+account+"/adjustments?missingAccount=reject&missingAsset=create",
 					map[string]any{"type": "deposit", "asset": "USD", "averageEntryPrice": "1", "realizedPnl": "0",
 						"balance": map[string]any{"mode": "absolute", "value": "1000"}}, http.StatusCreated)
 			}
@@ -2248,7 +2248,7 @@ func TestTradingSendLiveEndToEnd(t *testing.T) {
 func TestTradingSendPaperAlpacaGoodTillCancelledMCP(t *testing.T) {
 	f := newTradingE2E(t, true)
 	id := f.setupSend()
-	f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject",
+	f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject&missingAsset=create",
 		map[string]any{"type": "deposit", "asset": "USD", "averageEntryPrice": "1", "realizedPnl": "0",
 			"balance": map[string]any{"mode": "absolute", "value": "1000"}}, http.StatusCreated)
 	balances := f.rest(http.MethodGet, "/balances?account=desk", nil, http.StatusOK)
@@ -2413,9 +2413,9 @@ func TestTradingFeeAccountEndToEnd(t *testing.T) {
 			f := newTradingE2E(t, true)
 			id := f.createREST()
 			path := "/trading/connections/" + id
-			f.rest(http.MethodPost, "/accounts/fees/adjustments?missingAccount=reject", map[string]any{"type": "deposit", "asset": "USD", "averageEntryPrice": "1", "realizedPnl": "0",
+			f.rest(http.MethodPost, "/accounts/fees/adjustments?missingAccount=reject&missingAsset=create", map[string]any{"type": "deposit", "asset": "USD", "averageEntryPrice": "1", "realizedPnl": "0",
 				"balance": map[string]any{"mode": "absolute", "value": "10"}}, http.StatusCreated)
-			f.rest(http.MethodPut, path+"/instruments", map[string]any{"externalSymbol": "AAPL", "baseAsset": "AAPL", "quoteAsset": "USD", "enabled": true}, http.StatusOK)
+			f.rest(http.MethodPut, path+"/instruments?missingAsset=create", map[string]any{"externalSymbol": "AAPL", "baseAsset": "AAPL", "quoteAsset": "USD", "enabled": true}, http.StatusOK)
 			f.rest(http.MethodPut, path+"/fee-account", map[string]any{"account": "fees"}, http.StatusOK)
 			for _, code := range []string{"desk", "other"} {
 				f.rest(http.MethodPut, path+"/access", map[string]any{"account": code}, http.StatusOK)
@@ -2507,7 +2507,7 @@ func TestTradingFeeAccountEndToEnd(t *testing.T) {
 // /type, and nothing is recorded.
 func TestAdjustmentTypeRequiredEndToEnd(t *testing.T) {
 	f := newTradingE2E(t, false)
-	problem := tradingE2EDecode[httpx.ProblemDetails](t, f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject",
+	problem := tradingE2EDecode[httpx.ProblemDetails](t, f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject&missingAsset=create",
 		map[string]any{"asset": "USD", "averageEntryPrice": "1", "realizedPnl": "0",
 			"balance": map[string]any{"mode": "absolute", "value": "1000"}}, http.StatusUnprocessableEntity))
 	if len(problem.Errors) != 1 || problem.Errors[0].Code != "validation" ||
@@ -2526,7 +2526,7 @@ func TestAdjustmentTypeRequiredEndToEnd(t *testing.T) {
 // within them: the bounds reach the engine and constrain the result.
 func TestAdjustmentBoundsEndToEnd(t *testing.T) {
 	f := newTradingE2E(t, false)
-	const path = "/accounts/desk/adjustments?missingAccount=reject"
+	const path = "/accounts/desk/adjustments?missingAccount=reject&missingAsset=create"
 	f.rest(http.MethodPost, path, map[string]any{"type": "deposit", "asset": "USD",
 		"balance": map[string]any{"mode": "absolute", "value": "100"}}, http.StatusCreated)
 	adjusted := tradingE2EDecode[struct {
@@ -2610,12 +2610,12 @@ func TestTradingGroupAccessEndToEnd(t *testing.T) {
 	f := newTradingE2E(t, true)
 	f.rest(http.MethodPost, "/accounts?missingAsset=create", map[string]any{"code": "outside", "currency": "USD"}, http.StatusCreated)
 	f.group("team", "desk", "other")
-	f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject",
+	f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject&missingAsset=create",
 		map[string]any{"type": "deposit", "asset": "USD", "averageEntryPrice": "1", "realizedPnl": "0",
 			"balance": map[string]any{"mode": "absolute", "value": "1000"}}, http.StatusCreated)
 	id := f.createREST()
 	path := "/trading/connections/" + id
-	f.rest(http.MethodPut, path+"/instruments", map[string]any{"externalSymbol": "AAPL",
+	f.rest(http.MethodPut, path+"/instruments?missingAsset=create", map[string]any{"externalSymbol": "AAPL",
 		"baseAsset": "AAPL", "quoteAsset": "USD", "enabled": true}, http.StatusOK)
 	type refusal struct{ Error struct{ Code string } }
 	group := map[string]any{"accountGroup": "team"}
@@ -2781,9 +2781,9 @@ func TestTradingAgentTightenOnlyEndToEnd(t *testing.T) {
 	}{
 		{"credential change", "update_trading_connection", map[string]any{
 			"credentials": map[string]string{"apiKey": "second-key-marker", "apiSecret": "second-secret-marker"}}},
-		{"mapping add", "set_trading_instrument", map[string]any{
+		{"mapping add", "set_trading_instrument", map[string]any{"missingAsset": "create",
 			"externalSymbol": "MSFT", "baseAsset": "MSFT", "quoteAsset": "USD", "enabled": true}},
-		{"mapping disable", "set_trading_instrument", map[string]any{
+		{"mapping disable", "set_trading_instrument", map[string]any{"missingAsset": "create",
 			"externalSymbol": "AAPL", "baseAsset": "AAPL", "quoteAsset": "USD", "enabled": false}},
 		{"mapping delete", "delete_trading_instrument", map[string]any{"externalSymbol": "AAPL"}},
 		{"account grant", "grant_trading_access", map[string]any{"account": "other"}},
@@ -3039,7 +3039,7 @@ func TestTradingStreamFailureEndToEnd(t *testing.T) {
 			f.venueMu.Lock()
 			f.streamFault = tc.fault
 			f.venueMu.Unlock()
-			f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject",
+			f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject&missingAsset=create",
 				map[string]any{"type": "deposit", "asset": "USD", "averageEntryPrice": "1", "realizedPnl": "0",
 					"balance": map[string]any{"mode": "absolute", "value": "1000"}}, http.StatusCreated)
 			id := f.setupSend()

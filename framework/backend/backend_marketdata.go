@@ -705,6 +705,7 @@ func (s *Service) DeleteMarketDataInstance(
 // changes remain no-ops until their explicit manager restart.
 func (s *Service) UpsertMarketDataInstrument(
 	ctx context.Context, instrument domain.MarketDataInstrument,
+	missingAsset domain.MissingAssetPolicy,
 ) error {
 	s.marketDataMu.Lock()
 	defer s.marketDataMu.Unlock()
@@ -721,7 +722,7 @@ func (s *Service) UpsertMarketDataInstrument(
 	if err != nil {
 		return err
 	}
-	if err := n.UpsertMarketDataInstrument(ctx, node.NewMutationKey(), instrument, caller); err != nil {
+	if err := n.UpsertMarketDataInstrument(ctx, node.NewMutationKey(), instrument, caller, missingAsset); err != nil {
 		return err
 	}
 	if s.md != nil {

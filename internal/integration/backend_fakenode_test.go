@@ -818,6 +818,7 @@ func (n *fakeNode) ApplyAdjustment(
 	_ context.Context, _ node.MutationKey, account domain.AccountID, externalID domain.ExternalID,
 	req domain.AdjustmentRequest, missing domain.MissingAccountPolicy,
 	caller domain.Caller,
+	_ domain.MissingAssetPolicy,
 ) (domain.AccountAdjustmentRecord, error) {
 	n.recordCall("ApplyAdjustment", account, missing)
 	n.missingAccountCalls = append(n.missingAccountCalls, missing)
@@ -843,6 +844,7 @@ func (n *fakeNode) ApplyAdjustment(
 func (n *fakeNode) SetBalanceRealizedPnl(
 	_ context.Context, _ node.MutationKey, account domain.AccountID, asset string, realizedPnl string,
 	missing domain.MissingAccountPolicy, _ domain.Caller,
+	_ domain.MissingAssetPolicy,
 ) (domain.Balance, error) {
 	n.recordCall("SetBalanceRealizedPnl", account, missing)
 	n.missingAccountCalls = append(n.missingAccountCalls, missing)
@@ -2173,6 +2175,7 @@ func (n *fakeNode) ListMarketDataInstruments(
 
 func (n *fakeNode) UpsertMarketDataInstrument(
 	_ context.Context, _ node.MutationKey, instrument domain.MarketDataInstrument, _ domain.Caller,
+	_ domain.MissingAssetPolicy,
 ) error {
 	if n.mdInstruments == nil {
 		n.mdInstruments = make(map[string][]domain.MarketDataInstrument)
@@ -2247,6 +2250,7 @@ func (n *fakeNode) SetTradingConnectionEnabled(
 func (n *fakeNode) UpsertTradingInstrument(
 	ctx context.Context, _ node.MutationKey,
 	instrument domain.TradingInstrument, caller domain.Caller,
+	_ domain.MissingAssetPolicy,
 ) error {
 	return domain.ErrNotImplemented
 }

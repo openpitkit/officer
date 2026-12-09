@@ -587,7 +587,7 @@ func (s *Service) CheckTradingConnection(ctx context.Context, id string) (tradin
 
 // UpsertTradingInstrument stores a venue-symbol mapping to local assets.
 // Changes apply to subsequent orders without restarting the connection.
-func (s *Service) UpsertTradingInstrument(ctx context.Context, inst domain.TradingInstrument) error {
+func (s *Service) UpsertTradingInstrument(ctx context.Context, inst domain.TradingInstrument, missingAsset domain.MissingAssetPolicy) error {
 	s.tradingMu.Lock()
 	defer s.tradingMu.Unlock()
 	if err := s.requireTradingRuntime(); err != nil {
@@ -603,7 +603,7 @@ func (s *Service) UpsertTradingInstrument(ctx context.Context, inst domain.Tradi
 	if err := domain.ValidateTradingInstrument(inst); err != nil {
 		return err
 	}
-	return s.node.UpsertTradingInstrument(ctx, node.NewMutationKey(), inst, caller)
+	return s.node.UpsertTradingInstrument(ctx, node.NewMutationKey(), inst, caller, missingAsset)
 }
 
 // DeleteTradingInstrument removes a venue-symbol mapping from a connection.

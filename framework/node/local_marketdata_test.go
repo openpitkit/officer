@@ -80,7 +80,7 @@ func TestUpsertMarketDataInstrumentKeepsEngineAndSink(t *testing.T) {
 	}
 
 	before := n.CurrentMarketDataSink()
-	if err := n.UpsertMarketDataInstrument(ctx, NewMutationKey(), instrument, testCaller); err != nil {
+	if err := n.UpsertMarketDataInstrument(ctx, NewMutationKey(), instrument, testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("UpsertMarketDataInstrument: %v", err)
 	}
 	after := n.CurrentMarketDataSink()
@@ -151,7 +151,7 @@ func TestUpsertMarketDataInstrumentRejectedByRestartWritesNothing(t *testing.T) 
 		BaseAsset:      "BTC",
 		QuoteAsset:     "USDT",
 		Enabled:        true,
-	}, testCaller)
+	}, testCaller, domain.MissingAssetCreate)
 	if !errors.Is(err, domain.ErrEngineRestarting) {
 		t.Fatalf("UpsertMarketDataInstrument error = %v, want ErrEngineRestarting", err)
 	}
@@ -211,7 +211,7 @@ func TestLocalNode_AgentMarketDataInstrumentEnable(t *testing.T) {
 			BaseAsset:      "BTC",
 			QuoteAsset:     "USDT",
 			Enabled:        enabled,
-		}, testCaller); err != nil {
+		}, testCaller, domain.MissingAssetCreate); err != nil {
 			t.Fatalf("UpsertMarketDataInstrument: %v", err)
 		}
 		return n, instance.ExternalID

@@ -318,7 +318,7 @@ func (f *fixture) fund(account domain.AccountID, amount string) {
 		Type:  domain.AdjustmentTypeDeposit,
 		Asset: "USD", AverageEntryPrice: "1", RealizedPnl: "0",
 		Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: amount},
-	}, domain.MissingAccountCreate, testCaller)
+	}, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	must(f.t, err)
 }
 func (f *fixture) addConnection(provider, label string, access bool) domain.TradingConnection {
@@ -344,7 +344,7 @@ func (f *fixture) sink(ctx context.Context, in domain.ExecutionReportInput) erro
 	return err
 }
 func (f *fixture) adjustmentSink(ctx context.Context, account domain.AccountID, id domain.ExternalID, req domain.AdjustmentRequest) error {
-	record, err := f.svc.ApplyAdjustment(auth.ContextWithCaller(ctx, auth.SystemCaller()), account, id, req, domain.MissingAccountReject)
+	record, err := f.svc.ApplyAdjustment(auth.ContextWithCaller(ctx, auth.SystemCaller()), account, id, req, domain.MissingAccountReject, domain.MissingAssetCreate)
 	if err == nil && record.Rejected != nil {
 		return fmt.Errorf("%s: %w", record.Rejected.Reason, trading.ErrAdjustmentRejected)
 	}

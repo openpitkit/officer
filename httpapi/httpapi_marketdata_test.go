@@ -731,7 +731,7 @@ func TestUpsertMarketDataInstrument_OK(t *testing.T) {
 			r.ServeHTTP(rec, httptest.NewRequest(
 				http.MethodPut,
 				"/api/v1/market-data/instances/"+
-					instanceID.String()+"/instruments",
+					instanceID.String()+"/instruments?missingAsset=create",
 				bytes.NewReader(body),
 			))
 			if rec.Code != http.StatusOK {
@@ -786,7 +786,7 @@ func TestUpsertMarketDataInstrument_ServiceError(t *testing.T) {
 	// A valid external-id path reaches the service so the ErrInvalid the backend
 	// returns drives the 400, not the path-parse guard.
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPut,
-		"/api/v1/market-data/instances/"+extID("bn-1").String()+"/instruments", body))
+		"/api/v1/market-data/instances/"+extID("bn-1").String()+"/instruments?missingAsset=create", body))
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("want 400, got %d", rec.Code)
 	}

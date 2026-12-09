@@ -145,22 +145,65 @@ func (n *localNode) ensureAccount(
 	}
 }
 
-// Check the rejection path before registering any other identity in the request.
-func (n *localNode) checkAssetRegistration(
-	ctx context.Context, code string, policy domain.MissingAssetPolicy,
+// Validate the full set before looking up any asset or publishing an account.
+func (n *localNode) requestedAssets(
+	ctx context.Context, policy domain.MissingAssetPolicy, codes ...string,
+) ([]string, error) {
+	for _, code := range codes {
+		if err := policy.ValidateFor(code); err != nil {
+			return nil, err
+		}
+		if code != "" {
+			if err := domain.ValidateAsset(code); err != nil {
+				return nil, err
+			}
+		}
+	}
+	var missing []string
+	for _, code := range codes {
+		if code == "" {
+			continue
+		}
+		if _, ok, err := n.realm.GetAsset(ctx, code); err != nil {
+			return nil, fmt.Errorf("read asset %q: %w", code, err)
+		} else if !ok {
+			if policy == domain.MissingAssetReject {
+				return nil, domain.NewAssetMissingError(code)
+			}
+			missing = append(missing, code)
+		}
+	}
+	return missing, nil
+}
+
+// Recheck under the caller's gate to avoid publishing a concurrent creation twice.
+func (n *localNode) registerRequestedAssets(
+	ctx context.Context, codes []string, operation string, caller domain.Caller,
 ) error {
-	if err := policy.ValidateFor(code); err != nil {
-		return err
-	}
-	if code == "" || policy == domain.MissingAssetCreate {
-		return nil
-	}
-	if _, ok, err := n.realm.GetAsset(ctx, code); err != nil {
-		return fmt.Errorf("read asset %q: %w", code, err)
-	} else if !ok {
-		return domain.NewAssetMissingError(code)
+	for _, code := range codes {
+		if err := n.publishMissingAsset(ctx, code, operation, caller, domain.AuditDetailCreateAssetOnRequest); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+func (n *localNode) registerRequestedAssetsExclusive(
+	ctx context.Context, policy domain.MissingAssetPolicy, operation string, caller domain.Caller, codes ...string,
+) error {
+	missing, err := n.requestedAssets(ctx, policy, codes...)
+	if err != nil || len(missing) == 0 {
+		return err
+	}
+	if err := n.beginLiveIdentityPublication(); err != nil {
+		return err
+	}
+	defer n.endLiveIdentityPublication()
+	missing, err = n.requestedAssets(ctx, policy, codes...)
+	if err != nil {
+		return err
+	}
+	return n.registerRequestedAssets(ctx, missing, operation, caller)
 }
 
 func (n *localNode) ensureAccountAndAssetsRegistered(
@@ -175,7 +218,7 @@ func (n *localNode) ensureAccountAndAssetsRegistered(
 		if code == "" {
 			continue
 		}
-		if _, err := n.ensureAutoCreatedAsset(ctx, code, operation, caller); err != nil {
+		if err := n.publishMissingAsset(ctx, code, operation, caller, domain.AuditDetailAutoCreateAsset); err != nil {
 			return err
 		}
 	}
@@ -223,35 +266,4 @@ func (n *localNode) ensureAccountAndAssetsRegisteredExclusive(
 	return n.ensureAccountAndAssetsRegistered(
 		ctx, id, missing, operation, caller, assets...,
 	)
-}
-
-// ensureInstrumentAssetsRegisteredExclusive creates the missing base and quote
-// assets of an instrument mapping, as an order does, and audits each creation
-// under operation. Existing assets are read without the live identity lock;
-// the lock is taken only when an asset is missing. Both the market-data and the
-// trading instrument upsert call it before their own mutation.
-func (n *localNode) ensureInstrumentAssetsRegisteredExclusive(
-	ctx context.Context, baseAsset, quoteAsset, operation string,
-	caller domain.Caller,
-) error {
-	needed := false
-	for _, code := range []string{baseAsset, quoteAsset} {
-		if code == "" {
-			continue
-		}
-		if _, ok, err := n.realm.GetAsset(ctx, code); err != nil {
-			return fmt.Errorf("read asset for auto-create check: %w", err)
-		} else if !ok {
-			needed = true
-		}
-	}
-	if !needed {
-		return nil
-	}
-	if err := n.beginLiveIdentityPublication(); err != nil {
-		return err
-	}
-	defer n.endLiveIdentityPublication()
-	_, err := n.ensureAutoCreatedAssets(ctx, baseAsset, quoteAsset, operation, caller)
-	return err
 }

@@ -208,7 +208,7 @@ func TestAlpacaRuntimeEndToEnd(t *testing.T) {
 		Type:  domain.AdjustmentTypeDeposit,
 		Asset: "USD", AverageEntryPrice: "1", RealizedPnl: "0",
 		Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "1000"},
-	}, domain.MissingAccountReject, caller)
+	}, domain.MissingAccountReject, caller, domain.MissingAssetCreate)
 	must(err)
 	if funding.Accepted == nil {
 		t.Fatalf("funding rejected: %+v", funding)

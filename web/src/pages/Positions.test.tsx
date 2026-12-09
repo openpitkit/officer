@@ -28,6 +28,7 @@ import {
   renderWithApi as render,
   type RenderWithApiOptions,
 } from "@/test/apiClient";
+import { deferred } from "@/test/deferred";
 import {
   filterSetShare,
   shareLinkParams,
@@ -766,6 +767,7 @@ describe("Positions adjustment panel", () => {
         balanceBounds: { lower: "-100", upper: "1000" },
       },
       "reject",
+      "reject",
     );
     expect(setBalanceRealizedPnlMock).not.toHaveBeenCalled();
   });
@@ -849,6 +851,7 @@ describe("Positions adjustment panel", () => {
         asset: "AAPL",
         realizedPnl: "-12.50",
       },
+      "reject",
       "reject",
     );
     expect(setBalanceRealizedPnlMock).not.toHaveBeenCalled();
@@ -940,6 +943,7 @@ describe("Positions adjustment panel", () => {
         balance: { mode: "delta", value: "25" },
         realizedPnl: "-12.50",
       },
+      "reject",
       "reject",
     );
   });
@@ -1102,6 +1106,7 @@ describe("Positions adjustment panel", () => {
         balance: { mode: "absolute", value: "600" },
       },
       "reject",
+      "reject",
     );
     expect(account).toHaveValue("my");
     expect(asset).toHaveValue("AAPL");
@@ -1121,6 +1126,16 @@ describe("Positions adjustment panel", () => {
 
   it("offers to create a missing account from the new-position adjustment", async () => {
     const user = userEvent.setup();
+    createAdjustmentMock.mockRejectedValueOnce(
+      new ApiError(
+        "missing AAPL",
+        "asset_missing",
+        404,
+        undefined,
+        undefined,
+        "AAPL",
+      ),
+    );
     createAdjustmentMock
       .mockRejectedValueOnce(
         new ApiError(
@@ -1151,6 +1166,8 @@ describe("Positions adjustment panel", () => {
     await user.click(scope.getByRole("button", { name: "Deposit" }));
     await user.click(scope.getByRole("button", { name: /submit adjustment/i }));
 
+    expect(await screen.findByRole("alertdialog")).toHaveTextContent("AAPL");
+    await user.click(screen.getByRole("button", { name: "Create asset" }));
     const confirmDialog = await screen.findByRole("alertdialog", {
       name: "Account does not exist",
     });
@@ -1163,6 +1180,7 @@ describe("Positions adjustment panel", () => {
         balance: { mode: "absolute", value: "10" },
       },
       "reject",
+      "reject",
     );
 
     await user.click(
@@ -1170,9 +1188,9 @@ describe("Positions adjustment panel", () => {
         name: "Create account and continue",
       }),
     );
-    await waitFor(() => expect(createAdjustmentMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(createAdjustmentMock).toHaveBeenCalledTimes(3));
     expect(createAdjustmentMock).toHaveBeenNthCalledWith(
-      2,
+      3,
       "fresh-account",
       {
         type: "deposit",
@@ -1180,7 +1198,14 @@ describe("Positions adjustment panel", () => {
         balance: { mode: "absolute", value: "10" },
       },
       "create",
+      "create",
     );
+    const [account, body] = createAdjustmentMock.mock.calls[0];
+    expect(createAdjustmentMock.mock.calls).toEqual([
+      [account, body, "reject", "reject"],
+      [account, body, "reject", "create"],
+      [account, body, "create", "create"],
+    ]);
   });
 
   it("refuses to submit without a type and sends the chosen one", async () => {
@@ -1219,6 +1244,7 @@ describe("Positions adjustment panel", () => {
         asset: "AAPL",
         balance: { mode: "absolute", value: "600" },
       },
+      "reject",
       "reject",
     );
   });
@@ -2165,6 +2191,7 @@ describe("Positions history row actions", () => {
         realizedPnl: "-12.50",
       },
       "reject",
+      "reject",
     );
     expect(setBalanceRealizedPnlMock).not.toHaveBeenCalled();
   });
@@ -2215,7 +2242,128 @@ describe("Positions history row actions", () => {
         realizedPnl: "-12.50",
       },
       "reject",
+      "reject",
     );
+  });
+
+  it.each(["edit", "close", "reopen", "inline"])(
+    "refreshes a committed adjustment after %s without overlapping writes",
+    async (change) => {
+      const user = userEvent.setup();
+      const result = acceptedAdjustment({
+        type: "deposit",
+        asset: "AAPL",
+        balance: { mode: "delta", value: "25" },
+      });
+      const history = readyPage([result]);
+      const balances = readyPage([balance]);
+      useAdjustmentsMock.mockReturnValue(history);
+      useBalancesMock.mockReturnValue(balances);
+      const pending = deferred<Adjustment>();
+      createAdjustmentMock.mockReturnValueOnce(pending.promise);
+      if (change === "inline") {
+        renderPositions();
+        const toggle = screen.getByRole("button", {
+          name: /open adjustment panel for bucks mcmoneyface aapl/i,
+        });
+        await user.click(toggle);
+        const panel = within(
+          screen.getByRole("region", { name: "Adjustment" }),
+        );
+        await user.type(
+          panel.getByLabelText("Available adjustment amount"),
+          "600",
+        );
+        await user.click(panel.getByRole("button", { name: "Deposit" }));
+        await user.click(
+          panel.getByRole("button", { name: "Submit adjustment" }),
+        );
+        await user.click(toggle);
+        expect(screen.queryByRole("region", { name: "Adjustment" })).toBeNull();
+        await user.click(toggle);
+        expect(
+          screen.getByLabelText("Available adjustment amount"),
+        ).toBeDisabled();
+      } else {
+        renderPositions("/positions?tab=history");
+        const open = () =>
+          user.click(
+            screen.getByRole("button", { name: /clone adj-alpha-10/i }),
+          );
+        await open();
+        const submit = () => screen.getByRole("button", { name: "Submit" });
+        await user.click(submit());
+        if (change === "edit") {
+          const amount = screen.getByDisplayValue("25");
+          await user.type(amount, "0");
+          expect(amount).toHaveValue("25");
+        } else {
+          await user.keyboard("{Escape}");
+          expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+          if (change === "reopen") await open();
+        }
+        if (change !== "close") {
+          expect(submit()).toBeDisabled();
+          await user.click(submit());
+        }
+      }
+      expect(createAdjustmentMock).toHaveBeenCalledTimes(1);
+      expect(history.reload).not.toHaveBeenCalled();
+      expect(balances.reload).not.toHaveBeenCalled();
+      await act(async () => pending.resolve(result));
+      expect(history.reload).toHaveBeenCalledTimes(1);
+      expect(balances.reload).toHaveBeenCalledTimes(1);
+      if (change === "edit" || change === "reopen") {
+        expect(screen.getByRole("button", { name: "Submit" })).toBeEnabled();
+        expect(screen.getByRole("button", { name: "Clear all" })).toBeEnabled();
+        expect(
+          screen.getByText(change === "edit" ? "Close" : "Cancel", {
+            selector: "button",
+          }),
+        ).toBeEnabled();
+      }
+    },
+  );
+
+  it("discards a late adjustment refusal after reopening the same clone", async () => {
+    const user = userEvent.setup();
+    useAdjustmentsMock.mockReturnValue(
+      readyPage<Adjustment>([
+        acceptedAdjustment({
+          type: "deposit",
+          asset: "AAPL",
+          balance: { mode: "delta", value: "25" },
+        }),
+      ]),
+    );
+    const pending = deferred<Adjustment>();
+    createAdjustmentMock.mockReturnValueOnce(pending.promise);
+    const missing = new ApiError(
+      "missing AAPL",
+      "asset_missing",
+      404,
+      undefined,
+      undefined,
+      "AAPL",
+    );
+    createAdjustmentMock.mockRejectedValueOnce(missing);
+    renderPositions("/positions?tab=history");
+    const open = () =>
+      user.click(screen.getByRole("button", { name: /clone adj-alpha-10/i }));
+    await open();
+    await user.click(screen.getByRole("button", { name: /submit/i }));
+    await user.keyboard("{Escape}");
+    await open();
+    await act(async () => pending.reject(missing));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /submit/i }));
+    const consent = await screen.findByRole("alertdialog");
+    await user.click(within(consent).getByRole("button", { name: "Cancel" }));
+    expect(createAdjustmentMock).toHaveBeenCalledTimes(2);
+    expect(
+      within(screen.getByRole("dialog")).getByDisplayValue("AAPL"),
+    ).toBeInTheDocument();
   });
 
   it("offers to create a missing account from the adjust dialog and resubmits with create", async () => {
@@ -2229,6 +2377,16 @@ describe("Positions history row actions", () => {
           realizedPnl: "-12.50",
         }),
       ]),
+    );
+    createAdjustmentMock.mockRejectedValueOnce(
+      new ApiError(
+        "missing AAPL",
+        "asset_missing",
+        404,
+        undefined,
+        undefined,
+        "AAPL",
+      ),
     );
     createAdjustmentMock.mockRejectedValueOnce(
       new ApiError(
@@ -2249,10 +2407,12 @@ describe("Positions history row actions", () => {
     );
     await user.click(screen.getByRole("button", { name: /submit/i }));
 
+    expect(await screen.findByRole("alertdialog")).toHaveTextContent("AAPL");
+    await user.click(screen.getByRole("button", { name: "Create asset" }));
     const confirmDialog = await screen.findByRole("alertdialog", {
       name: "Account does not exist",
     });
-    expect(createAdjustmentMock).toHaveBeenCalledTimes(1);
+    expect(createAdjustmentMock).toHaveBeenCalledTimes(2);
 
     await user.click(
       within(confirmDialog).getByRole("button", {
@@ -2260,9 +2420,9 @@ describe("Positions history row actions", () => {
       }),
     );
 
-    await waitFor(() => expect(createAdjustmentMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(createAdjustmentMock).toHaveBeenCalledTimes(3));
     expect(createAdjustmentMock).toHaveBeenNthCalledWith(
-      2,
+      3,
       "Bucks McMoneyface",
       {
         type: "deposit",
@@ -2271,7 +2431,14 @@ describe("Positions history row actions", () => {
         realizedPnl: "-12.50",
       },
       "create",
+      "create",
     );
+    const [account, body] = createAdjustmentMock.mock.calls[0];
+    expect(createAdjustmentMock.mock.calls).toEqual([
+      [account, body, "reject", "reject"],
+      [account, body, "reject", "create"],
+      [account, body, "create", "create"],
+    ]);
   });
 
   it("shows an accepted PnL halt without a numeric result", () => {
@@ -3107,6 +3274,7 @@ describe("Positions page with accounts hidden", () => {
           balance: { mode: "absolute", value: "600" },
         },
         "reject",
+        "reject",
       ],
       [
         "main",
@@ -3115,6 +3283,7 @@ describe("Positions page with accounts hidden", () => {
           asset: "MSFT",
           balance: { mode: "absolute", value: "5" },
         },
+        "reject",
         "reject",
       ],
     ]);
@@ -3152,10 +3321,12 @@ describe("Positions page with accounts hidden", () => {
           realizedPnl: "-12.50",
         },
         "reject",
+        "reject",
       ],
       [
         "main",
         { type: "correction", asset: "MSFT", realizedPnl: "5" },
+        "reject",
         "reject",
       ],
     ]);

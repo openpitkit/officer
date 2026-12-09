@@ -109,7 +109,7 @@ func depositUSD(
 	if _, err := service.ApplyAdjustment(systemCtx(), account, "", domain.AdjustmentRequest{
 		Type: domain.AdjustmentTypeDeposit, Asset: "USD",
 		Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeDelta, Value: amount},
-	}, domain.MissingAccountReject); err != nil {
+	}, domain.MissingAccountReject, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("deposit %s USD into %s: %v", amount, account, err)
 	}
 }
@@ -208,7 +208,7 @@ func TestSetAccountCurrencyOnControlPlane(t *testing.T) {
 	// A deposit leaves desk-1 holding a balance, so it is not economically
 	// empty.
 	if _, err := service.ApplyAdjustment(ctx, "desk-1", domain.ExternalID(""),
-		sampleAdjustmentRequest(), domain.MissingAccountReject); err != nil {
+		sampleAdjustmentRequest(), domain.MissingAccountReject, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("deposit into desk-1: %v", err)
 	}
 	if err := refusedAsREST("desk-1", "EUR", "USD"); errors.Is(err, domain.ErrCurrencyValuedLimit) {
@@ -503,7 +503,7 @@ func TestSetMarketDataInstrumentToolRefusesEnable(t *testing.T) {
 	if err := service.UpsertMarketDataInstrument(ctx, domain.MarketDataInstrument{
 		Instance: instance.ExternalID, ExternalSymbol: "BTCUSDT",
 		BaseAsset: "BTC", QuoteAsset: "USDT", Enabled: true,
-	}); err != nil {
+	}, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("upsert market-data instrument: %v", err)
 	}
 	// storedEnabled reads whether the service lists BTCUSDT enabled.
@@ -555,7 +555,7 @@ func appliedAsListed(
 ) (httpx.AdjustmentDTO, string) {
 	t.Helper()
 	res := callTool[map[string]any](t, src, "apply_adjustment", map[string]any{
-		"account": string(account), "missingAccount": "reject", "adjustment": adjustment,
+		"account": string(account), "missingAccount": "reject", "missingAsset": "create", "adjustment": adjustment,
 	})
 	if res.IsError {
 		t.Fatalf("apply_adjustment: %s", textContent(res.Content))
@@ -766,33 +766,33 @@ func TestApplyAdjustmentRefusalsOnControlPlane(t *testing.T) {
 
 	for _, policy := range []string{"", "bogus"} {
 		_, restErr := domain.ParseMissingAccountPolicy(policy)
-		in := map[string]any{"account": "desk-1", "adjustment": withdrawal}
+		in := map[string]any{"account": "desk-1", "missingAsset": "create", "adjustment": withdrawal}
 		if policy != "" {
 			in["missingAccount"] = policy
 		}
 		refusedAsREST(in, restErr)
 	}
-	_, restErr := service.ApplyAdjustment(ctx, "desk-1", "adj-1", request, domain.MissingAccountReject)
+	_, restErr := service.ApplyAdjustment(ctx, "desk-1", "adj-1", request, domain.MissingAccountReject, domain.MissingAssetCreate)
 	if !errors.Is(restErr, domain.ErrAlreadyExists) {
 		t.Fatalf("service duplicate id = %v, want already exists", restErr)
 	}
 	refusedAsREST(map[string]any{
-		"account": "desk-1", "missingAccount": "reject", "adjustment": withdrawal,
+		"account": "desk-1", "missingAccount": "reject", "missingAsset": "create", "adjustment": withdrawal,
 	}, restErr)
-	_, restErr = service.ApplyAdjustment(ctx, "ghost", "", request, domain.MissingAccountReject)
+	_, restErr = service.ApplyAdjustment(ctx, "ghost", "", request, domain.MissingAccountReject, domain.MissingAssetCreate)
 	if !errors.Is(restErr, domain.ErrAccountMissing) {
 		t.Fatalf("service missing account = %v, want account missing", restErr)
 	}
 	refusedAsREST(map[string]any{
 		"account": "ghost", "missingAccount": "reject",
-		"adjustment": map[string]any{"type": "withdrawal", "asset": "USD",
+		"missingAsset": "create", "adjustment": map[string]any{"type": "withdrawal", "asset": "USD",
 			"balance": map[string]any{"mode": "delta", "value": "-1"}},
 	}, restErr)
 
 	// An adjustment naming no field leaves the engine nothing to change.
 	res := callTool[map[string]any](t, src, "apply_adjustment", map[string]any{
 		"account": "desk-1", "missingAccount": "reject",
-		"adjustment": map[string]any{"type": "deposit", "asset": "USD"},
+		"missingAsset": "create", "adjustment": map[string]any{"type": "deposit", "asset": "USD"},
 	})
 	requireNotToolError(t, res.IsError)
 	if got, want := summaryText(res.Content), "the engine reported no change; no adjustment was recorded"; got != want {
@@ -830,11 +830,11 @@ func TestApplyAdjustmentMissingAccountWithOneAccount(t *testing.T) {
 		"balance": map[string]any{"mode": "delta", "value": "-1"},
 	}
 	callToolOK(t, src, "apply_adjustment", map[string]any{
-		"missingAccount": "bogus", "adjustment": withdrawal,
+		"missingAccount": "bogus", "missingAsset": "create", "adjustment": withdrawal,
 	})
 	res := callTool[map[string]any](t, src, "apply_adjustment", map[string]any{
 		"account": string(oneAccountFeatures.Account), "missingAccount": "bogus",
-		"adjustment": withdrawal,
+		"missingAsset": "create", "adjustment": withdrawal,
 	})
 	requireToolError(t, res.IsError)
 	if text := textContent(res.Content); !strings.HasPrefix(text, "validation: ") {
@@ -872,7 +872,7 @@ func TestApplyAdjustmentOnlyLowersOnControlPlane(t *testing.T) {
 			"balance": map[string]any{"mode": "absolute", "value": "100.5"}},
 	} {
 		res := callTool[map[string]any](t, src, "apply_adjustment", map[string]any{
-			"account": "desk-1", "missingAccount": "reject", "adjustment": raising,
+			"account": "desk-1", "missingAccount": "reject", "missingAsset": "create", "adjustment": raising,
 		})
 		requireLooseningRefused(t, fmt.Sprintf("apply_adjustment raising available funds with %v", raising), res)
 		if got := deskBalance(t, service, "USD").Available; got != "100" {
@@ -918,7 +918,7 @@ func TestApplyAdjustmentRefusesPositionAndBooksOnControlPlane(t *testing.T) {
 	if _, err := service.ApplyAdjustment(ctx, "desk-1", "", domain.AdjustmentRequest{
 		Type: domain.AdjustmentTypeCorrection, Asset: "AAPL",
 		Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeDelta, Value: "10"},
-	}, domain.MissingAccountReject); err != nil {
+	}, domain.MissingAccountReject, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("book 10 AAPL into desk-1: %v", err)
 	}
 	usd, aapl := deskBalance(t, service, "USD"), deskBalance(t, service, "AAPL")
@@ -949,7 +949,7 @@ func TestApplyAdjustmentRefusesPositionAndBooksOnControlPlane(t *testing.T) {
 		},
 	} {
 		res := callTool[map[string]any](t, src, "apply_adjustment", map[string]any{
-			"account": "desk-1", "missingAccount": "reject", "adjustment": step.adjustment,
+			"account": "desk-1", "missingAccount": "reject", "missingAsset": "create", "adjustment": step.adjustment,
 		})
 		requireLooseningRefused(t, "apply_adjustment of the "+step.name, res)
 		if text := textContent(res.Content); !strings.Contains(text, step.refusal) {
@@ -989,7 +989,7 @@ func TestApplyAdjustmentRefusesTradingRuntimeIDOnControlPlane(t *testing.T) {
 
 	res := callTool[map[string]any](t, src, "apply_adjustment", map[string]any{
 		"account": "desk-1", "missingAccount": "reject",
-		"adjustment": map[string]any{
+		"missingAsset": "create", "adjustment": map[string]any{
 			"id": "trading:venue-1:fee:f-1", "type": "withdrawal", "asset": "USD",
 			"balance": map[string]any{"mode": "delta", "value": "-1"},
 		},

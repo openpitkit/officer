@@ -66,6 +66,7 @@ import {
   useOfficerApi,
   type GlobalAdjustmentsFilter,
   type MissingAccountPolicy,
+  type MissingAssetPolicy,
 } from "@/framework";
 import { codeLabel, sourceLabel } from "@/i18n/codeLabel";
 import { formatDate, formatDecimal, formatTime } from "@/i18n/format";
@@ -103,16 +104,7 @@ import {
   PageSizeSelect,
   TablePagination,
 } from "@/components/TableControls";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+import { useAssetConfirmation } from "@/components/useAssetConfirmation";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -1377,6 +1369,12 @@ function BoundsIntentRow({
   );
 }
 
+interface AdjustmentSubmission {
+  busy: boolean;
+  setBusy: (busy: boolean) => void;
+  onDone: () => void;
+}
+
 function AdjustmentPanel({
   balance,
   initialAccount,
@@ -1384,7 +1382,7 @@ function AdjustmentPanel({
   accountSuggestions,
   assetSuggestions,
   lockIdentity,
-  onDone,
+  submission: { busy, setBusy, onDone },
   onClose,
 }: {
   balance?: Balance;
@@ -1393,7 +1391,7 @@ function AdjustmentPanel({
   accountSuggestions: string[];
   assetSuggestions: string[];
   lockIdentity: boolean;
-  onDone: () => void;
+  submission: AdjustmentSubmission;
   onClose: () => void;
 }) {
   const { t } = useTranslation("positions");
@@ -1435,11 +1433,8 @@ function AdjustmentPanel({
   const [incomingBounds, setIncomingBounds] =
     useState<BoundsDraftState>(emptyBoundsDraft);
   const [boundsOpen, setBoundsOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<Adjustment | null>(null);
-  const [missingAccountConfirmOpen, setMissingAccountConfirmOpen] =
-    useState(false);
   const localAccountSuggestionResult = useAccountCodeSuggestions(
     account,
     !lockIdentity && showsAccounts,
@@ -1537,10 +1532,28 @@ function AdjustmentPanel({
     setIncomingBounds(emptyBoundsDraft());
     setError(null);
     setOutcome(null);
-    setMissingAccountConfirmOpen(false);
   };
 
-  const submit = async (missingAccount: MissingAccountPolicy = "reject") => {
+  const registration = useAssetConfirmation(
+    JSON.stringify([
+      lockIdentity,
+      available,
+      account,
+      asset,
+      type,
+      held,
+      incoming,
+      avgPrice,
+      realizedPnl,
+      balanceBounds,
+      heldBounds,
+      incomingBounds,
+    ]),
+  );
+  const submit = async (
+    missingAccount: MissingAccountPolicy = "reject",
+    missingAsset: MissingAssetPolicy = "reject",
+  ) => {
     if (!trimAccount) {
       setError(t("dialog.error.accountRequired"));
       return;
@@ -1570,6 +1583,7 @@ function AdjustmentPanel({
       setError(t("panel.positionAmountRequired"));
       return;
     }
+    const current = registration.begin();
     setBusy(true);
     setError(null);
     try {
@@ -1610,18 +1624,27 @@ function AdjustmentPanel({
       if (ib) {
         body.incomingBounds = ib;
       }
-      const result = await createAdjustment(trimAccount, body, missingAccount);
-      setOutcome(result);
+      const result = await createAdjustment(
+        trimAccount,
+        body,
+        missingAccount,
+        missingAsset,
+      );
+      if (current()) setOutcome(result);
       onDone();
     } catch (err) {
       if (
-        !lockIdentity &&
-        missingAccount === "reject" &&
-        err instanceof ApiError &&
-        err.code === "account_missing"
+        current() &&
+        !registration.askWrite(
+          err,
+          lockIdentity ? "" : trimAccount,
+          trimAsset,
+          missingAccount,
+          missingAsset,
+          submit,
+          "positions",
+        )
       ) {
-        setMissingAccountConfirmOpen(true);
-      } else {
         setError(errMessage(err));
       }
     } finally {
@@ -1875,36 +1898,7 @@ function AdjustmentPanel({
           </Button>
         </div>
       </div>
-      <AlertDialog
-        open={missingAccountConfirmOpen}
-        onOpenChange={setMissingAccountConfirmOpen}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t("missingAccountConfirm.title")}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {t("missingAccountConfirm.description", { account: trimAccount })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={busy}>
-              {t("actions.cancel", { ns: "common" })}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              onClick={(e) => {
-                e.preventDefault();
-                setMissingAccountConfirmOpen(false);
-                void submit("create");
-              }}
-              disabled={busy}
-            >
-              {t("missingAccountConfirm.confirm")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {registration.dialog}
     </>
   );
 }
@@ -1919,7 +1913,7 @@ function BalanceEditRow({
   onFilterAsset,
   accountSuggestions,
   assetSuggestions,
-  onApplied,
+  submission,
 }: {
   balance: Balance;
   expanded: boolean;
@@ -1930,7 +1924,7 @@ function BalanceEditRow({
   onFilterAsset: (asset: string) => void;
   accountSuggestions: string[];
   assetSuggestions: string[];
-  onApplied: () => void;
+  submission: AdjustmentSubmission;
 }) {
   const { t } = useTranslation("positions");
   const { t: tc } = useTranslation("common");
@@ -2107,7 +2101,7 @@ function BalanceEditRow({
               accountSuggestions={accountSuggestions}
               assetSuggestions={assetSuggestions}
               lockIdentity
-              onDone={onApplied}
+              submission={submission}
               onClose={onClose}
             />
           </TableCell>
@@ -2126,7 +2120,7 @@ function BalanceDraftRow({
   assetSuggestions,
   onToggle,
   onClose,
-  onApplied,
+  submission,
 }: {
   defaultAccount: string;
   defaultAsset: string;
@@ -2135,7 +2129,7 @@ function BalanceDraftRow({
   assetSuggestions: string[];
   onToggle: () => void;
   onClose: () => void;
-  onApplied: () => void;
+  submission: AdjustmentSubmission;
 }) {
   const { t } = useTranslation("positions");
   const can = useCan();
@@ -2175,7 +2169,7 @@ function BalanceDraftRow({
               accountSuggestions={accountSuggestions}
               assetSuggestions={assetSuggestions}
               lockIdentity={false}
-              onDone={onApplied}
+              submission={submission}
               onClose={onClose}
             />
           </TableCell>
@@ -2196,7 +2190,7 @@ function BalancesTable({
   accountSuggestions,
   assetSuggestions,
   onSortChange,
-  onApplied,
+  submission,
   onShowHistory,
   onFilterAccount,
   onFilterAsset,
@@ -2215,7 +2209,7 @@ function BalancesTable({
   accountSuggestions: string[];
   assetSuggestions: string[];
   onSortChange: (sort?: string, order?: SortOrder) => void;
-  onApplied: () => void;
+  submission: AdjustmentSubmission;
   onShowHistory: (account: string, asset: string) => void;
   onFilterAccount: (account: string) => void;
   onFilterAsset: (asset: string) => void;
@@ -2378,7 +2372,7 @@ function BalancesTable({
             )
           }
           onClose={() => setOpenKey(null)}
-          onApplied={onApplied}
+          submission={submission}
         />
         {balances.map((b) => (
           <BalanceEditRow
@@ -2398,7 +2392,7 @@ function BalancesTable({
             onFilterAsset={onFilterAsset}
             accountSuggestions={accountSuggestions}
             assetSuggestions={assetSuggestions}
-            onApplied={onApplied}
+            submission={submission}
           />
         ))}
       </TableBody>
@@ -2692,7 +2686,7 @@ interface AdjustDialogProps {
   initialIncomingBoundsUpper?: string;
   assetSuggestions: string[];
   accountSuggestions: string[];
-  onDone: () => void;
+  submission: AdjustmentSubmission;
 }
 
 function AdjustDialog({
@@ -2717,7 +2711,7 @@ function AdjustDialog({
   initialIncomingBoundsUpper,
   assetSuggestions,
   accountSuggestions,
-  onDone,
+  submission: { busy, setBusy, onDone },
 }: AdjustDialogProps) {
   // A preseeded amount (e.g. from an inline row or clone) opens the field
   // already enabled so the operator only adjusts what they need.
@@ -2762,11 +2756,8 @@ function AdjustDialog({
   const [incomingBounds, setIncomingBounds] = useState<BoundsFieldState>(() =>
     seedBounds(initialIncomingBoundsLower, initialIncomingBoundsUpper),
   );
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<Adjustment | null>(null);
-  const [missingAccountConfirmOpen, setMissingAccountConfirmOpen] =
-    useState(false);
   const localAccountSuggestionResult = useAccountCodeSuggestions(
     account,
     open && showsAccounts,
@@ -2806,10 +2797,8 @@ function AdjustDialog({
       setIncomingBounds(
         seedBounds(initialIncomingBoundsLower, initialIncomingBoundsUpper),
       );
-      setBusy(false);
       setError(null);
       setOutcome(null);
-      setMissingAccountConfirmOpen(false);
     }
   }, [
     open,
@@ -2893,10 +2882,28 @@ function AdjustDialog({
     setIncomingBounds(emptyBounds());
     setError(null);
     setOutcome(null);
-    setMissingAccountConfirmOpen(false);
   };
 
-  const submit = async (missingAccount: MissingAccountPolicy = "reject") => {
+  const registration = useAssetConfirmation(
+    JSON.stringify([
+      open,
+      balance,
+      account,
+      asset,
+      type,
+      held,
+      incoming,
+      avgPrice,
+      realizedPnl,
+      balanceBounds,
+      heldBounds,
+      incomingBounds,
+    ]),
+  );
+  const submit = async (
+    missingAccount: MissingAccountPolicy = "reject",
+    missingAsset: MissingAssetPolicy = "reject",
+  ) => {
     const trimAccount = account.trim();
     const trimAsset = asset.trim();
     if (!trimAccount) {
@@ -2919,6 +2926,7 @@ function AdjustDialog({
       setError(t("panel.invalidDecimal"));
       return;
     }
+    const current = registration.begin();
     setBusy(true);
     setError(null);
     setOutcome(null);
@@ -2954,17 +2962,27 @@ function AdjustDialog({
       if (ib) {
         body.incomingBounds = ib;
       }
-      const result = await createAdjustment(trimAccount, body, missingAccount);
-      setOutcome(result);
+      const result = await createAdjustment(
+        trimAccount,
+        body,
+        missingAccount,
+        missingAsset,
+      );
+      if (current()) setOutcome(result);
       onDone();
     } catch (err) {
       if (
-        missingAccount === "reject" &&
-        err instanceof ApiError &&
-        err.code === "account_missing"
+        current() &&
+        !registration.askWrite(
+          err,
+          trimAccount,
+          trimAsset,
+          missingAccount,
+          missingAsset,
+          submit,
+          "positions",
+        )
       ) {
-        setMissingAccountConfirmOpen(true);
-      } else {
         setError(errMessage(err));
       }
     } finally {
@@ -3068,7 +3086,10 @@ function AdjustDialog({
             </div>
 
             {/* Amount fields */}
-            <div className="flex flex-col gap-y-3 rounded-card border border-border p-3">
+            <fieldset
+              disabled={busy}
+              className="flex flex-col gap-y-3 rounded-card border border-border p-3"
+            >
               <p className="text-[0.6875rem] uppercase tracking-[0.07em] text-muted">
                 {t("dialog.amounts.sectionLabel")}
               </p>
@@ -3090,10 +3111,13 @@ function AdjustDialog({
                 field={incoming}
                 onChange={setIncoming}
               />
-            </div>
+            </fieldset>
 
             {/* Bounds fields */}
-            <div className="flex flex-col gap-y-3 rounded-card border border-border p-3">
+            <fieldset
+              disabled={busy}
+              className="flex flex-col gap-y-3 rounded-card border border-border p-3"
+            >
               <p className="text-[0.6875rem] uppercase tracking-[0.07em] text-muted">
                 {t("dialog.bounds.sectionLabel")}
               </p>
@@ -3115,7 +3139,7 @@ function AdjustDialog({
                 field={incomingBounds}
                 onChange={setIncomingBounds}
               />
-            </div>
+            </fieldset>
 
             {/* Outcome */}
             {outcome && <AdjustOutcomeView adjustment={outcome} />}
@@ -3154,38 +3178,7 @@ function AdjustDialog({
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      <AlertDialog
-        open={missingAccountConfirmOpen}
-        onOpenChange={setMissingAccountConfirmOpen}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t("missingAccountConfirm.title")}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {t("missingAccountConfirm.description", {
-                account: account.trim(),
-              })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={busy}>
-              {t("actions.cancel", { ns: "common" })}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              onClick={(e) => {
-                e.preventDefault();
-                setMissingAccountConfirmOpen(false);
-                void submit("create");
-              }}
-              disabled={busy}
-            >
-              {t("missingAccountConfirm.confirm")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {registration.dialog}
     </>
   );
 }
@@ -3814,9 +3807,15 @@ export function Positions() {
     setAdjustOpen(true);
   };
 
-  const handleAdjustDone = () => {
-    balancesLoad.reload();
-    adjustmentsLoad.reload();
+  // A row can unmount and reopen before its write completes.
+  const [adjusting, setAdjusting] = useState(false);
+  const submission = {
+    busy: adjusting,
+    setBusy: setAdjusting,
+    onDone: () => {
+      balancesLoad.reload();
+      adjustmentsLoad.reload();
+    },
   };
   // Open this position's adjustment history, pre-filtered by account + asset
   // (by asset alone while accounts are hidden). The asset filter is applied
@@ -4729,7 +4728,7 @@ export function Positions() {
                   setBalanceSort({ sort, order });
                   setBalancePage(0);
                 }}
-                onApplied={handleAdjustDone}
+                submission={submission}
                 onShowHistory={showAccountAssetHistory}
                 onFilterAccount={(account) => {
                   setAccountFilter(account);
@@ -4976,7 +4975,7 @@ export function Positions() {
         initialIncomingBoundsUpper={adjustIncomingBoundsUpper}
         assetSuggestions={assetSuggestions.codes}
         accountSuggestions={accountSuggestions}
-        onDone={handleAdjustDone}
+        submission={submission}
       />
     </Page>
   );

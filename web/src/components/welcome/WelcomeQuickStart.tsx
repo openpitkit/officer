@@ -15,6 +15,7 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import { useAssetConfirmation } from "@/components/useAssetConfirmation";
 import {
   BookOpen,
   ChartCandlestick,
@@ -370,15 +371,17 @@ export function WelcomeQuickStart() {
   const [busy, setBusy] = useState<ActionId | null>(null);
   const [status, setStatus] = useState<StatusMessage | null>(null);
 
+  const registration = useAssetConfirmation();
   const runAction = async (
     action: ActionId,
     label: string,
-    fn: () => Promise<number>,
+    fn: () => Promise<number | null>,
   ) => {
     setBusy(action);
     setStatus(null);
     try {
       const count = await fn();
+      if (count === null) return;
       setStatus({
         tone: "ok",
         text: t("welcome.status.applied", { count, label }),
@@ -447,6 +450,7 @@ export function WelcomeQuickStart() {
             averageEntryPrice: position.averageEntryPrice,
           },
           "reject",
+          "reject",
         );
         applied += 1;
       }
@@ -468,8 +472,23 @@ export function WelcomeQuickStart() {
       if (!showsAccounts) {
         await requireNoDemoBarriers(defaultAccount, limits);
       }
+      const codes = new Set(limits.map((limit) => limit.asset).filter(Boolean));
+      const missing: string[] = [];
+      for (const code of codes) {
+        const matches = await fetchAssets({
+          code,
+          codeMatch: "exact",
+          limit: 1,
+        });
+        if (!matches.some((asset) => asset.code === code)) missing.push(code);
+      }
+      if (missing.length && !(await registration.confirm(missing))) return null;
       for (const limit of limits) {
-        await putLimit(limit, "create", "reject");
+        await putLimit(
+          limit,
+          "create",
+          missing.includes(limit.asset) ? "create" : "reject",
+        );
         applied += 1;
       }
       return applied;
@@ -599,10 +618,14 @@ export function WelcomeQuickStart() {
         },
       );
       for (const instrument of STATIC_MARKET_DATA_PRESET) {
-        await upsertMarketDataInstrument(instance.id, {
-          ...instrument,
-          enabled: true,
-        });
+        await upsertMarketDataInstrument(
+          instance.id,
+          {
+            ...instrument,
+            enabled: true,
+          },
+          "reject",
+        );
         applied += 1;
       }
       await restartMarketData();
@@ -640,10 +663,14 @@ export function WelcomeQuickStart() {
         },
       );
       for (const instrument of BINANCE_MARKET_DATA_PRESET) {
-        await upsertMarketDataInstrument(instance.id, {
-          ...instrument,
-          enabled: true,
-        });
+        await upsertMarketDataInstrument(
+          instance.id,
+          {
+            ...instrument,
+            enabled: true,
+          },
+          "reject",
+        );
         applied += 1;
       }
       await restartMarketData();
@@ -655,6 +682,7 @@ export function WelcomeQuickStart() {
 
   return (
     <>
+      {registration.dialog}
       <Section icon={WalletCards} label={t("welcome.sections.preTrade")}>
         <p>
           {showsAccounts

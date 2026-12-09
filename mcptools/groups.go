@@ -63,7 +63,7 @@ const (
 )
 
 type createGroupInput struct {
-	MissingAsset string `json:"missingAsset,omitempty" jsonschema:"Required when naming a currency or a rate, order-size or position limit asset: reject an unknown asset (asset_missing) or create it. Values: reject or create."`
+	MissingAsset string `json:"missingAsset,omitempty" jsonschema:"Required when naming a currency: reject an unknown currency asset (asset_missing) or create it."`
 	Code         string `json:"code" jsonschema:"Group code; - is reserved for the default group"`
 	Title        string `json:"title,omitempty" jsonschema:"Group title; omitted leaves the group untitled"`
 	Currency     string `json:"currency,omitempty" jsonschema:"Realized P&L currency asset code; omitted leaves the group tier unset, so a member account without its own currency inherits the default group's"`

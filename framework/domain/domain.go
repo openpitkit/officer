@@ -433,7 +433,7 @@ func NewPnlBoundCurrencyMismatchError(account AccountID, accountCurrency, boundC
 // account registration makes the choice explicit.
 type MissingAccountPolicy string
 
-// MissingAssetPolicy is the registration decision for a named currency or limit asset.
+// MissingAssetPolicy is the registration decision for an asset named by a write.
 type MissingAssetPolicy string
 
 const (

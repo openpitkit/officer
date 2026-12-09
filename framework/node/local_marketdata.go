@@ -150,7 +150,11 @@ func (n *localNode) ListMarketDataInstruments(
 
 func (n *localNode) UpsertMarketDataInstrument(
 	ctx context.Context, _ MutationKey, instrument domain.MarketDataInstrument, caller domain.Caller,
+	missingAsset domain.MissingAssetPolicy,
 ) error {
+	if err := domain.ValidateMarketDataInstrument(instrument); err != nil {
+		return err
+	}
 	// An unknown instance is refused before its assets are created, so a
 	// refused upsert leaves no asset behind.
 	if _, ok, err := n.realm.GetMarketDataInstance(ctx, instrument.Instance); err != nil {
@@ -158,9 +162,9 @@ func (n *localNode) UpsertMarketDataInstrument(
 	} else if !ok {
 		return fmt.Errorf("market data instance %s: %w", instrument.Instance, domain.ErrNotFound)
 	}
-	if err := n.ensureInstrumentAssetsRegisteredExclusive(
-		ctx, instrument.BaseAsset, instrument.QuoteAsset,
-		"market-data instrument upsert", caller,
+	if err := n.registerRequestedAssetsExclusive(
+		ctx, missingAsset, "market-data instrument upsert", caller,
+		instrument.BaseAsset, instrument.QuoteAsset,
 	); err != nil {
 		return err
 	}

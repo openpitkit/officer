@@ -107,7 +107,7 @@ func newCoinbaseRuntimeTest(t *testing.T) *coinbaseRuntimeTest {
 	for asset, amount := range map[string]string{"USD": "1000", "BTC": "10"} {
 		id, err := domain.NewExternalID()
 		h.must(err)
-		result, err := h.n.ApplyAdjustment(ctx, node.NewMutationKey(), "desk", id, domain.AdjustmentRequest{Type: domain.AdjustmentTypeDeposit, Asset: asset, AverageEntryPrice: "1", RealizedPnl: "0", Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: amount}}, domain.MissingAccountReject, caller)
+		result, err := h.n.ApplyAdjustment(ctx, node.NewMutationKey(), "desk", id, domain.AdjustmentRequest{Type: domain.AdjustmentTypeDeposit, Asset: asset, AverageEntryPrice: "1", RealizedPnl: "0", Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: amount}}, domain.MissingAccountReject, caller, domain.MissingAssetCreate)
 		h.must(err)
 		if result.Accepted == nil {
 			t.Fatal("funding rejected")

@@ -1071,7 +1071,7 @@ func (s *customHostSource) CheckTradingConnection(ctx context.Context, id string
 	return trading.AccountInfo{}, domain.ErrNotImplemented
 }
 
-func (s *customHostSource) UpsertTradingInstrument(ctx context.Context, instrument domain.TradingInstrument) error {
+func (s *customHostSource) UpsertTradingInstrument(ctx context.Context, instrument domain.TradingInstrument, _ domain.MissingAssetPolicy) error {
 	return domain.ErrNotImplemented
 }
 
@@ -1155,7 +1155,7 @@ func (s *customHostSource) ApplyExecutionReport(ctx context.Context, in domain.E
 	return engine.ExecutionReportResult{}, mcp.Attestation{}, domain.ErrNotImplemented
 }
 
-func (s *customHostSource) ApplyAdjustment(ctx context.Context, account domain.AccountID, externalID domain.ExternalID, req domain.AdjustmentRequest, missing domain.MissingAccountPolicy) (domain.AccountAdjustmentRecord, error) {
+func (s *customHostSource) ApplyAdjustment(ctx context.Context, account domain.AccountID, externalID domain.ExternalID, req domain.AdjustmentRequest, missing domain.MissingAccountPolicy, _ domain.MissingAssetPolicy) (domain.AccountAdjustmentRecord, error) {
 	return domain.AccountAdjustmentRecord{}, domain.ErrNotImplemented
 }
 

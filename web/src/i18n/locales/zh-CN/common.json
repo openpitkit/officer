@@ -1,5 +1,7 @@
 {
   "missingAssetConfirm": {
+    "multiple": "是否创建以下列表中缺失的资产并继续？{{assets}}",
+    "confirmMultiple": "创建缺失的资产",
     "title": "未找到资产",
     "description": "资产 {{asset}} 不存在。是否创建并继续？",
     "confirm": "创建资产"

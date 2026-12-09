@@ -15,6 +15,7 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import { useAssetConfirmation } from "@/components/useAssetConfirmation";
 import { useEffect, useId, useRef, useState, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
@@ -2059,18 +2060,21 @@ function ConnectionInstrumentsSection({
   // As on a market-data feed, an asset code Officer cannot accept keeps the
   // add button disabled.
   const draftComplete = isInstrumentDraftFieldsValid(draft);
-  // As on a market-data feed, the server creates a base or quote asset Officer
-  // does not know yet.
+  const registration = useAssetConfirmation();
+  const upsert = (instrument: TradingConnection["instruments"][number]) =>
+    run(() =>
+      registration.instrument(instrument, (policy) =>
+        api.upsertTradingInstrument(connection.id, instrument, policy),
+      ),
+    );
   const saveInstrument = async () => {
     if (busy || !draftComplete) return;
-    const ok = await run(() =>
-      api.upsertTradingInstrument(connection.id, {
-        externalSymbol: draft.externalSymbol.trim(),
-        baseAsset: draft.baseAsset.trim(),
-        quoteAsset: draft.quoteAsset.trim(),
-        enabled: draft.enabled,
-      }),
-    );
+    const ok = await upsert({
+      externalSymbol: draft.externalSymbol.trim(),
+      baseAsset: draft.baseAsset.trim(),
+      quoteAsset: draft.quoteAsset.trim(),
+      enabled: draft.enabled,
+    });
     if (ok) {
       setDraft(emptyInstrumentDraft);
       setVerification(null);
@@ -2085,6 +2089,7 @@ function ConnectionInstrumentsSection({
       aria-labelledby={`${id}-instruments`}
       className="flex flex-col gap-y-3 border-t border-border pt-4"
     >
+      {registration.dialog}
       <h4 id={`${id}-instruments`} className="text-sm font-medium">
         {t("instruments.title")}
       </h4>
@@ -2201,12 +2206,10 @@ function ConnectionInstrumentsSection({
         onToggle={
           canUpsert
             ? (instrument) => {
-                void run(() =>
-                  api.upsertTradingInstrument(connection.id, {
-                    ...instrument,
-                    enabled: !instrument.enabled,
-                  }),
-                );
+                void upsert({
+                  ...instrument,
+                  enabled: !instrument.enabled,
+                });
               }
             : undefined
         }
@@ -3155,7 +3158,7 @@ function ConnectionCard({
     setError("");
     setFeeRequired(false);
     try {
-      await fn();
+      if ((await fn()) === false) return false;
       reload();
       return true;
     } catch (err) {
@@ -3362,11 +3365,12 @@ function ConnectionCard({
                 disabled={busy}
                 onClick={() => {
                   void run(
-                    () =>
-                      api.setTradingConnectionEnabled(
+                    async () => {
+                      await api.setTradingConnectionEnabled(
                         connection.id,
                         !connection.enabled,
-                      ),
+                      );
+                    },
                     (err) => {
                       if (
                         !connection.enabled &&
@@ -3675,9 +3679,13 @@ function ConnectionCard({
               variant="danger"
               onClick={() => {
                 setConfirmingNonRelease(false);
-                void run(() =>
-                  api.setTradingConnectionEnabled(connection.id, true, true),
-                );
+                void run(async () => {
+                  await api.setTradingConnectionEnabled(
+                    connection.id,
+                    true,
+                    true,
+                  );
+                });
               }}
             >
               {t("nonReleaseConfirm.action")}

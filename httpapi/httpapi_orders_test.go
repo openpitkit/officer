@@ -1081,7 +1081,7 @@ func TestApplyAdjustment_InvalidJSON(t *testing.T) {
 	body := bytes.NewBufferString(`{bad`)
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost,
-		"/api/v1/accounts/acc-1/adjustments?missingAccount=create", body))
+		"/api/v1/accounts/acc-1/adjustments?missingAccount=create&missingAsset=create", body))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("want 400, got %d", rec.Code)
 	}
@@ -1103,7 +1103,7 @@ func TestApplyAdjustment_ValidationError(t *testing.T) {
 	body := bytes.NewBufferString(`{"type":"deposit","asset":"USD","balance":{"mode":"delta","value":"x"}}`)
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost,
-		"/api/v1/accounts/acc-1/adjustments?missingAccount=create", body))
+		"/api/v1/accounts/acc-1/adjustments?missingAccount=create&missingAsset=create", body))
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("want 400, got %d", rec.Code)
 	}
@@ -1123,7 +1123,7 @@ func TestApplyAdjustment_ServiceError(t *testing.T) {
 	body := bytes.NewBufferString(`{"type":"deposit","asset":"USD","balance":{"mode":"delta","value":"100"}}`)
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost,
-		"/api/v1/accounts/acc-1/adjustments?missingAccount=create", body))
+		"/api/v1/accounts/acc-1/adjustments?missingAccount=create&missingAsset=create", body))
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("want 500, got %d", rec.Code)
 	}
@@ -1151,7 +1151,7 @@ func TestApplyAdjustment_SuppliedExternalID(t *testing.T) {
 		supplied.String()))
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost,
-		"/api/v1/accounts/acc-1/adjustments?missingAccount=create", body))
+		"/api/v1/accounts/acc-1/adjustments?missingAccount=create&missingAsset=create", body))
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("want 201, got %d: %s", rec.Code, rec.Body.String())
 	}
@@ -1182,7 +1182,7 @@ func TestApplyAdjustment_AbsentExternalID(t *testing.T) {
 		`{"type":"deposit","asset":"USD","balance":{"mode":"delta","value":"100"}}`)
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost,
-		"/api/v1/accounts/acc-1/adjustments?missingAccount=create", body))
+		"/api/v1/accounts/acc-1/adjustments?missingAccount=create&missingAsset=create", body))
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("want 201, got %d: %s", rec.Code, rec.Body.String())
 	}
@@ -1205,7 +1205,7 @@ func TestApplyAdjustment_DuplicateConflict(t *testing.T) {
 		extID("adj-dup").String()))
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost,
-		"/api/v1/accounts/acc-1/adjustments?missingAccount=create", body))
+		"/api/v1/accounts/acc-1/adjustments?missingAccount=create&missingAsset=create", body))
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("want 409, got %d: %s", rec.Code, rec.Body.String())
 	}
@@ -1229,7 +1229,7 @@ func TestApplyAdjustment_OpaqueExternalID(t *testing.T) {
 		`{"id":"` + supplied + `","type":"deposit","asset":"USD","balance":{"mode":"delta","value":"100"}}`)
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost,
-		"/api/v1/accounts/acc-1/adjustments?missingAccount=create", body))
+		"/api/v1/accounts/acc-1/adjustments?missingAccount=create&missingAsset=create", body))
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("want 201, got %d: %s", rec.Code, rec.Body.String())
 	}

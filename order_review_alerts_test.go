@@ -68,7 +68,7 @@ func prepareOrderReviewAlert(t *testing.T, cp backend.ControlPlane, ctx context.
 	if _, err := cp.ApplyAdjustment(ctx, "other", "", domain.AdjustmentRequest{
 		Type: domain.AdjustmentTypeDeposit, Asset: "USD",
 		Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "10000"},
-	}, domain.MissingAccountReject); err != nil {
+	}, domain.MissingAccountReject, domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := cp.PutOrderSizeLimit(ctx, domain.LimitOrderSize{

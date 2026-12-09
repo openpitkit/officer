@@ -446,7 +446,7 @@ func TestApplyAdjustment_Created(t *testing.T) {
 	body := bytes.NewBufferString(
 		`{"type":"deposit","asset":"USD","balance":{"mode":"delta","value":"100"}}`)
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/accounts/acc-1/adjustments?missingAccount=create", body))
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/accounts/acc-1/adjustments?missingAccount=create&missingAsset=create", body))
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("want 201, got %d", rec.Code)
 	}
@@ -470,7 +470,7 @@ func TestApplyAdjustment_NoChangeReturnsNoContent(t *testing.T) {
 	body := bytes.NewBufferString(
 		`{"type":"deposit","asset":"USD","balance":{"mode":"delta","value":"0"}}`)
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/accounts/acc-1/adjustments?missingAccount=create", body))
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/accounts/acc-1/adjustments?missingAccount=create&missingAsset=create", body))
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("want 204, got %d", rec.Code)
 	}

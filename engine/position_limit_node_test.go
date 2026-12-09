@@ -37,7 +37,7 @@ func seedPositionLimitNode(t *testing.T, n node.Node, caller domain.Caller) doma
 	if _, err := n.ApplyAdjustment(ctx, node.NewMutationKey(), limit.Account, "", domain.AdjustmentRequest{
 		Type: domain.AdjustmentTypeDeposit, Asset: "BTC",
 		Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "90"},
-	}, domain.MissingAccountReject, caller); err != nil {
+	}, domain.MissingAccountReject, caller, domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 	return limit

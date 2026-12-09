@@ -188,7 +188,7 @@ func seedLifecycleMarketDataInstrument(
 		ManualPrice:    manualPrice,
 		Enabled:        enabled,
 	}
-	if err := n.UpsertMarketDataInstrument(ctx, NewMutationKey(), instrument, testCaller); err != nil {
+	if err := n.UpsertMarketDataInstrument(ctx, NewMutationKey(), instrument, testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("UpsertMarketDataInstrument(%s): %v", externalSymbol, err)
 	}
 	instruments, err := n.realm.ListMarketDataInstruments(ctx, instance)

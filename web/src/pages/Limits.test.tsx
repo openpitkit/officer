@@ -48,6 +48,7 @@ import {
   renderWithApi as render,
   type RenderWithApiOptions,
 } from "@/test/apiClient";
+import { deferred } from "@/test/deferred";
 import { shareLinkParams, skeletonColumns } from "@/test/pageHelpers";
 import { ApiError, type OfficerApi } from "@/framework";
 import i18n from "@/i18n";
@@ -152,6 +153,7 @@ vi.mock("@/components/ui/select", async () => {
         role="combobox"
         {...props}
         disabled={disabled || props.disabled}
+        data-disabled={disabled || props.disabled ? "" : undefined}
         onClick={(event) => {
           onClick?.(event);
           if (!disabled) {
@@ -1577,6 +1579,43 @@ describe("LimitDialog framework controls", () => {
     },
   );
 
+  it("closes after a PnL add when the account lookup finishes during the write", async () => {
+    const user = userEvent.setup();
+    const lookup = deferred<{ code: string; effectiveCurrency: string }[]>();
+    const write = deferred<void>();
+    fetchAccountsMock.mockReturnValue(lookup.promise);
+    addLimitMock.mockReturnValueOnce(write.promise);
+    renderLimits();
+
+    const dialog = await openAddDialog(user);
+    await chooseInDialog(
+      user,
+      dialog,
+      0,
+      "Realized profit and loss kill switch",
+    );
+    await chooseInDialog(user, dialog, 1, "Account");
+    const form = within(dialog);
+    await user.type(form.getByLabelText("Currency"), "EUR");
+    await user.type(form.getByLabelText("Lower bound"), "-100");
+    await user.type(form.getByLabelText("Account"), "desk");
+    await waitFor(() =>
+      expect(fetchAccountsMock).toHaveBeenCalledWith(
+        expect.objectContaining({ code: "desk" }),
+        expect.any(AbortSignal),
+      ),
+    );
+    await user.click(form.getByRole("button", { name: "Add policy" }));
+    expect(addLimitMock).toHaveBeenCalledTimes(1);
+
+    await act(async () =>
+      lookup.resolve([{ code: "desk", effectiveCurrency: "USD" }]),
+    );
+    expect(form.getByLabelText("Currency")).toHaveValue("USD");
+    await act(async () => write.resolve());
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
   it("uses the current inherited account currency when editing a PnL barrier", async () => {
     const user = userEvent.setup();
     fetchAccountsMock.mockResolvedValue([
@@ -1684,6 +1723,156 @@ describe("LimitDialog framework controls", () => {
     expect(addLimitMock).not.toHaveBeenCalled();
     expect(putLimitMock).not.toHaveBeenCalled();
   });
+
+  it("binds asset and account consent to one position limit and cancels without retry", async () => {
+    const user = userEvent.setup();
+    const missingAsset = new ApiError(
+      "missing AAPL",
+      "asset_missing",
+      404,
+      undefined,
+      undefined,
+      "AAPL",
+    );
+    addLimitMock
+      .mockRejectedValueOnce(missingAsset)
+      .mockRejectedValueOnce(missingAsset)
+      .mockRejectedValueOnce(
+        new ApiError("missing desk", "account_missing", 404, undefined, "desk"),
+      );
+    renderLimits();
+    const dialog = await openAddDialog(user);
+    await chooseInDialog(user, dialog, 0, "Position limit");
+    await user.type(within(dialog).getByLabelText("Account"), "desk");
+    await user.type(within(dialog).getByLabelText("Asset"), "AAPL");
+    await user.type(within(dialog).getByLabelText("Max position"), "10");
+    const save = within(dialog).getByRole("button", { name: "Add policy" });
+    await user.click(save);
+    expect(await screen.findByRole("alertdialog")).toHaveTextContent("AAPL");
+    await user.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: "Cancel",
+      }),
+    );
+    expect(addLimitMock).toHaveBeenCalledTimes(1);
+    await user.click(save);
+    await user.click(
+      await screen.findByRole("button", { name: "Create asset" }),
+    );
+    expect(await screen.findByRole("alertdialog")).toHaveTextContent("desk");
+    await user.click(
+      screen.getByRole("button", { name: "Create account and continue" }),
+    );
+    const [original] = addLimitMock.mock.calls[0];
+    expect(original).toMatchObject({
+      account: "desk",
+      asset: "AAPL",
+      values: { max_position: "10" },
+    });
+    expect(addLimitMock.mock.calls).toEqual([
+      [original, "reject", "reject"],
+      [original, "reject", "reject"],
+      [original, "reject", "create"],
+      [original, "create", "create"],
+    ]);
+  });
+
+  it.each(["submit", "close", "reopen"])(
+    "refreshes a committed limit after %s without overlapping saves",
+    async (change) => {
+      const user = userEvent.setup();
+      const page = readyPage();
+      useLimitsMock.mockReturnValue(page);
+      const pending = deferred<void>();
+      addLimitMock.mockReturnValueOnce(pending.promise);
+      renderLimits();
+      const dialog = await openAddDialog(user);
+      await chooseInDialog(user, dialog, 0, "Position limit");
+      const form = within(dialog);
+      const account = form.getByLabelText("Account");
+      const asset = form.getByLabelText("Asset");
+      const amount = form.getByLabelText("Max position");
+      await user.type(account, "desk");
+      await user.type(asset, "AAPL");
+      await user.type(amount, "100");
+      const save = form.getByRole("button", { name: "Add policy" });
+      await user.click(save);
+      if (change === "submit") {
+        expect(amount).toBeDisabled();
+        expect(account).toBeDisabled();
+        expect(asset).toBeDisabled();
+        expect(save).toBeDisabled();
+        await user.click(save);
+      } else {
+        await user.keyboard("{Escape}");
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+        if (change === "reopen") {
+          const reopened = await openAddDialog(user);
+          expect(within(reopened).getByLabelText("Max orders")).toBeDisabled();
+        }
+      }
+      expect(addLimitMock).toHaveBeenCalledTimes(1);
+      expect(page.reload).not.toHaveBeenCalled();
+      await act(async () => pending.resolve());
+      expect(page.reload).toHaveBeenCalled();
+      if (change === "reopen") {
+        expect(screen.getByLabelText("Max orders")).toBeEnabled();
+      } else {
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      }
+    },
+  );
+
+  it("disables the scope and window unit selects during a rate limit add", async () => {
+    const user = userEvent.setup();
+    const pending = deferred<void>();
+    addLimitMock.mockReturnValueOnce(pending.promise);
+    useLimitsMock.mockReturnValue(readyPage([accountRateLimit("desk")]));
+    renderLimits();
+    const form = within(await openAddDialog(user));
+    await user.type(form.getByLabelText("Max orders"), "5");
+    await user.type(form.getByLabelText("Window"), "1");
+    await user.click(form.getByRole("button", { name: "Add policy" }));
+    const [scope, unit] = form.getAllByRole("combobox");
+    expect(scope).toHaveAttribute("data-disabled");
+    expect(unit).toHaveAttribute("data-disabled");
+    await act(async () => pending.resolve());
+  });
+
+  it.each(["reopen", "mismatch"])(
+    "discards a late account refusal after %s",
+    async (change) => {
+      const user = userEvent.setup();
+      const pending = deferred<void>();
+      addLimitMock.mockReturnValueOnce(pending.promise);
+      renderLimits();
+      const dialog = await openAddDialog(user);
+      await chooseInDialog(user, dialog, 0, "Position limit");
+      await user.type(within(dialog).getByLabelText("Account"), "desk");
+      await user.type(within(dialog).getByLabelText("Asset"), "AAPL");
+      await user.type(within(dialog).getByLabelText("Max position"), "10");
+      await user.click(
+        within(dialog).getByRole("button", { name: "Add policy" }),
+      );
+      if (change === "reopen") {
+        await user.keyboard("{Escape}");
+        await openAddDialog(user);
+      }
+      await act(async () => {
+        pending.reject(
+          new ApiError(
+            "missing desk",
+            "account_missing",
+            404,
+            undefined,
+            change === "mismatch" ? "other" : "desk",
+          ),
+        );
+      });
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+      expect(addLimitMock).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it("offers to create a missing account and resubmits with missingAccount=create", async () => {
     const user = userEvent.setup();

@@ -3649,6 +3649,17 @@ describe("Accounts business CSV", () => {
         },
       ]),
     );
+    const missing = new ApiError(
+      "missing EUR",
+      "asset_missing",
+      404,
+      undefined,
+      undefined,
+      "EUR",
+    );
+    setGroupCurrencyMock
+      .mockRejectedValueOnce(missing)
+      .mockRejectedValueOnce(missing);
     renderAccounts();
 
     await user.click(screen.getByRole("button", { name: /^groups$/i }));
@@ -3670,15 +3681,23 @@ describe("Accounts business CSV", () => {
     const currency = within(dialog).getByLabelText(/^group currency$/i);
     await user.clear(currency);
     await user.type(currency, "EUR");
-    await user.click(within(dialog).getByRole("button", { name: /^save$/i }));
-
-    await waitFor(() =>
-      expect(setGroupCurrencyMock).toHaveBeenCalledWith(
-        "equity-desks",
-        "EUR",
-        "reject",
-      ),
+    const save = within(dialog).getByRole("button", { name: /^save$/i });
+    await user.click(save);
+    const consent = await screen.findByRole("alertdialog");
+    expect(consent).toHaveTextContent("EUR");
+    await user.click(within(consent).getByRole("button", { name: "Cancel" }));
+    expect(setGroupCurrencyMock.mock.calls).toEqual([
+      ["equity-desks", "EUR", "reject"],
+    ]);
+    await user.click(save);
+    await user.click(
+      await screen.findByRole("button", { name: "Create asset" }),
     );
+    expect(setGroupCurrencyMock.mock.calls).toEqual([
+      ["equity-desks", "EUR", "reject"],
+      ["equity-desks", "EUR", "reject"],
+      ["equity-desks", "EUR", "create"],
+    ]);
   });
 
   it("sets the default group currency from the group currency dialog", async () => {
@@ -3697,6 +3716,17 @@ describe("Accounts business CSV", () => {
         },
       ]),
     );
+    const missing = new ApiError(
+      "missing EUR",
+      "asset_missing",
+      404,
+      undefined,
+      undefined,
+      "EUR",
+    );
+    setDefaultGroupCurrencyMock
+      .mockRejectedValueOnce(missing)
+      .mockRejectedValueOnce(missing);
     renderAccounts();
 
     await user.click(screen.getByRole("button", { name: /^groups$/i }));
@@ -3713,11 +3743,21 @@ describe("Accounts business CSV", () => {
     const currency = within(dialog).getByLabelText(/^group currency$/i);
     await user.clear(currency);
     await user.type(currency, "EUR");
-    await user.click(within(dialog).getByRole("button", { name: /^save$/i }));
-
-    await waitFor(() =>
-      expect(setDefaultGroupCurrencyMock).toHaveBeenCalledWith("EUR", "reject"),
+    const save = within(dialog).getByRole("button", { name: /^save$/i });
+    await user.click(save);
+    const consent = await screen.findByRole("alertdialog");
+    expect(consent).toHaveTextContent("EUR");
+    await user.click(within(consent).getByRole("button", { name: "Cancel" }));
+    expect(setDefaultGroupCurrencyMock.mock.calls).toEqual([["EUR", "reject"]]);
+    await user.click(save);
+    await user.click(
+      await screen.findByRole("button", { name: "Create asset" }),
     );
+    expect(setDefaultGroupCurrencyMock.mock.calls).toEqual([
+      ["EUR", "reject"],
+      ["EUR", "reject"],
+      ["EUR", "create"],
+    ]);
   });
 
   it("shows the source group name on inherited currency icons", () => {

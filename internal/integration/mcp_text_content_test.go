@@ -145,7 +145,7 @@ var textContentCalls = map[string]textContentCall{
 	"update_trading_connection":      {textContentTrading, map[string]any{"connection": "conn", "label": "Paper"}},
 	"set_trading_connection_enabled": {textContentTrading, map[string]any{"connection": "conn", "enabled": false}},
 	"check_trading_connection":       {textContentTrading, map[string]any{"connection": "conn"}},
-	"set_trading_instrument": {textContentTrading, map[string]any{
+	"set_trading_instrument": {textContentTrading, map[string]any{"missingAsset": "create",
 		"connection": "conn", "externalSymbol": "AAPL",
 		"baseAsset": "AAPL", "quoteAsset": "USD", "enabled": true,
 	}},
@@ -273,7 +273,7 @@ func TestStandaloneQuotesTextCarriesStructuredContent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.UpsertMarketDataInstrument(ctx, domain.MarketDataInstrument{Instance: instance.ExternalID, ExternalSymbol: "fixture", BaseAsset: "BASE", QuoteAsset: "CASH", ManualPrice: "2.5", Enabled: true}); err != nil {
+	if err := svc.UpsertMarketDataInstrument(ctx, domain.MarketDataInstrument{Instance: instance.ExternalID, ExternalSymbol: "fixture", BaseAsset: "BASE", QuoteAsset: "CASH", ManualPrice: "2.5", Enabled: true}, domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.RestartMarketData(ctx); err != nil {

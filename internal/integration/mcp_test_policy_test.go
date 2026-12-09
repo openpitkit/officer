@@ -140,7 +140,7 @@ func policyControlPlaneAt(t *testing.T, path string) (*backend.Service, node.Nod
 		}
 		if err := service.UpsertTradingInstrument(systemCtx(), domain.TradingInstrument{
 			Connection: id, ExternalSymbol: "AAPL", BaseAsset: "AAPL", QuoteAsset: "USD", Enabled: true,
-		}); err != nil {
+		}, domain.MissingAssetCreate); err != nil {
 			t.Fatal(err)
 		}
 		if err := service.PutTradingAccess(systemCtx(), domain.TradingAccess{Connection: id, Account: domain.AccountID(provider + "-desk")}); err != nil {
@@ -226,7 +226,7 @@ func TestMCPTestPolicyLimitI9(t *testing.T) {
 			{"create_trading_connection", map[string]any{"provider": provider, "label": "New", "mode": "paper", "credentials": map[string]any{}, "enabled": false}},
 			{"update_trading_connection", map[string]any{"connection": id, "credentials": map[string]any{"apiKey": "changed-key"}}},
 			{"set_trading_connection_enabled", map[string]any{"connection": id, "enabled": true}},
-			{"set_trading_instrument", map[string]any{"connection": id, "externalSymbol": "MSFT", "baseAsset": "MSFT", "quoteAsset": "USD", "enabled": true}},
+			{"set_trading_instrument", map[string]any{"missingAsset": "create", "connection": id, "externalSymbol": "MSFT", "baseAsset": "MSFT", "quoteAsset": "USD", "enabled": true}},
 			{"grant_trading_access", map[string]any{"connection": id, "account": "other"}},
 			{"set_trading_fee_account", map[string]any{"connection": id, "account": "fees"}},
 		} {

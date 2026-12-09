@@ -1006,11 +1006,11 @@ describe("trading client", () => {
     const body = connection.instruments[0];
     vi.mocked(fetch).mockResolvedValue(jsonResponse({ trading }));
 
-    expect(await api().upsertTradingInstrument(connection.id, body)).toEqual(
-      trading,
-    );
+    expect(
+      await api().upsertTradingInstrument(connection.id, body, "reject"),
+    ).toEqual(trading);
     expect(fetch).toHaveBeenCalledWith(
-      "/app/api/v1/trading/connections/paper%2Fdesk%20%231/instruments",
+      "/app/api/v1/trading/connections/paper%2Fdesk%20%231/instruments?missingAsset=reject",
       expect.objectContaining({ method: "PUT", body: JSON.stringify(body) }),
     );
   });
@@ -1160,7 +1160,11 @@ describe("trading client", () => {
     [
       "upsertTradingInstrument",
       () =>
-        api().upsertTradingInstrument(connection.id, connection.instruments[0]),
+        api().upsertTradingInstrument(
+          connection.id,
+          connection.instruments[0],
+          "reject",
+        ),
     ],
     [
       "grantTradingAccess",
@@ -2274,10 +2278,11 @@ describe("balances client", () => {
         realizedPnl: "-12.50",
       },
       "reject",
+      "reject",
     );
 
     expect(fetch).toHaveBeenCalledWith(
-      "/app/api/v1/accounts/desk-alpha/balances/realized-pnl?missingAccount=reject",
+      "/app/api/v1/accounts/desk-alpha/balances/realized-pnl?missingAccount=reject&missingAsset=reject",
       expect.objectContaining({
         method: "PUT",
         body: JSON.stringify({
@@ -3326,49 +3331,52 @@ describe("limits client", () => {
     );
   });
 
-  it("omits missingAccount for a limit scope without an account axis", async () => {
-    vi.mocked(fetch).mockResolvedValue(
-      jsonResponse({
-        orderSizeLimit: {
+  it.each(["", "   "])(
+    "omits missingAccount for an empty account %j without changing the body",
+    async (account) => {
+      vi.mocked(fetch).mockResolvedValue(
+        jsonResponse({
+          orderSizeLimit: {
+            mode: "reject",
+            scope: "underlying_asset",
+            account,
+            asset: "AAPL",
+            maxQuantity: "10",
+            maxNotional: "",
+          },
+        }),
+      );
+
+      const { putLimit } = api();
+      await putLimit(
+        {
+          policy: "order_size_limit",
           mode: "reject",
           scope: "underlying_asset",
-          account: "",
+          account,
+          accountGroup: "",
           asset: "AAPL",
-          maxQuantity: "10",
-          maxNotional: "",
+          values: { max_quantity: "10" },
         },
-      }),
-    );
+        "reject",
+        "reject",
+      );
 
-    const { putLimit } = api();
-    await putLimit(
-      {
-        policy: "order_size_limit",
-        mode: "reject",
+      expect(fetch).toHaveBeenCalledWith(
+        "/app/api/v1/limits/order-size?missingAsset=reject",
+        expect.any(Object),
+      );
+      const request = vi.mocked(fetch).mock.calls[0][1] as RequestInit;
+      expect(JSON.parse(String(request.body))).toEqual({
         scope: "underlying_asset",
-        account: "",
-        accountGroup: "",
+        mode: "reject",
+        account,
         asset: "AAPL",
-        values: { max_quantity: "10" },
-      },
-      "reject",
-      "reject",
-    );
-
-    expect(fetch).toHaveBeenCalledWith(
-      "/app/api/v1/limits/order-size?missingAsset=reject",
-      expect.any(Object),
-    );
-    const request = vi.mocked(fetch).mock.calls[0][1] as RequestInit;
-    expect(JSON.parse(String(request.body))).toEqual({
-      scope: "underlying_asset",
-      mode: "reject",
-      account: "",
-      asset: "AAPL",
-      maxQuantity: "10",
-      maxNotional: "",
-    });
-  });
+        maxQuantity: "10",
+        maxNotional: "",
+      });
+    },
+  );
 
   it("omits missingAccount for a self-computed PnL bound scoped to an account group", async () => {
     vi.mocked(fetch).mockResolvedValue(
@@ -4112,11 +4120,12 @@ describe("append-only list clients", () => {
       "desk-alpha",
       { type: "deposit", asset: "USD" },
       "reject",
+      "reject",
     );
 
     expect(result).toBeNull();
     expect(fetch).toHaveBeenCalledWith(
-      "/app/api/v1/accounts/desk-alpha/adjustments?missingAccount=reject",
+      "/app/api/v1/accounts/desk-alpha/adjustments?missingAccount=reject&missingAsset=reject",
       expect.objectContaining({ method: "POST" }),
     );
   });
@@ -4141,10 +4150,15 @@ describe("append-only list clients", () => {
       }),
     );
 
-    const result = await api().createAdjustment("desk-alpha", body, "reject");
+    const result = await api().createAdjustment(
+      "desk-alpha",
+      body,
+      "reject",
+      "reject",
+    );
 
     expect(fetch).toHaveBeenCalledWith(
-      "/app/api/v1/accounts/desk-alpha/adjustments?missingAccount=reject",
+      "/app/api/v1/accounts/desk-alpha/adjustments?missingAccount=reject&missingAsset=reject",
       expect.objectContaining({ method: "POST", body: JSON.stringify(body) }),
     );
     expect(result?.request).toMatchObject({ type: "withdrawal", asset: "USD" });
@@ -4188,10 +4202,11 @@ describe("append-only list clients", () => {
       "desk-alpha",
       { type: "deposit", asset: "USD" },
       "create",
+      "reject",
     );
 
     expect(fetch).toHaveBeenCalledWith(
-      "/app/api/v1/accounts/desk-alpha/adjustments?missingAccount=create",
+      "/app/api/v1/accounts/desk-alpha/adjustments?missingAccount=create&missingAsset=reject",
       expect.objectContaining({ method: "POST" }),
     );
   });
@@ -4214,6 +4229,7 @@ describe("append-only list clients", () => {
       api().createAdjustment(
         "acc-1",
         { type: "deposit", asset: "USD" },
+        "reject",
         "reject",
       ),
     ).rejects.toMatchObject({
@@ -4239,12 +4255,16 @@ describe("append-only list clients", () => {
     );
 
     await expect(
-      api().upsertTradingInstrument("alpaca-1", {
-        externalSymbol: "BTC/USDT",
-        baseAsset: "BTC",
-        quoteAsset: "USDT",
-        enabled: true,
-      }),
+      api().upsertTradingInstrument(
+        "alpaca-1",
+        {
+          externalSymbol: "BTC/USDT",
+          baseAsset: "BTC",
+          quoteAsset: "USDT",
+          enabled: true,
+        },
+        "reject",
+      ),
     ).rejects.toMatchObject({
       name: "ApiError",
       code: "asset_missing",

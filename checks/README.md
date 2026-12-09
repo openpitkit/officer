@@ -65,12 +65,11 @@ wrapped in a fragment.
 preserves forced-colors focus outlines with `outline-hidden`. It rejects the
 earlier utility names whose behavior changed in Tailwind 4.
 
-`unapproved-entity-autocreate` (`checks/semgrep/service-go.yml`) ships without
-its `ensure$ANY(...)` branch on purpose: officer's `ensureAccount` /
-`ensureLimitAccount` / `ensureAutoCreatedAsset` family in
-`framework/node/local_*.go` is the already-reviewed account-lane
-auto-provisioning subsystem, not an unapproved fallback. Restoring that branch
-is deferred until the account-lane auto-provisioning rework is complete.
+`unapproved-entity-autocreate` (`checks/semgrep/service-go.yml`) defers the
+`ensure$ANY(...)` branch because it would also flag account provisioning under
+`MissingAccountPolicy` (`ensureAccount` and `ensureLimitAccount`), group
+provisioning (`ensureGroupRegisteredLocked`) and idempotent setup
+(`res.ensureInitialized()`).
 `unapproved-entity-autocreate` as it ships today matches nothing in this
 repository: it guards new `GetOrCreate` / `FirstOrCreate` call sites and does
 not cover any existing automatic-creation site.

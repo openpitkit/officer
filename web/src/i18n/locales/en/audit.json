@@ -101,6 +101,7 @@
     "delete_group_currency_refused": "Group {{group}} deletion with currency {{currency}} refused: {{refusal}}",
     "create_asset": "Asset {{asset}} created",
     "auto_create_asset": "Asset {{asset}} created automatically by {{operation}}",
+    "create_asset_on_request": "Asset {{asset}} created on request by {{operation}}",
     "update_asset": "Asset {{asset}} updated",
     "rename_asset_new_record": "Asset {{from}} → {{to}} updated (record under the new code)",
     "rename_asset_old_record": "Asset {{from}} → {{to}} updated (record under the old code)",

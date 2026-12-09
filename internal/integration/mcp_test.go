@@ -1406,7 +1406,7 @@ func (s *fakeSource) CheckTradingConnection(ctx context.Context, id string) (tra
 	return trading.AccountInfo{}, domain.ErrNotImplemented
 }
 
-func (s *fakeSource) UpsertTradingInstrument(ctx context.Context, instrument domain.TradingInstrument) error {
+func (s *fakeSource) UpsertTradingInstrument(ctx context.Context, instrument domain.TradingInstrument, _ domain.MissingAssetPolicy) error {
 	return domain.ErrNotImplemented
 }
 
@@ -1462,7 +1462,7 @@ func (s *captureNSource) CheckTradingConnection(ctx context.Context, id string) 
 	return trading.AccountInfo{}, domain.ErrNotImplemented
 }
 
-func (s *captureNSource) UpsertTradingInstrument(ctx context.Context, instrument domain.TradingInstrument) error {
+func (s *captureNSource) UpsertTradingInstrument(ctx context.Context, instrument domain.TradingInstrument, _ domain.MissingAssetPolicy) error {
 	return domain.ErrNotImplemented
 }
 
@@ -1598,11 +1598,11 @@ func (s *captureNSource) ApplyExecutionReport(ctx context.Context, in domain.Exe
 	return engine.ExecutionReportResult{}, frameworkmcp.Attestation{}, domain.ErrNotImplemented
 }
 
-func (s *fakeSource) ApplyAdjustment(ctx context.Context, account domain.AccountID, externalID domain.ExternalID, req domain.AdjustmentRequest, missing domain.MissingAccountPolicy) (domain.AccountAdjustmentRecord, error) {
+func (s *fakeSource) ApplyAdjustment(ctx context.Context, account domain.AccountID, externalID domain.ExternalID, req domain.AdjustmentRequest, missing domain.MissingAccountPolicy, _ domain.MissingAssetPolicy) (domain.AccountAdjustmentRecord, error) {
 	return domain.AccountAdjustmentRecord{}, domain.ErrNotImplemented
 }
 
-func (s *captureNSource) ApplyAdjustment(ctx context.Context, account domain.AccountID, externalID domain.ExternalID, req domain.AdjustmentRequest, missing domain.MissingAccountPolicy) (domain.AccountAdjustmentRecord, error) {
+func (s *captureNSource) ApplyAdjustment(ctx context.Context, account domain.AccountID, externalID domain.ExternalID, req domain.AdjustmentRequest, missing domain.MissingAccountPolicy, _ domain.MissingAssetPolicy) (domain.AccountAdjustmentRecord, error) {
 	return domain.AccountAdjustmentRecord{}, domain.ErrNotImplemented
 }
 

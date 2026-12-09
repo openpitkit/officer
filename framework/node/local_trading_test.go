@@ -122,7 +122,9 @@ func TestTradingMutationsAuditAndGate(t *testing.T) {
 				}
 				detail = "Fee account cleared for trading connection connection"
 			case "upsert":
-				mutate = func() error { return n.UpsertTradingInstrument(ctx, NewMutationKey(), instrument, testCaller) }
+				mutate = func() error {
+					return n.UpsertTradingInstrument(ctx, NewMutationKey(), instrument, testCaller, domain.MissingAssetCreate)
+				}
 				detail = "Instrument connection/AAPL saved"
 			case "delete":
 				mutate = func() error {
@@ -858,13 +860,13 @@ func TestLocalNode_AgentTradingWideningRefused(t *testing.T) {
 			return n.UpsertTradingInstrument(ctx, NewMutationKey(), domain.TradingInstrument{
 				Connection: connection, ExternalSymbol: "AAPL.EU",
 				BaseAsset: "AAPL", QuoteAsset: "EUR", Enabled: true,
-			}, caller)
+			}, caller, domain.MissingAssetCreate)
 		}},
 		{"disable a mapping", func(n *localNode, connection domain.ExternalID, caller domain.Caller) error {
 			return n.UpsertTradingInstrument(ctx, NewMutationKey(), domain.TradingInstrument{
 				Connection: connection, ExternalSymbol: "AAPL",
 				BaseAsset: "AAPL", QuoteAsset: "USD",
-			}, caller)
+			}, caller, domain.MissingAssetCreate)
 		}},
 		{"delete a mapping", func(n *localNode, connection domain.ExternalID, caller domain.Caller) error {
 			return n.DeleteTradingInstrument(ctx, NewMutationKey(), connection, "AAPL", caller)

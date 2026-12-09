@@ -841,7 +841,7 @@ func seedReproductionAccount(t *testing.T, n node.Node, realm store.RealmStore) 
 		AverageEntryPrice: "1",
 		RealizedPnl:       "0",
 		Balance:           &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "1000"},
-	}, domain.MissingAccountCreate, caller); err != nil {
+	}, domain.MissingAccountCreate, caller, domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 }

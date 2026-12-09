@@ -160,7 +160,7 @@ func TestLocalNode_AdjustmentUnderOperatorCallerOnColdStore(t *testing.T) {
 				Mode:  domain.AdjustmentModeAbsolute,
 				Value: "1000",
 			},
-		}, domain.MissingAccountCreate, testCaller)
+		}, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	if err != nil {
 		t.Fatalf("ApplyAdjustment: %v", err)
 	}
@@ -274,7 +274,7 @@ func TestLocalNode_ColdStartCreateAccountThenTrade(t *testing.T) {
 				Mode:  domain.AdjustmentModeAbsolute,
 				Value: "10000",
 			},
-		}, domain.MissingAccountCreate, testCaller); err != nil {
+		}, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("ApplyAdjustment: %v", err)
 	}
 	if _, err := n.SubmitOrder(ctx, NewMutationKey(), domain.Order{

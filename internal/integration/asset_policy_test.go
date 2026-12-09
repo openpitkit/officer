@@ -39,17 +39,40 @@ func TestAssetRegistrationRequiresConsent(t *testing.T) {
 		{"POST", "/limits/rate?missingAccount=create", `{"scope":"account_asset","account":"absent","asset":"NEW","windowMs":1000,"maxOrders":10}`, 201},
 		{"POST", "/limits/order-size", `{"scope":"underlying_asset","asset":"NEW","maxQuantity":"3"}`, 201},
 		{"PUT", "/limits/position?missingAccount=reject", `{"scope":"account_asset","account":"desk","asset":"NEW","maxPosition":"1"}`, 200},
+		{"PUT", "/limits/rate?missingAccount=create", `{"scope":"account_asset","account":"absent","asset":"NEW","windowMs":1000,"maxOrders":10}`, 200},
+		{"PUT", "/limits/order-size?missingAccount=create", `{"scope":"account_underlying_asset","account":"absent","asset":"NEW","maxQuantity":"3"}`, 200},
+		{"POST", "/limits/position?missingAccount=create", `{"scope":"account_asset","account":"absent","asset":"NEW","maxPosition":"1"}`, 201},
+		{"POST", "/accounts/absent/adjustments?missingAccount=create", `{"type":"deposit","asset":"NEW","balance":{"mode":"absolute","value":"10"}}`, 201},
+		{"PUT", "/accounts/absent/balances/realized-pnl?missingAccount=create", `{"asset":"NEW","realizedPnl":"1"}`, 200},
+		{"PUT", "/market-data/instances/{id}/instruments", `{"externalSymbol":"NEWQ","baseAsset":"NEW","quoteAsset":"OTHER","manualPrice":"","enabled":true}`, 200},
+		{"PUT", "/trading/connections/{id}/instruments", `{"externalSymbol":"NEWQ","baseAsset":"NEW","quoteAsset":"OTHER","enabled":true}`, 200},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			svc, _ := controlPlaneTools(t)
 			ctx := systemCtx()
-			if _, err := svc.CreateAccount(ctx, domain.Account{Code: "desk"}, domain.MissingAssetReject); err != nil {
-				t.Fatal(err)
+			switch {
+			case strings.HasPrefix(tc.path, "/trading/"):
+				trading, _, _, id := tradingControlPlaneTools(t)
+				svc = trading
+				tc.path = strings.Replace(tc.path, "{id}", id.String(), 1)
+			case strings.HasPrefix(tc.path, "/market-data/"):
+				instance, err := svc.CreateMarketDataInstance(ctx, domain.MarketDataInstance{
+					Provider: domain.MarketDataProviderBinance, Enabled: true,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				tc.path = strings.Replace(tc.path, "{id}", instance.ExternalID.String(), 1)
+			default:
+				if _, err := svc.CreateAccount(ctx, domain.Account{Code: "desk"}, domain.MissingAssetReject); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if _, err := svc.CreateGroup(ctx, domain.AccountGroup{Code: "desks"}, domain.MissingAssetReject); err != nil {
 				t.Fatal(err)
 			}
 			router := restRouter(t, svc, nil)
+			operator := domain.Caller{Source: domain.SourceAPI, Principal: domain.PrincipalOperator}
 			call := func(policy string, status int) restAnswer {
 				t.Helper()
 				path := tc.path
@@ -60,13 +83,13 @@ func TestAssetRegistrationRequiresConsent(t *testing.T) {
 					}
 					path += sep + "missingAsset=" + policy
 				}
-				res := restCall(t, router, personalREST, tc.method, path, tc.body)
+				res := restCall(t, router, operator, tc.method, path, tc.body)
 				if res.status != status {
 					t.Fatalf("%s = %d, want %d: %s", path, res.status, status, res.body)
 				}
 				return res
 			}
-			check := func(want int) {
+			checkCode := func(code string, want int) {
 				t.Helper()
 				assets, err := svc.ListAssets(ctx)
 				if err != nil {
@@ -74,7 +97,7 @@ func TestAssetRegistrationRequiresConsent(t *testing.T) {
 				}
 				count := 0
 				for _, a := range assets {
-					if a.Code == "NEW" {
+					if a.Code == code {
 						count++
 					}
 				}
@@ -84,7 +107,10 @@ func TestAssetRegistrationRequiresConsent(t *testing.T) {
 				}
 				created := 0
 				for _, row := range audit {
-					if row.Action == domain.AuditActionCreateAsset && row.Asset == "NEW" {
+					if row.Action == domain.AuditActionCreateAsset && row.Asset == code {
+						if row.Detail.Code != domain.AuditDetailCreateAssetOnRequest {
+							t.Fatalf("asset %s registration reason = %s", code, row.Detail.Code)
+						}
 						created++
 					}
 				}
@@ -92,8 +118,37 @@ func TestAssetRegistrationRequiresConsent(t *testing.T) {
 					t.Fatalf("assets %d, create audit %d, want %d", count, created, want)
 				}
 			}
+			check := func(want int) {
+				t.Helper()
+				checkCode("NEW", want)
+				if strings.Contains(tc.body, "OTHER") {
+					checkCode("OTHER", want)
+				}
+			}
 			for _, bad := range []string{"", "%20create", "create&missingAsset=reject"} {
 				call(bad, 422)
+			}
+			for _, policy := range []string{"reject", "create"} {
+				body := tc.body
+				code := "NEW"
+				if strings.Contains(body, "OTHER") {
+					code = "OTHER"
+				}
+				tc.body = strings.Replace(body, code, "BAD CODE", 1)
+				requireValidationREST(t, "malformed asset", call(policy, 422))
+				tc.body = body
+			}
+			if strings.Contains(tc.path, "missingAccount=create") {
+				path := tc.path
+				tc.path = strings.Replace(path, "missingAccount=create", "missingAccount=reject", 1)
+				if res := call("create", 404); res.code != "account_missing" {
+					t.Fatalf("account refusal: %s", res.body)
+				}
+				check(0)
+				if res := call("reject", 404); res.code != "asset_missing" {
+					t.Fatalf("asset must be checked first: %s", res.body)
+				}
+				tc.path = path
 			}
 			rejected := call("reject", 404)
 			var wire struct{ Error struct{ Code, Asset string } }
@@ -101,31 +156,101 @@ func TestAssetRegistrationRequiresConsent(t *testing.T) {
 				t.Fatalf("refusal: %s", rejected.body)
 			}
 			check(0)
-			if res := restCall(t, router, personalREST, "GET", "/accounts/absent", ""); res.status != 404 {
+			if res := restCall(t, router, operator, "GET", "/accounts/absent", ""); res.status != 404 {
 				t.Fatalf("asset refusal left an account: %s", res.body)
 			}
 			call("create", tc.status)
 			check(1)
 			call("", 422)
+			if tc.method == "PUT" && !strings.Contains(tc.path, "realized-pnl") {
+				call("reject", tc.status)
+				check(1)
+			}
 		})
 	}
 }
 
 func TestMCPAssetRegistrationRequiresConsent(t *testing.T) {
 	t.Parallel()
-	_, src := controlPlaneTools(t)
-	args := map[string]any{"code": "desk", "currency": "NEW"}
-	for policy, want := range map[string]string{"": "validation", "reject": "asset_missing"} {
-		if policy == "" {
-			delete(args, "missingAsset")
-		} else {
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"create_group", map[string]any{"code": "desks", "currency": "NEW"}},
+		{"set_account_currency", map[string]any{"account": "desk", "currency": "NEW"}},
+		{"add_limit", map[string]any{"policy": "rate_limit", "scope": "asset", "asset": "NEW", "windowMs": 1000, "maxOrders": 10}},
+		{"add_limit", map[string]any{"policy": "order_size_limit", "scope": "underlying_asset", "asset": "NEW", "maxQuantity": "1"}},
+		{"add_limit", map[string]any{"policy": "position_limit", "scope": "account_asset", "account": "desk", "missingAccount": "reject", "asset": "NEW", "maxPosition": "1"}},
+	} {
+		t.Run(tc.tool, func(t *testing.T) {
+			svc, src := controlPlaneTools(t)
+			if _, err := svc.CreateAccount(systemCtx(), domain.Account{Code: "desk"}, domain.MissingAssetReject); err != nil {
+				t.Fatal(err)
+			}
+			refused := func(tool, want string) {
+				t.Helper()
+				result := callTool[map[string]any](t, src, tool, tc.args)
+				if !result.IsError || !strings.HasPrefix(textContent(result.Content), want+":") {
+					t.Fatalf("%v: want %s, got %s", tc.args, want, textContent(result.Content))
+				}
+			}
+			refused(tc.tool, "validation")
+			tc.args["missingAsset"] = "maybe"
+			refused(tc.tool, "validation")
+			if tc.tool == "add_limit" {
+				tc.args["asset"] = "BAD CODE"
+				for _, policy := range []string{"reject", "create"} {
+					tc.args["missingAsset"] = policy
+					refused(tc.tool, "validation")
+					refused("update_limit", "validation")
+				}
+				tc.args["asset"] = "NEW"
+			}
+			tc.args["missingAsset"] = "reject"
+			refused(tc.tool, "asset_missing")
+			if tc.tool == "add_limit" {
+				refused("update_limit", "not_found")
+			}
+			tc.args["missingAsset"] = "create"
+			callToolOK(t, src, tc.tool, tc.args)
+			if tc.tool == "add_limit" {
+				delete(tc.args, "missingAsset")
+				refused("update_limit", "validation")
+				for _, policy := range []string{"reject", "create"} {
+					tc.args["missingAsset"] = policy
+					callToolOK(t, src, "update_limit", tc.args)
+				}
+			}
+		})
+	}
+}
+
+func TestAgentAssetConsentCannotLoosen(t *testing.T) {
+	t.Parallel()
+	svc, _, src, id := tradingControlPlaneTools(t)
+	for _, policy := range []string{"reject", "create"} {
+		for tool, args := range map[string]map[string]any{
+			"create_account": {"code": "fresh", "currency": "NEW"},
+			"apply_adjustment": {
+				"account": "desk", "missingAccount": "reject",
+				"adjustment": map[string]any{"type": "deposit", "asset": "NEW"},
+			},
+			"set_trading_instrument": {
+				"connection": id.String(), "externalSymbol": "NEWQ",
+				"baseAsset": "NEW", "quoteAsset": "OTHER", "enabled": true,
+			},
+		} {
 			args["missingAsset"] = policy
-		}
-		result := callTool[map[string]any](t, src, "create_group", args)
-		if !result.IsError || !strings.HasPrefix(textContent(result.Content), want+":") {
-			t.Fatalf("%q: %s", policy, textContent(result.Content))
+			requireLooseningRefused(t, tool, callTool[map[string]any](t, src, tool, args))
 		}
 	}
-	args["missingAsset"] = "create"
-	callToolOK(t, src, "create_group", args)
+	assets, err := svc.ListAssets(systemCtx())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, asset := range assets {
+		if asset.Code == "NEW" || asset.Code == "OTHER" {
+			t.Fatalf("agent registered %s", asset.Code)
+		}
+	}
 }

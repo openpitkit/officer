@@ -1801,36 +1801,16 @@ func executionReportInputFromRequest(
 	}
 }
 
-// ensureAutoCreatedAssets creates and publishes missing base and quote assets,
-// then reports whether either was newly created.
-func (n *localNode) ensureAutoCreatedAssets(
-	ctx context.Context, baseAsset string, quoteAsset string,
-	operation string, caller domain.Caller,
-) (bool, error) {
-	created := false
-	for _, code := range []string{baseAsset, quoteAsset} {
-		if code == "" {
-			continue
-		}
-		assetCreated, err := n.ensureAutoCreatedAsset(ctx, code, operation, caller)
-		if err != nil {
-			return false, err
-		}
-		created = created || assetCreated
-	}
-	return created, nil
-}
-
-func (n *localNode) ensureAutoCreatedAsset(
-	ctx context.Context, code string, operation string, caller domain.Caller,
-) (bool, error) {
+func (n *localNode) publishMissingAsset(
+	ctx context.Context, code string, operation string, caller domain.Caller, reason domain.AuditDetailCode,
+) error {
 	if _, ok, err := n.realm.GetAsset(ctx, code); err != nil {
-		return false, fmt.Errorf("read asset for %s: %w", operation, err)
+		return fmt.Errorf("read asset for %s: %w", operation, err)
 	} else if ok {
-		return false, nil
+		return nil
 	}
 	if err := domain.ValidateAsset(code); err != nil {
-		return false, err
+		return err
 	}
 	resolver := n.currentEngine()
 	if err := n.realm.CreateAssetClass(ctx, domain.AssetClass{
@@ -1838,7 +1818,7 @@ func (n *localNode) ensureAutoCreatedAsset(
 		Title: autoCreatedAssetClassTitle,
 		Notes: autoCreatedAssetClassNotes,
 	}); err != nil && !errors.Is(err, domain.ErrAlreadyExists) {
-		return false, fmt.Errorf("create auto-created asset class: %w", err)
+		return fmt.Errorf("create auto-created asset class: %w", err)
 	}
 	asset, err := n.realm.CreateAsset(ctx, domain.Asset{
 		Code:       code,
@@ -1846,9 +1826,9 @@ func (n *localNode) ensureAutoCreatedAsset(
 	})
 	if err != nil {
 		if errors.Is(err, domain.ErrAlreadyExists) {
-			return false, nil
+			return nil
 		}
-		return false, fmt.Errorf("create auto-created asset %s: %w", code, err)
+		return fmt.Errorf("create auto-created asset %s: %w", code, err)
 	}
 	if err := resolver.AddAssetResolverEntry(asset); err != nil {
 		return n.rollbackAutoCreatedAssetPublication(
@@ -1860,31 +1840,31 @@ func (n *localNode) ensureAutoCreatedAsset(
 	if err := n.audit(context.WithoutCancel(ctx), caller, store.AuditEntry{
 		Action: domain.AuditActionCreateAsset,
 		Asset:  code,
-		Detail: domain.NewAuditDetail(domain.AuditDetailAutoCreateAsset, domain.AuditDetailParams{
+		Detail: domain.NewAuditDetail(reason, domain.AuditDetailParams{
 			"asset":     code,
 			"operation": operation,
 		}),
 	}); err != nil {
-		return false, n.fatalPostEngineAuditByCode(
+		return n.fatalPostEngineAuditByCode(
 			"audit auto-created asset", "asset", asset.Code,
 			fmt.Errorf("audit auto-created asset: %w", err),
 		)
 	}
-	return true, nil
+	return nil
 }
 
 func (n *localNode) rollbackAutoCreatedAssetPublication(
 	ctx context.Context,
 	asset domain.Asset,
 	cause error,
-) (bool, error) {
+) error {
 	durableCtx := context.WithoutCancel(ctx)
 	if err := n.realm.DeleteAsset(durableCtx, asset.Code, false); err == nil {
 		// The auto-create store write already committed before publication failed,
 		// so this is a post-commit failure even though the rollback restored a
 		// consistent state: ErrAlreadyExists from the resolver describes an internal
 		// store/engine desync, not something the caller did wrong.
-		return false, internalPostCommitNodeMutationError(cause)
+		return internalPostCommitNodeMutationError(cause)
 	} else {
 		reconcileErr := n.rebuildEngineFromStore(durableCtx)
 		combined := errors.Join(
@@ -1892,7 +1872,7 @@ func (n *localNode) rollbackAutoCreatedAssetPublication(
 			fmt.Errorf("rollback auto-created asset %q: %w", asset.Code, err),
 			reconcileErr,
 		)
-		return false, n.fatalPostEngineAuditByCode(
+		return n.fatalPostEngineAuditByCode(
 			"rollback auto-created asset publication",
 			"asset",
 			asset.Code,

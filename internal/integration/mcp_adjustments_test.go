@@ -44,8 +44,9 @@ func (s *adjustmentsSource) ApplyAdjustment(
 	externalID domain.ExternalID,
 	req domain.AdjustmentRequest,
 	missing domain.MissingAccountPolicy,
+	missingAsset domain.MissingAssetPolicy,
 ) (domain.AccountAdjustmentRecord, error) {
-	return s.stored, s.record("apply", account, externalID, req, missing)
+	return s.stored, s.record("apply", account, externalID, req, missing, missingAsset)
 }
 
 // adjustmentsFixture answers with an accepted adjustment that differs from
@@ -120,7 +121,7 @@ const (
 // members of the body.
 var minimalAdjustmentInput = map[string]any{
 	"account": "desk-1", "missingAccount": "reject",
-	"adjustment": map[string]any{"type": "deposit", "asset": "USD"},
+	"missingAsset": "create", "adjustment": map[string]any{"type": "deposit", "asset": "USD"},
 }
 
 // minimalAdjustmentArgs is what minimalAdjustmentInput reaches the Source as:
@@ -128,7 +129,7 @@ var minimalAdjustmentInput = map[string]any{
 var minimalAdjustmentArgs = []any{
 	domain.AccountID("desk-1"), domain.ExternalID(""),
 	domain.AdjustmentRequest{Type: domain.AdjustmentTypeDeposit, Asset: "USD"},
-	domain.MissingAccountReject,
+	domain.MissingAccountReject, domain.MissingAssetCreate,
 }
 
 // adjustmentInputs holds a valid apply_adjustment input.
@@ -146,7 +147,7 @@ func TestApplyAdjustmentSuccess(t *testing.T) {
 	t.Parallel()
 	full := map[string]any{
 		"account": " desk-1 ", "missingAccount": " create ",
-		"adjustment": map[string]any{
+		"missingAsset": "reject", "adjustment": map[string]any{
 			"id": " adj-1 ", "type": " deposit ", "asset": " USD ",
 			"averageEntryPrice": "101.250", "realizedPnl": "-3.50",
 			"balance":        map[string]any{"mode": "delta", "value": "0.1000000000000000000001"},
@@ -168,7 +169,7 @@ func TestApplyAdjustmentSuccess(t *testing.T) {
 			Incoming:       &domain.AdjustmentAmount{Mode: " delta ", Value: "-4"},
 			IncomingBounds: &domain.AdjustmentBounds{Lower: "30", Upper: "31"},
 		},
-		domain.MissingAccountPolicy(" create "),
+		domain.MissingAccountPolicy(" create "), domain.MissingAssetReject,
 	}
 	runToolSuccess(t, adjustmentsRecorded, []toolSuccessCase{
 		{"apply_adjustment", full, []string{"apply"}, fullArgs,

@@ -521,6 +521,27 @@ func TestServerToolSnapshot(t *testing.T) {
 			}
 		}
 	})
+	t.Run("missing-asset-schema", func(t *testing.T) {
+		for tool, phrase := range map[string]string{
+			"create_account":         "currency asset",
+			"set_account_currency":   "currency asset",
+			"create_group":           "currency asset",
+			"add_limit":              "Ignored for P&L-bound currency",
+			"update_limit":           "Ignored for P&L-bound currency",
+			"apply_adjustment":       "adjustment asset",
+			"set_trading_instrument": "base or quote asset",
+		} {
+			input, _ := decodeInputShape(t, gotByName[tool])
+			required := tool == "apply_adjustment" || tool == "set_trading_instrument"
+			if slices.Contains(input.Required, "missingAsset") != required {
+				t.Errorf("%s.missingAsset required = %t, want %t", tool, !required, required)
+			}
+			field, ok := input.Properties["missingAsset"]
+			if !ok || !strings.Contains(field.Description, phrase) {
+				t.Errorf("%s.missingAsset must describe %q", tool, phrase)
+			}
+		}
+	})
 	t.Run("position-limit-schema", func(t *testing.T) {
 		for _, tool := range []string{"add_limit", "update_limit"} {
 			input, _ := decodeInputShape(t, gotByName[tool])

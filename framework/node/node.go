@@ -439,11 +439,13 @@ type Node interface {
 	// record: when non-zero it is carried onto the record verbatim (the store
 	// rejects a duplicate with domain.ErrAlreadyExists); when zero the store mints
 	// one. missing decides whether an account that does not exist yet is
-	// registered first or reported as domain.ErrAccountMissing.
+	// registered first or reported as domain.ErrAccountMissing. missingAsset
+	// controls registration of the adjustment asset.
 	ApplyAdjustment(
 		ctx context.Context, mutationKey MutationKey, account domain.AccountID, externalID domain.ExternalID,
 		req domain.AdjustmentRequest, missing domain.MissingAccountPolicy,
 		caller domain.Caller,
+		missingAsset domain.MissingAssetPolicy,
 	) (domain.AccountAdjustmentRecord, error)
 
 	// SetBalanceRealizedPnl writes the operator-supplied realized P&L snapshot
@@ -453,6 +455,7 @@ type Node interface {
 		ctx context.Context, mutationKey MutationKey,
 		account domain.AccountID, asset string, realizedPnl string,
 		missing domain.MissingAccountPolicy, caller domain.Caller,
+		missingAsset domain.MissingAssetPolicy,
 	) (domain.Balance, error)
 
 	// ListBalances returns the balance rows filtered by the non-empty account and
@@ -758,10 +761,11 @@ type Node interface {
 	) ([]domain.MarketDataInstrument, error)
 
 	// UpsertMarketDataInstrument inserts or replaces one instrument mapping and
-	// audits the action. It has no engine side-effect.
+	// audits the action. missingAsset covers both base and quote.
 	UpsertMarketDataInstrument(
 		ctx context.Context, mutationKey MutationKey,
 		instrument domain.MarketDataInstrument, caller domain.Caller,
+		missingAsset domain.MissingAssetPolicy,
 	) error
 
 	// SetMarketDataInstrumentEnabled toggles one instrument mapping and audits
@@ -808,11 +812,11 @@ type Node interface {
 	) error
 
 	// UpsertTradingInstrument inserts or replaces one instrument mapping,
-	// creating a missing base or quote asset as UpsertMarketDataInstrument
-	// does. It audits the action after the store write succeeds.
+	// registering a missing base or quote only with consent. It audits the action after the store write succeeds.
 	UpsertTradingInstrument(
 		ctx context.Context, mutationKey MutationKey,
 		instrument domain.TradingInstrument, caller domain.Caller,
+		missingAsset domain.MissingAssetPolicy,
 	) error
 
 	// DeleteTradingConnection removes a connection, enabled or not, with no venue

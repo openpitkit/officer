@@ -1,5 +1,7 @@
 {
   "missingAssetConfirm": {
+    "multiple": "Create any missing assets in this list and continue? {{assets}}",
+    "confirmMultiple": "Create missing assets",
     "title": "Asset not found",
     "description": "Asset {{asset}} does not exist. Create it and continue?",
     "confirm": "Create asset"

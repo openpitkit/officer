@@ -91,6 +91,16 @@ func (n *localNode) listLimits(
 	}, nil
 }
 
+// Validate the code before lookup, but resolve missing assets only after
+// checking the write intent. A valid key can still name an absent barrier.
+func limitWriteKey(limit domain.KeyedLimit) (domain.LimitKey, error) {
+	key, err := limit.Key()
+	if err != nil || key.Asset() == "" {
+		return key, err
+	}
+	return key, domain.ValidateAsset(key.Asset())
+}
+
 func checkLimitWrite(write domain.LimitWrite, key domain.LimitKey, exists bool) error {
 	if err := write.Validate(); err != nil {
 		return err
@@ -129,7 +139,7 @@ func (n *localNode) PutRateLimit(
 	}
 	defer n.endLivePolicyConfiguration()
 
-	key, err := limit.Key()
+	key, err := limitWriteKey(limit)
 	if err != nil {
 		return nil, err
 	}
@@ -150,7 +160,8 @@ func (n *localNode) PutRateLimit(
 			return nil, fmt.Errorf("put rate limit: %w", err)
 		}
 	}
-	if err := n.checkAssetRegistration(ctx, limit.Asset, missingAsset); err != nil {
+	assets, err := n.requestedAssets(ctx, missingAsset, limit.Asset)
+	if err != nil {
 		return nil, err
 	}
 	if err := n.ensureLimitAccount(
@@ -158,9 +169,7 @@ func (n *localNode) PutRateLimit(
 	); err != nil {
 		return nil, err
 	}
-	if err := n.ensureLimitAsset(
-		ctx, missingAsset, limit.Asset, "rate limit", caller,
-	); err != nil {
+	if err := n.registerRequestedAssets(ctx, assets, "rate limit", caller); err != nil {
 		return nil, err
 	}
 	audit, err := n.captureAuditTarget(ctx, store.AuditEntry{
@@ -220,7 +229,7 @@ func (n *localNode) PutOrderSizeLimit(
 	}
 	defer n.endLivePolicyConfiguration()
 
-	key, err := limit.Key()
+	key, err := limitWriteKey(limit)
 	if err != nil {
 		return nil, err
 	}
@@ -236,7 +245,8 @@ func (n *localNode) PutOrderSizeLimit(
 	); err != nil {
 		return nil, fmt.Errorf("put order-size limit: %w", err)
 	}
-	if err := n.checkAssetRegistration(ctx, limit.Asset, missingAsset); err != nil {
+	assets, err := n.requestedAssets(ctx, missingAsset, limit.Asset)
+	if err != nil {
 		return nil, err
 	}
 	if err := n.ensureLimitAccount(
@@ -244,9 +254,7 @@ func (n *localNode) PutOrderSizeLimit(
 	); err != nil {
 		return nil, err
 	}
-	if err := n.ensureLimitAsset(
-		ctx, missingAsset, limit.Asset, "order-size limit", caller,
-	); err != nil {
+	if err := n.registerRequestedAssets(ctx, assets, "order-size limit", caller); err != nil {
 		return nil, err
 	}
 	audit, err := n.captureAuditTarget(ctx, store.AuditEntry{
@@ -308,7 +316,7 @@ func (n *localNode) PutPositionLimit(
 		return nil, err
 	}
 	defer n.endLivePolicyConfiguration()
-	key, err := limit.Key()
+	key, err := limitWriteKey(limit)
 	if err != nil {
 		return nil, err
 	}
@@ -324,13 +332,14 @@ func (n *localNode) PutPositionLimit(
 			return nil, fmt.Errorf("put position limit: %w", err)
 		}
 	}
-	if err := n.checkAssetRegistration(ctx, limit.Asset, missingAsset); err != nil {
+	assets, err := n.requestedAssets(ctx, missingAsset, limit.Asset)
+	if err != nil {
 		return nil, err
 	}
 	if err := n.ensureLimitAccount(ctx, limit.Scope, limit.Account, missing, "put position limit", caller); err != nil {
 		return nil, err
 	}
-	if err := n.ensureLimitAsset(ctx, missingAsset, limit.Asset, "position limit", caller); err != nil {
+	if err := n.registerRequestedAssets(ctx, assets, "position limit", caller); err != nil {
 		return nil, err
 	}
 	audit, err := n.captureAuditTarget(ctx, store.AuditEntry{
@@ -1044,16 +1053,6 @@ func (n *localNode) ensureLimitAccount(
 	default:
 		return nil
 	}
-}
-
-func (n *localNode) ensureLimitAsset(
-	ctx context.Context, policy domain.MissingAssetPolicy, asset string, operation string, caller domain.Caller,
-) error {
-	if policy != domain.MissingAssetCreate || asset == "" {
-		return nil
-	}
-	_, err := n.ensureAutoCreatedAsset(ctx, asset, operation, caller)
-	return err
 }
 
 // revertRateBarrier restores the rate-limit barrier at key to its previous

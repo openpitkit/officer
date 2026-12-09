@@ -274,7 +274,7 @@ func TestReportFillOrdinaryOrderOnControlPlane(t *testing.T) {
 	service, src, keyID := reportFillChain(t)
 	// The pre-trade check reserves each buy's 50 USD from desk-1's 100.
 	if _, err := service.ApplyAdjustment(ctx, "desk-1", domain.ExternalID(""),
-		sampleAdjustmentRequest(), domain.MissingAccountReject); err != nil {
+		sampleAdjustmentRequest(), domain.MissingAccountReject, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("deposit into desk-1: %v", err)
 	}
 	for _, tc := range []struct {

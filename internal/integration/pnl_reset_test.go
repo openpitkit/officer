@@ -94,7 +94,7 @@ func seedResetPosition(t *testing.T, n node.Node, account domain.AccountID) {
 	if _, err := n.CreateAsset(ctx, node.NewMutationKey(), domain.Asset{Code: "BTC"}, caller); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := n.ApplyAdjustment(ctx, node.NewMutationKey(), account, "", domain.AdjustmentRequest{Type: domain.AdjustmentTypeCorrection, Asset: "BTC", Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "2"}, AverageEntryPrice: "100"}, domain.MissingAccountReject, caller); err != nil {
+	if _, err := n.ApplyAdjustment(ctx, node.NewMutationKey(), account, "", domain.AdjustmentRequest{Type: domain.AdjustmentTypeCorrection, Asset: "BTC", Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "2"}, AverageEntryPrice: "100"}, domain.MissingAccountReject, caller, domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -127,7 +127,7 @@ const updateLimitToolDescription = "Change the risk barrier stored at the given 
 // to the policy, with REST's missingAccount query value, except rule mode:
 // policies identified by domain.LimitPolicyHasMode address only reject barriers.
 type limitWriteInput struct {
-	MissingAsset   string `json:"missingAsset,omitempty" jsonschema:"Required when naming a currency or a rate, order-size or position limit asset: reject an unknown asset (asset_missing) or create it. Values: reject or create."`
+	MissingAsset   string `json:"missingAsset,omitempty" jsonschema:"Required for a rate, order-size or position limit with an asset: reject an unknown asset (asset_missing) or create it. Ignored for P&L-bound currency."`
 	Policy         string `json:"policy" jsonschema:"Barrier kind: rate_limit, order_size_limit, position_limit, spot_funds_pnl_bounds_kill_switch, spot_funds_unrealized_pnl_bounds_kill_switch, spot_funds_total_pnl_bounds_kill_switch or spot_funds_limit_mode"`
 	Scope          string `json:"scope" jsonschema:"Barrier scope: broker, asset, account or account_asset for rate_limit; broker, underlying_asset, settlement_asset, account_underlying_asset or account_settlement_asset for order_size_limit; account_asset for position_limit; global, account_group or account for the P&L-bound kill switches; global for spot_funds_limit_mode"`
 	Account        string `json:"account,omitempty" jsonschema:"Account code, for a scope with an account axis; omitted otherwise"`

@@ -53,6 +53,7 @@ const applyAdjustmentToolDescription = "Apply an adjustment to an account's " +
 	"and disabled by default."
 
 type applyAdjustmentInput struct {
+	MissingAsset   string                     `json:"missingAsset" jsonschema:"Required: reject an unknown adjustment asset (asset_missing) or create it. An agent cannot create an asset through an adjustment."`
 	Account        string                     `json:"account" jsonschema:"Account code"`
 	MissingAccount string                     `json:"missingAccount" jsonschema:"Required: create or reject; for an account that does not exist yet, create is refused for an agent with loosening_refused, and reject fails the adjustment instead"`
 	Adjustment     httpx.AdjustmentRequestDTO `json:"adjustment" jsonschema:"Adjustment to apply to the account's balances of one asset"`
@@ -90,6 +91,7 @@ func applyAdjustmentHandler(
 			externalID,
 			httpx.FromAdjustmentRequestDTO(in.Adjustment),
 			missingAccountPolicy(account, in.MissingAccount),
+			domain.MissingAssetPolicy(in.MissingAsset),
 		)
 		if errors.Is(err, domain.ErrNoChange) {
 			return "the engine reported no change; no adjustment was recorded", applyAdjustmentOutput{}, nil

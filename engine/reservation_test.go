@@ -978,7 +978,7 @@ func TestSubmitImmediate_SellCarriesReservationBaseBalance(t *testing.T) {
 			},
 		},
 		domain.MissingAccountCreate,
-		caller,
+		caller, domain.MissingAssetCreate,
 	); err != nil {
 		t.Fatalf("ApplyAdjustment: %v", err)
 	}

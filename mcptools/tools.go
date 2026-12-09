@@ -1667,6 +1667,11 @@ type checkTradingConnectionOutput struct {
 	VenueStatus   string `json:"venueStatus"`
 }
 type setTradingInstrumentInput struct {
+	MissingAsset string `json:"missingAsset" jsonschema:"Required: reject an unknown base or quote asset (asset_missing) or create each missing asset. An agent cannot change mappings."`
+	tradingInstrumentMapping
+}
+
+type tradingInstrumentMapping struct {
 	Connection     string `json:"connection" jsonschema:"Trading connection id"`
 	ExternalSymbol string `json:"externalSymbol" jsonschema:"Provider's venue symbol"`
 	BaseAsset      string `json:"baseAsset" jsonschema:"Officer asset being bought or sold"`
@@ -1853,27 +1858,27 @@ func setTradingConnectionEnabledHandler(src frameworkmcp.Source) frameworkmcp.To
 		return "set trading connection enabled", in, nil
 	}
 }
-func setTradingInstrumentHandler(src frameworkmcp.Source) frameworkmcp.ToolBody[setTradingInstrumentInput, setTradingInstrumentInput] {
-	return func(ctx context.Context, _ *sdkmcp.ServerSession, in setTradingInstrumentInput) (string, setTradingInstrumentInput, error) {
+func setTradingInstrumentHandler(src frameworkmcp.Source) frameworkmcp.ToolBody[setTradingInstrumentInput, tradingInstrumentMapping] {
+	return func(ctx context.Context, _ *sdkmcp.ServerSession, in setTradingInstrumentInput) (string, tradingInstrumentMapping, error) {
 		if strings.TrimSpace(in.Connection) == "" {
-			return "", setTradingInstrumentInput{}, fmt.Errorf("connection is required")
+			return "", tradingInstrumentMapping{}, fmt.Errorf("connection is required")
 		}
 		if strings.TrimSpace(in.ExternalSymbol) == "" {
-			return "", setTradingInstrumentInput{}, fmt.Errorf("externalSymbol is required")
+			return "", tradingInstrumentMapping{}, fmt.Errorf("externalSymbol is required")
 		}
 		if strings.TrimSpace(in.BaseAsset) == "" {
-			return "", setTradingInstrumentInput{}, fmt.Errorf("baseAsset is required")
+			return "", tradingInstrumentMapping{}, fmt.Errorf("baseAsset is required")
 		}
 		if strings.TrimSpace(in.QuoteAsset) == "" {
-			return "", setTradingInstrumentInput{}, fmt.Errorf("quoteAsset is required")
+			return "", tradingInstrumentMapping{}, fmt.Errorf("quoteAsset is required")
 		}
 		if in.Enabled == nil {
-			return "", setTradingInstrumentInput{}, fmt.Errorf("enabled is required")
+			return "", tradingInstrumentMapping{}, fmt.Errorf("enabled is required")
 		}
-		if err := src.UpsertTradingInstrument(ctx, domain.TradingInstrument{Connection: domain.ExternalID(in.Connection), ExternalSymbol: in.ExternalSymbol, BaseAsset: in.BaseAsset, QuoteAsset: in.QuoteAsset, Enabled: *in.Enabled}); err != nil {
-			return "", setTradingInstrumentInput{}, toolError(err)
+		if err := src.UpsertTradingInstrument(ctx, domain.TradingInstrument{Connection: domain.ExternalID(in.Connection), ExternalSymbol: in.ExternalSymbol, BaseAsset: in.BaseAsset, QuoteAsset: in.QuoteAsset, Enabled: *in.Enabled}, domain.MissingAssetPolicy(in.MissingAsset)); err != nil {
+			return "", tradingInstrumentMapping{}, toolError(err)
 		}
-		return "set trading instrument", in, nil
+		return "set trading instrument", in.tradingInstrumentMapping, nil
 	}
 }
 func deleteTradingInstrumentHandler(src frameworkmcp.Source) frameworkmcp.ToolBody[tradingSymbolInput, tradingSymbolInput] {

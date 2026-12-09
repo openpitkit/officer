@@ -101,6 +101,7 @@
     "delete_group_currency_refused": "删除货币为 {{currency}} 的分组 {{group}} 被拒绝：{{refusal}}",
     "create_asset": "创建资产 {{asset}}",
     "auto_create_asset": "由 {{operation}} 自动创建资产 {{asset}}",
+    "create_asset_on_request": "由 {{operation}} 按请求创建资产 {{asset}}",
     "update_asset": "更新资产 {{asset}}",
     "rename_asset_new_record": "更新资产 {{from}} → {{to}}（记录在新代码下）",
     "rename_asset_old_record": "更新资产 {{from}} → {{to}}（记录在原代码下）",

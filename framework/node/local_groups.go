@@ -44,15 +44,15 @@ func (n *localNode) CreateGroup(
 	}
 	defer n.endLiveIdentityPublication()
 
-	if err := n.checkAssetRegistration(ctx, group.Currency, missingAsset); err != nil {
+	if err := domain.ValidateGroupID(group.Code); err != nil {
 		return domain.AccountGroup{}, err
 	}
-	if group.Currency != "" && missingAsset == domain.MissingAssetCreate {
-		if _, err := n.ensureAutoCreatedAsset(
-			ctx, group.Currency, "create group currency", caller,
-		); err != nil {
-			return domain.AccountGroup{}, err
-		}
+	assets, err := n.requestedAssets(ctx, missingAsset, group.Currency)
+	if err != nil {
+		return domain.AccountGroup{}, err
+	}
+	if err := n.registerRequestedAssets(ctx, assets, "create group currency", caller); err != nil {
+		return domain.AccountGroup{}, err
 	}
 	eng := n.currentEngine()
 	resolver := eng

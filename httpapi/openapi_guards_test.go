@@ -49,6 +49,41 @@ func TestOpenAPIBackupDataContract(t *testing.T) {
 	}
 }
 
+func TestOpenAPIAssetRegistration(t *testing.T) {
+	spec := string(openapiSpec)
+	params, ok := openAPIComponents(strings.Split(spec, "\n"), "parameters")
+	if !ok || !strings.Contains(params["MissingAsset"], "required: true") ||
+		strings.Contains(params["MissingAssetOptional"], "required: true") {
+		t.Fatal("missingAsset must distinguish required and conditional writes")
+	}
+	want := map[string]string{
+		"POST /limits/position":                       "WriteIdentityMissingError",
+		"PUT /limits/position":                        "WriteIdentityMissingError",
+		"POST /accounts/{code}/adjustments":           "WriteIdentityMissingError",
+		"PUT /accounts/{code}/balances/realized-pnl":  "WriteIdentityMissingError",
+		"PUT /market-data/instances/{id}/instruments": "AssetMissingOrNotFoundError",
+		"PUT /trading/connections/{id}/instruments":   "AssetMissingOrNotFoundError",
+	}
+	responses, _ := openAPIComponents(strings.Split(spec, "\n"), "responses")
+	for _, op := range openAPIOperations(spec) {
+		key := op.Method + " " + op.Path
+		response, required := want[key]
+		if !required {
+			continue
+		}
+		body := strings.Join(op.Lines, "\n")
+		if !strings.Contains(body, `parameters/MissingAsset"`) ||
+			!strings.Contains(body, "\"404\":\n          $ref: \"#/components/responses/"+response+"\"") ||
+			!strings.Contains(responses[response], "schemas/AssetMissingError") {
+			t.Errorf("%s must require missingAsset and describe asset_missing", key)
+		}
+		delete(want, key)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing operations: %v", want)
+	}
+}
+
 func TestOpenAPIOrderSizeModesContract(t *testing.T) {
 	spec := string(openapiSpec)
 	lines := strings.Split(spec, "\n")

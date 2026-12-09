@@ -76,7 +76,7 @@ const (
 )
 
 type createAccountInput struct {
-	MissingAsset string `json:"missingAsset,omitempty" jsonschema:"Required when naming a currency or a rate, order-size or position limit asset: reject an unknown asset (asset_missing) or create it. Values: reject or create."`
+	MissingAsset string `json:"missingAsset,omitempty" jsonschema:"Required when naming a currency: reject an unknown currency asset (asset_missing) or create it."`
 	Code         string `json:"code" jsonschema:"Account code"`
 	Title        string `json:"title,omitempty" jsonschema:"Account title; omitted leaves the account untitled"`
 	Currency     string `json:"currency,omitempty" jsonschema:"Realized P&L currency asset code; omitted sets none, so the account inherits its group's, then the default group's, and tracks no realized P&L when no tier is set"`
@@ -94,7 +94,7 @@ type deleteAccountInput struct {
 }
 
 type setAccountCurrencyInput struct {
-	MissingAsset string `json:"missingAsset,omitempty" jsonschema:"Required when naming a currency or a rate, order-size or position limit asset: reject an unknown asset (asset_missing) or create it. Values: reject or create."`
+	MissingAsset string `json:"missingAsset,omitempty" jsonschema:"Required when naming a currency: reject an unknown currency asset (asset_missing) or create it."`
 	Account      string `json:"account" jsonschema:"Account code"`
 	Currency     string `json:"currency" jsonschema:"Realized P&L currency asset code; empty clears the account's own, so the account inherits its group's, then the default group's"`
 }

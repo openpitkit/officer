@@ -108,12 +108,46 @@ func snapshotAdjustmentRequest(snapshot domain.Balance) domain.AdjustmentRequest
 	return req
 }
 
+func (n *localNode) registerAdjustmentIdentities(
+	ctx context.Context, account domain.AccountID, asset string, missing domain.MissingAccountPolicy,
+	missingAsset domain.MissingAssetPolicy, caller domain.Caller,
+) error {
+	if caller.TightenOnly() {
+		return n.ensureAccountAndAssetsRegisteredExclusive(ctx, account, missing, "adjustment", caller)
+	}
+	assets, err := n.requestedAssets(ctx, missingAsset, asset)
+	if err != nil {
+		return err
+	}
+	if len(assets) == 0 {
+		if _, ok, err := n.realm.GetAccount(ctx, account); err != nil {
+			return fmt.Errorf("read account for adjustment: %w", err)
+		} else if ok {
+			return nil
+		} else if missing == domain.MissingAccountReject {
+			return domain.NewAccountMissingError(account)
+		}
+	}
+	if err := n.beginLiveIdentityPublication(); err != nil {
+		return err
+	}
+	defer n.endLiveIdentityPublication()
+	// An asset can disappear while we wait to publish the account.
+	assets, err = n.requestedAssets(ctx, missingAsset, asset)
+	if err != nil {
+		return err
+	}
+	if err := n.ensureAccount(ctx, account, missing, "adjustment", caller); err != nil {
+		return err
+	}
+	return n.registerRequestedAssets(ctx, assets, "adjustment", caller)
+}
+
 // ApplyAdjustment applies one spot-funds adjustment through the engine, which
 // is the authority for the resulting holdings. missing decides whether an
-// adjustment naming an unknown account registers it or is rejected; an asset
-// that does not exist yet is auto-created, so an operator can fund a fresh
-// asset in one call. On accept it writes the recomputed balance snapshot
-// and the accepted record; on reject it records the rejected adjustment and
+// adjustment naming an unknown account registers it or is rejected; missingAsset
+// controls registration of the asset. On accept it writes the recomputed
+// balance snapshot and the accepted record. On reject it records the refusal and
 // leaves balances unchanged. The engine outcome is authoritative: when the
 // engine reports neither an accepted nor a rejected outcome the call returns
 // ErrNoChange and records no adjustment, balance, or audit, even when the
@@ -128,6 +162,7 @@ func (n *localNode) ApplyAdjustment(
 	ctx context.Context, _ MutationKey, account domain.AccountID, externalID domain.ExternalID,
 	req domain.AdjustmentRequest, missing domain.MissingAccountPolicy,
 	caller domain.Caller,
+	missingAsset domain.MissingAssetPolicy,
 ) (domain.AccountAdjustmentRecord, error) {
 	// Every adjustment that becomes a record carries its producer-stated type;
 	// a request without a known one changes nothing.
@@ -144,7 +179,15 @@ func (n *localNode) ApplyAdjustment(
 	// could create should this one disappear before the chain, which decides
 	// the adjustment again against the state it applies to. A missing account
 	// is left to provisioning, which never creates one for this caller.
-	assets := []string{req.Asset}
+	if err := missingAsset.ValidateFor(req.Asset); err != nil {
+		return domain.AccountAdjustmentRecord{}, err
+	}
+	if err := domain.ValidateMissingAccountPolicy(missing); err != nil {
+		return domain.AccountAdjustmentRecord{}, err
+	}
+	if err := domain.ValidateAccountID(account); err != nil {
+		return domain.AccountAdjustmentRecord{}, err
+	}
 	if caller.TightenOnly() {
 		if err := domain.AdjustmentIDOutsideTradingRuntime(externalID); err != nil {
 			return domain.AccountAdjustmentRecord{},
@@ -154,16 +197,11 @@ func (n *localNode) ApplyAdjustment(
 			return domain.AccountAdjustmentRecord{},
 				fmt.Errorf("apply adjustment for account %q: %w", account, err)
 		}
-		assets = nil
-	}
-	// Resolve the account and auto-create the asset before entering the chain,
-	// publishing a new account's stable id through the live resolver first.
-	if err := n.ensureAccountAndAssetsRegisteredExclusive(
-		ctx, account, missing, "adjustment", caller, assets...,
-	); err != nil {
-		return domain.AccountAdjustmentRecord{}, err
 	}
 	if err := n.ensureAdjustmentExternalIDUnused(ctx, externalID); err != nil {
+		return domain.AccountAdjustmentRecord{}, err
+	}
+	if err := n.registerAdjustmentIdentities(ctx, account, req.Asset, missing, missingAsset, caller); err != nil {
 		return domain.AccountAdjustmentRecord{}, err
 	}
 	eng, done, err := n.beginLane()
@@ -431,6 +469,7 @@ func (n *localNode) guardTightenOnlyAdjustment(
 func (n *localNode) SetBalanceRealizedPnl(
 	ctx context.Context, _ MutationKey, account domain.AccountID, asset string, realizedPnl string,
 	missing domain.MissingAccountPolicy, caller domain.Caller,
+	missingAsset domain.MissingAssetPolicy,
 ) (domain.Balance, error) {
 	rec, err := n.ApplyAdjustment(
 		ctx, NewMutationKey(),
@@ -443,7 +482,7 @@ func (n *localNode) SetBalanceRealizedPnl(
 			RealizedPnl: realizedPnl,
 		},
 		missing,
-		caller,
+		caller, missingAsset,
 	)
 	if err != nil {
 		return domain.Balance{}, err

@@ -1,5 +1,7 @@
 {
   "missingAssetConfirm": {
+    "multiple": "¿Desea crear los activos que falten en esta lista y continuar? {{assets}}",
+    "confirmMultiple": "Crear activos faltantes",
     "title": "Activo no encontrado",
     "description": "El activo {{asset}} no existe. ¿Quieres crearlo y continuar?",
     "confirm": "Crear activo"

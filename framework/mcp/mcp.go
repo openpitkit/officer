@@ -98,7 +98,8 @@ type Source interface {
 	// engine rejects is recorded with its reason and is not an error. A
 	// non-zero externalID is the record's handle, a zero one leaves it to the
 	// store, and missing decides whether an account that does not exist yet
-	// is registered or refused. An adjustment the engine reports as changing
+	// is registered or refused. missingAsset applies to the adjustment asset.
+	// An adjustment the engine reports as changing
 	// nothing is not recorded and returns domain.ErrNoChange. A tighten-only
 	// caller (an agent) may only lower the balance, held or incoming of the
 	// account's own currency, and is refused with domain.ErrLoosening an
@@ -114,6 +115,7 @@ type Source interface {
 		externalID domain.ExternalID,
 		req domain.AdjustmentRequest,
 		missing domain.MissingAccountPolicy,
+		missingAsset domain.MissingAssetPolicy,
 	) (domain.AccountAdjustmentRecord, error)
 	// CreateAsset creates an asset under its public code with its title and
 	// asset class and returns the stored row.
@@ -300,7 +302,7 @@ type Source interface {
 	CheckTradingConnection(ctx context.Context, id string) (trading.AccountInfo, error)
 	// UpsertTradingInstrument stores a venue symbol's Officer asset mapping. A
 	// tighten-only caller (an agent) is refused with domain.ErrLoosening.
-	UpsertTradingInstrument(ctx context.Context, instrument domain.TradingInstrument) error
+	UpsertTradingInstrument(ctx context.Context, instrument domain.TradingInstrument, missingAsset domain.MissingAssetPolicy) error
 	// DeleteTradingInstrument removes the connection's venue symbol mapping. A
 	// tighten-only caller (an agent) is refused with domain.ErrLoosening.
 	DeleteTradingInstrument(ctx context.Context, connection, externalSymbol string) error
@@ -1070,8 +1072,9 @@ func (s controlPlaneSource) ApplyAdjustment(
 	externalID domain.ExternalID,
 	req domain.AdjustmentRequest,
 	missing domain.MissingAccountPolicy,
+	missingAsset domain.MissingAssetPolicy,
 ) (domain.AccountAdjustmentRecord, error) {
-	return s.cp.ApplyAdjustment(ctx, account, externalID, req, missing)
+	return s.cp.ApplyAdjustment(ctx, account, externalID, req, missing, missingAsset)
 }
 
 func (s controlPlaneSource) CreateAsset(
@@ -1323,8 +1326,8 @@ func (s controlPlaneSource) CheckTradingConnection(ctx context.Context, id strin
 	return s.cp.CheckTradingConnection(ctx, id)
 }
 
-func (s controlPlaneSource) UpsertTradingInstrument(ctx context.Context, instrument domain.TradingInstrument) error {
-	return s.cp.UpsertTradingInstrument(ctx, instrument)
+func (s controlPlaneSource) UpsertTradingInstrument(ctx context.Context, instrument domain.TradingInstrument, missingAsset domain.MissingAssetPolicy) error {
+	return s.cp.UpsertTradingInstrument(ctx, instrument, missingAsset)
 }
 
 func (s controlPlaneSource) DeleteTradingInstrument(ctx context.Context, connection, externalSymbol string) error {

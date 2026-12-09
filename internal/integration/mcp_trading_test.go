@@ -89,8 +89,8 @@ func (s *tradingSource) SetTradingConnectionEnabled(_ context.Context, id string
 func (s *tradingSource) CheckTradingConnection(_ context.Context, id string) (trading.AccountInfo, error) {
 	return s.info, s.record("check", id)
 }
-func (s *tradingSource) UpsertTradingInstrument(_ context.Context, i domain.TradingInstrument) error {
-	return s.record("instrument", i)
+func (s *tradingSource) UpsertTradingInstrument(_ context.Context, i domain.TradingInstrument, missingAsset domain.MissingAssetPolicy) error {
+	return s.record("instrument", i, missingAsset)
 }
 func (s *tradingSource) DeleteTradingInstrument(_ context.Context, id, symbol string) error {
 	return s.record("delete", id, symbol)
@@ -178,8 +178,11 @@ func TestTradingToolsSuccess(t *testing.T) {
 		{"check_trading_connection", map[string]any{"connection": "conn"},
 			[]string{"check"}, []any{"conn"},
 			"trading connection checked", `{"venueIdentity":"venue","venueStatus":"ACTIVE"}`},
-		{"set_trading_instrument", map[string]any{"connection": "conn", "externalSymbol": "AAPL", "baseAsset": "AAPL", "quoteAsset": "USD", "enabled": true},
-			[]string{"instrument"}, []any{domain.TradingInstrument{Connection: domain.ExternalID("conn"), ExternalSymbol: "AAPL", BaseAsset: "AAPL", QuoteAsset: "USD", Enabled: true}},
+		{"set_trading_instrument", map[string]any{"missingAsset": "create", "connection": "conn", "externalSymbol": "AAPL", "baseAsset": "AAPL", "quoteAsset": "USD", "enabled": true},
+			[]string{"instrument"}, []any{domain.TradingInstrument{Connection: domain.ExternalID("conn"), ExternalSymbol: "AAPL", BaseAsset: "AAPL", QuoteAsset: "USD", Enabled: true}, domain.MissingAssetCreate},
+			"set trading instrument", `{"connection":"conn","externalSymbol":"AAPL","baseAsset":"AAPL","quoteAsset":"USD","enabled":true}`},
+		{"set_trading_instrument", map[string]any{"missingAsset": "reject", "connection": "conn", "externalSymbol": "AAPL", "baseAsset": "AAPL", "quoteAsset": "USD", "enabled": true},
+			[]string{"instrument"}, []any{domain.TradingInstrument{Connection: domain.ExternalID("conn"), ExternalSymbol: "AAPL", BaseAsset: "AAPL", QuoteAsset: "USD", Enabled: true}, domain.MissingAssetReject},
 			"set trading instrument", `{"connection":"conn","externalSymbol":"AAPL","baseAsset":"AAPL","quoteAsset":"USD","enabled":true}`},
 		{"delete_trading_instrument", map[string]any{"connection": "conn", "externalSymbol": "AAPL"},
 			[]string{"delete"}, []any{"conn", "AAPL"},
@@ -348,7 +351,7 @@ func TestTradingRequiredFields(t *testing.T) {
 		{"update_trading_connection", map[string]any{"connection": "conn", "label": "Paper"}, []string{"connection", "label"}},
 		{"set_trading_connection_enabled", map[string]any{"connection": "conn", "enabled": false}, []string{"connection"}},
 		{"check_trading_connection", map[string]any{"connection": "conn"}, []string{"connection"}},
-		{"set_trading_instrument", map[string]any{"connection": "conn", "externalSymbol": "AAPL", "baseAsset": "AAPL", "quoteAsset": "USD", "enabled": true}, []string{"connection", "externalSymbol", "baseAsset", "quoteAsset"}},
+		{"set_trading_instrument", map[string]any{"missingAsset": "create", "connection": "conn", "externalSymbol": "AAPL", "baseAsset": "AAPL", "quoteAsset": "USD", "enabled": true}, []string{"connection", "externalSymbol", "baseAsset", "quoteAsset"}},
 		{"delete_trading_instrument", map[string]any{"connection": "conn", "externalSymbol": "AAPL"}, []string{"connection", "externalSymbol"}},
 		{"verify_trading_symbol", map[string]any{"connection": "conn", "externalSymbol": "AAPL"}, []string{"connection", "externalSymbol"}},
 		{"search_trading_symbols", map[string]any{"connection": "conn", "query": "AAPL"}, []string{"connection", "query"}},
@@ -561,7 +564,7 @@ func TestTradingInvalidInputs(t *testing.T) {
 		{"create_trading_connection", map[string]any{"provider": "alpaca", "label": "Paper", "mode": "paper", "credentials": nil, "enabled": false}, "credentials"},
 		{"create_trading_connection", map[string]any{"provider": "alpaca", "label": "Paper", "mode": "paper", "credentials": map[string]any{}}, "enabled"},
 		{"set_trading_connection_enabled", map[string]any{"connection": "conn"}, "enabled"},
-		{"set_trading_instrument", map[string]any{"connection": "conn", "externalSymbol": "AAPL", "baseAsset": "AAPL", "quoteAsset": "USD"}, "enabled"},
+		{"set_trading_instrument", map[string]any{"missingAsset": "create", "connection": "conn", "externalSymbol": "AAPL", "baseAsset": "AAPL", "quoteAsset": "USD"}, "enabled"},
 		{"list_trading_destinations", map[string]any{"account": "acc", "mode": "demo"}, "mode"},
 	}
 	for i, tc := range cases {
@@ -763,7 +766,7 @@ func TestTradingSourceFailures(t *testing.T) {
 		{"update_trading_connection", map[string]any{"connection": "conn"}},
 		{"set_trading_connection_enabled", map[string]any{"connection": "conn", "enabled": true}},
 		{"check_trading_connection", map[string]any{"connection": "conn"}},
-		{"set_trading_instrument", map[string]any{"connection": "conn", "externalSymbol": "AAPL", "baseAsset": "AAPL", "quoteAsset": "USD", "enabled": true}},
+		{"set_trading_instrument", map[string]any{"missingAsset": "create", "connection": "conn", "externalSymbol": "AAPL", "baseAsset": "AAPL", "quoteAsset": "USD", "enabled": true}},
 		{"delete_trading_instrument", map[string]any{"connection": "conn", "externalSymbol": "AAPL"}},
 		{"verify_trading_symbol", map[string]any{"connection": "conn", "externalSymbol": "AAPL"}},
 		{"search_trading_symbols", map[string]any{"connection": "conn", "query": "AAPL"}},
@@ -794,7 +797,7 @@ func TestTradingGates(t *testing.T) {
 		"create_trading_connection":      {"provider": "alpaca", "label": "Paper", "mode": "paper", "credentials": map[string]any{}, "enabled": false},
 		"update_trading_connection":      {"connection": "conn"},
 		"set_trading_connection_enabled": {"connection": "conn", "enabled": false},
-		"set_trading_instrument":         {"connection": "conn", "externalSymbol": "AAPL", "baseAsset": "AAPL", "quoteAsset": "USD", "enabled": false},
+		"set_trading_instrument":         {"missingAsset": "create", "connection": "conn", "externalSymbol": "AAPL", "baseAsset": "AAPL", "quoteAsset": "USD", "enabled": false},
 		"delete_trading_instrument":      {"connection": "conn", "externalSymbol": "AAPL"},
 		"grant_trading_access":           {"connection": "conn", "account": "acc"},
 		"revoke_trading_access":          {"connection": "conn", "account": "acc"},

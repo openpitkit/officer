@@ -70,7 +70,7 @@ func TestLocalNode_ApplyAdjustmentRejectsAverageEntryPriceOnly(t *testing.T) {
 			AverageEntryPrice: "1",
 		},
 		domain.MissingAccountCreate,
-		caller,
+		caller, domain.MissingAssetCreate,
 	)
 	if !errors.Is(err, domain.ErrNoChange) {
 		t.Fatalf("ApplyAdjustment: %v, want ErrNoChange", err)

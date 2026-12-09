@@ -101,6 +101,7 @@
     "delete_group_currency_refused": "Удаление группы {{group}} с валютой {{currency}} отклонено: {{refusal}}",
     "create_asset": "Создание актива {{asset}}",
     "auto_create_asset": "Автоматическое создание актива {{asset}} операцией {{operation}}",
+    "create_asset_on_request": "Актив {{asset}} создан по запросу при выполнении операции {{operation}}",
     "update_asset": "Обновление актива {{asset}}",
     "rename_asset_new_record": "Обновление актива {{from}} → {{to}} (запись под новым кодом)",
     "rename_asset_old_record": "Обновление актива {{from}} → {{to}} (запись под прежним кодом)",

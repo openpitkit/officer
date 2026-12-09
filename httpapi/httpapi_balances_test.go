@@ -86,7 +86,7 @@ func TestBalanceUnrealizedWire(t *testing.T) {
 	}
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPut,
-		"/api/v1/accounts/acc-1/balances/realized-pnl?missingAccount=create",
+		"/api/v1/accounts/acc-1/balances/realized-pnl?missingAccount=create&missingAsset=create",
 		bytes.NewBufferString(`{"asset":"AAPL","realizedPnl":"1"}`)))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("realized PUT = %d: %s", rec.Code, rec.Body)
@@ -484,7 +484,7 @@ func TestSetBalanceRealizedPnl(t *testing.T) {
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(
 		http.MethodPut,
-		"/api/v1/accounts/acc-1/balances/realized-pnl?missingAccount=create",
+		"/api/v1/accounts/acc-1/balances/realized-pnl?missingAccount=create&missingAsset=create",
 		body,
 	))
 	if rec.Code != http.StatusOK {
@@ -519,7 +519,7 @@ func TestSetBalanceRealizedPnl_BadJSON(t *testing.T) {
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(
 		http.MethodPut,
-		"/api/v1/accounts/acc-1/balances/realized-pnl?missingAccount=create",
+		"/api/v1/accounts/acc-1/balances/realized-pnl?missingAccount=create&missingAsset=create",
 		body,
 	))
 	if rec.Code != http.StatusBadRequest {
@@ -544,7 +544,7 @@ func TestSetBalanceRealizedPnl_LiteralPercentAccountID(t *testing.T) {
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(
 		http.MethodPut,
-		"/api/v1/accounts/acc%25ZZ/balances/realized-pnl?missingAccount=create",
+		"/api/v1/accounts/acc%25ZZ/balances/realized-pnl?missingAccount=create&missingAsset=create",
 		body,
 	))
 	if rec.Code != http.StatusOK {
@@ -568,7 +568,7 @@ func TestSetBalanceRealizedPnl_ServiceError(t *testing.T) {
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(
 		http.MethodPut,
-		"/api/v1/accounts/acc-1/balances/realized-pnl?missingAccount=create",
+		"/api/v1/accounts/acc-1/balances/realized-pnl?missingAccount=create&missingAsset=create",
 		body,
 	))
 	if rec.Code != http.StatusUnprocessableEntity {

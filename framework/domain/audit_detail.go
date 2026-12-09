@@ -131,6 +131,7 @@ const (
 	AuditDetailDeleteGroupCurrencyRefused      AuditDetailCode = "delete_group_currency_refused"
 	AuditDetailCreateAsset                     AuditDetailCode = "create_asset"
 	AuditDetailAutoCreateAsset                 AuditDetailCode = "auto_create_asset"
+	AuditDetailCreateAssetOnRequest            AuditDetailCode = "create_asset_on_request"
 	AuditDetailUpdateAsset                     AuditDetailCode = "update_asset"
 	AuditDetailRenameAssetNewRecord            AuditDetailCode = "rename_asset_new_record"
 	AuditDetailRenameAssetOldRecord            AuditDetailCode = "rename_asset_old_record"
@@ -260,6 +261,7 @@ var auditDetailTemplates = map[AuditDetailCode]string{
 	AuditDetailDeleteGroupCurrencyRefused:      "Group {{group}} deletion with currency {{currency}} refused: {{refusal}}",
 	AuditDetailCreateAsset:                     "Asset {{asset}} created",
 	AuditDetailAutoCreateAsset:                 "Asset {{asset}} created automatically by {{operation}}",
+	AuditDetailCreateAssetOnRequest:            "Asset {{asset}} created on request by {{operation}}",
 	AuditDetailUpdateAsset:                     "Asset {{asset}} updated",
 	AuditDetailRenameAssetNewRecord:            "Asset {{from}} → {{to}} updated (record under the new code)",
 	AuditDetailRenameAssetOldRecord:            "Asset {{from}} → {{to}} updated (record under the old code)",

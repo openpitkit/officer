@@ -420,12 +420,12 @@ func TestOmittedAccountReachesSourceWithOneAccount(t *testing.T) {
 		src := adjustmentsFixture()
 		src.accountFeatures = oneAccountFeatures
 		res := callTool[map[string]any](t, src, "apply_adjustment",
-			map[string]any{"adjustment": map[string]any{"type": "deposit", "asset": "USD"}})
+			map[string]any{"missingAsset": "create", "adjustment": map[string]any{"type": "deposit", "asset": "USD"}})
 		requireNotToolError(t, res.IsError)
 		wantArgs := []any{
 			domain.AccountID(""), domain.ExternalID(""),
 			domain.AdjustmentRequest{Type: domain.AdjustmentTypeDeposit, Asset: "USD"},
-			domain.MissingAccountPolicy(""),
+			domain.MissingAccountPolicy(""), domain.MissingAssetCreate,
 		}
 		if !reflect.DeepEqual(src.calls, []string{"apply"}) || !reflect.DeepEqual(src.arguments, wantArgs) {
 			t.Fatalf("delegation mismatch: calls %v args %#v", src.calls, src.arguments)
@@ -537,7 +537,7 @@ func TestSourceRefusalReachesAgent(t *testing.T) {
 				"another account is not accepted")
 		res := callTool[map[string]any](t, src, "apply_adjustment", map[string]any{
 			"account": "other", "missingAccount": "reject",
-			"adjustment": map[string]any{"type": "deposit", "asset": "USD"},
+			"missingAsset": "create", "adjustment": map[string]any{"type": "deposit", "asset": "USD"},
 		})
 		requireToolError(t, res.IsError)
 		if got, want := textContent(res.Content), "validation: "+src.err.Error(); got != want {

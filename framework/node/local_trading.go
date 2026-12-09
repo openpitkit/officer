@@ -126,11 +126,11 @@ func (n *localNode) SetTradingConnectionEnabled(
 // changes, whatever the upsert would do - add, enable, remap or disable a
 // mapping: a mapping decides what can be sent and which Officer asset a venue
 // fee is booked in, and a fee whose venue asset maps to no asset or to several
-// is skipped (see the trading runtime's fee booking). A base or quote asset
-// Officer does not know yet is then created and audited, as a market-data
-// instrument upsert does.
+// is skipped (see the trading runtime's fee booking). The caller must authorize
+// registration of missing base and quote assets.
 func (n *localNode) UpsertTradingInstrument(
 	ctx context.Context, _ MutationKey, instrument domain.TradingInstrument, caller domain.Caller,
+	missingAsset domain.MissingAssetPolicy,
 ) error {
 	if caller.TightenOnly() {
 		return fmt.Errorf(
@@ -139,6 +139,9 @@ func (n *localNode) UpsertTradingInstrument(
 			instrument.Connection, instrument.ExternalSymbol, domain.ErrLoosening,
 		)
 	}
+	if err := domain.ValidateTradingInstrument(instrument); err != nil {
+		return err
+	}
 	// An unknown connection is refused before its assets are created, so a
 	// refused upsert leaves no asset behind.
 	if _, ok, err := n.realm.GetTradingConnection(ctx, instrument.Connection); err != nil {
@@ -146,9 +149,9 @@ func (n *localNode) UpsertTradingInstrument(
 	} else if !ok {
 		return fmt.Errorf("trading connection %s: %w", instrument.Connection, domain.ErrNotFound)
 	}
-	if err := n.ensureInstrumentAssetsRegisteredExclusive(
-		ctx, instrument.BaseAsset, instrument.QuoteAsset,
-		"trading instrument upsert", caller,
+	if err := n.registerRequestedAssetsExclusive(
+		ctx, missingAsset, "trading instrument upsert", caller,
+		instrument.BaseAsset, instrument.QuoteAsset,
 	); err != nil {
 		return err
 	}

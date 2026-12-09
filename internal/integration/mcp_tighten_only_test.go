@@ -130,7 +130,7 @@ var tightenOnlyClassification = map[string]tightenOnlyEntry{
 	"create_asset": {
 		reason: "A new asset starts with no barrier, balance or block of its own, " +
 			"and an order an agent submits creates the assets it names anyway " +
-			"(framework/node/local_orders.go: ensureAutoCreatedAssets). A code that " +
+			"(framework/node/local_orders.go: submitOrder, submitImmediate). A code that " +
 			"delete_asset or update_asset freed carried no barrier, as the core " +
 			"refuses an agent's release of an asset a barrier references " +
 			"(framework/node/local_assets.go: guardTightenOnlyAssetRelease), and no " +
@@ -293,7 +293,7 @@ var tightenOnlyClassification = map[string]tightenOnlyEntry{
 		proof: agentTradingChangeRefused("set_trading_instrument",
 			func(connection string) map[string]any {
 				return map[string]any{
-					"connection": connection, "externalSymbol": "MSFT",
+					"missingAsset": "create", "connection": connection, "externalSymbol": "MSFT",
 					"baseAsset": "MSFT", "quoteAsset": "USD", "enabled": true,
 				}
 			}, nil),
@@ -534,7 +534,7 @@ func tradingControlPlaneTools(
 	if err := service.UpsertTradingInstrument(ctx, domain.TradingInstrument{
 		Connection: connection.ExternalID, ExternalSymbol: "AAPL",
 		BaseAsset: "AAPL", QuoteAsset: "USD", Enabled: true,
-	}); err != nil {
+	}, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("map AAPL: %v", err)
 	}
 	if err := service.PutTradingAccess(ctx, domain.TradingAccess{
