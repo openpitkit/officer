@@ -588,7 +588,7 @@ func (a *App) BuildServeHandler(
 	logs httpx.LogSource,
 	mcpPath string,
 	extraRoutes ...httpx.Route,
-) (http.Handler, error) {
+) (*httpx.ServeHandler, error) {
 	var spa fs.FS
 	if a.spaFactory != nil {
 		var err error
@@ -633,9 +633,10 @@ func (a *App) BuildServeHandler(
 		AccessMode:       routes.AccessMode,
 	})
 	if err != nil {
+		mcpHandler.OnShutdown()
 		return nil, fmt.Errorf("build router: %w", err)
 	}
-	return router, nil
+	return &httpx.ServeHandler{Handler: router, OnShutdown: mcpHandler.OnShutdown}, nil
 }
 
 // officerVersion is the build's Officer version from backend.Version, served

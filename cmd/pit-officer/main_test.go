@@ -507,7 +507,7 @@ func TestSetupServeClosePreventsChoice(t *testing.T) {
 			t.Errorf("close serve: %v", err)
 		}
 	})
-	gate, ok := handler.(interface{ Close() })
+	gate, ok := handler.Handler.(interface{ Close() })
 	if !ok {
 		t.Fatal("missing database did not produce a gate")
 	}

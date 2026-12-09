@@ -56,6 +56,7 @@ import (
 	frameworkapp "go.openpit.dev/officer/framework/app"
 	fwbackend "go.openpit.dev/officer/framework/backend"
 	"go.openpit.dev/officer/framework/domain"
+	httpx "go.openpit.dev/officer/framework/web/httpapi"
 	officerhttp "go.openpit.dev/officer/httpapi"
 	"go.openpit.dev/officer/internal/config"
 	"go.openpit.dev/officer/internal/logtail"
@@ -298,6 +299,7 @@ func runServe(args []string, logger *slog.Logger, buf *logtail.Buffer) error {
 		ReadHeaderTimeout: 10 * time.Second,
 		WriteTimeout:      30 * time.Second,
 	}
+	srv.RegisterOnShutdown(handler.OnShutdown)
 	httpStopped := false
 	shutdownHTTP := func() error {
 		if httpStopped {
@@ -474,7 +476,7 @@ func setupServe(
 	ctx context.Context, cfg config.Config, release bool, commit string,
 	spa frameworkapp.SPAFactory, logger *slog.Logger, fatalHook func(error), buf *logtail.Buffer,
 	lifecycleRequests chan<- lifecycleAction,
-) (http.Handler, func() error, error) {
+) (*httpx.ServeHandler, func() error, error) {
 	releasePath := cfg.SQLitePath
 	isolated := !release && !cfg.SQLitePathExplicit
 	if isolated {
@@ -508,7 +510,7 @@ func setupServe(
 		defer func() { app = nil }()
 		return app.Close()
 	}
-	build := func(ctx context.Context) (http.Handler, error) {
+	build := func(ctx context.Context) (*httpx.ServeHandler, error) {
 		built, err := buildApp(ctx, appConfig, spa, logger, fatalHook)
 		if err != nil {
 			return nil, err
@@ -532,11 +534,23 @@ func setupServe(
 		}
 		return handler, closeApp, nil
 	}
-	gate, err = officer.NewNonReleaseGate(ctx, appConfig, releasePath, mcpPath, releaseExists, spa, build)
+	// The database choice can finish building the handler during shutdown.
+	// A hook added to an already canceled context still runs.
+	draining, beginDrain := context.WithCancel(context.Background())
+	gate, err = officer.NewNonReleaseGate(ctx, appConfig, releasePath, mcpPath, releaseExists, spa,
+		func(ctx context.Context) (http.Handler, error) {
+			handler, err := build(ctx)
+			if err != nil {
+				return nil, err
+			}
+			context.AfterFunc(draining, handler.OnShutdown)
+			return handler, nil
+		})
 	if err != nil {
+		beginDrain()
 		return nil, nil, err
 	}
-	return gate, closeApp, nil
+	return &httpx.ServeHandler{Handler: gate, OnShutdown: beginDrain}, closeApp, nil
 }
 
 func restartProcessArgs(args []string, httpAddr string) []string {
@@ -580,7 +594,7 @@ func buildServeHandler(
 	app *frameworkapp.App,
 	buf *logtail.Buffer,
 	lifecycleRequests chan<- lifecycleAction,
-) (http.Handler, error) {
+) (*httpx.ServeHandler, error) {
 	recordLifecycle := func(ctx context.Context, action lifecycleAction) error {
 		auditAction, detail, err := lifecycleAudit(action)
 		if err != nil {

@@ -780,7 +780,7 @@ func Handler(
 	version VersionSource,
 	authorizer httpx.Authorizer,
 	callerResolver auth.CallerResolver,
-) (http.Handler, error) {
+) (*httpx.ServeHandler, error) {
 	if reg == nil {
 		return nil, fmt.Errorf("mcp: nil registry")
 	}
@@ -793,7 +793,9 @@ func Handler(
 	if callerResolver == nil {
 		return nil, fmt.Errorf("mcp: nil caller resolver")
 	}
+	streams, closeStreams := context.WithCancel(context.Background())
 	handler := &sessionBindingHandler{
+		streams:  streams,
 		features: src.AccountFeatures,
 		sessions: make(map[string]boundSession),
 	}
@@ -810,7 +812,7 @@ func Handler(
 		},
 		nil,
 	)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	resolve := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		caller, err := callerResolver(r)
 		if err != nil {
 			httpx.WriteErr(w, err)
@@ -819,12 +821,14 @@ func Handler(
 		caller.Source = domain.SourceMCP
 		ctx := auth.ContextWithCaller(r.Context(), caller)
 		handler.serveHTTP(w, r.WithContext(ctx), caller)
-	}), nil
+	})
+	return &httpx.ServeHandler{Handler: resolve, OnShutdown: closeStreams}, nil
 }
 
 // sessionBindingHandler binds every session to what it was opened under: its
 // caller, and the account features its tool schemas follow.
 type sessionBindingHandler struct {
+	streams  context.Context
 	sdk      http.Handler
 	features func() backend.AccountFeatures
 	mu       sync.Mutex
@@ -882,6 +886,13 @@ func (h *sessionBindingHandler) serveHTTP(
 			h.sessions[openedSessionID] = boundSession{caller: caller, features: features}
 			h.mu.Unlock()
 		}
+	}
+	if r.Method == http.MethodGet {
+		ctx, cancel := context.WithCancel(r.Context())
+		stop := context.AfterFunc(h.streams, cancel)
+		defer stop()
+		defer cancel()
+		r = r.WithContext(ctx)
 	}
 	h.sdk.ServeHTTP(recorder, r)
 

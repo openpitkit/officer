@@ -29,6 +29,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -39,6 +40,7 @@ import (
 	"go.openpit.dev/officer/framework/node"
 	"go.openpit.dev/officer/framework/store"
 	"go.openpit.dev/officer/framework/trading"
+	httpx "go.openpit.dev/officer/framework/web/httpapi"
 )
 
 func TestToolRegistryReplaceAndUnregister(t *testing.T) {
@@ -310,6 +312,89 @@ func TestHandlerSessionRunsAsOpeningCaller(t *testing.T) {
 	if got := src.onlyCaller(t); got != want {
 		t.Fatalf("source caller = %+v, want %+v", got, want)
 	}
+}
+
+func TestHandlerShutdownClosesStandaloneSSEAndDrainsToolCall(t *testing.T) {
+	streamEnded := make(chan struct{})
+	source := &drainingToolSource{started: make(chan struct{}), release: streamEnded}
+	handler := newCallerHTTPHandler(t, source)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handler.ServeHTTP(w, r)
+		if r.Method == http.MethodGet {
+			close(streamEnded)
+		}
+	}))
+	server.Config.RegisterOnShutdown(handler.OnShutdown)
+	server.Start()
+	defer server.Close()
+
+	opened := make(chan struct{}, 1)
+	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		response, err := http.DefaultTransport.RoundTrip(r)
+		if err == nil && r.Method == http.MethodGet && response.StatusCode == http.StatusOK &&
+			response.Header.Get("Content-Type") == "text/event-stream" {
+			select {
+			case opened <- struct{}{}:
+			default:
+			}
+		}
+		return response, err
+	})
+	session := connectHTTPClient(t, server.URL, transport)
+	defer func() { _ = session.Close() }()
+	select {
+	case <-opened:
+	case <-time.After(5 * time.Second):
+		t.Fatal("client did not open a standalone SSE stream")
+	}
+	callCtx, cancelCall := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancelCall()
+	call := make(chan error, 1)
+	go func() {
+		result, err := session.CallTool(callCtx, &sdkmcp.CallToolParams{Name: "caller"})
+		if err == nil && result.IsError {
+			err = fmt.Errorf("tool failed: %v", result.Content)
+		}
+		call <- err
+	}()
+	select {
+	case <-source.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("tool call did not start")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	if err := server.Config.Shutdown(ctx); err != nil {
+		t.Fatalf("shutdown with a standalone SSE stream: %v", err)
+	}
+	if err := <-call; err != nil {
+		t.Fatalf("in-flight POST did not finish: %v", err)
+	}
+	if got := source.callerCount(); got != 1 {
+		t.Fatalf("completed tool calls = %d, want 1", got)
+	}
+}
+
+type drainingToolSource struct {
+	callerSource
+	started chan struct{}
+	release <-chan struct{}
+}
+
+func (s *drainingToolSource) CommandEnabled(ctx context.Context, name string) (bool, error) {
+	close(s.started)
+	select {
+	case <-s.release:
+		return s.callerSource.CommandEnabled(ctx, name)
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
 }
 
 func TestHandlerRejectsSessionReuseByDifferentCaller(t *testing.T) {
@@ -593,7 +678,7 @@ func callerRegistry() *ToolRegistry {
 	return reg
 }
 
-func newCallerHTTPHandler(t *testing.T, src Source) http.Handler {
+func newCallerHTTPHandler(t *testing.T, src Source) *httpx.ServeHandler {
 	t.Helper()
 	h, err := Handler(
 		callerRegistry(), src, nil, allowAuthorizer{},

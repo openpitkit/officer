@@ -147,7 +147,9 @@ and exits. It is required: `Build` rejects a nil hook.
 
 `officerApp.RunMCPStdio` serves MCP over stdio as a given caller, and
 `officerApp.BuildServeHandler` returns the HTTP handler for the dashboard, REST,
-and MCP over HTTP; `cmd/pit-officer` runs both. `BuildServeHandler` fails
+and MCP over HTTP. Register its `OnShutdown` hook with
+`http.Server.RegisterOnShutdown` to close MCP GET streams while in-flight
+POST calls drain. `cmd/pit-officer` runs both transports. `BuildServeHandler` fails
 without all three guards, so a builder that skips `Register` sets them with
 `SetBrowserGuards`; `framework/web/httpapi` builds the default ones with
 `AllowedHosts`, `SameOrigin`, and `JSONBody`.
