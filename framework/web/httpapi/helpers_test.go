@@ -561,7 +561,7 @@ func TestWriteErrUpstreamNeutralMessage(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	if body.Error.Code != "upstream" || body.Error.Message != "The provider couldn't complete the request. Check your provider access and the request, then try again." {
+	if body.Error.Code != "upstream" || body.Error.Message != "The provider couldn't complete the request." {
 		t.Fatalf("body=%s", rec.Body)
 	}
 }

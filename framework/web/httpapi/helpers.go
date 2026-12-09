@@ -626,9 +626,7 @@ func DescribeErr(err error) PublicError {
 		return PublicError{http.StatusNotImplemented, "not_implemented", err.Error()}
 	case errors.Is(err, domain.ErrUpstream):
 		slog.Warn("upstream provider request failed", "error", err)
-		return PublicError{http.StatusBadGateway, "upstream",
-			"The provider couldn't complete the request. " +
-				"Check your provider access and the request, then try again."}
+		return PublicError{http.StatusBadGateway, "upstream", "The provider couldn't complete the request."}
 	default:
 		slog.Error("unhandled internal error serving request", "error", err)
 		return PublicError{http.StatusInternalServerError, "internal", "internal error"}
