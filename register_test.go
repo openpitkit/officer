@@ -54,6 +54,7 @@ import (
 	"go.openpit.dev/openpit/reject"
 
 	"go.openpit.dev/officer/accountmode"
+	"go.openpit.dev/officer/framework/alerts"
 	frameworkapp "go.openpit.dev/officer/framework/app"
 	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/backend"
@@ -1632,7 +1633,26 @@ func TestReplacedServiceDoesNotAttachResetWorkerOrControl(t *testing.T) {
 	}
 }
 
+type storeWithCustomAlertRealm struct{ *nodeProbeStore }
+
+func (s storeWithCustomAlertRealm) ForRealm(ctx context.Context, id domain.RealmID) (store.RealmStore, error) {
+	realm, err := s.nodeProbeStore.ForRealm(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return struct {
+		store.RealmStore
+		alerts.Store
+	}{realm, realm.(alerts.Store)}, nil
+}
+
 func TestRegisterAccessWithReplacedStoreFactory(t *testing.T) {
+	t.Run("SQLite realm", func(t *testing.T) { testReplacedStoreFactory(t, true) })
+	t.Run("custom alert realm", func(t *testing.T) { testReplacedStoreFactory(t, false) })
+}
+
+func testReplacedStoreFactory(t *testing.T, sqliteRealm bool) {
+	t.Helper()
 	builder := frameworkapp.NewBuilder()
 	path := filepath.Join(t.TempDir(), "officer.db")
 	if err := Register(builder, Config{SQLitePath: path}); err != nil {
@@ -1644,15 +1664,20 @@ func TestRegisterAccessWithReplacedStoreFactory(t *testing.T) {
 	}
 	defer func() { _ = st.Close() }()
 	probe := &nodeProbeStore{Store: st}
+	type realmProviderStore = store.Store
+	var realmProvider realmProviderStore = probe
+	if !sqliteRealm {
+		realmProvider = storeWithCustomAlertRealm{probe}
+	}
 	type sealReportReader interface {
 		SealReport(context.Context) (sqlite.SealReport, bool, error)
 	}
 	builder.SetStoreFactory(func() (store.Store, error) {
 		return struct {
-			*nodeProbeStore
+			realmProviderStore
 			access.Store
 			sealReportReader
-		}{probe, st.(access.Store), st.(sealReportReader)}, nil
+		}{realmProvider, st.(access.Store), st.(sealReportReader)}, nil
 	})
 	builder.SetNodeBuilder(fakeEngineNodeBuilder)
 	builder.SetSPAFactory(gateTestSPA)
@@ -1681,6 +1706,33 @@ func TestRegisterAccessWithReplacedStoreFactory(t *testing.T) {
 	request("", http.StatusServiceUnavailable)
 	accesstest.CompleteOpen(t, handler, accountmode.Request{Mode: accountmode.ModeMulti}, false)
 	request("", http.StatusOK)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/v1/mcp-access", nil))
+	apitest.ExpectStatus(t, "replacement store MCP catalog", rec, http.StatusOK)
+	var catalog struct {
+		Commands []struct {
+			Name    string `json:"name"`
+			Enabled bool   `json:"enabled"`
+		} `json:"commands"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &catalog); err != nil {
+		t.Fatal(err)
+	}
+	var notify, list bool
+	for _, cmd := range catalog.Commands {
+		switch cmd.Name {
+		case "notify_operator":
+			notify = true
+			if !cmd.Enabled {
+				t.Fatal("notify_operator disabled in fresh realm")
+			}
+		case "list_alerts":
+			list = true
+		}
+	}
+	if notify != sqliteRealm || !list {
+		t.Fatalf("notify_operator=%t list_alerts=%t with SQLite realm=%t", notify, list, sqliteRealm)
+	}
 	const token = "pit_api_replaced-store"
 	enableTokenMode(t, st.(access.Store), token)
 	request("", http.StatusUnauthorized)

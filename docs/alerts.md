@@ -169,7 +169,9 @@ The panel uses their `/app/api/v1` mirror; REST uses `/api/v1`.
 
 The guarded MCP tools are `list_alerts`, `get_alert`, `set_alert_read` and
 `resolve_alert`. The mutating `set_alert_read` and `resolve_alert` tools start
-disabled. The MCP-only `notify_operator` tool starts enabled. It accepts a
+disabled. The MCP-only `notify_operator` tool starts enabled when registered.
+Officer registers it only with its built-in SQLite realm handle, including
+when a replacement store factory returns that handle. It accepts a
 single-line `title` (1-120 Unicode code points) and optional plain `text`
 (up to 2000 code points, with line feeds). Officer assigns the ID, time,
 source and `agent_message` type. At most 20 agent messages may be open.

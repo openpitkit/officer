@@ -33,6 +33,13 @@ import (
 
 var _ alerts.Store = (*realmStore)(nil)
 
+// SupportsAgentMessageQuota reports whether this is the realm implementation
+// whose CreateAlert enforces the open-message limit in the insert itself.
+func SupportsAgentMessageQuota(st alerts.Store) bool {
+	_, ok := st.(*realmStore)
+	return ok
+}
+
 const resolvedAlertAudit = `SELECT 1 FROM audit au JOIN audit_action aa ON aa.id=au.action_id
  WHERE aa.code='resolve_alert' AND json_extract(au.detail_params,'$.alert')=?`
 
