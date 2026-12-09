@@ -139,7 +139,7 @@ func registerNotifyOperator(reg *frameworkmcp.ToolRegistry, s *alerts.Service) {
 func publishAgentMessage(ctx context.Context, s *alerts.Service, e alerts.Event) (string, notificationReceipt, error) {
 	err := s.Publish(ctx, e)
 	if err == nil {
-		return "Operator notified", notificationReceipt{ID: e.ID}, nil
+		return "Notification stored.", notificationReceipt{ID: e.ID}, nil
 	}
 	var delivery *alertdelivery.Error
 	if !errors.As(err, &delivery) || delivery.ID != e.ID {
@@ -153,9 +153,9 @@ func publishAgentMessage(ctx context.Context, s *alerts.Service, e alerts.Event)
 			a.Source != e.Source || !bytes.Equal(a.Payload, e.Payload) {
 			return "", notificationReceipt{}, &frameworkmcp.PublicToolError{
 				Body:    notificationReceipt{ID: e.ID, Status: "persistence_unknown"},
-				Message: fmt.Sprintf("%s. Could not confirm storage of notification %s. Do not resend automatically.", frameworkmcp.ToolError(err), e.ID),
+				Message: fmt.Sprintf("%s. Could not confirm storage of notification %s. Resending risks a duplicate.", frameworkmcp.ToolError(err), e.ID),
 			}
 		}
 	}
-	return "Notification stored. Delivery or its receipt is incomplete. Do not resend.", notificationReceipt{ID: e.ID, Status: "delivery_unconfirmed"}, nil
+	return "Notification stored. Delivery or its receipt is unconfirmed. Resending risks a duplicate.", notificationReceipt{ID: e.ID, Status: "delivery_unconfirmed"}, nil
 }

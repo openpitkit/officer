@@ -108,7 +108,7 @@ func (r *realmStore) CreateAlert(ctx context.Context, e alerts.Event) error {
 	}
 	if n == 0 {
 		if e.Type == "agent_message" {
-			return fmt.Errorf("acknowledge open agent alerts before sending another: %w", domain.ErrConflict)
+			return fmt.Errorf("agent alert not created (limit of 20 open agent alerts, acknowledgement frees a slot): %w", domain.ErrConflict)
 		}
 		return fmt.Errorf("store: alert already resolved: %w", domain.ErrConflict)
 	}
