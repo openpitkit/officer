@@ -113,16 +113,48 @@ func TestListBalancesHandler(t *testing.T) {
 func TestListBalancesPassesPositionFilters(t *testing.T) {
 	src := &listSource{}
 	from := "2026-01-03T00:00:00Z"
-	bounds := &decimalRangeInput{Min: ref("1"), Max: ref("2")}
-	price := &denominatedRangeInput{Currency: "USD", Range: bounds}
-	in := listBalancesInput{Group: ref("desk"), Available: bounds, Held: bounds, Incoming: bounds, AverageEntryPrice: price, RealizedPnl: price, IncludeUnsetRealizedPnl: true, IncludeHaltedRealizedPnl: true, UpdatedAt: &timeRangeInput{Min: &from}, Sort: &sortInput{Column: "held", Descending: true}}
-	if _, _, err := listBalancesHandler(src)(t.Context(), nil, in); err != nil {
-		t.Fatal(err)
+	in := listBalancesInput{
+		Group:             ref("desk"),
+		Available:         &decimalRangeInput{Min: ref("1"), Max: ref("2")},
+		Held:              &decimalRangeInput{Min: ref("3"), Max: ref("4")},
+		Incoming:          &decimalRangeInput{Min: ref("5"), Max: ref("6")},
+		AverageEntryPrice: &denominatedRangeInput{Currency: "USD", Range: &decimalRangeInput{Min: ref("7"), Max: ref("8")}},
+		RealizedPnl:       &denominatedRangeInput{Currency: "EUR", Range: &decimalRangeInput{Min: ref("-2"), Max: ref("-1")}},
+		UpdatedAt:         &timeRangeInput{Min: &from},
+		Sort:              &sortInput{Column: "held", Descending: true},
 	}
-	f := src.balanceFilter
-	if !reflect.DeepEqual(f.GroupCode, in.Group) || !reflect.DeepEqual(f.Available, bounds.filter()) || !reflect.DeepEqual(f.Held, bounds.filter()) || !reflect.DeepEqual(f.Incoming, bounds.filter()) || !reflect.DeepEqual(f.AverageEntryPrice, price.filter()) || !reflect.DeepEqual(f.RealizedPnl, price.filter()) ||
-		!f.IncludeUnsetRealizedPnl || !f.IncludeHaltedRealizedPnl || f.UpdatedAt.Min == nil || f.UpdatedAt.Min.Format(time.RFC3339) != from || f.Sort != in.Sort.spec() {
-		t.Fatalf("filter = %+v", f)
+	for _, tc := range []struct {
+		name          string
+		unset, halted bool
+	}{
+		{name: "include unset", unset: true},
+		{name: "include halted", halted: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := in
+			input.IncludeUnsetRealizedPnl = tc.unset
+			input.IncludeHaltedRealizedPnl = tc.halted
+			if _, _, err := listBalancesHandler(src)(t.Context(), nil, input); err != nil {
+				t.Fatal(err)
+			}
+			want := store.BalanceListFilter{
+				ScopeExactAccount:        true,
+				GroupCode:                in.Group,
+				Available:                in.Available.filter(),
+				Held:                     in.Held.filter(),
+				Incoming:                 in.Incoming.filter(),
+				AverageEntryPrice:        in.AverageEntryPrice.filter(),
+				RealizedPnl:              in.RealizedPnl.filter(),
+				IncludeUnsetRealizedPnl:  tc.unset,
+				IncludeHaltedRealizedPnl: tc.halted,
+				UpdatedAt:                store.TimeRangeFilter{Min: ref(time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC))},
+				Sort:                     store.SortSpec{Column: "held", Descending: true},
+				Page:                     store.PageSpec{Limit: listDefaultLimit},
+			}
+			if !reflect.DeepEqual(src.balanceFilter, want) {
+				t.Fatalf("balance filter = %+v, want %+v", src.balanceFilter, want)
+			}
+		})
 	}
 	for _, invalid := range []listBalancesInput{
 		{Sort: &sortInput{Column: "unrealizedPnl"}},
@@ -130,7 +162,7 @@ func TestListBalancesPassesPositionFilters(t *testing.T) {
 		{AverageEntryPrice: &denominatedRangeInput{Currency: "USD", Range: &decimalRangeInput{Equal: ref("1e29")}}},
 		{UpdatedAt: &timeRangeInput{Min: &from, Max: ref("2026-01-02T00:00:00Z")}},
 		{UpdatedAt: &timeRangeInput{Min: ref("unknown")}},
-		{AverageEntryPrice: &denominatedRangeInput{Range: bounds}},
+		{AverageEntryPrice: &denominatedRangeInput{Range: in.AverageEntryPrice.Range}},
 		{IncludeHaltedRealizedPnl: true}, {Held: &decimalRangeInput{Equal: ref("invalid")}},
 	} {
 		before := src.calls
