@@ -409,8 +409,9 @@ and pair. A `fresh` or `stale` row carries the available decimal price fields,
 source and receipt timestamps, and source age in milliseconds. Disabled and
 unquoted instruments have no prices. `manual` identifies BYO data and
 `derived` identifies an inverse. Stale quotes are excluded from engine
-pricing. Use `check_order` for one order. With no enabled source the call
-returns `market_data_not_configured`. An unconfigured pair returns `not_found`.
+pricing. For a specific order, `check_order` reports the settlement price the
+engine would lock, if any. With no enabled source the call returns
+`market_data_not_configured`. An unconfigured pair returns `not_found`.
 Operators are responsible for permission to provide their feeds to agents.
 
 ### List tools

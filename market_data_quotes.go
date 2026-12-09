@@ -58,7 +58,7 @@ func registerMarketDataQuotes(reg *frameworkmcp.ToolRegistry, svc *backend.Servi
 	d := frameworkmcp.ToolDescriptor{
 		Name:             "list_market_data_quotes",
 		Title:            "List market data quotes",
-		Description:      "Read current quotes by connection and instrument. Stale quotes are shown with their timestamps and are not used by the engine. Use check_order for the price of a specific order.",
+		Description:      "Returns current quotes by connection and instrument. Stale quotes retain their timestamps and are excluded from engine pricing. For a specific order, check_order reports the settlement price the engine would lock, if any.",
 		AgentDescription: "Read quotes and freshness by market data connection.",
 		Implemented:      true,
 		DefaultEnabled:   true,
