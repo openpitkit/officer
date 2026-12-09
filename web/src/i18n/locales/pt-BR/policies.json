@@ -1,4 +1,15 @@
 {
+  "duplicateOrders": {
+    "title": "Ordens repetidas",
+    "off": "Verificação desativada. Não há limite para ordens idênticas.",
+    "active": "Rejeitar a partir da tentativa {{threshold}} em {{window}} ms.",
+    "hint": "A conta, o instrumento, o lado, o tipo de valor, o valor e o preço devem coincidir. As rejeições também contam.",
+    "threshold": "Rejeitar a partir da tentativa",
+    "window": "Intervalo (ms)",
+    "disable": "Desativar",
+    "set": "Definir limite",
+    "loadError": "Não foi possível ler o limite de ordens repetidas"
+  },
   "ruleMode": {
     "label": "Modo da barreira",
     "descriptions": {

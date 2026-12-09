@@ -1463,6 +1463,11 @@ func (rt *restoreTx) restoreGeneralSettings(ctx context.Context, data backup.Dat
 		return err
 	}
 	for _, entry := range data.Settings {
+		if entry.Key == domain.SettingKeyDuplicateOrders {
+			if _, err := domain.StoredDuplicateOrderLimit(entry.Value, true); err != nil {
+				return fmt.Errorf("store: restore setting %q: %w", entry.Key, domain.ErrInvalid)
+			}
+		}
 		if entry.Key == domain.SettingKeySpotFundsLimitMode {
 			if err := restoreValidationError(domain.ValidateSpotFundsLimitMode(
 				domain.SpotFundsLimitMode(entry.Value),

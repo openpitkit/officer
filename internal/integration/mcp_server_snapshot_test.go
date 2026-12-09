@@ -60,7 +60,7 @@ func TestServerToolSnapshot(t *testing.T) {
 		},
 		{
 			name: "get_limits",
-			description: "Return risk barriers and P&L-bound currencies, optionally " +
+			description: "Return the realm duplicate order limit (enabled, threshold and windowMs), risk barriers and P&L-bound currencies, optionally " +
 				"filtered by account; each barrier has the fields add_limit and update_limit take, " +
 				"the rate window as windowMs in milliseconds. Rate, order-size, position and " +
 				"P&L-bound barriers carry read-only mode: reject, review_without_hold or " +

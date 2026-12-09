@@ -480,6 +480,41 @@ func (r *realmStore) ListAllOrders(
 	return r.listOrders(ctx, account, source, 0)
 }
 
+// CountOrderAttempts reads recorded attempts without loading their events or fills.
+func (r *realmStore) CountOrderAttempts(ctx context.Context, probe domain.OrderProbe, since, through time.Time) (int, error) {
+	dictionaries, err := r.dictionaries()
+	if err != nil {
+		return 0, err
+	}
+	side, err := dictionaries.id(orderSideTable, "order side", string(probe.Side))
+	if err != nil {
+		return 0, err
+	}
+	kind, err := dictionaries.id(orderAmountKindTable, "order amount kind", string(probe.AmountKind))
+	if err != nil {
+		return 0, err
+	}
+	db, err := r.db()
+	if err != nil {
+		return 0, err
+	}
+	var count int
+	err = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM order_record o
+        JOIN account a ON a.id = o.account_id
+        JOIN asset ba ON ba.id = o.base_asset_id
+        JOIN asset qa ON qa.id = o.quote_asset_id
+        WHERE a.code = ? AND ba.code = ? AND qa.code = ?
+          AND o.side_id = ? AND o.amount_kind_id = ? AND o.drop_copy = 0
+          AND o.at > ? AND o.at <= ?
+          AND o.amount_value COLLATE DECIMAL = ? AND o.price COLLATE DECIMAL = ?`,
+		probe.Account.String(), probe.BaseAsset, probe.QuoteAsset, side, kind,
+		relational.TimeString(since), relational.TimeString(through), probe.AmountValue, probe.Price).Scan(&count)
+	if err != nil {
+		return 0, fmt.Errorf("store: count order attempts: %w", err)
+	}
+	return count, nil
+}
+
 // ListOrderRows returns orders matching filter, with total count before paging.
 func (r *realmStore) ListOrderRows(
 	ctx context.Context, filter fwstore.OrderListFilter,

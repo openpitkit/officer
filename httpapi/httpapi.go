@@ -237,6 +237,8 @@ func RegisterOrderReviewRoutes(registry *httpx.RouteRegistry, svc backend.Contro
 // Registration does not call svc, so a host can pass a nil svc and an empty
 // registry to read the route IDs.
 func RegisterLimitRoutes(registry *httpx.RouteRegistry, svc backend.ControlPlane) {
+	register(registry, "limits.duplicate-orders.get", http.MethodGet, "/limits/duplicate-orders", handleGetDuplicateOrders(svc))
+	register(registry, "limits.duplicate-orders.put", http.MethodPut, "/limits/duplicate-orders", handlePutDuplicateOrders(svc))
 	register(registry, "limits.rate.post", http.MethodPost, "/limits/rate",
 		handlePutRateLimit(svc, domain.LimitWriteAdd, http.StatusCreated))
 	register(registry, "limits.rate.put", http.MethodPut, "/limits/rate",

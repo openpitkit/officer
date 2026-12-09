@@ -632,6 +632,26 @@ ordinary order is attested, and signed unless eSign-off is set. REST's `force`
 is not offered, and a present `commission` is passed as given: REST reads an
 all-empty commission as none, the core refuses it.
 
+## Duplicate orders
+
+The realm-wide check is off until configured. Read it with
+`GET /limits/duplicate-orders` or the `duplicateOrders` field of MCP
+`get_limits`. Only the operator can change it, in Policies or with
+`PUT /limits/duplicate-orders`. For example, sending
+`{"enabled":true,"threshold":3,"windowMs":60000}` rejects the third matching
+attempt within a minute. Send `{"enabled":false}` to turn the check off.
+
+The account, base and quote assets, side, amount kind, numeric amount and
+limit price must match. Market orders match other market orders. An order
+for 1 unit and one for 1.00 units match. An order for 1 unit and one for 1
+unit of quote currency do not. Attempts across clients and submission modes
+count together. The left edge of the rolling window is excluded.
+
+Officer counts recorded submissions, including rejections, across restarts.
+It records a `duplicate_order` rejection and an audit entry before reserving
+any funds. Dry runs preview the decision without counting as attempts. Drop
+copies record external events and neither count nor trigger this check.
+
 ## Order submission
 
 Mode `immediate` books the fill at the order's own `price`. An order without

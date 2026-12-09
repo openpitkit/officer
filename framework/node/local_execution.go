@@ -825,6 +825,16 @@ func (n *localNode) CheckOrder(
 				)
 				return nil, state.err
 			}
+			rejects, err := n.checkDuplicateOrder(state.ctx, probe)
+			if err != nil {
+				state.err = err
+				return nil, err
+			}
+			if len(rejects) != 0 {
+				state.result = domain.CheckResult{Verdict: domain.VerdictReject, Rejects: rejects}
+				state.err = errDuplicateOrderRejected
+				return nil, state.err
+			}
 			return state, nil
 		},
 	).CheckOrder(func(
@@ -836,6 +846,9 @@ func (n *localNode) CheckOrder(
 		return state.err
 	})
 	_, chainErr := chain.Run(ctx, eng.AsyncEngine()).Await(context.Background())
+	if errors.Is(state.err, errDuplicateOrderRejected) && errors.Is(chainErr, errDuplicateOrderRejected) {
+		return state.result, nil
+	}
 	if state.err != nil {
 		return domain.CheckResult{}, state.err
 	}

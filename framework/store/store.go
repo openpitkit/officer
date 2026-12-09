@@ -1529,6 +1529,10 @@ type TradingJournal interface {
 type RealmStore interface {
 	TradingJournal
 
+	// CountOrderAttempts counts matching non-drop-copy submissions, including
+	// rejects, made in (since, through]. Price and amount compare numerically.
+	CountOrderAttempts(ctx context.Context, probe domain.OrderProbe, since, through time.Time) (int, error)
+
 	// GetTestExecutionPolicy reads and validates a test connection's stored policy.
 	// An unbound lookup, an unavailable provider, an unsupported policy or a missing
 	// policy is an explicit error; an unknown connection wraps domain.ErrNotFound.

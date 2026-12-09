@@ -149,6 +149,8 @@ func TestRouteRegistrySurfaceBaseline(t *testing.T) {
 		"orders.execution-reports.post POST /orders/{id}/execution-reports public=false setup=false",
 		"trades.list.get GET /trades public=false setup=false",
 		"limits.list.get GET /limits public=false setup=false",
+		"limits.duplicate-orders.get GET /limits/duplicate-orders public=false setup=false",
+		"limits.duplicate-orders.put PUT /limits/duplicate-orders public=false setup=false",
 		"limits.rate.post POST /limits/rate public=false setup=false",
 		"limits.rate.put PUT /limits/rate public=false setup=false",
 		"limits.order-size.post POST /limits/order-size public=false setup=false",

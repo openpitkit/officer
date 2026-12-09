@@ -314,6 +314,7 @@ func TestUpdateLimitRateOnControlPlane(t *testing.T) {
 		"spotFundsPnlBoundsLimits":           []any{},
 		"spotFundsUnrealizedPnlBoundsLimits": []any{},
 		"spotFundsTotalPnlBoundsLimits":      []any{},
+		"duplicateOrders":                    map[string]any{"enabled": false},
 		"spotFundsLimitModes":                []httpx.SpotFundsLimitModeLimitDTO{httpx.ToSpotFundsLimitModeLimitDTO(domain.LimitSpotFundsLimitMode{Scope: domain.ScopeGlobal, Mode: domain.SpotFundsLimitModeEnforce})},
 	}})
 }
@@ -951,6 +952,7 @@ func TestUpdateLimitSpotFundsLimitModeOnControlPlane(t *testing.T) {
 		"spotFundsPnlBoundsLimits":           []any{},
 		"spotFundsUnrealizedPnlBoundsLimits": []any{},
 		"spotFundsTotalPnlBoundsLimits":      []any{},
+		"duplicateOrders":                    map[string]any{"enabled": false},
 		"spotFundsLimitModes":                []httpx.SpotFundsLimitModeLimitDTO{httpx.ToSpotFundsLimitModeLimitDTO(enforce)},
 	}})
 }

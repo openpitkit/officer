@@ -298,6 +298,7 @@
       "position_limit_exceeded": "Limite de posição excedido",
       "concentration_limit_exceeded": "Limite de concentração excedido",
       "leverage_limit_exceeded": "Limite de alavancagem excedido",
+      "duplicate_order": "Limite de ordens repetidas atingido",
       "rate_limit_exceeded": "Limite de frequência excedido",
       "pnl_kill_switch_triggered": "Interruptor de emergência por P&L acionado",
       "account_not_authorized": "Conta não autorizada",

@@ -106,6 +106,8 @@ func TestRouteSubsetsWithNilService(t *testing.T) {
 			name:     "limits",
 			register: RegisterLimitRoutes,
 			want: []string{
+				"limits.duplicate-orders.get",
+				"limits.duplicate-orders.put",
 				"limits.rate.post",
 				"limits.rate.put",
 				"limits.order-size.post",
@@ -147,7 +149,7 @@ func TestRouteSubsetsWithNilService(t *testing.T) {
 	for _, subset := range subsets {
 		subset.register(registry, nil)
 	}
-	if got := len(registry.Routes()); got != 25 {
-		t.Fatalf("combined route count = %d; want 25", got)
+	if got := len(registry.Routes()); got != 27 {
+		t.Fatalf("combined route count = %d; want 27", got)
 	}
 }

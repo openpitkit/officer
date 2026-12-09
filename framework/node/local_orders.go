@@ -354,6 +354,11 @@ func (n *localNode) submitOrder(
 			return nil, state.err
 		}
 		state.ctx = context.WithoutCancel(state.ctx)
+		duplicates, checkErr := n.duplicateOrderRejects(state.ctx, draft)
+		if checkErr != nil {
+			state.err = checkErr
+			return nil, checkErr
+		}
 		bridge, persisted, beginErr := beginOrderSubmission(
 			state.ctx, n.realm, draft, submitted, attestSubmitted, n.orderAuthorizer,
 			domain.SubmitModeHold, caller,
@@ -371,6 +376,14 @@ func (n *localNode) submitOrder(
 		}
 		state.bridge = bridge
 		state.order = persisted
+		if len(duplicates) != 0 {
+			state.result = engine.OrderResult{Verdict: domain.VerdictReject, Rejects: duplicates}
+			if attestFor != nil {
+				state.attest = attestFor(state.order, state.result)
+			}
+			state.order, state.err = n.recordDuplicateOrder(state.ctx, bridge, persisted, duplicates, caller)
+			return nil, state.err
+		}
 		return state, nil
 	}
 	builder := asyncengine.Chain(source, begin)
@@ -518,6 +531,9 @@ func (n *localNode) submitOrder(
 		return nil
 	})
 	_, chainErr := runner.Run(ctx, eng.AsyncEngine()).Await(context.Background())
+	if errors.Is(state.err, errDuplicateOrderRejected) && errors.Is(chainErr, errDuplicateOrderRejected) {
+		return state.order, state.result, nil
+	}
 	if runErr := accountChainRunError(
 		"submit order", state.err, chainErr,
 	); runErr != nil {
@@ -930,6 +946,11 @@ func (n *localNode) submitImmediate(
 			return nil, state.err
 		}
 		state.ctx = context.WithoutCancel(state.ctx)
+		duplicates, checkErr := n.duplicateOrderRejects(state.ctx, draft)
+		if checkErr != nil {
+			state.err = checkErr
+			return nil, checkErr
+		}
 		bridge, persisted, beginErr := beginOrderSubmission(
 			state.ctx, n.realm, draft, submitted, attestSubmitted, n.orderAuthorizer,
 			domain.SubmitModeImmediate, caller,
@@ -947,6 +968,14 @@ func (n *localNode) submitImmediate(
 		}
 		state.bridge = bridge
 		state.order = persisted
+		if len(duplicates) != 0 {
+			state.result = engine.ImmediateResult{Verdict: domain.VerdictReject, Rejects: duplicates}
+			if attestFor != nil {
+				state.attest = attestFor(state.order, state.result)
+			}
+			state.order, state.err = n.recordDuplicateOrder(state.ctx, bridge, persisted, duplicates, caller)
+			return nil, state.err
+		}
 		return state, nil
 	}
 	builder := asyncengine.Chain(source, begin)
@@ -1188,6 +1217,9 @@ func (n *localNode) submitImmediate(
 		return nil
 	})
 	_, chainErr := runner.Run(ctx, eng.AsyncEngine()).Await(context.Background())
+	if errors.Is(state.err, errDuplicateOrderRejected) && errors.Is(chainErr, errDuplicateOrderRejected) {
+		return state.order, state.result, nil
+	}
 	if state.heldReviewCompleted && errors.Is(chainErr, errImmediateHeldReviewCompleted) {
 		return state.order, state.result, nil
 	}

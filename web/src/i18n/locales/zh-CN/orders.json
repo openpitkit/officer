@@ -298,6 +298,7 @@
       "position_limit_exceeded": "超出持仓限额",
       "concentration_limit_exceeded": "超出集中度限额",
       "leverage_limit_exceeded": "超出杠杆限额",
+      "duplicate_order": "已达到重复订单限制",
       "rate_limit_exceeded": "超出频率限制",
       "pnl_kill_switch_triggered": "P&L 熔断开关已触发",
       "account_not_authorized": "账户未获授权",

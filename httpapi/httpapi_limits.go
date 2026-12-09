@@ -18,6 +18,7 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"net/http"
 
 	"go.openpit.dev/officer/framework/backend"
@@ -253,3 +254,51 @@ func handleDeleteLimit(svc backend.ControlPlane) http.HandlerFunc {
 // GET /api/v1/audit[?account=&asset=&source=&actions=&category=&limit=100].
 // account, asset, and source narrow the trail. An explicit ?actions=a,b include
 // list wins; otherwise ?category selects control, trading, or all actions.
+
+func handleGetDuplicateOrders(svc backend.ControlPlane) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		raw, exists, err := svc.Setting(r.Context(), domain.SettingKeyDuplicateOrders)
+		if err != nil {
+			httpx.WriteErr(w, err)
+			return
+		}
+		limit, err := domain.StoredDuplicateOrderLimit(raw, exists)
+		if err != nil {
+			httpx.WriteErr(w, err)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, limit)
+	}
+}
+
+func handlePutDuplicateOrders(svc backend.ControlPlane) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Enabled   *bool `json:"enabled"`
+			Threshold int   `json:"threshold"`
+			WindowMS  int64 `json:"windowMs"`
+		}
+		if !httpx.DecodeBody(w, r, &req) {
+			return
+		}
+		if req.Enabled == nil {
+			httpx.WriteErr(w, domain.NewValidationError("/enabled", "required", "enabled is required"))
+			return
+		}
+		limit := domain.DuplicateOrderLimit{Enabled: *req.Enabled, Threshold: req.Threshold, WindowMS: req.WindowMS}
+		if err := limit.Validate(); err != nil {
+			httpx.WriteErr(w, err)
+			return
+		}
+		raw, err := json.Marshal(limit)
+		if err != nil {
+			httpx.WriteErr(w, err)
+			return
+		}
+		if err := svc.SetSetting(r.Context(), domain.SettingKeyDuplicateOrders, string(raw)); err != nil {
+			httpx.WriteErr(w, err)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, limit)
+	}
+}

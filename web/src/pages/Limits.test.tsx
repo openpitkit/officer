@@ -239,6 +239,7 @@ function renderLimits(
   initialEntry = "/policies",
   options: {
     includeGroupsApi?: boolean;
+    fetch?: typeof fetch;
     putLimit?: typeof putLimitMock;
     api?: Pick<OfficerApi, "fetchPoliciesPage" | "deleteLimit">;
     auth?: RenderWithApiOptions["auth"];
@@ -261,6 +262,13 @@ function renderLimits(
     </I18nextProvider>,
     {
       auth: options.auth,
+      fetch:
+        options.fetch ??
+        (async (input) => {
+          if (String(input) !== "/app/api/v1/limits/duplicate-orders")
+            throw new Error(String(input));
+          return jsonResponse({ enabled: false });
+        }),
       api: {
         fetchAccounts: fetchAccountsMock,
         fetchAssets: fetchAssetsMock,
@@ -2793,4 +2801,52 @@ describe("Limits under split host rights", () => {
     expect(fetchAccountsMock).not.toHaveBeenCalled();
     expect(fetchGroupsMock).not.toHaveBeenCalled();
   });
+});
+
+it("sets the global duplicate limit and reads back the effective threshold", async () => {
+  let limit: unknown = { enabled: false };
+  const requests: unknown[] = [];
+  const user = userEvent.setup();
+  renderLimits("/policies", {
+    fetch: async (url, init) => {
+      if (String(url) !== "/app/api/v1/limits/duplicate-orders")
+        throw new Error(String(url));
+      if (init?.method === "PUT") {
+        limit = JSON.parse(String(init.body));
+        requests.push(limit);
+      }
+      return jsonResponse(limit);
+    },
+  });
+  const section = within(
+    await screen.findByRole("region", { name: "Duplicate orders" }),
+  );
+  await user.click(section.getByRole("button", { name: "Set limit" }));
+  const save = section.getByRole("button", { name: "Save" });
+  expect(save).toBeDisabled();
+  await user.type(section.getByLabelText("Reject from attempt"), "3");
+  await user.type(section.getByLabelText("Window (ms)"), "60000");
+  await user.click(save);
+  expect(
+    await section.findByText(/Reject attempt 3 within 60000 ms/),
+  ).toBeVisible();
+  expect(requests).toEqual([{ enabled: true, threshold: 3, windowMs: 60000 }]);
+  await user.click(section.getByRole("button", { name: "Edit" }));
+  await user.click(section.getByRole("button", { name: "Turn off" }));
+  expect(
+    await section.findByText(/Identical orders are not limited/),
+  ).toBeVisible();
+  expect(requests.at(-1)).toEqual({ enabled: false });
+});
+
+it("does not display an invalid duplicate order response as off", async () => {
+  renderLimits("/policies", {
+    fetch: async () => jsonResponse({ enabled: true }),
+  });
+  expect(
+    await screen.findByText("Could not read the duplicate order limit"),
+  ).toBeVisible();
+  expect(
+    screen.queryByText(/Identical orders are not limited/),
+  ).not.toBeInTheDocument();
 });

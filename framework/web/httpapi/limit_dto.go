@@ -117,6 +117,7 @@ type PutLimitResultDTO struct {
 // every account's. Each slice is always a non-nil JSON array. The Spot Funds
 // P&L bounds are listed per axis, each under the key of its own policy.
 type AccountLimitsDTO struct {
+	DuplicateOrders                    domain.DuplicateOrderLimit   `json:"duplicateOrders"`
 	RateLimits                         []RateLimitDTO               `json:"rateLimits"`
 	OrderSizeLimits                    []OrderSizeLimitDTO          `json:"orderSizeLimits"`
 	PositionLimits                     []PositionLimitDTO           `json:"positionLimits"`
@@ -300,6 +301,7 @@ func ToAccountLimitsDTO(limits node.AccountLimits) AccountLimitsDTO {
 		modes = append(modes, ToSpotFundsLimitModeLimitDTO(l))
 	}
 	return AccountLimitsDTO{
+		DuplicateOrders:                    limits.DuplicateOrders,
 		RateLimits:                         rates,
 		OrderSizeLimits:                    sizes,
 		PositionLimits:                     positions,

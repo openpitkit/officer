@@ -61,6 +61,7 @@ import {
 } from "@/components/PageStates";
 import { Page } from "@/components/Page";
 import { VideoGuideNotice } from "@/components/video/VideoGuideNotice";
+import { DuplicateOrderGuard } from "@/components/DuplicateOrderGuard";
 import { SpotFundsCurrencyWarning } from "@/components/SpotFundsCurrencyWarning";
 import { RefreshButton } from "@/components/RefreshButton";
 import { PageSizeSelect, TablePagination } from "@/components/TableControls";
@@ -955,6 +956,7 @@ export function Limits() {
     >
       <p className="text-xs text-muted-lt">{t("intro")}</p>
 
+      {can("limits.duplicate-orders.get") && <DuplicateOrderGuard />}
       {canReadMode && <SpotFundsCurrencyWarning poll={spotFundsMode} />}
 
       <FilterBar

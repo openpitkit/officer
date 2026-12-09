@@ -168,6 +168,24 @@ func (r *memoryRealm) ListOrders(
 	return all[:n], nil
 }
 
+func (r *memoryRealm) CountOrderAttempts(ctx context.Context, probe domain.OrderProbe, since, through time.Time) (int, error) {
+	all, err := r.ListAllOrders(ctx, probe.Account, "")
+	if err != nil {
+		return 0, err
+	}
+	count := 0
+	for _, order := range all {
+		if !order.DropCopy && order.At.After(since) && !order.At.After(through) &&
+			order.BaseAsset == probe.BaseAsset && order.QuoteAsset == probe.QuoteAsset &&
+			order.Side == probe.Side && order.AmountKind == probe.AmountKind &&
+			store.CompareDecimalStrings(order.AmountValue, probe.AmountValue) == 0 &&
+			store.CompareDecimalStrings(order.Price, probe.Price) == 0 {
+			count++
+		}
+	}
+	return count, nil
+}
+
 func (r *memoryRealm) ListOrderRows(
 	ctx context.Context, filter store.OrderListFilter,
 ) (store.OrderListPage, error) {

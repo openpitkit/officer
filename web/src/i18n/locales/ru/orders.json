@@ -298,6 +298,7 @@
       "position_limit_exceeded": "Превышен лимит позиции",
       "concentration_limit_exceeded": "Превышен лимит концентрации",
       "leverage_limit_exceeded": "Превышен лимит кредитного плеча",
+      "duplicate_order": "Достигнут лимит повторных заявок",
       "rate_limit_exceeded": "Превышен лимит частоты ордеров",
       "pnl_kill_switch_triggered": "Сработал P&L-ограничитель",
       "account_not_authorized": "Счёт не авторизован",

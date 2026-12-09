@@ -298,6 +298,7 @@
       "position_limit_exceeded": "Position limit exceeded",
       "concentration_limit_exceeded": "Concentration limit exceeded",
       "leverage_limit_exceeded": "Leverage limit exceeded",
+      "duplicate_order": "Duplicate order limit reached",
       "rate_limit_exceeded": "Rate limit exceeded",
       "pnl_kill_switch_triggered": "P&L kill switch triggered",
       "account_not_authorized": "Account not authorized",

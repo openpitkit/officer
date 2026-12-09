@@ -82,7 +82,12 @@ func (n *localNode) listLimits(
 		}
 		modes = append(modes, domain.LimitSpotFundsLimitMode{Scope: domain.ScopeGlobal, Mode: mode})
 	}
+	duplicates, err := n.duplicateOrderLimit(ctx)
+	if err != nil {
+		return AccountLimits{}, err
+	}
 	return AccountLimits{
+		DuplicateOrders:          duplicates,
 		RateLimits:               rate,
 		OrderSizeLimits:          orderSize,
 		PositionLimits:           position,

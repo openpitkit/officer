@@ -1881,3 +1881,34 @@ func TestLimitDTO_JSONShape(t *testing.T) {
 		t.Fatalf("SpotFundsLimitModeLimitDTO = %v, want global track_only", mode)
 	}
 }
+
+func TestDuplicateOrderLimitREST(t *testing.T) {
+	svc := &fakeService{}
+	router, err := newRouter(svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const enabled = `{"enabled":true,"threshold":2,"windowMs":1500}`
+	const disabled = `{"enabled":false}`
+	for _, tc := range []struct {
+		method, body string
+		status       int
+		want         string
+	}{
+		{http.MethodGet, "", 200, disabled},
+		{http.MethodPut, enabled, 200, enabled},
+		{http.MethodPut, `{}`, 422, ""},
+		{http.MethodPut, `{"enabled":true,"threshold":0,"windowMs":1000}`, 422, ""},
+		{http.MethodPut, `{"enabled":true,"threshold":2,"windowMs":9223372036855}`, 422, ""},
+		{http.MethodPut, `{"enabled":false,"windowMs":1}`, 422, ""},
+		{http.MethodGet, "", 200, enabled},
+		{http.MethodPut, disabled, 200, disabled},
+		{http.MethodGet, "", 200, disabled},
+	} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(tc.method, "/api/v1/limits/duplicate-orders", strings.NewReader(tc.body)))
+		if rec.Code != tc.status || (tc.want != "" && strings.TrimSpace(rec.Body.String()) != tc.want) {
+			t.Fatalf("%s %s = %d, %s", tc.method, tc.body, rec.Code, rec.Body.String())
+		}
+	}
+}

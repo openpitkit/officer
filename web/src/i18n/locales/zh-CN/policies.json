@@ -1,4 +1,15 @@
 {
+  "duplicateOrders": {
+    "title": "重复订单",
+    "off": "检查已关闭。相同订单的数量不限。",
+    "active": "在 {{window}} 毫秒内，从第 {{threshold}} 次提交起拒绝订单。",
+    "hint": "账户、交易品种、方向、金额类型、金额和价格必须相同。被拒绝的订单也计入次数。",
+    "threshold": "从第几次开始拒绝",
+    "window": "时间窗口（毫秒）",
+    "disable": "关闭",
+    "set": "设置限制",
+    "loadError": "无法读取重复订单限制"
+  },
   "ruleMode": {
     "label": "屏障模式",
     "descriptions": {

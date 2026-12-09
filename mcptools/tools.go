@@ -58,7 +58,7 @@ const getAccountStateToolDescription = "Return account row and its " +
 	"order-flow control."
 
 const getLimitsToolName = "get_limits"
-const getLimitsToolDescription = "Return risk barriers and P&L-bound currencies, " +
+const getLimitsToolDescription = "Return the realm duplicate order limit (enabled, threshold and windowMs), risk barriers and P&L-bound currencies, " +
 	"optionally filtered by account; each barrier has the fields add_limit and " +
 	"update_limit take, the rate window as windowMs in milliseconds. " +
 	limitRuleModeDescription + "Read-only - no " +

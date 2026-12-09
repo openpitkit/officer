@@ -126,6 +126,14 @@ func (n *localNode) SetSetting(
 	if err := domain.ValidateSettingWriteKey(key); err != nil {
 		return err
 	}
+	if key == domain.SettingKeyDuplicateOrders {
+		if caller.TightenOnly() {
+			return fmt.Errorf("only an operator may change the duplicate order limit: %w", domain.ErrForbidden)
+		}
+		if _, err := domain.StoredDuplicateOrderLimit(value, true); err != nil {
+			return domain.NewValidationError("/duplicateOrders", "format", "invalid duplicate order limit")
+		}
+	}
 	if err := n.beginMutation(); err != nil {
 		return err
 	}

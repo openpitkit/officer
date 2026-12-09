@@ -62,6 +62,8 @@ type Health struct {
 // slice means the policy carries no matching barrier. It is the read-side
 // counterpart of the typed Put* mutators on the Node surface.
 type AccountLimits struct {
+	// DuplicateOrders is the realm-wide submission guard.
+	DuplicateOrders domain.DuplicateOrderLimit
 	// RateLimits are the matching rate-limit barriers.
 	RateLimits []domain.LimitRate
 	// OrderSizeLimits are the matching order-size barriers.

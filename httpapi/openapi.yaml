@@ -4022,6 +4022,59 @@ paths:
         "500":
           $ref: "#/components/responses/LimitWriteInternalError"
 
+  /limits/duplicate-orders:
+    get:
+      operationId: getDuplicateOrderLimit
+      summary: Read the global duplicate order limit
+      description: Returns enabled false when the setting is absent.
+      tags: [limits]
+      responses:
+        "200":
+          description: The effective duplicate order limit.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DuplicateOrderLimit"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForeignHostError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/SetupRequiredError"
+    put:
+      operationId: putDuplicateOrderLimit
+      summary: Replace the global duplicate order limit
+      tags: [limits]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DuplicateOrderLimit"
+      responses:
+        "400":
+          $ref: "#/components/responses/MalformedRequestError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "200":
+          description: The effective duplicate order limit.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DuplicateOrderLimit"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForeignRequestError"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaTypeError"
+        "503":
+          $ref: "#/components/responses/SetupRequiredOrEngineRestartingError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
   /limits/spot-funds-limit-mode:
     get:
       operationId: getSpotFundsLimitMode
@@ -9900,10 +9953,32 @@ components:
         mode:
           $ref: "#/components/schemas/SpotFundsLimitMode"
 
+    DuplicateOrderLimit:
+      type: object
+      additionalProperties: false
+      required: [enabled]
+      description: >
+        When enabled, threshold and windowMs are required. The threshold-th
+        identical submission in the rolling window is rejected with
+        duplicate_order. Rejected orders count. Checks and drop copies do not.
+        Send only enabled false to turn the limit off.
+      properties:
+        enabled:
+          type: boolean
+        threshold:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        windowMs:
+          type: integer
+          minimum: 1
+          maximum: 9223372036854
     AccountLimits:
       type: object
-      required: [rateLimits, orderSizeLimits, positionLimits, spotFundsPnlBoundsLimits, spotFundsUnrealizedPnlBoundsLimits, spotFundsTotalPnlBoundsLimits, spotFundsLimitModes]
+      required: [duplicateOrders, rateLimits, orderSizeLimits, positionLimits, spotFundsPnlBoundsLimits, spotFundsUnrealizedPnlBoundsLimits, spotFundsTotalPnlBoundsLimits, spotFundsLimitModes]
       properties:
+        duplicateOrders:
+          $ref: "#/components/schemas/DuplicateOrderLimit"
         rateLimits:
           type: array
           description: Rate-limit barriers (always a non-null array).
