@@ -848,11 +848,18 @@ def officer_launch_args(args: argparse.Namespace) -> list[str]:
     return [*serve, "-init", args.reset_init]
 
 
+def officer_launch_env(args: argparse.Namespace) -> dict[str, str]:
+    env = os.environ.copy()
+    if args.officer_args[:1] == ["serve"] and not env.get("PIT_OFFICER_HTTP_ADDR"):
+        env["PIT_OFFICER_HTTP_ADDR"] = "127.0.0.1:61207"
+    return env
+
+
 def command_run_officer(args: argparse.Namespace) -> None:
     executable = ROOT / officer_binary()
     if not executable.is_file():
         raise SystemExit(f"{executable} not found; run the build recipe first")
-    run([str(executable), *officer_launch_args(args)])
+    run([str(executable), *officer_launch_args(args)], env=officer_launch_env(args))
 
 
 def command_run_officer_dev(args: argparse.Namespace) -> None:
@@ -860,7 +867,7 @@ def command_run_officer_dev(args: argparse.Namespace) -> None:
     executable = ROOT / officer_binary()
     if not executable.is_file():
         raise SystemExit(f"{executable} not found; run the build recipe first")
-    env = os.environ.copy()
+    env = officer_launch_env(args)
     env["OPENPIT_RUNTIME_LIBRARY_PATH"] = str(
         local_runtime_library(args.pit_checkout, mode)
     )

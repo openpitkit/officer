@@ -336,6 +336,12 @@ with the release still stopped. A build from another commit
 asks again and deletes the previous build's data at startup, even if that
 build is still running. Never run both on the volume at once.
 
+## Local address when running from source
+
+The `just run-serve*` recipes, including `just run-serve-debug-dev`, listen on
+<http://127.0.0.1:61207> by default. If the port is occupied, startup fails.
+Set `PIT_OFFICER_HTTP_ADDR` to use a different address.
+
 ## Choose a database when running the binary
 
 Pass an optional database file path to `serve`:
