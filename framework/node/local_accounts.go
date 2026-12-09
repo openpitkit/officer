@@ -28,6 +28,7 @@ import (
 
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/engine"
+	"go.openpit.dev/officer/framework/marketdata"
 	"go.openpit.dev/officer/framework/store"
 )
 
@@ -1119,6 +1120,68 @@ func (n *localNode) UpdateAccount(
 	return updated, nil
 }
 
+// SetAccountArchived changes membership of the live engine without changing
+// the account's balances, barriers, execution history or kill switch.
+func (n *localNode) SetAccountArchived(
+	ctx context.Context, _ MutationKey, code domain.AccountID, archived bool, caller domain.Caller,
+	unlinkedFees map[string]bool,
+) (marketdata.Sink, error) {
+	if caller.TightenOnly() && !archived {
+		return nil, fmt.Errorf("reactivating an account permits trading: %w", domain.ErrLoosening)
+	}
+	if err := n.beginEngineRestart(); err != nil {
+		return nil, err
+	}
+	defer n.endEngineRestart()
+	account, found, err := n.realm.GetAccount(ctx, code)
+	if err != nil {
+		return nil, fmt.Errorf("read account for status change: %w", err)
+	}
+	if !found {
+		return nil, fmt.Errorf("account %q: %w", code, domain.ErrNotFound)
+	}
+	if account.Archived == archived {
+		return nil, nil
+	}
+
+	// A rebuild cannot preserve a running rate window. Do not silently
+	// restore an order budget on this or another account.
+	snapshot, _, err := n.loadSnapshotForActivation(ctx, code)
+	if err != nil {
+		return nil, err
+	}
+	if len(snapshot.RateLimits) != 0 {
+		return nil, fmt.Errorf("changing account status would reset rate-limit windows: %w", domain.ErrConflict)
+	}
+	detail := domain.AuditDetailReactivateAccount
+	if archived {
+		detail = domain.AuditDetailArchiveAccount
+		snapshot = snapshotWithoutAccount(snapshot, code)
+	}
+	durable := context.WithoutCancel(ctx)
+	sink, err := n.replaceEngineForPolicyLifecycle(ctx, "account", snapshot, func() error {
+		return n.realm.SetAccountArchived(durable, code, archived, func(provider string) (bool, error) {
+			required, known := unlinkedFees[provider]
+			if !known {
+				return false, fmt.Errorf("cannot verify unlinked fees for trading provider %q", provider)
+			}
+			return required, nil
+		})
+	})
+	if err != nil {
+		return sink, err
+	}
+	if err := n.audit(durable, caller, store.AuditEntry{
+		Action:          domain.AuditActionUpdateAccount,
+		AccountIdentity: account.EngineAccountID,
+		Account:         code, AccountTitle: account.Title,
+		Detail: domain.NewAuditDetail(detail, domain.AuditDetailParams{"account": code.String()}),
+	}); err != nil {
+		return sink, n.fatalPostEngineAuditByCode("audit account status", "account", code.String(), err)
+	}
+	return sink, nil
+}
+
 // DeleteAccount removes an account from the store, rebuilds the engine from the
 // surviving rows, and audits the action. Account retirement is not available
 // through the SDK runtime API yet, so this remains an intentional rebuild path.
@@ -1210,6 +1273,9 @@ func (n *localNode) guardTightenOnlyAccountRelease(
 ) error {
 	if !caller.TightenOnly() {
 		return nil
+	}
+	if account.Archived {
+		return fmt.Errorf("the account is archived: %w", domain.ErrLoosening)
 	}
 	if account.Blocked {
 		return fmt.Errorf("the account is blocked: %w", domain.ErrLoosening)

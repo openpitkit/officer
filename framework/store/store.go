@@ -1685,7 +1685,7 @@ type RealmStore interface {
 
 	// SetAccountArchived changes administrative status without altering the block.
 	// An archive with outstanding obligations returns domain.ErrConflict.
-	SetAccountArchived(ctx context.Context, code domain.AccountID, archived bool) error
+	SetAccountArchived(ctx context.Context, code domain.AccountID, archived bool, requiresFees func(string) (bool, error)) error
 
 	// SetAccountBlocked applies an operator-authored reason-only block or clears
 	// an account block. Re-blocking replaces an operator reason and returns

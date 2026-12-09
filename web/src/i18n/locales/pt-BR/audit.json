@@ -68,6 +68,8 @@
     "set_account_notes": "Alteração das notas da conta {{account}}",
     "delete_account": "Exclusão da conta {{account}}",
     "delete_account_force_refused": "Exclusão forçada da conta {{account}} recusada: {{refusal}}",
+    "archive_account": "Conta {{account}} arquivada",
+    "reactivate_account": "Conta {{account}} reativada",
     "update_account": "Atualização da conta {{account}}",
     "rename_account_new_record": "Atualização da conta {{from}} → {{to}} (registro sob o novo código)",
     "rename_account_old_record": "Atualização da conta {{from}} → {{to}} (registro sob o código anterior)",

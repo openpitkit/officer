@@ -172,7 +172,7 @@ func (r *memoryRealm) ListAccountRows(
 	return store.AccountListPage{Rows: out, Total: total}, nil
 }
 
-func (r *memoryRealm) SetAccountArchived(_ context.Context, code domain.AccountID, archived bool) error {
+func (r *memoryRealm) SetAccountArchived(_ context.Context, code domain.AccountID, archived bool, _ func(string) (bool, error)) error {
 	account, ok := r.accounts[code]
 	if !ok {
 		return domain.ErrNotFound

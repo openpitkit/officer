@@ -236,6 +236,10 @@ func TestServerToolSnapshot(t *testing.T) {
 				"default.",
 		},
 		{
+			name:        "set_account_status",
+			description: "Change an account's administrative status without changing its kill switch. An agent may archive an idle account but cannot reactivate it. Mutates Officer control-plane config. Protected and disabled by default.",
+		},
+		{
 			name: "delete_account",
 			description: "Delete an account. An account with dependent rows is refused " +
 				"with has_dependents unless force deletes them with it; a trading " +

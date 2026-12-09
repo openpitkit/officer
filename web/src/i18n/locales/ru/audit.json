@@ -68,6 +68,8 @@
     "set_account_notes": "Изменение примечаний счёта {{account}}",
     "delete_account": "Удаление счёта {{account}}",
     "delete_account_force_refused": "Принудительное удаление счёта {{account}} отклонено: {{refusal}}",
+    "archive_account": "Счёт {{account}} перенесён в архив",
+    "reactivate_account": "Счёт {{account}} возвращён в работу",
     "update_account": "Обновление счёта {{account}}",
     "rename_account_new_record": "Обновление счёта {{from}} → {{to}} (запись под новым кодом)",
     "rename_account_old_record": "Обновление счёта {{from}} → {{to}} (запись под прежним кодом)",

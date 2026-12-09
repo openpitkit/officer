@@ -137,5 +137,5 @@ func (rt *restoreTx) run(ctx context.Context, scope backup.Scope, data backup.Da
 	if err := CheckOrderReviewInvariant(ctx, rt.dictionaries, rt.tx, ""); err != nil {
 		return fmt.Errorf("store: restore %s: %w", backup.SectionActivityHistory, err)
 	}
-	return CheckArchivedAccounts(ctx, rt.tx)
+	return CheckArchivedAccounts(ctx, rt.tx, rt.tradingProviderRequiresFeeAccount)
 }

@@ -36,7 +36,7 @@ func TestAccountArchiveHydration(t *testing.T) {
 		realm.balances[code.String()] = domain.Balance{Account: code, Asset: "USD", Available: "150"}
 	}
 	realm.positionLimits[domain.LimitKey{}] = domain.LimitPosition{Account: "archived", Asset: "BTC", MaxPosition: "4"}
-	if err := realm.SetAccountArchived(ctx, "archived", true); err != nil {
+	if err := realm.SetAccountArchived(ctx, "archived", true, nil); err != nil {
 		t.Fatal(err)
 	}
 	n := &localNode{realm: realm}
@@ -51,7 +51,7 @@ func TestAccountArchiveHydration(t *testing.T) {
 	if _, err := readOrderAccount(ctx, realm, "archived"); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("archived order account: %v", err)
 	}
-	if err := realm.SetAccountArchived(ctx, "archived", false); err != nil {
+	if err := realm.SetAccountArchived(ctx, "archived", false, nil); err != nil {
 		t.Fatal(err)
 	}
 	snapshot, _, err = n.loadSnapshot(ctx)

@@ -584,6 +584,33 @@ func TestCreateTradingConnectionRefusesFeeAccount(t *testing.T) {
 	}
 }
 
+func TestArchiveRefusesOutstandingFeeTarget(t *testing.T) {
+	t.Parallel()
+	ctx, rs, connection := seedTradingFixtures(t)
+	requireFees := func(provider string) (bool, error) { return provider == connection.Provider, nil }
+	if err := rs.PutTradingAccess(ctx, domain.TradingAccess{Connection: connection.ExternalID, Account: "acc-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := rs.SetAccountArchived(ctx, "acc-1", true, requireFees); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("implicit fee target: %v", err)
+	}
+	if err := rs.SetTradingConnectionFeeAccount(ctx, connection.ExternalID, "acc-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := rs.SetAccountArchived(ctx, "acc-1", true, requireFees); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("explicit fee target: %v", err)
+	}
+	if a, ok, err := rs.GetAccount(ctx, "acc-1"); err != nil || !ok || a.Archived {
+		t.Fatalf("archive after refusal: %+v, %v", a, err)
+	}
+	if err := rs.SetTradingConnectionFeeAccount(ctx, connection.ExternalID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := rs.SetAccountArchived(ctx, "acc-1", true, func(string) (bool, error) { return false, nil }); err != nil {
+		t.Fatalf("provider with linked fees only: %v", err)
+	}
+}
+
 func TestGetTradingFeeAccounts(t *testing.T) {
 	t.Parallel()
 	ctx, rs, connection := seedTradingFixtures(t)

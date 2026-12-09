@@ -265,6 +265,11 @@ func (n *localNode) PutTradingAccess(
 			return fmt.Errorf("trading connection %s: %w", access.Connection, domain.ErrNotFound)
 		}
 		if connection.FeeAccount == "" {
+			if access.Account != "" {
+				if _, err := readOrderAccount(ctx, n.realm, access.Account); err != nil {
+					return err
+				}
+			}
 			// The group check runs before the grants are read.
 			if err := domain.ValidateTradingAccessWithoutFeeAccount(access, nil); err != nil {
 				return err
@@ -320,6 +325,14 @@ func (n *localNode) SetTradingConnectionFeeAccount(
 	}
 	defer n.endMutation()
 
+	if account != "" {
+		if err := domain.ValidateAccountID(account); err != nil {
+			return err
+		}
+		if _, err := readOrderAccount(ctx, n.realm, account); err != nil {
+			return err
+		}
+	}
 	auditAccount := account
 	detailCode := domain.AuditDetailSetTradingFeeAccount
 	if account == "" {
@@ -329,6 +342,11 @@ func (n *localNode) SetTradingConnectionFeeAccount(
 		}
 		auditAccount = previous
 		detailCode = domain.AuditDetailClearTradingFeeAccount
+		if len(accounts) == 1 {
+			if _, err := readOrderAccount(ctx, n.realm, accounts[0]); err != nil {
+				return err
+			}
+		}
 		if len(accounts) > 1 {
 			return domain.ErrFeeAccountRequired
 		}

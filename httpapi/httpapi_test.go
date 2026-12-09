@@ -122,6 +122,7 @@ func TestRouteRegistrySurfaceBaseline(t *testing.T) {
 		"accounts.update.put PUT /accounts/{code} public=false setup=false",
 		"accounts.block.post POST /accounts/{code}/block public=false setup=false",
 		"accounts.unblock.post POST /accounts/{code}/unblock public=false setup=false",
+		"accounts.status.put PUT /accounts/{code}/status public=false setup=false",
 		"accounts.delete DELETE /accounts/{code} public=false setup=false",
 		"accounts.group.put PUT /accounts/{code}/group public=false setup=false",
 		"accounts.currency.put PUT /accounts/{code}/currency public=false setup=false",

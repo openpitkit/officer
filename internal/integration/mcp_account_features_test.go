@@ -121,6 +121,7 @@ func TestInputSchemasByAccountFeatures(t *testing.T) {
 		{"check_order", []string{"account"}, false, ""},
 		{"update_account", []string{"account"}, false, ""},
 		{"delete_account", []string{"account"}, false, ""},
+		{"set_account_status", []string{"account"}, false, ""},
 		{"set_account_currency", []string{"account"}, false, ""},
 		{"add_limit", nil, true, ""},
 		{"update_limit", nil, true, ""},

@@ -176,6 +176,12 @@ func TestCatalogParity(t *testing.T) {
 			DefaultEnabled:   false,
 		},
 		{
+			Name:             "set_account_status",
+			Title:            "Set account status",
+			AgentDescription: "Archive an idle account without changing its kill switch. Reactivation is operator-only.",
+			Mutating:         true, Protective: true, Implemented: true, DefaultEnabled: false,
+		},
+		{
 			Name:             "delete_account",
 			Title:            "Delete account",
 			AgentDescription: "Delete an account; refused while it or its group is blocked, its group carries a group-scoped P&L bound, it carries its own barrier, or a rate barrier is configured.",
@@ -371,6 +377,7 @@ func TestImplementedDescriptorOrder(t *testing.T) {
 		"update_limit",
 		"create_account",
 		"update_account",
+		"set_account_status",
 		"delete_account",
 		"set_account_currency",
 		"apply_adjustment",

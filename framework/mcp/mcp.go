@@ -87,6 +87,8 @@ type Source interface {
 	// rate-limit, order-size, position or Spot Funds P&L barrier of its own,
 	// and any account while a rate-limit barrier is configured.
 	DeleteAccount(ctx context.Context, id domain.AccountID, force bool) error
+	// SetAccountStatus changes administrative status. A tighten-only caller cannot reactivate.
+	SetAccountStatus(ctx context.Context, id domain.AccountID, status string) error
 	// SetAccountCurrency sets the account's own realized P&L currency, or
 	// clears it when currency is empty. A change of the account's effective
 	// currency while the account is not economically empty, or while a
@@ -1052,6 +1054,10 @@ func (s controlPlaneSource) UpdateAccount(
 	ctx context.Context, oldID domain.AccountID, account domain.Account,
 ) (domain.Account, error) {
 	return s.cp.UpdateAccount(ctx, oldID, account)
+}
+
+func (s controlPlaneSource) SetAccountStatus(ctx context.Context, id domain.AccountID, status string) error {
+	return s.cp.SetAccountStatus(ctx, id, status)
 }
 
 func (s controlPlaneSource) DeleteAccount(

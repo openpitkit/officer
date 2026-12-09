@@ -239,6 +239,10 @@ type Node interface {
 		account domain.Account, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
 	) (domain.Account, error)
 
+	// SetAccountArchived takes an account out of service or returns it to
+	// service. A replacement market data sink accompanies an engine swap.
+	SetAccountArchived(ctx context.Context, mutationKey MutationKey, code domain.AccountID, archived bool, caller domain.Caller, unlinkedFees map[string]bool) (marketdata.Sink, error)
+
 	// SetAccountBlocked blocks or unblocks the account in the store and engine
 	// and audits the action. missing decides whether an account that does not
 	// exist yet is registered first or reported as domain.ErrAccountMissing.

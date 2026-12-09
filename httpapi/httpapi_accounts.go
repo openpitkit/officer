@@ -184,6 +184,27 @@ func handleUnblockAccount(svc backend.ControlPlane) http.HandlerFunc {
 	}
 }
 
+func handleAccountStatus(svc backend.ControlPlane) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := httpx.PathAccountID(r)
+		if err != nil {
+			httpx.WriteBadRequestProblem(w, err.Error(), "url_encoding")
+			return
+		}
+		var req struct {
+			Status string `json:"status"`
+		}
+		if !httpx.DecodeBody(w, r, &req) {
+			return
+		}
+		if err := svc.SetAccountStatus(r.Context(), id, req.Status); err != nil {
+			httpx.WriteErr(w, err)
+			return
+		}
+		writeAccount(w, svc, r, id)
+	}
+}
+
 // handleDeleteAccount handles DELETE /api/v1/accounts/{id}.
 func handleDeleteAccount(svc backend.ControlPlane) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

@@ -366,6 +366,10 @@ func (s *setMDErrSource) UpdateAccount(ctx context.Context, oldID domain.Account
 	return domain.Account{}, domain.ErrNotImplemented
 }
 
+func (s *setMDErrSource) SetAccountStatus(context.Context, domain.AccountID, string) error {
+	return domain.ErrNotImplemented
+}
+
 func (s *setMDErrSource) DeleteAccount(ctx context.Context, id domain.AccountID, force bool) error {
 	return domain.ErrNotImplemented
 }

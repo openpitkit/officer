@@ -1438,6 +1438,59 @@ paths:
         "503":
           $ref: "#/components/responses/SetupRequiredError"
 
+  /accounts/{code}/status:
+    parameters:
+      - $ref: "#/components/parameters/AccountCode"
+    put:
+      operationId: setAccountStatus
+      summary: Archive an idle account or return it to service
+      description: >
+        Keeps the account, history and kill-switch state. Outstanding orders,
+        reservations and fee duties prevent archival. Reactivation restores the
+        account in the engine. A configured rate limit prevents either change.
+      tags: [accounts]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [active, archived]
+      responses:
+        "200":
+          description: Account after the status change.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [account]
+                properties:
+                  account:
+                    $ref: "#/components/schemas/Account"
+        "400":
+          $ref: "#/components/responses/MalformedRequestError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForeignRequestError"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaTypeError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/SetupRequiredError"
+
   /accounts/{code}/group:
     parameters:
       - $ref: "#/components/parameters/AccountCode"

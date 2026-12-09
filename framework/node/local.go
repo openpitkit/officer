@@ -357,6 +357,10 @@ func (n *localNode) reconcileEngineAfterFailure(
 func (n *localNode) loadSnapshot(
 	ctx context.Context,
 ) (engine.Snapshot, domain.AuditDetail, error) {
+	return n.loadSnapshotForActivation(ctx, "")
+}
+
+func (n *localNode) loadSnapshotForActivation(ctx context.Context, activate domain.AccountID) (engine.Snapshot, domain.AuditDetail, error) {
 	assets, err := n.realm.ListAssets(ctx)
 	if err != nil {
 		return engine.Snapshot{}, domain.AuditDetail{}, fmt.Errorf("load assets for build: %w", err)
@@ -412,15 +416,7 @@ func (n *localNode) loadSnapshot(
 		Balances:                 balances,
 		SpotFundsLimitMode:       spotFundsLimitMode,
 	}
-	archived := make(map[domain.AccountID]bool)
-	for _, account := range accounts {
-		if account.Archived {
-			archived[account.Code] = true
-		}
-	}
-	if len(archived) != 0 {
-		snap = filterSnapshotAccounts(snap, func(code domain.AccountID) bool { return archived[code] })
-	}
+	snap = activeSnapshot(snap, accounts, activate)
 	barriers := len(snap.RateLimits) + len(snap.OrderSizeLimits) + len(snap.PositionLimits) + len(snap.SpotFundsPnlBoundsLimits)
 	counts := domain.NewAuditDetail(domain.AuditDetailHydrate, domain.AuditDetailParams{
 		"assets":   strconv.Itoa(len(assets)),
@@ -430,6 +426,21 @@ func (n *localNode) loadSnapshot(
 		"balances": strconv.Itoa(len(snap.Balances)),
 	})
 	return snap, counts, nil
+}
+
+func activeSnapshot(snap engine.Snapshot, accounts []domain.Account, activate domain.AccountID) engine.Snapshot {
+	archived := make(map[domain.AccountID]bool)
+	for i, account := range accounts {
+		if account.Code == activate {
+			accounts[i].Archived = false
+		} else if account.Archived {
+			archived[account.Code] = true
+		}
+	}
+	if len(archived) != 0 {
+		snap = filterSnapshotAccounts(snap, func(code domain.AccountID) bool { return archived[code] })
+	}
+	return snap
 }
 
 // Health returns the aggregate health of the node's engine and store. The store

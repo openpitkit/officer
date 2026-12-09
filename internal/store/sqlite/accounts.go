@@ -1329,7 +1329,7 @@ SELECT a.id, a.code, a.title, a.pnl, a.pnl_halt_reason, ac.code, g.code, gc.code
 }
 
 // SetAccountArchived checks outstanding obligations in the same transaction.
-func (r *realmStore) SetAccountArchived(ctx context.Context, code domain.AccountID, archived bool) (err error) {
+func (r *realmStore) SetAccountArchived(ctx context.Context, code domain.AccountID, archived bool, requiresFees func(string) (bool, error)) (err error) {
 	db, err := r.db()
 	if err != nil {
 		return err
@@ -1347,7 +1347,7 @@ func (r *realmStore) SetAccountArchived(ctx context.Context, code domain.Account
 		return err
 	}
 	if archived {
-		if err := relational.CheckArchivedAccounts(ctx, tx); err != nil {
+		if err := relational.CheckArchivedAccounts(ctx, tx, requiresFees); err != nil {
 			return err
 		}
 	}

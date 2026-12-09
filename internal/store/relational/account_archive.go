@@ -29,7 +29,7 @@ import (
 
 // CheckArchivedAccounts checks the resulting database, including obligations
 // outside the sections selected for a partial restore.
-func CheckArchivedAccounts(ctx context.Context, tx Tx) error {
+func CheckArchivedAccounts(ctx context.Context, tx Tx, requiresFees func(string) (bool, error)) (resultErr error) {
 	statuses := domain.OrderStatusesActive()
 	args := make([]any, len(statuses))
 	for i, status := range statuses {
@@ -58,5 +58,31 @@ func CheckArchivedAccounts(ctx context.Context, tx Tx) error {
 		}
 		return fmt.Errorf("cannot archive account %q: %s: %w", code, check.reason, domain.ErrConflict)
 	}
-	return nil
+	// With no explicit target the only direct grant on a connection
+	// receiving unlinked fees is itself the fee account.
+	rows, err := tx.QueryContext(ctx, `SELECT a.code, c.provider FROM account a
+        JOIN trading_access g ON g.account_id = a.id
+        JOIN trading_connection c ON c.id = g.connection_id
+        WHERE a.archived = 1 AND c.fee_account_id IS NULL`)
+	if err != nil {
+		return fmt.Errorf("store: check implicit fee accounts: %w", err)
+	}
+	defer func() { resultErr = errors.Join(resultErr, rows.Close()) }()
+	for rows.Next() {
+		var code, provider string
+		if err := rows.Scan(&code, &provider); err != nil {
+			return fmt.Errorf("store: read implicit fee account: %w", err)
+		}
+		if requiresFees == nil {
+			return fmt.Errorf("store: cannot verify unlinked fees for %q", provider)
+		}
+		required, err := requiresFees(provider)
+		if err != nil {
+			return fmt.Errorf("store: check unlinked fees for %q: %w", provider, err)
+		}
+		if required {
+			return fmt.Errorf("cannot archive account %q: implicit trading connection fee account: %w", code, domain.ErrConflict)
+		}
+	}
+	return rows.Err()
 }

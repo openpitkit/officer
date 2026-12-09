@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"go.openpit.dev/officer/framework/backend"
 	"go.openpit.dev/officer/framework/domain"
@@ -338,6 +339,56 @@ func TestDeleteGroupToolRefusesBlockedGroup(t *testing.T) {
 	callToolOK(t, src, "delete_group", map[string]any{"group": "open"})
 	_, _, err = service.GetGroup(ctx, "open")
 	requireGone(t, "group open", err)
+}
+
+func TestArchiveDoesNotResetLiveRateWindows(t *testing.T) {
+	t.Parallel()
+	ctx := systemCtx()
+	service, _ := controlPlaneTools(t)
+	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.PutRateLimit(ctx, domain.LimitRate{
+		Mode: domain.RuleModeReject, Scope: domain.ScopeBroker, Window: time.Minute, MaxOrders: 1,
+	}, domain.LimitWriteAdd, domain.MissingAccountReject); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.SetAccountStatus(ctx, "desk", "archived"); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("archive with an active rate policy: %v", err)
+	}
+	account, _, err := service.GetAccountState(ctx, "desk")
+	if err != nil || account.Archived || account.Blocked {
+		t.Fatalf("after refusal: %+v, %v", account, err)
+	}
+}
+
+func TestAgentCannotReactivateAccount(t *testing.T) {
+	t.Parallel()
+	ctx := systemCtx()
+	service, src := controlPlaneTools(t)
+	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.BlockAccount(ctx, "desk", "risk", domain.MissingAccountReject); err != nil {
+		t.Fatal(err)
+	}
+	callToolOK(t, src, "set_account_status", map[string]any{"account": "desk", "status": "archived"})
+	refused := callTool[map[string]any](t, src, "set_account_status", map[string]any{"account": "desk", "status": "active"})
+	requireToolError(t, refused.IsError)
+	if text := textContent(refused.Content); !strings.HasPrefix(text, "loosening_refused: ") {
+		t.Fatalf("reactivate: %s", text)
+	}
+	account, _, err := service.GetAccountState(ctx, "desk")
+	if err != nil || !account.Archived || !account.Blocked || account.BlockReason != "risk" {
+		t.Fatalf("archived account %+v, %v", account, err)
+	}
+	if err := service.SetAccountStatus(ctx, "desk", "active"); err != nil {
+		t.Fatal(err)
+	}
+	account, _, err = service.GetAccountState(ctx, "desk")
+	if err != nil || account.Archived || !account.Blocked || account.BlockReason != "risk" {
+		t.Fatalf("reactivated account %+v, %v", account, err)
+	}
 }
 
 // TestDeleteAccountToolRefusesBlockedAccount drives delete_account through the

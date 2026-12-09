@@ -111,6 +111,7 @@ var textContentCalls = map[string]textContentCall{
 	}, map[string]any{"policy": "order_size_limit", "scope": "broker", "maxQuantity": "1"}},
 	"create_account":       {textContentAccounts, accountToolInputs["create_account"]},
 	"update_account":       {textContentAccounts, accountToolInputs["update_account"]},
+	"set_account_status":   {textContentAccounts, accountToolInputs["set_account_status"]},
 	"delete_account":       {textContentAccounts, accountToolInputs["delete_account"]},
 	"set_account_currency": {textContentAccounts, accountCurrencyInputs["set_account_currency"]},
 	"apply_adjustment":     {textContentAdjustments, adjustmentInputs["apply_adjustment"]},

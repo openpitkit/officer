@@ -1474,7 +1474,7 @@ func TestAccountArchivePreservesBlocksAndBackups(t *testing.T) {
 			if _, err := src.CreateAccount(ctx, account); err != nil {
 				t.Fatal(err)
 			}
-			if err := src.SetAccountArchived(ctx, code, archived); err != nil {
+			if err := src.SetAccountArchived(ctx, code, archived, nil); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -1497,7 +1497,7 @@ func TestAccountArchivePreservesBlocksAndBackups(t *testing.T) {
 				row.Blocked != (row.BlockReason == "operator halt") {
 				t.Fatalf("restored account %s: %+v", mode, row)
 			}
-			if err := dst.SetAccountArchived(ctx, row.Code, false); err != nil {
+			if err := dst.SetAccountArchived(ctx, row.Code, false, nil); err != nil {
 				t.Fatal(err)
 			}
 			current, found, err := dst.GetAccount(ctx, row.Code)
@@ -1527,7 +1527,7 @@ func TestAccountArchiveRejectsObligations(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if err := rs.SetAccountArchived(ctx, "acc-1", true); !errors.Is(err, domain.ErrConflict) {
+		if err := rs.SetAccountArchived(ctx, "acc-1", true, nil); !errors.Is(err, domain.ErrConflict) {
 			t.Fatalf("%s archive: %v", field, err)
 		}
 		if _, err := rs.RestoreBackup(ctx, archive, backup.RestoreOptions{Scope: backup.Scope{All: true}, Mode: backup.RestoreModeOverwrite}); !errors.Is(err, domain.ErrConflict) {

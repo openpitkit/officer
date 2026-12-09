@@ -241,6 +241,26 @@ session cookie is `pit_officer_session`, set with
 `Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000`. A session ends 30 days
 after sign-in or 7 days after its last request, and survives a restart.
 
+## Account status
+
+`PUT /accounts/{code}/status` accepts `{"status":"archived"}` or
+`{"status":"active"}`. Read `account.status` in the response or in
+`GET /accounts/{code}`. Both statuses also appear in the account list and
+in backups. An archived account keeps its history, balances, limits and
+kill-switch state. Officer excludes it from engine startup and rejects new
+orders against it. Reactivation loads the retained balances and limits.
+A blocked account stays blocked throughout both transitions.
+
+Finish outstanding orders and release reservations before archiving.
+Move fee duties to another account, including any implicit destination
+for unlinked fees. A status change returns HTTP 409 while a rate limit is
+configured because rebuilding the engine would reset the live windows.
+Actual transitions emit `update_account` with detail code `archive_account`
+or `reactivate_account`. Repeating the current status changes nothing.
+
+The protected MCP tool `set_account_status` requires its own grant.
+An agent may archive an idle account. Only an operator may reactivate it.
+
 ## Realized account P&L reset
 
 The standalone host advertises `features.accountPnlReset` in `GET /account-mode`.
@@ -506,6 +526,7 @@ These tools map to the following REST operations:
 - `create_account`, `update_account`, `delete_account`: `POST /accounts`,
   `PUT /accounts/{code}`, `DELETE /accounts/{code}`;
 - `set_account_currency`: `PUT /accounts/{code}/currency`;
+- `set_account_status`: `PUT /accounts/{code}/status`;
 - `get_account_pnl_reset_schedule`: `GET /account-pnl-reset-schedule`;
 - `apply_adjustment`: `POST /accounts/{code}/adjustments`;
 - `create_asset`, `update_asset`, `delete_asset`: `POST /assets`,

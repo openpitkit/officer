@@ -170,6 +170,7 @@ func RegisterReferenceRoutes(registry *httpx.RouteRegistry, svc backend.ControlP
 	register(registry, "accounts.update.put", http.MethodPut, "/accounts/{code}", handleUpdateAccount(svc))
 	register(registry, "accounts.block.post", http.MethodPost, "/accounts/{code}/block", handleBlockAccount(svc))
 	register(registry, "accounts.unblock.post", http.MethodPost, "/accounts/{code}/unblock", handleUnblockAccount(svc))
+	register(registry, "accounts.status.put", http.MethodPut, "/accounts/{code}/status", handleAccountStatus(svc))
 	register(registry, "accounts.delete", http.MethodDelete, "/accounts/{code}", handleDeleteAccount(svc))
 	register(registry, "accounts.group.put", http.MethodPut, "/accounts/{code}/group", handleSetAccountGroup(svc))
 	register(registry, "accounts.currency.put", http.MethodPut, "/accounts/{code}/currency", handleSetAccountCurrency(svc))

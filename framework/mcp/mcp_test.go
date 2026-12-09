@@ -964,6 +964,10 @@ func (s *guardSource) UpdateAccount(ctx context.Context, oldID domain.AccountID,
 	return domain.Account{}, domain.ErrNotImplemented
 }
 
+func (s *guardSource) SetAccountStatus(context.Context, domain.AccountID, string) error {
+	return domain.ErrNotImplemented
+}
+
 func (s *guardSource) DeleteAccount(ctx context.Context, id domain.AccountID, force bool) error {
 	return domain.ErrNotImplemented
 }

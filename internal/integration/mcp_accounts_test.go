@@ -44,6 +44,10 @@ func (s *accountsSource) UpdateAccount(_ context.Context, oldID domain.AccountID
 	return s.stored, s.record("update", oldID, account)
 }
 
+func (s *accountsSource) SetAccountStatus(_ context.Context, id domain.AccountID, status string) error {
+	return s.record("status", id, status)
+}
+
 func (s *accountsSource) DeleteAccount(_ context.Context, id domain.AccountID, force bool) error {
 	return s.record("delete", id, force)
 }
@@ -86,9 +90,10 @@ const storedAccountBody = `{"account":{"status":"active","code":"desk-2","title"
 
 // accountToolInputs holds one valid input per account tool.
 var accountToolInputs = map[string]map[string]any{
-	"create_account": {"code": "desk-1"},
-	"update_account": {"account": "desk-1", "code": "desk-2", "title": ""},
-	"delete_account": {"account": "desk-1"},
+	"create_account":     {"code": "desk-1"},
+	"update_account":     {"account": "desk-1", "code": "desk-2", "title": ""},
+	"set_account_status": {"account": "desk-1", "status": "archived"},
+	"delete_account":     {"account": "desk-1"},
 }
 
 // accountCurrencyInputs holds a valid set_account_currency input. It is kept
@@ -122,6 +127,9 @@ func TestAccountToolsSuccess(t *testing.T) {
 		{"delete_account", map[string]any{"account": " desk-1 ", "force": true},
 			[]string{"delete"}, []any{domain.AccountID(" desk-1 "), true},
 			"account  desk-1  deleted", `{"account":" desk-1 ","force":true}`},
+		{"set_account_status", map[string]any{"account": " desk-1 ", "status": " archived "},
+			[]string{"status", `read " desk-1 "`}, []any{domain.AccountID(" desk-1 "), " archived "},
+			"account desk-2 status set", storedAccountBody},
 		{"delete_account", map[string]any{"account": "desk-1"},
 			[]string{"delete"}, []any{domain.AccountID("desk-1"), false},
 			"account desk-1 deleted", `{"account":"desk-1"}`},

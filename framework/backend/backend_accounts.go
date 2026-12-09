@@ -19,6 +19,7 @@ package backend
 
 import (
 	"context"
+	"fmt"
 
 	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/domain"
@@ -190,6 +191,33 @@ func (s *Service) UnblockAccount(
 	ctx context.Context, id domain.AccountID, missing domain.MissingAccountPolicy,
 ) error {
 	return s.setAccountBlocked(ctx, id, false, "", missing)
+}
+
+// SetAccountStatus changes the administrative status of an existing account.
+func (s *Service) SetAccountStatus(ctx context.Context, id domain.AccountID, status string) error {
+	caller, err := auth.CallerFromContext(ctx)
+	if err != nil {
+		return err
+	}
+	if err := s.scope.ManageAccounts(caller); err != nil {
+		return err
+	}
+	if err := domain.ValidateAccountID(id); err != nil {
+		return err
+	}
+	if status != "active" && status != "archived" {
+		return fmt.Errorf("status must be active or archived: %w", domain.ErrInvalid)
+	}
+	s.marketDataMu.Lock()
+	defer s.marketDataMu.Unlock()
+	unlinkedFees := make(map[string]bool)
+	if status == "archived" && s.trading != nil {
+		for _, provider := range s.trading.Providers() {
+			unlinkedFees[provider.Type] = provider.UnlinkedFees
+		}
+	}
+	sink, err := s.node.SetAccountArchived(ctx, node.NewMutationKey(), id, status == "archived", caller, unlinkedFees)
+	return s.finishLimitChangeLocked(sink, err)
 }
 
 // DeleteAccount validates the id and removes the account. Destructive cascades

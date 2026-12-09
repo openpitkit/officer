@@ -1119,6 +1119,10 @@ func (s *customHostSource) UpdateAccount(ctx context.Context, oldID domain.Accou
 	return domain.Account{}, domain.ErrNotImplemented
 }
 
+func (s *customHostSource) SetAccountStatus(context.Context, domain.AccountID, string) error {
+	return domain.ErrNotImplemented
+}
+
 func (s *customHostSource) DeleteAccount(ctx context.Context, id domain.AccountID, force bool) error {
 	return domain.ErrNotImplemented
 }

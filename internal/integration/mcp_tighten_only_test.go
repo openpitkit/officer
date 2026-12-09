@@ -94,6 +94,10 @@ var tightenOnlyClassification = map[string]tightenOnlyEntry{
 			"UpdateAccount); a title change moves no risk state.",
 		proof: TestBlockedAccountCodeNeverComesBackUnblocked,
 	},
+	"set_account_status": {
+		reason: "Archiving removes an idle account from service. SetAccountArchived refuses agent reactivation before changing any state.",
+		proof:  TestAgentCannotReactivateAccount,
+	},
 	"delete_account": {
 		reason: "The core refuses an agent's delete, with or without force, of an " +
 			"account guardTightenOnlyAccountRelease protects, and of any account " +

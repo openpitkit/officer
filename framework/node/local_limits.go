@@ -500,11 +500,11 @@ func (n *localNode) guardTightenOnlyOrderSize(
 	if hadPrev {
 		return limit.NoLooserThan(prev)
 	}
-	limits, err := n.realm.ListOrderSizeLimits(ctx, "")
+	limits, err := n.policyLimitSet(ctx, domain.PolicyOrderSizeLimit)
 	if err != nil {
 		return fmt.Errorf("read order-size barriers: %w", err)
 	}
-	if orderSizeModeCount(limits, limit.Mode) == 0 {
+	if orderSizeModeCount(limits.OrderSizeLimits, limit.Mode) == 0 {
 		return n.guardTightenOnlyRebuild(ctx, caller)
 	}
 	var overridden domain.LimitScope
@@ -683,6 +683,12 @@ func (n *localNode) DeleteLimit(
 	}
 	defer n.endLivePolicyConfiguration()
 
+	if key.Account() != "" {
+		if _, err := readOrderAccount(ctx, n.realm, key.Account()); err != nil {
+			return nil, err
+		}
+	}
+
 	audit, err := n.captureAuditTarget(ctx, store.AuditEntry{
 		Action: domain.AuditActionDeleteLimit, Account: key.Account(), Group: key.AccountGroup(),
 		Detail: deleteLimitDetail(key),
@@ -823,11 +829,11 @@ func (n *localNode) deleteLastPolicyBarrierPrepared(
 		if err != nil {
 			return nil, false, err
 		}
-		limits, err := n.realm.ListRateLimits(ctx, "")
+		limits, err := n.policyLimitSet(ctx, domain.PolicyRateLimit)
 		if err != nil {
 			return nil, false, fmt.Errorf("list rate limits for lifecycle delete: %w", err)
 		}
-		if !hadPrev || len(limits) != 1 {
+		if !hadPrev || len(limits.RateLimits) != 1 {
 			return nil, false, nil
 		}
 		snapshot, _, err := n.loadSnapshot(ctx)
@@ -846,13 +852,13 @@ func (n *localNode) deleteLastPolicyBarrierPrepared(
 		if err != nil {
 			return nil, false, err
 		}
-		limits, err := n.realm.ListOrderSizeLimits(ctx, "")
+		limits, err := n.policyLimitSet(ctx, domain.PolicyOrderSizeLimit)
 		if err != nil {
 			return nil, false, fmt.Errorf(
 				"list order-size limits for lifecycle delete: %w", err,
 			)
 		}
-		if !hadPrev || orderSizeModeCount(limits, key.Mode()) != 1 {
+		if !hadPrev || orderSizeModeCount(limits.OrderSizeLimits, key.Mode()) != 1 {
 			return nil, false, nil
 		}
 		snapshot, _, err := n.loadSnapshot(ctx)
@@ -973,42 +979,62 @@ func (n *localNode) reconfigurePolicy(
 	return n.currentEngine().ConfigurePolicy(ctx, policy, limits)
 }
 
-// policyLimitSet reads the full barrier set for one policy from its typed table
-// and packs it into the engine.LimitSet the runtime Configure surface consumes.
-// Only the slice matching policy is populated; ConfigurePolicy ignores the rest.
+// policyLimitSet selects exactly the accounts eligible for hydration.
+// Barriers on an archived account remain stored for reactivation.
 func (n *localNode) policyLimitSet(ctx context.Context, policy string) (engine.LimitSet, error) {
+	snapshot, err := n.storedPolicyLimits(ctx, policy)
+	if err != nil {
+		return engine.LimitSet{}, err
+	}
+	accounts, err := n.ListAccounts(ctx)
+	if err != nil {
+		return engine.LimitSet{}, err
+	}
+	snapshot = activeSnapshot(snapshot, accounts, "")
+	return engine.LimitSet{
+		RateLimits:               snapshot.RateLimits,
+		OrderSizeLimits:          snapshot.OrderSizeLimits,
+		PositionLimits:           snapshot.PositionLimits,
+		SpotFundsPnlBoundsLimits: snapshot.SpotFundsPnlBoundsLimits,
+	}, nil
+}
+
+// storedPolicyLimits reads the full barrier set for one policy from its typed table
+// and packs it into the engine.Snapshot the runtime Configure surface consumes.
+// Only the slice matching policy is populated; ConfigurePolicy ignores the rest.
+func (n *localNode) storedPolicyLimits(ctx context.Context, policy string) (engine.Snapshot, error) {
 	switch policy {
 	case domain.PolicyRateLimit:
 		limits, err := n.realm.ListRateLimits(ctx, "")
 		if err != nil {
-			return engine.LimitSet{}, fmt.Errorf("read rate limits: %w", err)
+			return engine.Snapshot{}, fmt.Errorf("read rate limits: %w", err)
 		}
-		return engine.LimitSet{RateLimits: limits}, nil
+		return engine.Snapshot{RateLimits: limits}, nil
 	case domain.PolicyOrderSizeLimit:
 		limits, err := n.realm.ListOrderSizeLimits(ctx, "")
 		if err != nil {
-			return engine.LimitSet{}, fmt.Errorf("read order-size limits: %w", err)
+			return engine.Snapshot{}, fmt.Errorf("read order-size limits: %w", err)
 		}
-		return engine.LimitSet{OrderSizeLimits: limits}, nil
+		return engine.Snapshot{OrderSizeLimits: limits}, nil
 	case domain.PolicyPositionLimit:
 		limits, err := n.realm.ListPositionLimits(ctx, "")
 		if err != nil {
-			return engine.LimitSet{}, fmt.Errorf("read position limits: %w", err)
+			return engine.Snapshot{}, fmt.Errorf("read position limits: %w", err)
 		}
-		return engine.LimitSet{PositionLimits: limits}, nil
+		return engine.Snapshot{PositionLimits: limits}, nil
 	case domain.PolicySpotFundsPnlBoundsKillSwitch,
 		domain.PolicySpotFundsUnrealizedPnlBoundsKillSwitch,
 		domain.PolicySpotFundsTotalPnlBoundsKillSwitch:
 		// Every axis is listed: the engine configures the axis of policy alone.
 		limits, err := n.realm.ListSpotFundsPnlBoundsLimits(ctx, "")
 		if err != nil {
-			return engine.LimitSet{}, fmt.Errorf(
+			return engine.Snapshot{}, fmt.Errorf(
 				"read spot funds pnl-bounds limits: %w", err,
 			)
 		}
-		return engine.LimitSet{SpotFundsPnlBoundsLimits: limits}, nil
+		return engine.Snapshot{SpotFundsPnlBoundsLimits: limits}, nil
 	default:
-		return engine.LimitSet{}, fmt.Errorf("unknown policy %q", policy)
+		return engine.Snapshot{}, fmt.Errorf("unknown policy %q", policy)
 	}
 }
 

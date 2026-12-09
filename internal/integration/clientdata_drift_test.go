@@ -1772,7 +1772,7 @@ func seedClientDataDriftRealm(
 	if _, err := rs.CreateAccount(ctx, sentinelAccount); err != nil {
 		t.Fatalf("CreateAccount archived: %v", err)
 	}
-	must(t, "archive sentinel", rs.SetAccountArchived(ctx, sentinelAccount.Code, true))
+	must(t, "archive sentinel", rs.SetAccountArchived(ctx, sentinelAccount.Code, true, nil))
 	if _, err := rs.CreateAccount(ctx, domain.Account{
 		Code:          "acc-halted",
 		Title:         "Halted Account Sentinel",

@@ -32,10 +32,12 @@ import (
 // the core.
 
 const (
-	createAccountToolName      = "create_account"
-	updateAccountToolName      = "update_account"
-	deleteAccountToolName      = "delete_account"
-	setAccountCurrencyToolName = "set_account_currency"
+	createAccountToolName           = "create_account"
+	updateAccountToolName           = "update_account"
+	deleteAccountToolName           = "delete_account"
+	setAccountStatusToolName        = "set_account_status"
+	setAccountStatusToolDescription = "Change an account's administrative status without changing its kill switch. An agent may archive an idle account but cannot reactivate it. Mutates Officer control-plane config. Protected and disabled by default."
+	setAccountCurrencyToolName      = "set_account_currency"
 )
 
 const (
@@ -86,6 +88,11 @@ type updateAccountInput struct {
 	Account string `json:"account" jsonschema:"Current account code"`
 	Code    string `json:"code" jsonschema:"New account code; equal to account to keep it"`
 	Title   string `json:"title" jsonschema:"New account title, replacing the stored one; empty clears it"`
+}
+
+type setAccountStatusInput struct {
+	Account string `json:"account" jsonschema:"Account code"`
+	Status  string `json:"status" jsonschema:"Administrative status: archived or active. Reactivation requires an operator."`
 }
 
 type deleteAccountInput struct {
@@ -140,6 +147,20 @@ func updateAccountHandler(
 			return "", accountOutput{}, toolError(err)
 		}
 		return accountResult(ctx, src, account, "updated")
+	}
+}
+
+func setAccountStatusHandler(src frameworkmcp.Source) frameworkmcp.ToolBody[setAccountStatusInput, accountOutput] {
+	return func(ctx context.Context, _ *sdkmcp.ServerSession, in setAccountStatusInput) (string, accountOutput, error) {
+		id := domain.AccountID(in.Account)
+		if err := src.SetAccountStatus(ctx, id, in.Status); err != nil {
+			return "", accountOutput{}, toolError(err)
+		}
+		account, _, err := src.GetAccountState(ctx, id)
+		if err != nil {
+			return "", accountOutput{}, toolError(err)
+		}
+		return accountResult(ctx, src, account, "status set")
 	}
 }
 

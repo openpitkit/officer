@@ -96,6 +96,8 @@ const (
 	AuditDetailSetAccountNotes                 AuditDetailCode = "set_account_notes"
 	AuditDetailDeleteAccount                   AuditDetailCode = "delete_account"
 	AuditDetailDeleteAccountForceRefused       AuditDetailCode = "delete_account_force_refused"
+	AuditDetailArchiveAccount                  AuditDetailCode = "archive_account"
+	AuditDetailReactivateAccount               AuditDetailCode = "reactivate_account"
 	AuditDetailUpdateAccount                   AuditDetailCode = "update_account"
 	AuditDetailRenameAccountNewRecord          AuditDetailCode = "rename_account_new_record"
 	AuditDetailRenameAccountOldRecord          AuditDetailCode = "rename_account_old_record"
@@ -226,6 +228,8 @@ var auditDetailTemplates = map[AuditDetailCode]string{
 	AuditDetailSetAccountNotes:                 "Account {{account}} notes changed",
 	AuditDetailDeleteAccount:                   "Account {{account}} deleted",
 	AuditDetailDeleteAccountForceRefused:       "Account {{account}} forced deletion refused: {{refusal}}",
+	AuditDetailArchiveAccount:                  "Account {{account}} archived",
+	AuditDetailReactivateAccount:               "Account {{account}} reactivated",
 	AuditDetailUpdateAccount:                   "Account {{account}} updated",
 	AuditDetailRenameAccountNewRecord:          "Account {{from}} → {{to}} updated (record under the new code)",
 	AuditDetailRenameAccountOldRecord:          "Account {{from}} → {{to}} updated (record under the old code)",

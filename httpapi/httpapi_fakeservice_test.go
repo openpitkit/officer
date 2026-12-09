@@ -542,6 +542,19 @@ func (f *fakeService) UnblockAccount(
 	f.missingAccount = missing
 	return f.unblockErr
 }
+func (f *fakeService) SetAccountStatus(_ context.Context, id domain.AccountID, status string) error {
+	if f.stateErr != nil {
+		return f.stateErr
+	}
+	for i := range f.accounts {
+		if f.accounts[i].Code == id {
+			f.accounts[i].Archived = status == "archived"
+			return nil
+		}
+	}
+	return domain.ErrNotFound
+}
+
 func (f *fakeService) DeleteAccount(
 	_ context.Context, _ domain.AccountID, _ bool,
 ) error {

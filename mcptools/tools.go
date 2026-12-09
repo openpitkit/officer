@@ -284,6 +284,13 @@ func RegisterTools(reg *frameworkmcp.ToolRegistry, src frameworkmcp.Source) {
 		false,
 	), updateAccountHandler)
 	registerTool(reg, descriptor(
+		setAccountStatusToolName,
+		"Set account status",
+		setAccountStatusToolDescription,
+		"Archive an idle account without changing its kill switch. Reactivation is operator-only.",
+		true, true, true, false,
+	), setAccountStatusHandler)
+	registerTool(reg, descriptor(
 		deleteAccountToolName,
 		"Delete account",
 		deleteAccountToolDescription,

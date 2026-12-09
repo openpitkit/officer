@@ -58,7 +58,7 @@ func TestReferenceRoutesExcludeRuntimeAndListSurfaces(t *testing.T) {
 		"assets.create.post", "assets.update.put", "assets.delete.delete",
 		"asset_classes.create.post", "asset_classes.update.put", "asset_classes.delete.delete",
 		"accounts.create.post", "accounts.get", "accounts.update.put", "accounts.block.post",
-		"accounts.unblock.post", "accounts.delete", "accounts.group.put", "accounts.currency.put", "accounts.notes.put",
+		"accounts.unblock.post", "accounts.status.put", "accounts.delete", "accounts.group.put", "accounts.currency.put", "accounts.notes.put",
 		"groups.create.post", "groups.default.currency.put", "groups.get", "groups.update.put",
 		"groups.currency.put", "groups.notes.put", "groups.block.post", "groups.unblock.post", "groups.delete",
 	}

@@ -68,6 +68,8 @@
     "set_account_notes": "设置账户 {{account}} 的备注",
     "delete_account": "删除账户 {{account}}",
     "delete_account_force_refused": "强制删除账户 {{account}} 被拒绝：{{refusal}}",
+    "archive_account": "账户 {{account}} 已归档",
+    "reactivate_account": "账户 {{account}} 已重新启用",
     "update_account": "更新账户 {{account}}",
     "rename_account_new_record": "更新账户 {{from}} → {{to}}（记录在新代码下）",
     "rename_account_old_record": "更新账户 {{from}} → {{to}}（记录在原代码下）",
