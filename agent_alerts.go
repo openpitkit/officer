@@ -35,6 +35,7 @@ import (
 	frameworkmcp "go.openpit.dev/officer/framework/mcp"
 	httpx "go.openpit.dev/officer/framework/web/httpapi"
 	"go.openpit.dev/officer/internal/alertdelivery"
+	"go.openpit.dev/officer/internal/store/sqlite"
 )
 
 const agentMessage = "agent_message"
@@ -143,7 +144,7 @@ func publishAgentMessage(ctx context.Context, s *alerts.Service, e alerts.Event)
 	}
 	var delivery *alertdelivery.Error
 	if !errors.As(err, &delivery) || delivery.ID != e.ID {
-		if errors.Is(err, domain.ErrConflict) || errors.Is(err, domain.ErrAlreadyExists) {
+		if errors.Is(err, sqlite.ErrAlertNotCreated) || errors.Is(err, domain.ErrConflict) || errors.Is(err, domain.ErrAlreadyExists) {
 			return "", notificationReceipt{}, frameworkmcp.ToolError(err)
 		}
 		// A store can lose the result of its write. Only a visible, immutable

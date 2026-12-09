@@ -180,7 +180,8 @@ Acknowledge one before sending another. Acknowledgement has no trading effect.
 A successful call returns the server-assigned `id`. If Officer stored the
 message but could not confirm delivery and its receipts, the result also
 contains `status: "delivery_unconfirmed"`. Resending would create a new
-message. If storage cannot be confirmed, the tool reports an error with the
+message. A confirmed insert refusal returns an ordinary tool error.
+If storage cannot be confirmed, the tool reports an error with the
 attempted ID and `persistence_unknown`. Do not automatically resend it.
 
 Host channels must keep the AI-agent attribution visible in every summary

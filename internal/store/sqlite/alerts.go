@@ -29,9 +29,14 @@ import (
 	"go.openpit.dev/officer/framework/domain"
 	fwstore "go.openpit.dev/officer/framework/store"
 	"go.openpit.dev/officer/internal/store/relational"
+	sqlitedriver "modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 var _ alerts.Store = (*realmStore)(nil)
+
+// ErrAlertNotCreated identifies a write refused before commit.
+var ErrAlertNotCreated = errors.New("store: alert not created")
 
 // SupportsAgentMessageQuota reports whether this is the realm implementation
 // whose CreateAlert enforces the open-message limit in the insert itself.
@@ -85,8 +90,30 @@ func (r *realmStore) exportAlerts(ctx context.Context) ([]backup.ActionableAlert
 func (r *realmStore) CreateAlert(ctx context.Context, e alerts.Event) error {
 	db, err := r.db()
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrAlertNotCreated, err)
 	}
+	if e.Type != "agent_message" {
+		return insertAlert(ctx, db, e)
+	}
+	tx, err := beginTx(ctx, db, nil)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrAlertNotCreated, err)
+	}
+	if err := insertAlert(ctx, tx, e); err != nil {
+		// A trigger can RAISE(FAIL) after inserting. A successful rollback
+		// proves absence even then, without racing a concurrent acknowledgement.
+		if rollbackErr := tx.Rollback(); rollbackErr != nil {
+			return errors.Join(err, rollbackErr)
+		}
+		if errors.Is(err, domain.ErrConflict) || errors.Is(err, domain.ErrAlreadyExists) {
+			return err
+		}
+		return fmt.Errorf("%w: %w", ErrAlertNotCreated, err)
+	}
+	return tx.Commit()
+}
+
+func insertAlert(ctx context.Context, db sqlExecer, e alerts.Event) error {
 	// The count and insert share a SQLite write statement, including when a
 	// stdio process and the HTTP server publish against the same realm.
 	query := `INSERT INTO actionable_alert(external_id,type,at,source,payload)
@@ -96,7 +123,8 @@ func (r *realmStore) CreateAlert(ctx context.Context, e alerts.Event) error {
 	}
 	result, err := db.ExecContext(ctx, query, e.ID, e.Type, relational.TimeString(e.At), e.Source, string(e.Payload), e.ID)
 	if err != nil {
-		if isSQLiteUnique(err) {
+		var sqliteErr *sqlitedriver.Error
+		if errors.As(err, &sqliteErr) && sqliteErr.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE {
 			return fmt.Errorf("store: duplicate alert: %w", domain.ErrAlreadyExists)
 		}
 		return fmt.Errorf("store: create alert: %w", err)
