@@ -450,6 +450,7 @@ func standaloneSession(t *testing.T, mode string) (*frameworkapp.App, *sdkmcp.Cl
 	if err := officer.Register(b, cfg); err != nil {
 		t.Fatal(err)
 	}
+	b.SetSPAFactory(nil) // This fixture serves MCP without a dashboard bundle.
 	app, err := b.Build(ctx, slog.Default(), func(err error) { t.Errorf("fatal: %v", err) })
 	if err != nil {
 		t.Fatal(err)
