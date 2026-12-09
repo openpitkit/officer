@@ -60,7 +60,8 @@
       "description": "List trades with filters, including the trading-connection filter, sorting and paging."
     },
     "list_balances": {
-      "description": "List balances with account and asset filters, each position's unrealized P&L, and paging."
+      "description": "List balances with account and asset filters, each position's unrealized P&L, and paging.",
+      "title": "List balances"
     },
     "list_accounts": {
       "description": "List accounts with filters, including the trading-connection filter, sorting and paging."
@@ -94,6 +95,14 @@
     },
     "get_credential_storage": {
       "description": "Read whether stored credentials are sealed and which hold plaintext keys."
+    },
+    "list_market_data_quotes": {
+      "title": "List market data quotes",
+      "description": "Read quotes and freshness by market data connection."
+    },
+    "notify_operator": {
+      "title": "Notify operator",
+      "description": "Send a labelled AI agent message to the operator."
     }
   },
   "connect": {

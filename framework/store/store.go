@@ -817,6 +817,19 @@ func (f BalanceListFilter) Validate() error {
 	return nil
 }
 
+// BalanceSortKeys returns the supported balance row sort columns.
+func BalanceSortKeys() map[string]struct{} {
+	return map[string]struct{}{
+		"account":     {},
+		"asset":       {},
+		"available":   {},
+		"held":        {},
+		"incoming":    {},
+		"realizedPnl": {},
+		"updatedAt":   {},
+	}
+}
+
 // BalanceListRow is a balance row plus list-only data.
 type BalanceListRow struct {
 	Balance                 domain.Balance

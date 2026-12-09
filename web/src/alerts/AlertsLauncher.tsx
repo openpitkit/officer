@@ -254,6 +254,9 @@ function AlertsDrawer() {
                           {formatDateTime(alert.at)}
                         </span>
                       </span>
+                      {renderer?.badge && (
+                        <Badge variant="warn">{renderer.badge(t)}</Badge>
+                      )}
                       {!alert.read && (
                         <Badge variant="warn">{t("alerts:unreadLabel")}</Badge>
                       )}

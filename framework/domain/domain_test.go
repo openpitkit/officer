@@ -2302,6 +2302,7 @@ func TestEveryDomainSentinelIsRegistered(t *testing.T) {
 		"ErrInvalidRecoveryCode":        domain.ErrInvalidRecoveryCode,
 		"ErrLoosening":                  domain.ErrLoosening,
 		"ErrLimitExists":                domain.ErrLimitExists,
+		"ErrMarketDataNotConfigured":    domain.ErrMarketDataNotConfigured,
 		"ErrNoChange":                   domain.ErrNoChange,
 		"ErrNoDestination":              domain.ErrNoDestination,
 		"ErrNonReleaseArchive":          domain.ErrNonReleaseArchive,

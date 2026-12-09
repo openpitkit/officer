@@ -594,6 +594,8 @@ func DescribeErr(err error) PublicError {
 		return PublicError{http.StatusNotFound, "account_missing", err.Error()}
 	case errors.As(err, new(domain.AssetMissingError)):
 		return PublicError{http.StatusNotFound, "asset_missing", err.Error()}
+	case errors.Is(err, domain.ErrMarketDataNotConfigured):
+		return PublicError{http.StatusConflict, "market_data_not_configured", err.Error()}
 	case errors.Is(err, domain.ErrNotFound):
 		return PublicError{http.StatusNotFound, "not_found", err.Error()}
 	case errors.Is(err, domain.ErrLimitExists):

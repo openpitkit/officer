@@ -60,7 +60,8 @@
       "description": "Listar negócios com filtros, incluindo o filtro por conexão de negociação, ordenação e paginação."
     },
     "list_balances": {
-      "description": "Listar saldos com filtros por conta e ativo, o P&L não realizado de cada posição e paginação."
+      "description": "Listar saldos com filtros por conta e ativo, o P&L não realizado de cada posição e paginação.",
+      "title": "Listar saldos"
     },
     "list_accounts": {
       "description": "Listar contas com filtros, incluindo o filtro por conexão de negociação, ordenação e paginação."
@@ -94,6 +95,14 @@
     },
     "get_credential_storage": {
       "description": "Ler se as credenciais armazenadas estão criptografadas e quais contêm chaves em texto claro."
+    },
+    "list_market_data_quotes": {
+      "title": "Listar cotações",
+      "description": "Consultar as cotações e sua atualidade por conexão de dados de mercado."
+    },
+    "notify_operator": {
+      "title": "Notificar o operador",
+      "description": "Enviar ao operador uma mensagem identificada como escrita por um agente de IA."
     }
   },
   "connect": {

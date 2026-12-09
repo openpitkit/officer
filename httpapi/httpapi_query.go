@@ -410,16 +410,6 @@ var policySortKeys = map[string]struct{}{
 	"upperBound":   {},
 }
 
-var balanceSortKeys = map[string]struct{}{
-	"account":     {},
-	"asset":       {},
-	"available":   {},
-	"held":        {},
-	"incoming":    {},
-	"realizedPnl": {},
-	"updatedAt":   {},
-}
-
 var adjustmentSortKeys = map[string]struct{}{
 	"account":   {},
 	"asset":     {},
@@ -584,7 +574,7 @@ func balanceListFilterFromQuery(q url.Values) (store.BalanceListFilter, error) {
 	if err != nil {
 		return store.BalanceListFilter{}, err
 	}
-	sortSpec, err := sortSpecFromQuery(q, balanceSortKeys)
+	sortSpec, err := sortSpecFromQuery(q, store.BalanceSortKeys())
 	if err != nil {
 		return store.BalanceListFilter{}, err
 	}

@@ -60,7 +60,8 @@
       "description": "列出成交，支持筛选（包括按交易连接筛选）、排序和分页。"
     },
     "list_balances": {
-      "description": "列出余额，支持按账户和资产筛选、显示每个持仓的未实现盈亏和分页。"
+      "description": "列出余额，支持按账户和资产筛选、显示每个持仓的未实现盈亏和分页。",
+      "title": "列出余额"
     },
     "list_accounts": {
       "description": "列出账户，支持筛选（包括按交易连接筛选）、排序和分页。"
@@ -94,6 +95,14 @@
     },
     "get_credential_storage": {
       "description": "读取已保存的凭据是否已加密，以及哪些凭据以明文形式保存密钥。"
+    },
+    "list_market_data_quotes": {
+      "title": "列出行情报价",
+      "description": "按行情连接查看报价及其时效性。"
+    },
+    "notify_operator": {
+      "title": "通知操作员",
+      "description": "向操作员发送标明由智能体编写的消息。"
     }
   },
   "connect": {

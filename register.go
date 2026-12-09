@@ -167,6 +167,7 @@ func Register(b *frameworkapp.Builder, cfg Config) error {
 		sealReports   httpapi.SealReportSource
 		accessService *access.Service
 		alertService  *alerts.Service
+		quoteService  *fwbackend.Service
 		alertAccounts fwbackend.AccountRowReader
 		backupNode    node.Node
 		// Stays nil when a host replaces the service factory.
@@ -211,6 +212,7 @@ func Register(b *frameworkapp.Builder, cfg Config) error {
 		sealReports = reports
 		backupNode = n
 		resetHost, resetStore, resetControl = nil, nil, nil
+		quoteService = nil
 		host, supportedNode := n.(node.PnlResetHost)
 		provider, supportedStore := st.(jobs.StoreProvider)
 		if supportedNode && supportedStore {
@@ -246,6 +248,7 @@ func Register(b *frameworkapp.Builder, cfg Config) error {
 			tradingAccessAlertType(mixedTradingAccessAlert, "mixed trading access", alertAccountVisible),
 			tradingAccessAlertType(multipleLiveConnectionsAlert, "multiple live connections", alertAccountVisible),
 			orderAwaitingReviewType(alertAccountVisible, n),
+			agentMessageType(),
 		}, cfg.AlertTypes...)
 		alertService, err = alerts.New(alertState, alertTypes, cfg.AlertChannels)
 		if err != nil {
@@ -368,6 +371,7 @@ func Register(b *frameworkapp.Builder, cfg Config) error {
 			}
 			resetControl = control
 		}
+		quoteService = svc
 		return svc, nil
 	})
 	// A host that customises routes wraps b.RouteConfigBuilder(), so the
@@ -408,6 +412,10 @@ func Register(b *frameworkapp.Builder, cfg Config) error {
 			mcptools.RegisterAccountPnlResetTools(reg, resetControl)
 		}
 		mcptools.RegisterAlertTools(reg, alertService)
+		registerNotifyOperator(reg, alertService)
+		if quoteService != nil {
+			registerMarketDataQuotes(reg, quoteService)
+		}
 	})
 	b.SetSPAFactory(web.Dist)
 	return nil

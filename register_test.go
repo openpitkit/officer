@@ -319,8 +319,18 @@ func TestRegisterBuildUsesPopulatedMCPCatalog(t *testing.T) {
 	expected := frameworkmcp.NewToolRegistry()
 	mcptools.RegisterTools(expected, nil)
 	mcptools.RegisterAlertTools(expected, nil)
-	if len(commands) != len(expected.Descriptors())+1 {
-		t.Fatalf("ListMcpAccess returned %d commands, want %d", len(commands), len(expected.Descriptors())+1)
+	if len(commands) != len(expected.Descriptors())+3 {
+		t.Fatalf("ListMcpAccess returned %d commands, want %d", len(commands), len(expected.Descriptors())+3)
+	}
+
+	for _, tc := range []struct {
+		name     string
+		mutating bool
+	}{{"notify_operator", true}, {"list_market_data_quotes", false}} {
+		command, ok := findCommand(commands, tc.name)
+		if !ok || command.Command.Mutating != tc.mutating || command.Command.Protective || !command.Command.DefaultEnabled || !command.Enabled {
+			t.Fatalf("%s metadata = %+v, present=%t", tc.name, command, ok)
+		}
 	}
 
 	getAccount, ok := findCommand(commands, "get_account_state")

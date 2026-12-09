@@ -18,10 +18,15 @@
 package integration_test
 
 import (
+	"encoding/json"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"go.openpit.dev/officer/framework/backend"
 	"go.openpit.dev/officer/framework/domain"
@@ -251,4 +256,57 @@ func requireRejectReasonsInText(t *testing.T, isErr bool, text string, fragments
 			t.Errorf("text %q lacks %q", text, fragment)
 		}
 	}
+}
+
+func TestStandaloneQuotesTextCarriesStructuredContent(t *testing.T) {
+	app, session, _ := standaloneSession(t, "multi")
+	ctx := testCtx(t)
+	svc := app.Service()
+	for _, code := range []string{"BASE", "CASH"} {
+		if _, err := svc.CreateAsset(ctx, domain.Asset{Code: code}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	instance, err := svc.CreateMarketDataInstance(ctx, domain.MarketDataInstance{Provider: domain.MarketDataProviderBYO, Label: "Fixture", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.UpsertMarketDataInstrument(ctx, domain.MarketDataInstrument{Instance: instance.ExternalID, ExternalSymbol: "fixture", BaseAsset: "BASE", QuoteAsset: "CASH", ManualPrice: "2.5", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RestartMarketData(ctx); err != nil {
+		t.Fatal(err)
+	}
+	result, wire := callSessionTool(t, session, "list_market_data_quotes", map[string]any{"pair": map[string]string{"baseAsset": "BASE", "quoteAsset": "CASH"}})
+	requireNotToolError(t, result.IsError)
+	requireTextCarriesStructuredContent(t, "list_market_data_quotes", textContent(result.Content), wire)
+	var quotes struct {
+		Quotes []struct {
+			Status, Mark, AsOf string
+			Manual, Derived    bool
+		}
+	}
+	if err := json.Unmarshal(wire, &quotes); err != nil {
+		t.Fatal(err)
+	}
+	if len(quotes.Quotes) != 1 {
+		t.Fatalf("quotes = %s", wire)
+	}
+	q := quotes.Quotes[0]
+	if q.Status != "fresh" || q.Mark != "2.5" || q.AsOf == "" || !q.Manual || q.Derived {
+		t.Fatalf("quote = %s", wire)
+	}
+}
+func TestStandaloneNotificationTextCarriesStructuredContent(t *testing.T) {
+	_, session, _ := standaloneSession(t, "multi")
+	for _, field := range []string{"source", "principal", "id", "type"} {
+		_, err := session.CallTool(testCtx(t), &sdkmcp.CallToolParams{Name: "notify_operator", Arguments: map[string]string{"title": "Fixture", field: "test"}})
+		var invalid *jsonrpc.Error
+		if !errors.As(err, &invalid) || invalid.Code != jsonrpc.CodeInvalidParams {
+			t.Fatalf("undeclared %s = %v", field, err)
+		}
+	}
+	result, wire := callSessionTool(t, session, "notify_operator", map[string]string{"title": "Fixture message"})
+	requireNotToolError(t, result.IsError)
+	requireTextCarriesStructuredContent(t, "notify_operator", textContent(result.Content), wire)
 }

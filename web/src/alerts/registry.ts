@@ -35,6 +35,7 @@ export interface ActionableAlert {
  * denies resolving alerts, so a renderer that builds its controls from it
  * offers none. Payloads render as React text, never HTML. */
 export interface AlertRenderer {
+  badge?: (t: TFunction) => string;
   summary: (alert: ActionableAlert, t: TFunction) => string;
   Detail: ComponentType<{
     alert: ActionableAlert;

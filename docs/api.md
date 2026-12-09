@@ -310,7 +310,7 @@ records, per tool, what it does, whether it mutates state, and whether it is
 implemented - a catalogued name that is not implemented is listed but not
 callable.
 
-Non-mutating tools are enabled by default, and so is `send_paper_order`. Every
+The read-only tools, `send_paper_order` and `notify_operator` are enabled by default. Every
 other tool that changes state ships disabled, stays disabled until an operator
 enables it by name, and refuses the call while it is off. An operator can
 disable any tool by name.
@@ -400,6 +400,19 @@ with no fee account on a provider with unlinked fees while exactly one could
 before, as the connection's venue fees would then be skipped instead of
 debited; any other revoke, a disable and a label-only update pass.
 
+### Quotes by connection
+
+The standalone `list_market_data_quotes` tool reads each configured instrument
+and its applied synthetic inverse, optionally filtered by
+`pair: {baseAsset, quoteAsset}`. Each row identifies the connection, symbol
+and pair. A `fresh` or `stale` row carries the available decimal price fields,
+source and receipt timestamps, and source age in milliseconds. Disabled and
+unquoted instruments have no prices. `manual` identifies BYO data and
+`derived` identifies an inverse. Stale quotes are excluded from engine
+pricing. Use `check_order` for one order. With no enabled source the call
+returns `market_data_not_configured`. An unconfigured pair returns `not_found`.
+Operators are responsible for permission to provide their feeds to agents.
+
 ### List tools
 
 `list_orders`, `list_trades`, `list_balances`, `list_accounts` and `list_groups` are read-only
@@ -410,7 +423,15 @@ list returns, under the same key with the total:
 
 `list_balances` takes `account` and `asset` text matcher objects and the
 same `limit`/`page` defaults and caps as the other list tools. It applies
-the backend's account restriction. Its output uses the REST balance row,
+the backend's account restriction. In single-account mode an exact matcher
+for a different account returns `forbidden`. Other text matchers search
+within the selected account. The Positions rows include held-only and
+realized-P&L-only rows. Filter by exact `group`, decimal ranges `available`,
+`held`, `incoming`, denominated ranges `averageEntryPrice` and `realizedPnl`
+(`currency` and `range`), and the `updatedAt` time range.
+`includeUnsetRealizedPnl` and `includeHaltedRealizedPnl` require a P&L
+currency. Sort by account, asset, available, held, incoming, realizedPnl
+or updatedAt. Its output uses the REST balance row,
 including the request-time position valuation described below.
 
 ### Balance valuation
@@ -681,7 +702,7 @@ sends the confirmation.
 A venue-linked order is managed by its venue connection. Manual execution
 reports, confirm and cancel refuse it with `venue_order_managed`. Trading MCP
 tools follow the catalog rule above: `send_paper_order` ships enabled and
-every other mutating tool ships disabled.
+every other mutating trading tool ships disabled.
 
 Access to a connection is granted to an Officer account or an account group:
 `PUT` and `DELETE /trading/connections/{id}/access` take `account` or

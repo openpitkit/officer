@@ -39,5 +39,11 @@
   "unsupportedAction": "Esta acción no está registrada para la alerta.",
   "deliveryFailed": "Error de entrega: {{channel}}. La alerta sigue disponible aquí.",
   "markRead": "Marcar como leída",
-  "markUnread": "Marcar como no leída"
+  "markUnread": "Marcar como no leída",
+  "agentMessage": {
+    "summary": "Agente de IA: {{title}}",
+    "badge": "Agente de IA",
+    "detail": "Un agente de IA escribió este mensaje mediante MCP. Officer no lo ha verificado.",
+    "invalid": "Agente de IA: mensaje no válido"
+  }
 }
