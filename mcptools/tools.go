@@ -207,7 +207,7 @@ func RegisterTools(reg *frameworkmcp.ToolRegistry, src frameworkmcp.Source) {
 		listBalancesToolName,
 		"List balances",
 		listBalancesToolDescription,
-		"List balances with account and asset filters, each position's unrealized P&L, and paging.",
+		"Filter Positions by account, group, asset, amounts or update time. Sort and page through matching rows, including those with only held funds or only realized P&L. Positions show unrealized P&L when available.",
 		false,
 		false,
 		true,

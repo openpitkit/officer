@@ -109,7 +109,7 @@ func TestCatalogParity(t *testing.T) {
 		{
 			Name:             "list_balances",
 			Title:            "List balances",
-			AgentDescription: "List balances with account and asset filters, each position's unrealized P&L, and paging.",
+			AgentDescription: "Filter Positions by account, group, asset, amounts or update time. Sort and page through matching rows, including those with only held funds or only realized P&L. Positions show unrealized P&L when available.",
 			Mutating:         false, Protective: false, Implemented: true, DefaultEnabled: true,
 		},
 		{
