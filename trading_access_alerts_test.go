@@ -32,6 +32,7 @@ import (
 	"testing"
 	"time"
 
+	"go.openpit.dev/officer/accountmode"
 	"go.openpit.dev/officer/framework/alerts"
 	frameworkapp "go.openpit.dev/officer/framework/app"
 	"go.openpit.dev/officer/framework/auth"
@@ -48,7 +49,6 @@ import (
 	httpx "go.openpit.dev/officer/framework/web/httpapi"
 	"go.openpit.dev/officer/internal/access"
 	"go.openpit.dev/officer/internal/access/accesstest"
-	"go.openpit.dev/officer/internal/accountmode"
 )
 
 type mixedAlertQuoteSink struct {

@@ -15,16 +15,21 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-// Package accountmode is Pit Officer's account mode: whether control-plane
-// clients see and choose accounts (multi-account mode, today's behaviour) or
+// Package accountmode defines the account mode of one realm: whether
+// control-plane clients see and choose accounts (multi-account mode) or
 // every client request acts on one default account (single-account mode), so
 // a client may omit the account from request bodies, query parameters and MCP
 // inputs; a REST route that carries the account in its path still takes the
-// default account's code there. The mode is a realm setting. Load reads it
-// once, when the process starts, and builds the account scope the composition
-// installs for the life of the process; Apply stores a change, which takes
-// effect when the process next starts. Until the first-run setup is complete
-// ApplyDuringSetup puts a stored change into effect at once instead.
+// default account's code there.
+//
+// Load reads the stored mode through the realm's node and builds its strategy
+// with NewStrategy over backend.EveryAccount. A composition with its own inner
+// scope, for example one that narrows the realm per caller, builds the
+// strategy with NewStrategy from the realm's effective features. Officer
+// serves one realm and calls Load once at process start. Apply stores a change
+// that takes effect when the composition next loads the realm (in Officer, at
+// the next start). Until the first-run setup is complete, ApplyDuringSetup
+// puts a stored change into effect at once.
 package accountmode
 
 import (
@@ -64,12 +69,16 @@ const singlePrefix = ModeSingle + ":"
 // mode is chosen while no account exists.
 const defaultAccount domain.AccountID = "default"
 
-// Load reads the stored account mode once, when the process starts, and
-// returns the account scope the composition installs for the life of the
-// process. It answers as backend.EveryAccount when no mode is chosen or the
-// mode is ModeMulti, as the single-account scope of the stored default account
-// when it is ModeSingle. A stored choice no start accepts - an unknown mode, or
-// single-account mode without an account - fails the start.
+// Load reads the stored account mode through the realm's node n. Each call
+// returns an independent Scope for that realm, which the composition installs
+// when it builds the realm's service. Load builds the strategy with
+// NewStrategy over backend.EveryAccount. A composition with its own inner
+// scope builds its strategy with NewStrategy from the realm's effective
+// features. Officer calls Load at process start for its one realm. The scope
+// answers as backend.EveryAccount when no mode is chosen or the mode is
+// ModeMulti, and as the single-account scope of the stored default account
+// when it is ModeSingle. An unknown stored mode or single-account mode
+// without a valid account code fails the load and, in Officer, the start.
 //
 // In single-account mode a default account that no longer exists (a backup
 // restore or a database edit removed it) is recreated through the node,
@@ -84,8 +93,12 @@ func Load(ctx context.Context, n node.Node) (*Scope, error) {
 			return nil, err
 		}
 	}
+	strategy, err := NewStrategy(features, backend.EveryAccount{})
+	if err != nil {
+		return nil, fmt.Errorf("accountmode: build strategy: %w", err)
+	}
 	scope := &Scope{}
-	scope.set(scopeOf(features))
+	scope.set(strategy)
 	return scope, nil
 }
 
@@ -114,17 +127,37 @@ func ensureDefaultAccount(
 	return nil
 }
 
-// scopeOf is the account scope that enforces features.
-func scopeOf(features backend.AccountFeatures) backend.AccountScope {
-	if features.Accounts() {
-		return backend.EveryAccount{}
+// NewStrategy returns an account scope that enforces features over inner.
+// When features.Accounts() is true (multi-account mode), it returns inner
+// itself. In single-account mode, the mode's rule runs first and then inner,
+// while the system caller goes straight to inner. Lists intersect the account
+// sets allowed by the mode and by inner.
+//
+// Inner must be a usable non-nil strategy. The constructor checks only for
+// a nil interface, so a typed nil is the caller's responsibility.
+//
+// A composition whose scope narrows a realm per caller passes it as inner.
+// Officer's Load passes backend.EveryAccount{}.
+func NewStrategy(
+	features backend.AccountFeatures, inner backend.AccountScope,
+) (backend.AccountScope, error) {
+	if inner == nil {
+		return nil, errors.New("accountmode: nil inner account scope")
 	}
-	return singleAccount{account: features.Account}
+	return scopeOf(features, inner), nil
 }
 
-// Scope is the account scope of the running process: it answers as the scope
-// of the mode it holds. Load builds it, and only ApplyDuringSetup switches it,
-// so it holds one mode for the life of the process once setup is complete.
+// scopeOf is the account scope that enforces features over a usable inner.
+func scopeOf(features backend.AccountFeatures, inner backend.AccountScope) backend.AccountScope {
+	if features.Accounts() {
+		return inner
+	}
+	return singleAccount{account: features.Account, inner: inner}
+}
+
+// Scope is the account scope of one loaded realm. It answers as the scope of
+// the mode it holds. Load builds it, and only ApplyDuringSetup switches it,
+// so it holds one mode for the life of that load once setup is complete.
 type Scope struct {
 	current atomic.Pointer[heldScope]
 }
@@ -186,24 +219,25 @@ func (s *Scope) ManageAccounts(caller domain.Caller) error {
 	return s.held().ManageAccounts(caller)
 }
 
-// settings reads realm settings: the node provides it at start, and the
-// running control plane on a mode switch.
+// settings reads one realm's settings, through its node or through the realm
+// composition's control plane.
 type settings interface {
 	Setting(ctx context.Context, key string) (string, bool, error)
 }
 
-// Chosen reports whether a valid account mode is stored, without creating
-// the default account a single-account mode may need.
+// Chosen reports whether the realm has a valid stored account mode, without
+// creating the default account a single-account mode may need. A choice no
+// load accepts returns an error.
 func Chosen(ctx context.Context, s settings) (bool, error) {
 	state, _, err := readStored(ctx, s)
 	return state.Mode != nil, err
 }
 
 // readStored reads the stored mode choice into a State's Mode and, under
-// ModeSingle, Account, and returns it with the account features a process
-// started with that choice enforces: every account when no mode is chosen or
-// the mode is ModeMulti, the stored default account when it is ModeSingle. A
-// choice no start accepts is an error naming its setting.
+// ModeSingle, Account, and returns it with the account features a realm loaded
+// with that choice enforces: every account when no mode is chosen or the mode
+// is ModeMulti, the stored default account when it is ModeSingle. A choice no
+// load accepts returns an error naming its setting.
 func readStored(
 	ctx context.Context, s settings,
 ) (State, backend.AccountFeatures, error) {
@@ -240,21 +274,19 @@ func readStored(
 	}
 }
 
-// singleAccount is the account scope of single-account mode. A client request
-// acts on the default account alone: an omitted account is that account and
-// another one is refused, lists return only its rows and the rows of no
-// account, a resource of another account is reported as absent, account
-// groups are not accepted, and the account set cannot change. The system
-// caller (venue processing) acts on any account exactly as under
-// backend.EveryAccount.
+// singleAccount applies single-account mode before the inner scope. A client
+// acts on the default account, and lists intersect the mode's account set with
+// the inner scope's restriction. Resources owned by another account appear
+// absent. The mode refuses named groups and changes to the account set. The
+// system caller (venue processing) goes straight to the inner scope.
 type singleAccount struct {
 	account domain.AccountID
+	inner   backend.AccountScope
 }
 
 var _ backend.AccountScope = singleAccount{}
 
-// isSystem reports whether caller is the system caller, which the scope
-// answers exactly as backend.EveryAccount does.
+// isSystem reports whether caller goes straight to the inner scope.
 func isSystem(caller domain.Caller) bool {
 	return caller.Source == domain.SourceSystem
 }
@@ -264,67 +296,97 @@ func (s singleAccount) Features() backend.AccountFeatures {
 	return backend.AccountFeatures{Account: s.account}
 }
 
-// Account resolves an omitted account and the default account itself to the
-// default account, and refuses any other.
+// Account resolves an omitted or default account to the default and requires
+// the inner scope to accept it as is. The mode refuses any other client account.
 func (s singleAccount) Account(
 	caller domain.Caller, requested domain.AccountID,
 ) (domain.AccountID, error) {
 	if isSystem(caller) {
-		return backend.EveryAccount{}.Account(caller, requested)
+		return s.inner.Account(caller, requested)
 	}
 	if err := s.accepts(requested); err != nil {
 		return "", err
 	}
+	got, err := s.inner.Account(caller, s.account)
+	if err != nil {
+		return "", err
+	}
+	if got != s.account {
+		return "", errors.New("accountmode: inner account scope changed the default account")
+	}
 	return s.account, nil
 }
 
-// MissingAccount keeps a policy the client sent, which the backend validates;
-// an omitted one is reject, as the default account always exists.
+// MissingAccount keeps the client's policy for the backend to validate and
+// uses reject when the client omits it, as the default account always exists.
+// The inner scope must accept that policy as is.
 func (s singleAccount) MissingAccount(
 	caller domain.Caller, requested domain.MissingAccountPolicy,
 ) (domain.MissingAccountPolicy, error) {
 	if isSystem(caller) {
-		return backend.EveryAccount{}.MissingAccount(caller, requested)
+		return s.inner.MissingAccount(caller, requested)
 	}
-	if requested != "" {
-		return requested, nil
+	policy := requested
+	if policy == "" {
+		policy = domain.MissingAccountReject
 	}
-	return domain.MissingAccountReject, nil
+	got, err := s.inner.MissingAccount(caller, policy)
+	if err != nil {
+		return "", err
+	}
+	if got != policy {
+		return "", errors.New("accountmode: inner account scope changed the missing-account policy")
+	}
+	return policy, nil
 }
 
-// List restricts every client list to the default account and the rows of no
-// account; a list narrowed to another account is refused.
+// List refuses other named accounts and passes the original request to the
+// inner scope. It intersects that restriction with the default account and
+// returns rows of no account only if the inner scope allows them.
 func (s singleAccount) List(
 	caller domain.Caller, requested domain.AccountID,
 ) (domain.AccountRestriction, error) {
 	if isSystem(caller) {
-		return backend.EveryAccount{}.List(caller, requested)
+		return s.inner.List(caller, requested)
 	}
 	if err := s.accepts(requested); err != nil {
 		return domain.AccountRestriction{}, err
 	}
-	return domain.AccountRestriction{Account: s.account, IncludeUnowned: true}, nil
+	r, err := s.inner.List(caller, requested)
+	if err != nil {
+		return domain.AccountRestriction{}, err
+	}
+	selection := r.Selection
+	if r.Account != "" && r.Account != s.account {
+		selection = &domain.AccountSelection{}
+	}
+	return domain.AccountRestriction{
+		Account:        s.account,
+		Selection:      selection,
+		IncludeUnowned: !r.Restricted() || r.IncludeUnowned,
+	}, nil
 }
 
-// Visible shows a client the resources of the default account and of no
-// account. Any other is reported as absent, without naming its account.
+// Visible asks the inner scope about resources of the default account and of
+// no account. Other resources appear absent, without naming their account.
 func (s singleAccount) Visible(caller domain.Caller, owner domain.AccountID) error {
 	if isSystem(caller) {
-		return backend.EveryAccount{}.Visible(caller, owner)
+		return s.inner.Visible(caller, owner)
 	}
 	if owner == "" || owner == s.account {
-		return nil
+		return s.inner.Visible(caller, owner)
 	}
 	return domain.ErrNotFound
 }
 
-// Group refuses every account group a client names.
+// Group refuses every account group a client names and passes an omitted
+// group to the inner scope.
 func (s singleAccount) Group(caller domain.Caller, requested string) error {
 	if isSystem(caller) {
-		return backend.EveryAccount{}.Group(caller, requested)
+		return s.inner.Group(caller, requested)
 	}
 	if requested == "" {
-		return nil
+		return s.inner.Group(caller, requested)
 	}
 	return domain.NewValidationError(
 		"/accountGroup", "single_account_mode",
@@ -332,10 +394,11 @@ func (s singleAccount) Group(caller domain.Caller, requested string) error {
 	)
 }
 
-// ManageAccounts refuses every client change of the account set.
+// ManageAccounts refuses every client change of the account set before the
+// inner scope is consulted.
 func (s singleAccount) ManageAccounts(caller domain.Caller) error {
 	if isSystem(caller) {
-		return backend.EveryAccount{}.ManageAccounts(caller)
+		return s.inner.ManageAccounts(caller)
 	}
 	return fmt.Errorf(
 		"the account set cannot be changed in single-account mode: %w",
@@ -365,7 +428,8 @@ type Request struct {
 	Account string `json:"account"`
 }
 
-// State is the stored mode choice and what the running process enforces.
+// State is a realm's stored mode choice and the account features its
+// composition currently enforces.
 type State struct {
 	// Mode is the stored mode; nil when none is chosen yet, which behaves as
 	// ModeMulti.
@@ -373,30 +437,34 @@ type State struct {
 	// Account is the stored default account; empty unless the stored mode is
 	// ModeSingle.
 	Account string
-	// Features is what this running process enforces: the running
-	// composition's account features.
+	// Features is the account features the realm's composition enforces now.
 	Features backend.AccountFeatures
-	// RestartRequired reports that the stored choice enforces other account
-	// features than the running process does: it takes effect after a
-	// restart.
+	// RestartRequired reports that the stored choice enforces different
+	// account features from the realm's composition now. The choice takes
+	// effect when the composition next loads the realm (in Officer, after
+	// a restart).
 	RestartRequired bool
-	// Live reports that the running process puts a choice stored now into
-	// effect at once, with no restart: only while the first-run setup is
-	// open, in a composition whose scope ApplyDuringSetup switches. Read
-	// leaves it false.
+	// Live reports that the realm's composition puts a choice stored now
+	// into effect at once. This requires first-run setup to be open and a
+	// scope ApplyDuringSetup can switch. Read leaves it false.
 	Live bool
 }
 
-// mu serialises Apply and ApplyDuringSetup as a whole, each with the state it
-// answers. Both read the account set, may create the default account, and only
-// then store the choice, so two concurrent requests for single-account mode
-// could otherwise both find no account and both try to create it. A
-// process-local lock is enough: they run only in the serving process - no MCP
-// tool switches the mode.
+// mu serialises Apply and ApplyDuringSetup, including the state each returns,
+// across every realm this process serves. Both can read the account set and
+// create the default account before storing the choice. Two concurrent
+// single-account requests could otherwise both find no account and try to
+// create it. A process-local lock suffices for Officer, whose one serving
+// process alone changes the mode. No MCP tool switches it.
+//
+// Load does not take mu. A composition that changes one realm's mode from
+// several processes, or reloads a realm while its mode may change, must order
+// those calls itself.
 var mu sync.Mutex
 
-// Read returns the stored mode choice and what the running process, served by
-// cp, enforces.
+// Read returns a realm's stored mode choice and compares it with the account
+// features cp enforces now. cp must be the realm composition's control plane,
+// carrying the realm's current account scope and covering the whole realm.
 func Read(ctx context.Context, cp backend.ControlPlane) (State, error) {
 	state, stored, err := readStored(ctx, cp)
 	if err != nil {
@@ -407,18 +475,23 @@ func Read(ctx context.Context, cp backend.ControlPlane) (State, error) {
 	return state, nil
 }
 
-// Apply stores the mode choice req asks for through cp, the running
-// composition's control plane, under the caller in ctx. The choice takes
-// effect when the process next starts: the running account scope never
-// changes. Apply returns the stored state; a refused request stores nothing.
+// Apply stores the mode choice req asks for through cp under the caller in
+// ctx. cp must be the realm composition's control plane, carrying the realm's
+// current account scope and no narrower restriction of its own, so that in
+// multi-account mode it lists every account of the realm. A control plane
+// narrowed to part of the realm can pick the wrong default account.
 //
-// ModeMulti stores no default account. ModeSingle, in a process that
-// runs multi-account mode, takes the named account, which must exist (else
-// domain.AccountMissingError); with none named it takes the one existing
-// account, or creates the account "default" when there is none, and refuses
-// to choose among several. In a
-// process that already runs single-account mode only its own default account
-// is accepted: changing it needs multi-account mode in effect first.
+// The choice takes effect when the composition next loads the realm (in
+// Officer, at the next start). Apply returns the stored state and leaves the
+// current scope in place. A refused request stores nothing.
+//
+// ModeMulti stores no default account. ModeSingle, in a realm running
+// multi-account mode, takes the named account, which must exist (else
+// domain.AccountMissingError). With none named it takes the one existing
+// account, creates the account "default" when there is none, or refuses to
+// choose among several. A realm already running single-account mode accepts
+// only its own default account. Changing it needs multi-account mode in
+// effect first.
 func Apply(ctx context.Context, cp backend.ControlPlane, req Request) (State, error) {
 	mu.Lock()
 	defer mu.Unlock()
@@ -479,17 +552,22 @@ type SetupGate interface {
 	WhileInSetup(fn func() error) error
 }
 
-// ApplyDuringSetup is Apply, which also puts the stored choice into effect at
-// once while gate holds the first-run setup open: it switches scope, the
-// running process's account scope, so no restart is needed, and answers with
-// State.Live set. Once setup is complete it is Apply alone.
+// ApplyDuringSetup is Apply with a live switch while gate holds the realm's
+// first-run setup open. It switches scope and answers with State.Live set.
+// Once setup is complete it is Apply alone.
+//
+// As for Apply, cp must be the realm composition's control plane, carrying
+// its current account scope and no narrower restriction of its own. scope
+// must be the scope installed in cp from Load over that realm's node, and
+// gate must be that composition's setup gate. Mixing realms could store the
+// choice in one realm and switch the scope in another.
 //
 // Switching while a request runs is safe only because setup refuses every
-// client: the system caller left running acts on any account under either
-// mode's scope. The gate also serialises every switch, and the scope and the
-// answer both take the choice as it was written, with no read back that could
-// fail after the write, so the scope and the stored choice never part and the
-// answer describes this request's own switch.
+// client of the realm. The system caller still acts on any account in the
+// realm under either mode's scope. The gate serialises each switch. The
+// scope and the answer both take the choice as it was written, with no read
+// back that could fail after the write, so the scope and the stored choice
+// never part and the answer describes this request's own switch.
 func ApplyDuringSetup(
 	ctx context.Context, cp backend.ControlPlane, scope *Scope, gate SetupGate,
 	req Request,
@@ -502,7 +580,7 @@ func ApplyDuringSetup(
 		if err != nil {
 			return err
 		}
-		scope.set(scopeOf(stored))
+		scope.set(scopeOf(stored, backend.EveryAccount{}))
 		mode := req.Mode
 		state = State{
 			Mode:     &mode,

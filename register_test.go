@@ -53,6 +53,7 @@ import (
 	"go.openpit.dev/openpit/pretrade/policies"
 	"go.openpit.dev/openpit/reject"
 
+	"go.openpit.dev/officer/accountmode"
 	frameworkapp "go.openpit.dev/officer/framework/app"
 	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/backend"
@@ -70,7 +71,6 @@ import (
 	"go.openpit.dev/officer/httpapi"
 	"go.openpit.dev/officer/internal/access"
 	"go.openpit.dev/officer/internal/access/accesstest"
-	"go.openpit.dev/officer/internal/accountmode"
 	"go.openpit.dev/officer/internal/apitest"
 	"go.openpit.dev/officer/internal/nonrelease"
 	"go.openpit.dev/officer/internal/store/sqlite"
