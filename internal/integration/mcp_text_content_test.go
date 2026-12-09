@@ -330,12 +330,10 @@ func TestStandaloneNotificationTextCarriesStructuredContent(t *testing.T) {
 func TestStandaloneNotificationPublication(t *testing.T) {
 	for _, tc := range []struct {
 		name, table, status, outcome string
-		stored                       bool
 	}{
-		{"normal delivery", "", "", "Notification stored.", true},
-		{"channel failure", "alert_delivery", "delivery_unconfirmed", "Notification stored. Delivery or its receipt is unconfirmed.", true},
-		{"receipt failure", "audit", "delivery_unconfirmed", "Notification stored. Delivery or its receipt is unconfirmed.", true},
-		{"creation failure", "actionable_alert", "persistence_unknown", "Could not confirm storage", false},
+		{"normal delivery", "", "", "Notification stored."},
+		{"channel failure", "alert_delivery", "delivery_unconfirmed", "Notification stored. Delivery or its receipt is unconfirmed."},
+		{"receipt failure", "audit", "delivery_unconfirmed", "Notification stored. Delivery or its receipt is unconfirmed."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, session, path := standaloneSession(t, "multi")
@@ -364,7 +362,7 @@ func TestStandaloneNotificationPublication(t *testing.T) {
 			if tc.table == "" && string(wire) != `{"id":"`+receipt.ID+`"}` {
 				t.Fatalf("normal receipt changed: %s", wire)
 			}
-			if result.IsError == tc.stored || domain.ValidateExternalID(receipt.ID) != nil || receipt.Status != tc.status ||
+			if result.IsError || domain.ValidateExternalID(receipt.ID) != nil || receipt.Status != tc.status ||
 				!strings.Contains(message, receipt.ID) || strings.Contains(message, "fixture private error") {
 				t.Fatalf("isError=%t, receipt=%s, text=%q", result.IsError, wire, message)
 			}
@@ -373,8 +371,38 @@ func TestStandaloneNotificationPublication(t *testing.T) {
 				t.Fatalf("unexpected publication outcome in %q", message)
 			}
 			detail, body := callSessionTool(t, session, "get_alert", map[string]string{"id": receipt.ID})
-			if detail.IsError == tc.stored || tc.stored && !strings.Contains(string(body), "Fixture message") {
+			if detail.IsError || !strings.Contains(string(body), "Fixture message") {
 				t.Fatalf("get_alert isError=%t, body=%s", detail.IsError, body)
+			}
+		})
+	}
+}
+
+func TestStandaloneNotificationInsertRefused(t *testing.T) {
+	for _, tc := range []struct{ timing, action string }{{"BEFORE", "ABORT"}, {"AFTER", "FAIL"}} {
+		t.Run(tc.timing+" "+tc.action, func(t *testing.T) {
+			_, session, path := standaloneSession(t, "multi")
+			db, err := sql.Open("sqlite", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := db.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			_, err = db.ExecContext(t.Context(), "CREATE TRIGGER refuse "+tc.timing+" INSERT ON actionable_alert "+
+				"BEGIN SELECT RAISE("+tc.action+", 'fixture private error'); END")
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, wire := callSessionTool(t, session, "notify_operator", map[string]string{"title": "Fixture message"})
+			if !result.IsError || textContent(result.Content) != "internal: internal error" || string(wire) != `{"id":""}` {
+				t.Fatalf("refusal: isError=%t, receipt=%s, text=%q", result.IsError, wire, textContent(result.Content))
+			}
+			var count int
+			if err := db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM actionable_alert WHERE type='agent_message'").Scan(&count); err != nil || count != 0 {
+				t.Fatalf("stored agent messages=%d, err=%v", count, err)
 			}
 		})
 	}
