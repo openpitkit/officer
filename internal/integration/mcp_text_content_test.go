@@ -314,13 +314,13 @@ func TestStandaloneNotificationTextCarriesStructuredContent(t *testing.T) {
 
 func TestStandaloneNotificationPublication(t *testing.T) {
 	for _, tc := range []struct {
-		name, table, status string
-		stored              bool
+		name, table, status, outcome string
+		stored                       bool
 	}{
-		{"normal delivery", "", "", true},
-		{"channel failure", "alert_delivery", "delivery_unconfirmed", true},
-		{"receipt failure", "audit", "delivery_unconfirmed", true},
-		{"creation failure", "actionable_alert", "persistence_unknown", false},
+		{"normal delivery", "", "", "Notification stored.", true},
+		{"channel failure", "alert_delivery", "delivery_unconfirmed", "Notification stored. Delivery or its receipt is unconfirmed.", true},
+		{"receipt failure", "audit", "delivery_unconfirmed", "Notification stored. Delivery or its receipt is unconfirmed.", true},
+		{"creation failure", "actionable_alert", "persistence_unknown", "Could not confirm storage", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, session, path := standaloneSession(t, "multi")
@@ -328,7 +328,11 @@ func TestStandaloneNotificationPublication(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer db.Close()
+			defer func() {
+				if err := db.Close(); err != nil {
+					t.Errorf("close %s: %v", path, err)
+				}
+			}()
 			if tc.table != "" {
 				_, err := db.ExecContext(t.Context(), "CREATE TRIGGER refuse BEFORE INSERT ON "+tc.table+
 					" BEGIN SELECT RAISE(ABORT, 'fixture private error'); END")
@@ -349,8 +353,9 @@ func TestStandaloneNotificationPublication(t *testing.T) {
 				!strings.Contains(message, receipt.ID) || strings.Contains(message, "fixture private error") {
 				t.Fatalf("isError=%t, receipt=%s, text=%q", result.IsError, wire, message)
 			}
-			if tc.table != "" && !strings.Contains(message, "Do not resend") {
-				t.Fatalf("missing retry guidance in %q", message)
+			if !strings.Contains(message, tc.outcome) ||
+				tc.table != "" && !strings.Contains(message, "Resending risks a duplicate.") {
+				t.Fatalf("unexpected publication outcome in %q", message)
 			}
 			detail, body := callSessionTool(t, session, "get_alert", map[string]string{"id": receipt.ID})
 			if detail.IsError == tc.stored || tc.stored && !strings.Contains(string(body), "Fixture message") {
@@ -367,7 +372,7 @@ func TestStandaloneNotificationQuotaRefusal(t *testing.T) {
 		requireNotToolError(t, result.IsError)
 	}
 	result, _ := callSessionTool(t, session, "notify_operator", map[string]string{"title": "Overflow"})
-	if !result.IsError || !strings.HasPrefix(textContent(result.Content), "conflict:") || !strings.Contains(textContent(result.Content), "acknowledge") {
+	if !result.IsError || !strings.HasPrefix(textContent(result.Content), "conflict: agent alert not created") || !strings.Contains(textContent(result.Content), "acknowledge") {
 		t.Fatalf("quota refusal = %+v", result)
 	}
 }
