@@ -695,16 +695,13 @@ export interface CheckReject {
 }
 
 /** Would-be account block from a pre-trade check. */
-export interface CheckWouldBlock {
-  account: string;
-  policy: string;
-  code: string;
-  reason: string;
-  details: string;
-}
+export type CheckWouldBlock = ExecutionBlock;
 
 /** Result of a POST /orders/check dry-run (mirrors the checkDTO wire shape). */
 export interface CheckResult {
+  verdict: SignedApproval["verdict"];
+  /** True when a submission with this review verdict would reserve funds. */
+  held: boolean;
   passed: boolean;
   rejects: CheckReject[];
   reviews: ReviewMark[];
@@ -1349,6 +1346,7 @@ export type SigningKeyFormat = "pem-pkcs8" | "openssh" | "raw-base64";
 /** One signing key entry (mirrors the signingKeyDTO wire shape). PrivateKey is
  *  never present in any DTO. */
 export interface SigningKey {
+  alg: "ed25519";
   keyId: string;
   fingerprint: string;
   createdAt: string;
@@ -1361,11 +1359,9 @@ export interface SigningKeysStatus {
   eSignEnabled: boolean;
 }
 
-/** Response for generate/import: the new key entry plus its exported public key
- *  in the default (pem-pkcs8) format. */
+/** Generate and import return metadata. Export fetches the key separately. */
 export interface SigningKeyResult {
   key: SigningKey;
-  publicKey: string;
 }
 
 // --- Per-event attestation / reproduction ---
@@ -1390,7 +1386,7 @@ export type AttestationRequestType =
 export interface PublicKeyMaterial {
   /** UUID of the signing key this material was resolved by. */
   keyId: string;
-  alg: ApprovalAlg;
+  alg: "ed25519";
   /** Export format of `key` (pem-pkcs8 | openssh | raw-base64). */
   format: SigningKeyFormat;
   /** The public key encoded in `format`. */
@@ -1441,13 +1437,7 @@ export interface SignedApprovalResponse {
 }
 
 /** One engine-recorded account block bound in the attestation payload result. */
-export interface AttestationBlock {
-  account: string;
-  policy: string;
-  code: string;
-  reason: string;
-  details: string;
-}
+export type AttestationBlock = ExecutionBlock;
 
 /** The recorded result section bound in the attestation payload, present for
  *  request types carrying a result beyond the submit verdict. */
@@ -1482,16 +1472,9 @@ export interface EventReproductionRequest {
   result: AttestationResult | null;
 }
 
-/** The execution-report facet of a reproduction response: the recorded result
- *  plus the signed attestation the robot received verbatim. */
-export interface ExecutionReportResponse {
-  id: string;
-  blocks: AttestationBlock[];
-  outcomes: ExecutionOutcome[];
-  signedAttestation: string;
-  attestationKeyId: string;
-  signed: boolean;
-}
+/** Reproduction carries the signed blocks. Per-asset outcomes appear only
+ *  in the original live response. */
+export type ExecutionReportResponse = ExecutionReportResult;
 
 /** The confirm / cancel facet of a reproduction response: the resolved order plus
  *  the signed attestation the robot received verbatim. */
@@ -1503,9 +1486,9 @@ export interface OrderMutationResponse {
   signed: boolean;
 }
 
-/** The exact type-specific API response the robot received for the attested
- *  request. Exactly one facet is populated, matching the request type. The signed
- *  envelope inside each facet is carried verbatim. */
+/** One reconstructed response facet with the original envelope. Execution
+ *  reports omit per-asset outcomes. Review approval and force return only
+ *  the decision. Alert failures are not part of the attestation. */
 export interface EventReproductionResponse {
   submitResponse: SignedApprovalResponse | null;
   executionReport: ExecutionReportResponse | null;
@@ -1541,7 +1524,7 @@ export interface EventReproduction {
   attestation: EventAttestation | null;
   /** The request bound in the attestation payload, or null when unattested. */
   request: EventReproductionRequest | null;
-  /** The exact type-specific API response, or null when unattested. */
+  /** The reconstructed response, or null when unavailable. */
   response: EventReproductionResponse | null;
   /** The exact signed bytes (canonical JSON), or null when absent/undecodable. */
   canonicalApproval: string | null;

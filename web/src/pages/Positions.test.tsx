@@ -4380,27 +4380,6 @@ describe("short proceeds", () => {
     for (const mock of [balances.reload, history.reload, createAdjustmentMock])
       expect(mock).toHaveBeenCalledTimes(1);
   });
-  it("warns when an ordinary 201 has no decision", async () => {
-    const user = userEvent.setup();
-    const { ui, balances, history } = await editor("inline", user);
-    userField(amount(ui), "");
-    userField(ui.getByLabelText("Available adjustment amount"), "1");
-    const body = {
-      ...base,
-      balance: { mode: "absolute", value: "1" },
-    } as const;
-    createAdjustmentMock.mockResolvedValueOnce({
-      ...acceptedAdjustment(body),
-      accepted: undefined,
-    });
-    await user.click(submit(ui));
-    expected(body);
-    expect(
-      ui.getByText(/Outcome unknown.*Bucks McMoneyface.*AAPL/),
-    ).toBeVisible();
-    for (const mock of [balances.reload, history.reload])
-      expect(mock).toHaveBeenCalledTimes(1);
-  });
   const path = `/app/api/v1/accounts/${encodeURIComponent(account.code)}/adjustments?missingAccount=reject&missingAsset=reject`;
   for (const kind of ["inline", "clone", "close"]) {
     it.each([

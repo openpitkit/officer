@@ -30,6 +30,7 @@ const status: SigningKeysStatus = {
   keys: [
     {
       keyId: "panel-key-id",
+      alg: "ed25519",
       fingerprint: "ab:cd:ef:01",
       createdAt: "2026-01-01T00:00:00Z",
       active: true,

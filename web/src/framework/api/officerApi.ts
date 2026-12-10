@@ -20,7 +20,6 @@ import { ApiError, type ApiClient } from "./createApiClient";
 import type {
   AlertFailure,
   Account,
-  AccountBlockSource,
   AccountListFilters,
   AccountLimits,
   Adjustment,
@@ -48,7 +47,6 @@ import type {
   BusinessCsvExportFilters,
   CheckReject,
   CheckResult,
-  CheckWouldBlock,
   ConfirmOrderReviewResponse,
   Commission,
   FrameworkCredentialStorage,
@@ -97,7 +95,6 @@ import type {
   McpCommand,
   NodeHealth,
   SignedApprovalResponse,
-  AttestationBlock,
   AttestationResult,
   EventAttestation,
   SubmitMode,
@@ -105,7 +102,6 @@ import type {
   EventReproductionESign,
   EventReproductionRequest,
   EventReproductionResponse,
-  ExecutionReportResponse,
   Order,
   OrderEvent,
   OrderListFilters,
@@ -238,8 +234,15 @@ function parseGoDurationSeconds(value: string): number | null {
   return total;
 }
 
-function asBool(v: unknown): boolean {
-  return v === true;
+function requireBooleanField(obj: Json, name: string): boolean {
+  const value = obj[name];
+  if (typeof value !== "boolean") {
+    throw new ApiError(
+      `Invalid or missing ${name} in the API response`,
+      "internal",
+    );
+  }
+  return value;
 }
 
 function asInt(v: unknown): number {
@@ -254,24 +257,32 @@ function asSource(v: unknown): Source {
     case "system":
       return v;
     default:
-      throw new ApiError("Invalid source in the API response", "internal");
+      throw new ApiError(
+        "Invalid record source in the API response",
+        "internal",
+      );
   }
 }
 
-/**
- * Reads the tier an account's effective block came from. An unrecognized value
- * reads as "none", so the panel never disables the per-account Unblock action
- * on a guess.
- */
-function asAccountBlockSource(v: unknown): AccountBlockSource {
-  switch (v) {
-    case "none":
-    case "account":
-    case "group":
-      return v;
-    default:
-      return "none";
+function accountBlockState(o: Json) {
+  const { blocked, accountBlocked, groupBlocked, blockSource } = o;
+  if (
+    typeof blocked !== "boolean" ||
+    typeof accountBlocked !== "boolean" ||
+    typeof groupBlocked !== "boolean" ||
+    (blockSource !== "account" &&
+      blockSource !== "group" &&
+      blockSource !== "none") ||
+    blocked !== (accountBlocked || groupBlocked) ||
+    (blockSource === "account") !== accountBlocked ||
+    (blockSource === "none") !== !blocked
+  ) {
+    throw new ApiError(
+      "Invalid account block state in the API response",
+      "internal",
+    );
   }
+  return { blocked, accountBlocked, groupBlocked, blockSource } as const;
 }
 
 function normalizeEngine(v: unknown): EngineHealth {
@@ -281,7 +292,7 @@ function normalizeEngine(v: unknown): EngineHealth {
     buildProfile: asString(
       pick(o, "buildProfile", "BuildProfile", "build_profile"),
     ),
-    running: asBool(pick(o, "running", "Running")),
+    running: requireBooleanField(o, "running"),
   };
 }
 
@@ -292,7 +303,7 @@ function normalizeStore(v: unknown): StoreHealth {
     schemaVersion: asInt(
       pick(o, "schemaVersion", "SchemaVersion", "schema_version"),
     ),
-    reachable: asBool(pick(o, "reachable", "Reachable")),
+    reachable: requireBooleanField(o, "reachable"),
   };
 }
 
@@ -308,7 +319,7 @@ function normalizeStatus(v: unknown): Status {
   const o = isObject(v) ? v : {};
   return {
     node: normalizeNode(pick(o, "node", "Node")),
-    healthy: asBool(pick(o, "healthy", "Healthy")),
+    healthy: requireBooleanField(o, "healthy"),
   };
 }
 
@@ -341,29 +352,17 @@ function normalizeAccount(v: unknown): Account {
       group: asString(pick(cascade, "group", "Group")),
       default: asString(pick(cascade, "default", "Default")),
     },
-    blocked: asBool(pick(o, "blocked", "Blocked")),
-    blockReason: asString(
-      pick(o, "blockReason", "BlockReason", "block_reason"),
+    ...accountBlockState(o),
+    blockReason: requireStringField(o, "blockReason", "blockReason"),
+    accountBlockReason: requireStringField(
+      o,
+      "accountBlockReason",
+      "accountBlockReason",
     ),
-    blockSource: asAccountBlockSource(
-      pick(o, "blockSource", "BlockSource", "block_source"),
-    ),
-    accountBlocked: asBool(
-      pick(o, "accountBlocked", "AccountBlocked", "account_blocked"),
-    ),
-    accountBlockReason: asString(
-      pick(
-        o,
-        "accountBlockReason",
-        "AccountBlockReason",
-        "account_block_reason",
-      ),
-    ),
-    groupBlocked: asBool(
-      pick(o, "groupBlocked", "GroupBlocked", "group_blocked"),
-    ),
-    groupBlockReason: asString(
-      pick(o, "groupBlockReason", "GroupBlockReason", "group_block_reason"),
+    groupBlockReason: requireStringField(
+      o,
+      "groupBlockReason",
+      "groupBlockReason",
     ),
     group: asString(pick(o, "group", "Group")),
     notes: asString(pick(o, "notes", "Notes")),
@@ -405,10 +404,8 @@ function normalizeGroup(v: unknown): Group {
     title,
     currency: asString(pick(o, "currency", "Currency")),
     notes: asString(pick(o, "notes", "Notes")),
-    blocked: asBool(pick(o, "blocked", "Blocked")),
-    blockReason: asString(
-      pick(o, "blockReason", "BlockReason", "block_reason"),
-    ),
+    blocked: requireBooleanField(o, "blocked"),
+    blockReason: requireStringField(o, "blockReason", "blockReason"),
     accountCount: asInt(pick(o, "accountCount", "AccountCount")),
     positionCount: asInt(pick(o, "positionCount", "PositionCount")),
     ...listVenueAccess(o, "group"),
@@ -596,49 +593,21 @@ function normalizeAdjustmentAccepted(
       result: proceedsText(p, "result"),
     };
   });
-  const realizedPnlResult = normalizeAdjustmentResultOptional(
-    pick(v, "realizedPnlResult", "RealizedPnlResult", "realized_pnl_result"),
-  );
-  const realizedPnlHaltReason = asString(
-    pick(
-      v,
-      "realizedPnlHaltReason",
-      "RealizedPnlHaltReason",
-      "realized_pnl_halt_reason",
-    ),
-  );
+  const pnl = v.realizedPnlResult;
+  if (!isObject(pnl)) {
+    throw new ApiError(
+      "Invalid realized P&L result in the API response",
+      "internal",
+    );
+  }
   return {
-    balanceDelta: asString(
-      pick(v, "balanceDelta", "BalanceDelta", "balance_delta"),
-    ),
-    balanceResult: asString(
-      pick(v, "balanceResult", "BalanceResult", "balance_result"),
-    ),
-    heldDelta: asString(pick(v, "heldDelta", "HeldDelta", "held_delta")),
-    heldResult: asString(pick(v, "heldResult", "HeldResult", "held_result")),
-    incomingDelta: asString(
-      pick(v, "incomingDelta", "IncomingDelta", "incoming_delta"),
-    ),
-    incomingResult: asString(
-      pick(v, "incomingResult", "IncomingResult", "incoming_result"),
-    ),
+    ...balanceChanges(v),
     shortProceeds,
-    realizedPnlResult,
-    ...(realizedPnlHaltReason ? { realizedPnlHaltReason } : {}),
-    averageEntryPrice: asString(
-      pick(v, "averageEntryPrice", "AverageEntryPrice", "average_entry_price"),
-    ),
+    realizedPnlResult: {
+      delta: requireStringField(pnl, "delta", "delta"),
+      result: requireStringField(pnl, "result", "result"),
+    },
   };
-}
-
-function normalizeAdjustmentResultOptional(
-  v: unknown,
-): AdjustmentAccepted["realizedPnlResult"] {
-  if (v === undefined) return undefined;
-  if (!isObject(v)) throw new ApiError("Invalid realizedPnlResult", "internal");
-  const delta = asString(pick(v, "delta", "Delta"));
-  const result = asString(pick(v, "result", "Result"));
-  return delta !== "" || result !== "" ? { delta, result } : undefined;
 }
 
 function normalizeAdjustmentRejected(
@@ -650,8 +619,8 @@ function normalizeAdjustmentRejected(
   }
   return {
     code: requireStringField(v, "Adjustment code", "code"),
-    scope: asString(pick(v, "scope", "Scope")),
-    policy: asString(pick(v, "policy", "Policy")),
+    scope: asString(v.scope),
+    policy: asString(v.policy),
     reason: requireStringField(v, "Adjustment reason", "reason"),
     details:
       "details" in v
@@ -660,60 +629,40 @@ function normalizeAdjustmentRejected(
   };
 }
 
-function asAdjustmentStatus(v: unknown): Adjustment["status"] {
-  if (v === "accepted" || v === "rejected") return v;
-  throw new ApiError(
-    "Invalid adjustment status in the API response",
-    "internal",
-  );
-}
-
-/** A fresh adjustment must carry only the decision named by its status. */
-export function hasAdjustmentDecision({
-  status,
-  accepted,
-  rejected,
-}: Pick<Adjustment, "status" | "accepted" | "rejected">): boolean {
-  return (
-    (status === "accepted" && !!accepted && !rejected) ||
-    (status === "rejected" && !!rejected && !accepted)
-  );
-}
-
 function normalizeAdjustment(v: unknown): Adjustment {
-  const o = isObject(v) ? v : {};
-  const outcome = isObject(pick(o, "outcome", "Outcome"))
-    ? (pick(o, "outcome", "Outcome") as Record<string, unknown>)
-    : {};
-  const source = asSource(pick(o, "source", "Source"));
-  const status = asAdjustmentStatus(pick(o, "status", "Status"));
-  const request = normalizeAdjustmentRequest(pick(o, "request", "Request"));
-  const accepted = normalizeAdjustmentAccepted(
-    pick(outcome, "accepted", "Accepted"),
-  );
-  const rejected = normalizeAdjustmentRejected(
-    pick(outcome, "rejected", "Rejected"),
-  );
+  if (!isObject(v)) {
+    throw new ApiError("Invalid adjustment in the API response", "internal");
+  }
+  const request = normalizeAdjustmentRequest(v.request);
+  const { status, outcome } = v;
+  if (
+    !isObject(outcome) ||
+    (status !== "accepted" && status !== "rejected") ||
+    (status === "accepted"
+      ? outcome.accepted === undefined || outcome.rejected !== undefined
+      : outcome.rejected === undefined || outcome.accepted !== undefined)
+  ) {
+    throw new ApiError(
+      "Inconsistent adjustment outcome in the API response",
+      "internal",
+    );
+  }
+  const accepted = normalizeAdjustmentAccepted(outcome.accepted);
   const movement = accepted?.shortProceeds[0];
-  if (request.shortProceeds || movement) {
-    if (
-      !hasAdjustmentDecision({ status, accepted, rejected }) ||
-      (movement && movement.currency !== request.shortProceeds?.currency)
-    ) {
-      throw new ApiError("Inconsistent shortProceeds outcome", "internal");
-    }
+  if (movement && movement.currency !== request.shortProceeds?.currency) {
+    throw new ApiError("Inconsistent shortProceeds outcome", "internal");
   }
   return {
-    id: asString(pick(o, "id", "Id", "ID")),
-    account: asString(pick(o, "account", "Account")),
-    at: asString(pick(o, "at", "At")),
-    principal: asString(pick(o, "principal", "Principal")) || undefined,
-    source,
+    id: requireStringField(v, "id", "id"),
+    account: requireStringField(v, "account", "account"),
+    at: requireStringField(v, "at", "at"),
+    principal: asString(v.principal) || undefined,
+    source: asSource(v.source),
     asset: request.asset,
     status,
     request,
     accepted,
-    rejected,
+    rejected: normalizeAdjustmentRejected(outcome.rejected),
   };
 }
 
@@ -736,6 +685,13 @@ function normalizeOrder(v: unknown): Order {
     "LeavesQuantity",
     "leaves_quantity",
   );
+  const amountKind = pick(o, "amountKind", "AmountKind", "amount_kind");
+  if (amountKind !== "quantity" && amountKind !== "volume") {
+    throw new ApiError(
+      "Invalid order amount kind in the API response",
+      "internal",
+    );
+  }
   return {
     id: asString(pick(o, "id", "Id", "ID")),
     account: asString(pick(o, "account", "Account")),
@@ -746,9 +702,7 @@ function normalizeOrder(v: unknown): Order {
     baseAsset: asString(pick(o, "baseAsset", "BaseAsset", "base_asset")),
     quoteAsset: asString(pick(o, "quoteAsset", "QuoteAsset", "quote_asset")),
     side: asString(pick(o, "side", "Side")) as Order["side"],
-    amountKind: asString(
-      pick(o, "amountKind", "AmountKind", "amount_kind"),
-    ) as Order["amountKind"],
+    amountKind,
     amountValue,
     commissionSubtotals: normalizeArray(
       pick(
@@ -763,8 +717,8 @@ function normalizeOrder(v: unknown): Order {
     price: asString(pick(o, "price", "Price")),
     status: asString(pick(o, "status", "Status")),
     displayPrice: asString(rawDisplayPrice),
-    dropCopy: asBool(pick(o, "dropCopy", "DropCopy", "drop_copy")),
-    signed: asBool(pick(o, "signed", "Signed")),
+    dropCopy: requireBooleanField(o, "dropCopy"),
+    signed: requireBooleanField(o, "signed"),
   };
 }
 
@@ -777,7 +731,7 @@ function normalizeOrderEvent(v: unknown): OrderEvent {
     type: asString(pick(o, "type", "Type")),
     source: asSource(pick(o, "source", "Source")),
     principal: asString(pick(o, "principal", "Principal")) || undefined,
-    signed: asBool(pick(o, "signed", "Signed")),
+    signed: requireBooleanField(o, "signed"),
   };
   const alg = pick(o, "alg", "Alg");
   if (typeof alg === "string" && alg.length > 0) {
@@ -876,7 +830,7 @@ function normalizeExecutionReportRequestRecord(
     orderStatus: asString(
       pick(v, "orderStatus", "OrderStatus", "order_status"),
     ),
-    force: asBool(pick(v, "force", "Force")),
+    force: requireBooleanField(v, "force"),
   };
 }
 
@@ -1709,9 +1663,9 @@ function normalizeTradingProvider(v: unknown): TradingProvider {
     executionPolicy: normalizeExecutionPolicySupport(o.executionPolicy),
     type: asString(o.type),
     title: asString(o.title),
-    venueAccounts: asBool(o.venueAccounts),
-    verifiesSymbols: asBool(o.verifiesSymbols),
-    searchesSymbols: asBool(o.searchesSymbols),
+    venueAccounts: requireBooleanField(o, "venueAccounts"),
+    verifiesSymbols: requireBooleanField(o, "verifiesSymbols"),
+    searchesSymbols: requireBooleanField(o, "searchesSymbols"),
     unlinkedFees: o.unlinkedFees,
     liveOnly: o.liveOnly,
   };
@@ -1723,7 +1677,7 @@ function normalizeTradingInstrument(v: unknown): TradingInstrument {
     externalSymbol: asString(o.externalSymbol),
     baseAsset: asString(o.baseAsset),
     quoteAsset: asString(o.quoteAsset),
-    enabled: asBool(o.enabled),
+    enabled: requireBooleanField(o, "enabled"),
   };
 }
 
@@ -1778,7 +1732,7 @@ function normalizeTradingConnection(v: unknown): TradingConnection {
     provider: asString(o.provider),
     label: asString(o.label),
     mode: normalizeTradingMode(o.mode),
-    enabled: asBool(o.enabled),
+    enabled: requireBooleanField(o, "enabled"),
     venueIdentity: asString(o.venueIdentity),
     state: normalizeTradingConnectionState(o.state),
     diagnostics: o.diagnostics.map(normalizeDiagnostic),
@@ -1922,9 +1876,9 @@ function normalizeTradingSymbolVerification(
 ): TradingSymbolVerification {
   const o = isObject(v) ? v : {};
   const result: TradingSymbolVerification = {
-    supported: asBool(o.supported),
-    exists: asBool(o.exists),
-    tradable: asBool(o.tradable),
+    supported: requireBooleanField(o, "supported"),
+    exists: requireBooleanField(o, "exists"),
+    tradable: requireBooleanField(o, "tradable"),
   };
   if (o.details !== undefined) {
     result.details = asString(o.details);
@@ -1936,7 +1890,7 @@ function normalizeTradingSymbolMatch(v: unknown): TradingSymbolMatch {
   const o = isObject(v) ? v : {};
   const match: TradingSymbolMatch = {
     symbol: asString(o.symbol),
-    tradable: asBool(o.tradable),
+    tradable: requireBooleanField(o, "tradable"),
   };
   if (o.name !== undefined) {
     match.name = asString(o.name);
@@ -1959,7 +1913,7 @@ function normalizeTradingSymbolMatch(v: unknown): TradingSymbolMatch {
 function normalizeTradingSymbolSearch(v: unknown): TradingSymbolSearch {
   const o = isObject(v) ? v : {};
   return {
-    supported: asBool(o.supported),
+    supported: requireBooleanField(o, "supported"),
     matches: normalizeArray(o.matches, normalizeTradingSymbolMatch),
   };
 }
@@ -1971,7 +1925,7 @@ function normalizeTradingDestination(v: unknown): TradingDestination {
     label: asString(o.label),
     provider: asString(o.provider),
     mode: normalizeTradingMode(o.mode),
-    enabled: asBool(o.enabled),
+    enabled: requireBooleanField(o, "enabled"),
     venueAccount: asString(o.venueAccount),
     state: normalizeTradingConnectionState(o.state),
   };
@@ -2076,11 +2030,9 @@ function normalizeMarketDataInstrument(v: unknown): MarketDataInstrument {
     manualPrice: asString(
       pick(o, "manualPrice", "ManualPrice", "manual_price"),
     ),
-    enabled: asBool(pick(o, "enabled", "Enabled")),
-    syntheticInverse: asBool(
-      pick(o, "syntheticInverse", "SyntheticInverse", "synthetic_inverse"),
-    ),
-    stale: asBool(pick(o, "stale", "Stale")),
+    enabled: requireBooleanField(o, "enabled"),
+    syntheticInverse: requireBooleanField(o, "syntheticInverse"),
+    stale: requireBooleanField(o, "stale"),
   };
   // Omitted (omitempty) on the wire when unknown; keep it undefined then so the
   // UI can tell "no interval yet" from a real zero.
@@ -2171,14 +2123,10 @@ function normalizeMarketDataInstance(v: unknown): MarketDataInstance {
     id: asString(pick(o, "id", "ID")),
     provider: asString(pick(o, "provider", "Provider", "type", "Type")),
     label: asString(pick(o, "label", "Label")),
-    enabled: asBool(pick(o, "enabled", "Enabled")),
+    enabled: requireBooleanField(o, "enabled"),
     state: asString(pick(o, "state", "State")),
-    verifiesSymbols: asBool(
-      pick(o, "verifiesSymbols", "VerifiesSymbols", "verifies_symbols"),
-    ),
-    searchesSymbols: asBool(
-      pick(o, "searchesSymbols", "SearchesSymbols", "searches_symbols"),
-    ),
+    verifiesSymbols: requireBooleanField(o, "verifiesSymbols"),
+    searchesSymbols: requireBooleanField(o, "searchesSymbols"),
     instruments: normalizeArray(
       pick(o, "instruments", "Instruments"),
       normalizeMarketDataInstrument,
@@ -2227,9 +2175,7 @@ function normalizeMarketDataStatus(v: unknown): MarketDataStatus {
     freshnessSeconds: asInt(
       pick(o, "freshnessSeconds", "FreshnessSeconds", "freshness_seconds"),
     ),
-    restartRequired: asBool(
-      pick(o, "restartRequired", "RestartRequired", "restart_required"),
-    ),
+    restartRequired: requireBooleanField(o, "restartRequired"),
   };
 }
 
@@ -2238,8 +2184,8 @@ function normalizeMarketDataSymbolVerification(
 ): MarketDataSymbolVerification {
   const o = isObject(v) ? v : {};
   const result: MarketDataSymbolVerification = {
-    supported: asBool(pick(o, "supported", "Supported")),
-    exists: asBool(pick(o, "exists", "Exists")),
+    supported: requireBooleanField(o, "supported"),
+    exists: requireBooleanField(o, "exists"),
   };
   const suggestion = pick(o, "suggestion", "Suggestion");
   if (typeof suggestion === "string" && suggestion.length > 0) {
@@ -2332,7 +2278,7 @@ function normalizeMarketDataSymbolMatch(v: unknown): MarketDataSymbolMatch {
 function normalizeMarketDataSymbolSearch(v: unknown): MarketDataSymbolSearch {
   const o = isObject(v) ? v : {};
   return {
-    supported: asBool(pick(o, "supported", "Supported")),
+    supported: requireBooleanField(o, "supported"),
     matches: normalizeArray(
       pick(o, "matches", "Matches"),
       normalizeMarketDataSymbolMatch,
@@ -2358,10 +2304,10 @@ function normalizeServiceInfo(v: unknown): ServiceInfo {
         "engine_build_profile",
       ),
     ),
-    release: asBool(pick(o, "release", "Release")),
+    release: requireBooleanField(o, "release"),
     database: {
       path: asString(pick(db, "path", "Path")),
-      reachable: asBool(pick(db, "reachable", "Reachable")),
+      reachable: requireBooleanField(db, "reachable"),
     },
   };
   // Tolerate the optional SDK-provided precise dirty-sources flag when present.
@@ -2518,7 +2464,7 @@ async function fetchHealth(
 ): Promise<Health> {
   const v = await client.request(`${client.baseUrl}/health`, { signal });
   const o = isObject(v) ? v : {};
-  return { ok: asBool(pick(o, "ok", "Ok", "healthy", "Healthy")) };
+  return { ok: requireBooleanField(o, "ok") };
 }
 
 // --- Overview / Dashboard ---
@@ -3988,11 +3934,7 @@ async function createAdjustment(
     return null;
   }
   const o = isObject(v) ? v : {};
-  const result = normalizeAdjustment(pick(o, "adjustment", "Adjustment"));
-  if (!hasAdjustmentDecision(result)) {
-    throw new ApiError("Invalid adjustment decision", "internal");
-  }
-  return result;
+  return normalizeAdjustment(pick(o, "adjustment", "Adjustment"));
 }
 
 export interface AdjustmentsFilter {
@@ -4121,15 +4063,8 @@ interface CreateOrderFields {
 }
 
 export interface CreateOrderBody extends CreateOrderFields {
-  mode?: "immediate" | "drop_copy" | "hold";
+  mode: "immediate" | "drop_copy" | "hold";
   id?: string;
-}
-
-export interface CreateOrderResult {
-  order: Order;
-  warning?: string;
-  /** The signed approval issued by an ordinary submit; drop-copy never returns one. */
-  approval?: SignedApproval;
 }
 
 function normalizeAlertFailure(v: unknown): AlertFailure {
@@ -4143,75 +4078,51 @@ function normalizeAlertFailure(v: unknown): AlertFailure {
   return { step: v.step, message: v.message };
 }
 
+function requireOrderId(value: unknown): string {
+  if (typeof value !== "string" || value === "") {
+    throw new ApiError("Missing order id in the API response", "internal");
+  }
+  return value;
+}
+
 function normalizeSignedApproval(v: unknown): SignedApproval {
-  const response = isObject(v) ? v : {};
-  const wrapped = pick(
-    response,
-    "approval",
-    "Approval",
-    "submitResponse",
-    "SubmitResponse",
-  );
-  const o = isObject(wrapped) ? wrapped : response;
+  if (!isObject(v)) {
+    throw new ApiError(
+      "Invalid order approval in the API response",
+      "internal",
+    );
+  }
+  const verdict = normalizeVerdict(v.verdict);
+  const reviews = normalizeReviews(v.reviews);
+  const reasons = v.reasons === undefined ? [] : normalizeReasons(v.reasons);
+  requireDecisionDetails(verdict, reviews, reasons);
   return {
-    ...(o.alertFailure !== undefined
-      ? { alertFailure: normalizeAlertFailure(o.alertFailure) }
+    ...(v.alertFailure !== undefined
+      ? { alertFailure: normalizeAlertFailure(v.alertFailure) }
       : {}),
-    signedApproval: asString(
-      pick(o, "signedApproval", "SignedApproval", "signed_approval"),
-    ),
-    keyId: asString(pick(o, "keyId", "KeyId", "key_id")),
-    id: asString(pick(o, "id", "Id", "ID")),
-    verdict: normalizeSubmitVerdict(pick(o, "verdict", "Verdict")),
-    reviews: normalizeReviews(o.reviews),
-    reasons: normalizeArray(
-      pick(o, "reasons", "Reasons"),
-      normalizeCheckReject,
-    ),
+    signedApproval: requireSigningText(v.signedApproval),
+    keyId: requireStringField(v, "keyId", "keyId"),
+    id: requireOrderId(v.id),
+    verdict,
+    reviews,
+    reasons,
   };
 }
 
-function normalizeSubmitVerdict(v: unknown): SignedApproval["verdict"] {
+function normalizeVerdict(v: unknown): SignedApproval["verdict"] {
   if (v === "accept" || v === "reject" || v === "review") {
     return v;
   }
   throw new ApiError(
-    `Submit verdict ${JSON.stringify(v)} in the API response is unknown`,
+    `Order verdict ${JSON.stringify(v)} in the API response is unknown`,
     "internal",
   );
 }
 
-function minimalCreatedOrder(
-  body: CreateOrderBody,
-  submitted: SubmittedOrder,
-): Order {
-  return {
-    id: submitted.id,
-    account: body.account,
-    at: "",
-    source: "panel",
-    baseAsset: body.baseAsset,
-    quoteAsset: body.quoteAsset,
-    side: body.side as Order["side"],
-    amountKind: body.amountKind as Order["amountKind"],
-    amountValue: body.amountValue,
-    commissionSubtotals: [],
-    leavesQuantity: body.amountValue,
-    price: body.price ?? "0",
-    status: submitted.status ?? "submitted",
-    displayPrice: "",
-    dropCopy: body.mode === "drop_copy",
-    // The signed approval is not yet reflected in this placeholder, so
-    // it reports unsigned until a real fetch replaces it.
-    signed: false,
-  };
-}
-
-export interface SubmittedOrder {
-  id: string;
-  status?: string;
-  approval?: SignedApproval;
-}
+/** Only drop-copy returns a status instead of a pre-trade approval. */
+export type SubmittedOrder =
+  | { id: string; approval: SignedApproval; status?: never }
+  | { id: string; status: string; approval?: never };
 
 /** Submit an order and return its public id plus any signed approval. The
  *  drop-copy endpoint only accepts `missingAccount: "create"`; `"reject"`
@@ -4235,16 +4146,13 @@ async function submitOrder(
     },
   );
   if (dropCopy) {
-    const response = isObject(v) ? v : {};
-    return {
-      id: requireStringField(response, "drop-copy order id", "id", "Id"),
-      status: requireStringField(
-        response,
-        "drop-copy order status",
-        "status",
-        "Status",
-      ),
-    };
+    if (!isObject(v) || typeof v.status !== "string" || v.status === "") {
+      throw new ApiError(
+        "Invalid drop-copy order status in the API response",
+        "internal",
+      );
+    }
+    return { id: requireOrderId(v.id), status: v.status };
   }
   const approval = normalizeSignedApproval(v);
   return { id: approval.id, approval };
@@ -4271,10 +4179,12 @@ async function sendVenueOrder(
     body,
     signal,
   });
-  const o = isObject(v) ? v : {};
   const result: VenueSendResult = normalizeSignedApproval(v);
-  if (o.venueSend !== undefined) {
-    result.venueSend = normalizeVenueSendOutcome(o.venueSend);
+  if (isObject(v) && v.venueSend !== undefined) {
+    if (result.verdict !== "accept") {
+      throw new ApiError("Venue send requires an accepted order", "internal");
+    }
+    result.venueSend = normalizeVenueSendOutcome(v.venueSend);
   }
   return result;
 }
@@ -4297,71 +4207,93 @@ function sendLiveOrder(
   return sendVenueOrder(client, "live", body, signal);
 }
 
-/** POST /orders/submit, then fetch the created order for the dashboard table. */
-async function createOrder(
-  client: ApiClient,
-  body: CreateOrderBody,
-  missingAccount: MissingAccountPolicy,
-  signal?: AbortSignal,
-): Promise<CreateOrderResult> {
-  const submitted = await submitOrder(client, body, missingAccount, signal);
-  try {
-    const order = (await fetchOrderDetail(client, submitted.id, signal)).order;
-    return submitted.approval
-      ? { order, approval: submitted.approval }
-      : { order };
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    const result: CreateOrderResult = {
-      order: minimalCreatedOrder(body, submitted),
-      warning: `Order was created, but detail enrichment failed: ${message}`,
-    };
-    if (submitted.approval) {
-      result.approval = submitted.approval;
-    }
-    return result;
-  }
-}
-
 function normalizeCheckReject(v: unknown): CheckReject {
-  const o = isObject(v) ? v : {};
+  if (!isObject(v)) {
+    throw new ApiError("Invalid order reason in the API response", "internal");
+  }
   return {
-    code: asString(pick(o, "code", "Code")),
-    scope: asString(pick(o, "scope", "Scope")),
-    policy: asString(pick(o, "policy", "Policy")),
-    reason: asString(pick(o, "reason", "Reason")),
-    details: asString(pick(o, "details", "Details")),
+    code: requireStringField(v, "code", "code"),
+    scope: requireStringField(v, "scope", "scope"),
+    policy: requireStringField(v, "policy", "policy"),
+    reason: requireStringField(v, "reason", "reason"),
+    details: requireStringField(v, "details", "details"),
   };
 }
 
-function normalizeCheckWouldBlock(v: unknown): CheckWouldBlock | null {
+function normalizeReasons(v: unknown): CheckReject[] {
+  if (!Array.isArray(v)) {
+    throw new ApiError("Invalid order reasons in the API response", "internal");
+  }
+  return v.map(normalizeCheckReject);
+}
+
+function requireDecisionDetails(
+  verdict: SignedApproval["verdict"],
+  reviews: ReviewMark[],
+  rejects: CheckReject[],
+) {
+  if (
+    (verdict === "review") !== reviews.length > 0 ||
+    (verdict === "reject") !== rejects.length > 0
+  ) {
+    throw new ApiError(
+      "Inconsistent order verdict in the API response",
+      "internal",
+    );
+  }
+}
+
+function normalizeExecutionBlock(v: unknown): ExecutionBlock {
   if (!isObject(v)) {
-    return null;
+    throw new ApiError("Invalid account block in the API response", "internal");
   }
   return {
-    account: asString(pick(v, "account", "Account")),
-    policy: asString(pick(v, "policy", "Policy")),
-    code: asString(pick(v, "code", "Code")),
-    reason: asString(pick(v, "reason", "Reason")),
-    details: asString(pick(v, "details", "Details")),
+    account: requireStringField(v, "account", "account"),
+    policy: requireStringField(v, "policy", "policy"),
+    code: requireStringField(v, "code", "code"),
+    reason: requireStringField(v, "reason", "reason"),
+    details: requireStringField(v, "details", "details"),
   };
 }
 
 function normalizeCheckResult(v: unknown): CheckResult {
-  const o = isObject(v) ? v : {};
+  if (!isObject(v)) {
+    throw new ApiError("Missing order check in the API response", "internal");
+  }
+  const verdict = normalizeVerdict(v.verdict);
+  const reviews = normalizeReviews(v.reviews);
+  const rejects = normalizeReasons(v.rejects);
+  requireDecisionDetails(verdict, reviews, rejects);
+  const wouldBlock =
+    v.wouldBlock === null ? null : normalizeExecutionBlock(v.wouldBlock);
+  const wouldDisplayPrice = requireStringField(
+    v,
+    "wouldDisplayPrice",
+    "wouldDisplayPrice",
+  );
+  if (
+    typeof v.passed !== "boolean" ||
+    typeof v.held !== "boolean" ||
+    v.passed !== (verdict !== "reject") ||
+    v.held !==
+      (verdict === "review" &&
+        reviews.every((mark) => mark.mode === "review_with_hold")) ||
+    (wouldBlock !== null && verdict !== "reject") ||
+    (wouldDisplayPrice !== "") !== (verdict === "accept" || v.held)
+  ) {
+    throw new ApiError(
+      "Inconsistent order check in the API response",
+      "internal",
+    );
+  }
   return {
-    passed: asBool(pick(o, "passed", "Passed")),
-    reviews: normalizeReviews(o.reviews),
-    rejects: normalizeArray(
-      pick(o, "rejects", "Rejects"),
-      normalizeCheckReject,
-    ),
-    wouldDisplayPrice: asString(
-      pick(o, "wouldDisplayPrice", "WouldDisplayPrice", "would_display_price"),
-    ),
-    wouldBlock: normalizeCheckWouldBlock(
-      pick(o, "wouldBlock", "WouldBlock", "would_block"),
-    ),
+    verdict,
+    held: v.held,
+    passed: v.passed,
+    reviews,
+    rejects,
+    wouldDisplayPrice,
+    wouldBlock,
   };
 }
 
@@ -4386,8 +4318,7 @@ async function checkOrder(
     body,
     signal,
   });
-  const o = isObject(v) ? v : {};
-  return normalizeCheckResult(pick(o, "check", "Check"));
+  return normalizeCheckResult(isObject(v) ? v.check : undefined);
 }
 
 export interface OrdersFilter {
@@ -4512,7 +4443,15 @@ function normalizeOrderReview(v: unknown): OrderReview {
     (lastConfirm !== null &&
       (!isObject(lastConfirm) ||
         lastConfirm.verdict !== "reject" ||
-        !Array.isArray(lastConfirm.reasons)))
+        !Array.isArray(lastConfirm.reasons) ||
+        lastConfirm.reasons.length === 0))
+  ) {
+    throw new ApiError("Invalid order review in the API response", "internal");
+  }
+  const marks = v.marks.map(normalizeReviewMark);
+  if (
+    !marks.length ||
+    v.held !== marks.every((mark) => mark.mode === "review_with_hold")
   ) {
     throw new ApiError("Invalid order review in the API response", "internal");
   }
@@ -4540,13 +4479,13 @@ function normalizeOrderReview(v: unknown): OrderReview {
   }
   return {
     held: v.held,
-    marks: v.marks.map(normalizeReviewMark),
+    marks,
     lastConfirm:
       lastConfirm === null
         ? null
         : {
             verdict: "reject",
-            reasons: normalizeArray(lastConfirm.reasons, normalizeCheckReject),
+            reasons: normalizeReasons(lastConfirm.reasons),
             at: requireStringField(lastConfirm, "review lastConfirm at", "at"),
           },
     destination: storedDestination,
@@ -4559,25 +4498,28 @@ function asNullableString(v: unknown): string | null {
   return typeof v === "string" ? v : null;
 }
 
-function normalizeSigningKeyFormat(v: unknown): SigningKeyFormat {
-  switch (v) {
-    case "openssh":
-    case "raw-base64":
-      return v;
-    default:
-      return "pem-pkcs8";
+function requireSigningText(value: unknown): string {
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new ApiError("Missing signing data in the API response", "internal");
   }
+  return value;
 }
 
-function normalizePublicKeyMaterial(v: unknown): PublicKeyMaterial | null {
-  if (!isObject(v)) {
-    return null;
+function normalizePublicKeyMaterial(v: unknown): PublicKeyMaterial {
+  if (
+    !isObject(v) ||
+    v.alg !== "ed25519" ||
+    (v.format !== "pem-pkcs8" &&
+      v.format !== "openssh" &&
+      v.format !== "raw-base64")
+  ) {
+    throw new ApiError("Invalid public key in the API response", "internal");
   }
   return {
-    keyId: asString(pick(v, "keyId", "KeyId", "key_id")),
-    alg: pick(v, "alg", "Alg") === "none" ? "none" : "ed25519",
-    format: normalizeSigningKeyFormat(pick(v, "format", "Format")),
-    key: asString(pick(v, "key", "Key")),
+    keyId: requireSigningText(v.keyId),
+    alg: v.alg,
+    format: v.format,
+    key: requireSigningText(v.key),
   };
 }
 
@@ -4590,13 +4532,25 @@ function normalizeSignedApprovalResponse(
   return normalizeSignedApproval(v);
 }
 
-function normalizeEventReproductionESign(v: unknown): EventReproductionESign {
-  const o = isObject(v) ? v : {};
-  return {
-    alg: asString(pick(o, "alg", "Alg")),
-    noESign: asFlag(pick(o, "noESign", "NoESign", "no_esign")),
-    signed: asBool(pick(o, "signed", "Signed")),
-  };
+function normalizeEventReproductionESign(
+  v: unknown,
+  attestation: EventAttestation | null,
+): EventReproductionESign {
+  // noESign is current configuration. The event may predate a change to it.
+  if (
+    !isObject(v) ||
+    typeof v.noESign !== "boolean" ||
+    typeof v.signed !== "boolean" ||
+    typeof v.alg !== "string" ||
+    v.alg !== (attestation?.alg ?? "") ||
+    v.signed !== (attestation?.signed ?? false)
+  ) {
+    throw new ApiError(
+      "Invalid event signing state in the API response",
+      "internal",
+    );
+  }
+  return { alg: v.alg, noESign: v.noESign, signed: v.signed };
 }
 
 function normalizeSubmitMode(v: unknown): SubmitMode {
@@ -4607,34 +4561,29 @@ function normalizeSubmitMode(v: unknown): SubmitMode {
 }
 
 function normalizeEventAttestation(v: unknown): EventAttestation | null {
-  if (!isObject(v)) {
+  if (v === null) {
     return null;
   }
-  const rawAlg = asString(pick(v, "alg", "Alg"));
-  const alg: EventAttestation["alg"] = rawAlg === "none" ? "none" : "ed25519";
+  if (
+    !isObject(v) ||
+    typeof v.signed !== "boolean" ||
+    (v.alg !== "none" && v.alg !== "ed25519") ||
+    v.signed !== (v.alg === "ed25519") ||
+    (v.alg === "none" && v.keyId !== "")
+  ) {
+    throw new ApiError(
+      "Invalid event attestation in the API response",
+      "internal",
+    );
+  }
   return {
-    signedEnvelope: asString(
-      pick(v, "signedEnvelope", "SignedEnvelope", "signed_envelope"),
-    ),
-    keyId: asString(pick(v, "keyId", "KeyId", "key_id")),
-    alg,
-    requestType: asString(
-      pick(v, "requestType", "RequestType", "request_type"),
-    ),
-    mode: normalizeSubmitMode(pick(v, "mode", "Mode")),
-    issuedAt: asString(pick(v, "issuedAt", "IssuedAt", "issued_at")),
-    signed: asBool(pick(v, "signed", "Signed")),
-  };
-}
-
-function normalizeAttestationBlock(v: unknown): AttestationBlock {
-  const o = isObject(v) ? v : {};
-  return {
-    account: asString(pick(o, "account", "Account")),
-    policy: asString(pick(o, "policy", "Policy")),
-    code: asString(pick(o, "code", "Code")),
-    reason: asString(pick(o, "reason", "Reason")),
-    details: asString(pick(o, "details", "Details")),
+    signedEnvelope: requireStringField(v, "signedEnvelope", "signedEnvelope"),
+    keyId: v.alg === "none" ? "" : requireSigningText(v.keyId),
+    alg: v.alg,
+    requestType: requireSigningText(v.requestType),
+    mode: normalizeSubmitMode(v.mode),
+    issuedAt: requireStringField(v, "issuedAt", "issuedAt"),
+    signed: v.signed,
   };
 }
 
@@ -4662,7 +4611,7 @@ function normalizeAttestationResult(v: unknown): AttestationResult | null {
     ),
     blocks: normalizeArray(
       pick(v, "blocks", "Blocks"),
-      normalizeAttestationBlock,
+      normalizeExecutionBlock,
     ),
   };
 }
@@ -4697,31 +4646,42 @@ function normalizeEventReproductionRequest(
   };
 }
 
-function normalizeExecutionReportResponse(
-  v: unknown,
-): ExecutionReportResponse | null {
-  if (!isObject(v)) {
-    return null;
+function normalizeAttestationReceipt(v: Json) {
+  const { signed, signedAttestation = "", attestationKeyId = "" } = v;
+  if (
+    typeof signed !== "boolean" ||
+    typeof signedAttestation !== "string" ||
+    typeof attestationKeyId !== "string" ||
+    signed !== (attestationKeyId !== "") ||
+    (signed && !signedAttestation)
+  ) {
+    throw new ApiError(
+      "Invalid attestation receipt in the API response",
+      "internal",
+    );
   }
-  const result = pick(v, "result", "Result");
-  const resultObj = isObject(result) ? result : {};
+  return { signed, signedAttestation, attestationKeyId };
+}
+
+function normalizeExecutionReportResponse(v: unknown): ExecutionReportResult {
+  if (
+    !isObject(v) ||
+    typeof v.id !== "string" ||
+    v.id === "" ||
+    !isObject(v.result) ||
+    !Array.isArray(v.result.blocks) ||
+    !Array.isArray(v.result.outcomes)
+  ) {
+    throw new ApiError(
+      "Invalid execution report in the API response",
+      "internal",
+    );
+  }
   return {
-    id: asString(pick(v, "id", "Id", "ID")),
-    blocks: normalizeArray(
-      pick(resultObj, "blocks", "Blocks"),
-      normalizeAttestationBlock,
-    ),
-    outcomes: normalizeArray(
-      pick(resultObj, "outcomes", "Outcomes"),
-      normalizeExecutionOutcome,
-    ),
-    signedAttestation: asString(
-      pick(v, "signedAttestation", "SignedAttestation", "signed_attestation"),
-    ),
-    attestationKeyId: asString(
-      pick(v, "attestationKeyId", "AttestationKeyId", "attestation_key_id"),
-    ),
-    signed: asBool(pick(v, "signed", "Signed")),
+    id: v.id,
+    blocks: v.result.blocks.map(normalizeExecutionBlock),
+    outcomes: v.result.outcomes.map(normalizeExecutionOutcome),
+    ...normalizeAttestationReceipt(v),
   };
 }
 
@@ -4736,13 +4696,7 @@ function normalizeOrderMutationResponse(
       ? { alertFailure: normalizeAlertFailure(v.alertFailure) }
       : {}),
     order: normalizeOrder(pick(v, "order", "Order")),
-    signedAttestation: asString(
-      pick(v, "signedAttestation", "SignedAttestation", "signed_attestation"),
-    ),
-    attestationKeyId: asString(
-      pick(v, "attestationKeyId", "AttestationKeyId", "attestation_key_id"),
-    ),
-    signed: asBool(pick(v, "signed", "Signed")),
+    ...normalizeAttestationReceipt(v),
   };
 }
 
@@ -4756,9 +4710,10 @@ function normalizeEventReproductionResponse(
     submitResponse: normalizeSignedApprovalResponse(
       pick(v, "submitResponse", "SubmitResponse", "submit_response"),
     ),
-    executionReport: normalizeExecutionReportResponse(
-      pick(v, "executionReport", "ExecutionReport", "execution_report"),
-    ),
+    executionReport:
+      v.executionReport == null
+        ? null
+        : normalizeExecutionReportResponse(v.executionReport),
     confirm: normalizeOrderMutationResponse(pick(v, "confirm", "Confirm")),
     cancel: normalizeOrderMutationResponse(pick(v, "cancel", "Cancel")),
     reviewConfirm:
@@ -4784,15 +4739,30 @@ async function fetchEventReproduction(
     `${client.baseUrl}/orders/${encode(id)}/events/${encode(eventId)}/reproduction`,
     { signal },
   );
-  const o = isObject(v) ? v : {};
+  if (!isObject(v)) {
+    throw new ApiError(
+      "Invalid event reproduction in the API response",
+      "internal",
+    );
+  }
+  const o = v;
+  const attestation = normalizeEventAttestation(o.attestation);
+  const eSign = normalizeEventReproductionESign(o.eSign, attestation);
+  const publicKey =
+    o.publicKey === null ? null : normalizePublicKeyMaterial(o.publicKey);
+  if (
+    publicKey &&
+    (publicKey.keyId !== attestation?.keyId || publicKey.format !== "pem-pkcs8")
+  ) {
+    throw new ApiError(
+      "Inconsistent event public key in the API response",
+      "internal",
+    );
+  }
   return {
-    requestType: asString(
-      pick(o, "requestType", "RequestType", "request_type"),
-    ),
-    event: normalizeOrderEvent(pick(o, "event", "Event")),
-    attestation: normalizeEventAttestation(
-      pick(o, "attestation", "Attestation"),
-    ),
+    requestType: asString(o.requestType),
+    event: normalizeOrderEvent(o.event),
+    attestation,
     request: normalizeEventReproductionRequest(pick(o, "request", "Request")),
     response: normalizeEventReproductionResponse(
       pick(o, "response", "Response"),
@@ -4800,10 +4770,8 @@ async function fetchEventReproduction(
     canonicalApproval: asNullableString(
       pick(o, "canonicalApproval", "CanonicalApproval", "canonical_approval"),
     ),
-    publicKey: normalizePublicKeyMaterial(
-      pick(o, "publicKey", "PublicKey", "public_key"),
-    ),
-    eSign: normalizeEventReproductionESign(pick(o, "eSign", "ESign", "e_sign")),
+    publicKey,
+    eSign,
     signature: asString(pick(o, "signature", "Signature")),
     reason: asString(pick(o, "reason", "Reason")),
   };
@@ -4822,10 +4790,10 @@ async function fetchPublicKeyById(
     { signal },
   );
   const material = normalizePublicKeyMaterial(v);
-  if (material !== null) {
-    return material;
+  if (material.keyId !== keyId || material.format !== format) {
+    throw new ApiError("Unexpected public key in the API response", "internal");
   }
-  return { keyId, alg: "ed25519", format, key: "" };
+  return material;
 }
 
 /** Empty commission members are equivalent to an omitted commission. */
@@ -4854,42 +4822,54 @@ export interface ExecutionReportBody {
   force?: boolean;
 }
 
-function normalizeExecutionBlock(v: unknown): ExecutionBlock {
-  const o = isObject(v) ? v : {};
+function balanceChanges(v: Json) {
   return {
-    account: asString(pick(o, "account", "Account")),
-    code: asString(pick(o, "code", "Code")),
-    policy: asString(pick(o, "policy", "Policy")),
-    reason: asString(pick(o, "reason", "Reason")),
-    details: asString(pick(o, "details", "Details")),
+    balanceDelta: requireStringField(v, "balanceDelta", "balanceDelta"),
+    balanceResult: requireStringField(v, "balanceResult", "balanceResult"),
+    heldDelta: requireStringField(v, "heldDelta", "heldDelta"),
+    heldResult: requireStringField(v, "heldResult", "heldResult"),
+    incomingDelta: requireStringField(v, "incomingDelta", "incomingDelta"),
+    incomingResult: requireStringField(v, "incomingResult", "incomingResult"),
+    ...(v.realizedPnlHaltReason !== undefined
+      ? {
+          realizedPnlHaltReason: requireStringField(
+            v,
+            "realizedPnlHaltReason",
+            "realizedPnlHaltReason",
+          ),
+        }
+      : {}),
+    ...(v.averageEntryPrice !== undefined
+      ? {
+          averageEntryPrice: requireStringField(
+            v,
+            "averageEntryPrice",
+            "averageEntryPrice",
+          ),
+        }
+      : {}),
   };
 }
 
 function normalizeExecutionOutcome(v: unknown): ExecutionOutcome {
-  const o = isObject(v) ? v : {};
-  const realizedPnlHaltReason = asString(
-    pick(
-      o,
-      "realizedPnlHaltReason",
-      "RealizedPnlHaltReason",
-      "realized_pnl_halt_reason",
-    ),
-  );
+  if (!isObject(v)) {
+    throw new ApiError(
+      "Invalid execution outcome in the API response",
+      "internal",
+    );
+  }
   return {
-    asset: asString(pick(o, "asset", "Asset")),
-    balanceDelta: asString(pick(o, "balanceDelta", "BalanceDelta")),
-    balanceResult: asString(pick(o, "balanceResult", "BalanceResult")),
-    heldDelta: asString(pick(o, "heldDelta", "HeldDelta")),
-    heldResult: asString(pick(o, "heldResult", "HeldResult")),
-    incomingDelta: asString(pick(o, "incomingDelta", "IncomingDelta")),
-    incomingResult: asString(pick(o, "incomingResult", "IncomingResult")),
-    realizedPnlDelta: asString(pick(o, "realizedPnlDelta", "RealizedPnlDelta")),
-    realizedPnlResult: asString(
-      pick(o, "realizedPnlResult", "RealizedPnlResult"),
+    asset: requireStringField(v, "asset", "asset"),
+    ...balanceChanges(v),
+    realizedPnlDelta: requireStringField(
+      v,
+      "realizedPnlDelta",
+      "realizedPnlDelta",
     ),
-    ...(realizedPnlHaltReason ? { realizedPnlHaltReason } : {}),
-    averageEntryPrice: asString(
-      pick(o, "averageEntryPrice", "AverageEntryPrice"),
+    realizedPnlResult: requireStringField(
+      v,
+      "realizedPnlResult",
+      "realizedPnlResult",
     ),
   };
 }
@@ -4909,27 +4889,7 @@ async function submitExecutionReport(
       body,
     },
   );
-  const o = isObject(v) ? v : {};
-  const result = pick(o, "result", "Result");
-  const ro = isObject(result) ? result : {};
-  return {
-    id: asString(pick(o, "id", "Id", "ID")),
-    blocks: normalizeArray(
-      pick(ro, "blocks", "Blocks"),
-      normalizeExecutionBlock,
-    ),
-    outcomes: normalizeArray(
-      pick(ro, "outcomes", "Outcomes"),
-      normalizeExecutionOutcome,
-    ),
-    signedAttestation: asString(
-      pick(o, "signedAttestation", "SignedAttestation", "signed_attestation"),
-    ),
-    attestationKeyId: asString(
-      pick(o, "attestationKeyId", "AttestationKeyId", "attestation_key_id"),
-    ),
-    signed: asBool(pick(o, "signed", "Signed")),
-  };
+  return normalizeExecutionReportResponse(v);
 }
 
 /** POST /orders/{id}/cancel body: optional caller-reported leaves recorded
@@ -5042,12 +5002,24 @@ function normalizeReviewDecision(
       "internal",
     );
   }
+  const reasons = normalizeReasons(decision.reasons);
+  requireDecisionDetails(decision.verdict, [], reasons);
+  const keyId = requireStringField(decision, "keyId", "keyId");
+  if (
+    typeof decision.signed !== "boolean" ||
+    decision.signed !== (keyId !== "")
+  ) {
+    throw new ApiError(
+      "Inconsistent review signature in the API response",
+      "internal",
+    );
+  }
   return {
     verdict: decision.verdict,
-    reasons: normalizeArray(decision.reasons, normalizeCheckReject),
-    signedApproval: asString(decision.signedApproval),
-    keyId: asString(decision.keyId),
-    signed: asBool(decision.signed),
+    reasons,
+    signedApproval: requireSigningText(decision.signedApproval),
+    keyId,
+    signed: decision.signed,
   };
 }
 
@@ -5293,10 +5265,10 @@ function normalizeMcpCommand(v: unknown): McpCommand {
     agentDescription: asString(
       pick(o, "agentDescription", "AgentDescription", "agent_description"),
     ),
-    mutating: asBool(pick(o, "mutating", "Mutating")),
-    protective: asBool(pick(o, "protective", "Protective")),
-    implemented: asBool(pick(o, "implemented", "Implemented")),
-    enabled: asBool(pick(o, "enabled", "Enabled")),
+    mutating: requireBooleanField(o, "mutating"),
+    protective: requireBooleanField(o, "protective"),
+    implemented: requireBooleanField(o, "implemented"),
+    enabled: requireBooleanField(o, "enabled"),
   };
 }
 
@@ -5405,41 +5377,49 @@ async function fetchAuditActions(
 // --- Signing keys ---
 
 function normalizeSigningKey(v: unknown): SigningKey {
-  const o = isObject(v) ? v : {};
+  if (!isObject(v) || v.alg !== "ed25519" || typeof v.active !== "boolean") {
+    throw new ApiError("Invalid signing key in the API response", "internal");
+  }
   return {
-    keyId: asString(pick(o, "keyId", "KeyId", "key_id")),
-    fingerprint: asString(pick(o, "fingerprint", "Fingerprint")),
-    createdAt: asString(pick(o, "createdAt", "CreatedAt", "created_at")),
-    active: asBool(pick(o, "active", "Active")),
+    keyId: requireSigningText(v.keyId),
+    alg: v.alg,
+    fingerprint: requireSigningText(v.fingerprint),
+    createdAt: requireSigningText(v.createdAt),
+    active: v.active,
   };
-}
-
-// asFlag reads a flag the Go handler emits as a boolean but the store persists as
-// a "0"/"1" text column, so both wire forms (boolean true, string "1"/"true")
-// read truthy.
-function asFlag(v: unknown): boolean {
-  return v === true || v === "1" || v === "true";
 }
 
 export function normalizeSigningKeysStatus(v: unknown): SigningKeysStatus {
-  const o = isObject(v) ? v : {};
-  const cfg = isObject(pick(o, "config", "Config"))
-    ? pick(o, "config", "Config")
-    : {};
-  return {
-    keys: normalizeArray(pick(o, "keys", "Keys"), normalizeSigningKey),
-    eSignEnabled: !asFlag(
-      pick(cfg as Record<string, unknown>, "noESign", "NoESign", "no_esign"),
-    ),
-  };
+  if (
+    !isObject(v) ||
+    !Array.isArray(v.keys) ||
+    !isObject(v.config) ||
+    typeof v.config.noESign !== "boolean"
+  ) {
+    throw new ApiError(
+      "Invalid signing configuration in the API response",
+      "internal",
+    );
+  }
+  const keys = v.keys.map(normalizeSigningKey);
+  if (
+    keys.filter((key) => key.active).length > 1 ||
+    new Set(keys.map((key) => key.keyId)).size !== keys.length
+  ) {
+    throw new ApiError(
+      "Ambiguous signing keys in the API response",
+      "internal",
+    );
+  }
+  return { keys, eSignEnabled: !v.config.noESign };
 }
 
 function normalizeSigningKeyResult(v: unknown): SigningKeyResult {
-  const o = isObject(v) ? v : {};
-  return {
-    key: normalizeSigningKey(pick(o, "key", "Key")),
-    publicKey: asString(pick(o, "publicKey", "PublicKey", "public_key")),
-  };
+  const key = normalizeSigningKey(isObject(v) ? v.key : undefined);
+  if (!key.active) {
+    throw new ApiError("New signing key is inactive", "internal");
+  }
+  return { key };
 }
 
 /** GET /signing/keys - list all keys (including inactive) + global config. */
@@ -5451,13 +5431,10 @@ async function fetchSigningKeys(
     client.request(`${client.baseUrl}/signing/keys`, { signal }),
     client.request(`${client.baseUrl}/signing/config`, { signal }),
   ]);
-  const keysO = isObject(keysV) ? keysV : {};
-  const cfgO = isObject(cfgV) ? cfgV : {};
-  const combined = {
-    keys: pick(keysO, "keys", "Keys"),
-    config: cfgO,
-  };
-  return normalizeSigningKeysStatus(combined);
+  return normalizeSigningKeysStatus({
+    keys: isObject(keysV) ? keysV.keys : undefined,
+    config: cfgV,
+  });
 }
 
 /** POST /signing/keys/generate - create a new Ed25519 key pair. */
@@ -5493,8 +5470,7 @@ async function exportPublicKey(
     `${client.baseUrl}/signing/keys/active/public?format=${encode(format)}`,
     { signal },
   );
-  const o = isObject(v) ? v : {};
-  return asString(pick(o, "publicKey", "PublicKey", "public_key"));
+  return requireSigningText(isObject(v) ? v.publicKey : undefined);
 }
 
 /** PUT /signing/config - toggle the global eSign flag. */
@@ -5602,7 +5578,6 @@ export function createOfficerApi(client: ApiClient) {
     submitOrder: bind(submitOrder),
     sendPaperOrder: bind(sendPaperOrder),
     sendLiveOrder: bind(sendLiveOrder),
-    createOrder: bind(createOrder),
     checkOrder: bind(checkOrder),
     fetchOrdersPage: bind(fetchOrdersPage),
     fetchOrders: bind(fetchOrders),

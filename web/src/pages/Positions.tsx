@@ -74,7 +74,6 @@ import {
   type MissingAccountPolicy,
   type MissingAssetPolicy,
 } from "@/framework";
-import { hasAdjustmentDecision } from "@/framework/api/officerApi";
 import { codeLabel, sourceLabel } from "@/i18n/codeLabel";
 import { formatDate, formatDecimal, formatTime } from "@/i18n/format";
 import type {
@@ -1552,7 +1551,6 @@ function useAdjustmentSubmission(
         const expected = body.shortProceeds;
         const returned = result.request.shortProceeds;
         if (
-          !hasAdjustmentDecision(result) ||
           expected?.currency !== returned?.currency ||
           expected?.amount.mode !== returned?.amount.mode ||
           expected?.amount.value !== returned?.amount.value ||

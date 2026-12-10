@@ -46,31 +46,13 @@ export function base64StdToBytes(s: string): Uint8Array {
  *  JSON string. The signature covers these exact bytes, so the substring is
  *  scanned out (never re-stringified) from the opening '{' to its matching '}',
  *  honoring string literals and backslash escapes. */
-export function extractApprovalJsonSubstring(envJson: string): string {
-  let keyIdx = -1;
-  for (let from = 0; ; ) {
-    const idx = envJson.indexOf('"approval"', from);
-    if (idx === -1) {
-      break;
-    }
-    const prev = envJson[idx - 1];
-    if (prev === "{" || prev === ",") {
-      keyIdx = idx;
-      break;
-    }
-    from = idx + 1;
+function extractApprovalJsonSubstring(envJson: string): string {
+  const prefix = '{"approval":';
+  if (!envJson.startsWith(prefix + "{")) {
+    throw new Error("Missing envelope approval");
   }
-  if (keyIdx === -1) {
-    throw new Error("approval key not found in envelope");
-  }
-  let i = keyIdx + '"approval"'.length;
-  while (i < envJson.length && envJson[i] !== "{") {
-    i++;
-  }
-  if (i >= envJson.length) {
-    throw new Error("approval object not found");
-  }
-  const start = i;
+  const start = prefix.length;
+  let i = start;
   let depth = 0;
   while (i < envJson.length) {
     const ch = envJson[i];
@@ -300,7 +282,7 @@ function parseReviews(reviews: unknown): ParsedApprovalReviewMark[] {
 /** Parse the approval payload object into the read-only breakdown fields. Reads
  *  only; never used as the signed bytes. Gracefully handles the generalized
  *  payload: requestType and a result section may or may not be present. */
-export function parseApprovalFields(
+function parseApprovalFields(
   approval: Record<string, unknown>,
 ): ParsedApproval {
   return {
@@ -340,16 +322,34 @@ export function parseApprovalFields(
   };
 }
 
-/** Parse the approval fields from a persisted base64url envelope. Returns null
- *  when the envelope cannot be decoded as an approval envelope. */
-export function parseEnvelopeApproval(envelope: string): ParsedApproval | null {
+/** Decode Officer's exact envelope wire form. Only the metadata is compared
+ *  with its expected framing. The displayed fields and verification input both
+ *  come from the same unmodified approval bytes. */
+export function decodeApprovalEnvelope(envelope: string): {
+  fields: ParsedApproval;
+  canonical: string;
+  signature: string;
+} | null {
   try {
-    const envJson = new TextDecoder().decode(base64urlToBytes(envelope));
-    const env = JSON.parse(envJson) as { approval?: Record<string, unknown> };
-    if (!env.approval || typeof env.approval !== "object") {
+    const raw = new TextDecoder("utf-8", { fatal: true }).decode(base64urlToBytes(envelope));
+    const canonical = extractApprovalJsonSubstring(raw);
+    const approval = JSON.parse(canonical) as Record<string, unknown>;
+    const { alg, keyId } = approval;
+    if (alg === "none" && keyId === "" && raw === '{"approval":' + canonical + ',"alg":"none"}') {
+      return { fields: parseApprovalFields(approval), canonical, signature: "" };
+    }
+    if (alg !== "ed25519" || typeof keyId !== "string" || !keyId.trim()) {
       return null;
     }
-    return parseApprovalFields(env.approval);
+    const { signature } = JSON.parse(raw) as { signature?: unknown };
+    if (typeof signature !== "string" || !signature) {
+      return null;
+    }
+    const metadata = JSON.stringify({ signature, keyId, alg });
+    if (raw !== '{"approval":' + canonical + "," + metadata.slice(1)) {
+      return null;
+    }
+    return { fields: parseApprovalFields(approval), canonical, signature };
   } catch {
     return null;
   }

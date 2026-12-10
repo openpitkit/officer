@@ -36,10 +36,7 @@ import {
 import { formatDateTime } from "@/i18n/format";
 import { accountScope } from "@/lib/accountScope";
 import {
-  base64urlToBytes,
-  extractApprovalJsonSubstring,
-  parseApprovalFields,
-  parseEnvelopeApproval,
+  decodeApprovalEnvelope,
   verifyEd25519,
   type ParsedApproval,
   type ParsedApprovalCommission,
@@ -657,8 +654,7 @@ function ReproductionMode({
           return;
         }
         setState({ phase: "ready", bundle });
-        const keyId =
-          bundle.attestation?.keyId || bundle.publicKey?.keyId || "";
+        const keyId = bundle.attestation?.keyId;
         if (bundle.eSign.alg === "ed25519" && keyId && canReadKey) {
           fetchPublicKeyById(keyId, "raw-base64", controller.signal)
             .then((material) => {
@@ -666,9 +662,10 @@ function ReproductionMode({
                 setRawKey(material.key);
               }
             })
-            .catch(() => {
-              // A missing raw key only disables the copyable snippets and the
-              // live verify falls back to its own fetch; the bundle stays shown.
+            .catch((err: unknown) => {
+              if (!controller.signal.aborted) {
+                setVerifyState({ phase: "error", message: errMessage(err) });
+              }
             });
         }
       })
@@ -713,7 +710,7 @@ function ReproductionMode({
       setVerifyState({ phase: "unsigned" });
       return;
     }
-    if (!b.canonicalApproval || !b.signature) {
+    if (!b.canonicalApproval || !b.signature || !rawKey) {
       setVerifyState({
         phase: "error",
         message: t("verify.missingArtifacts"),
@@ -722,13 +719,19 @@ function ReproductionMode({
     }
     setVerifyState({ phase: "verifying" });
     try {
-      // Verify against the ATTESTATION's keyId public key (rotation-safe), in raw
-      // form for WebCrypto import. Reuse the key already fetched on load, else
-      // resolve it by the attestation's keyId now.
-      const keyId = b.attestation.keyId || b.publicKey?.keyId || "";
-      const key = rawKey ?? (await fetchPublicKeyById(keyId, "raw-base64")).key;
+      const keyId = b.attestation.keyId;
+      const decoded = decodeApprovalEnvelope(b.attestation.signedEnvelope);
+      if (
+        !decoded ||
+        decoded.canonical !== b.canonicalApproval ||
+        decoded.signature !== b.signature ||
+        decoded.fields.keyId !== keyId
+      ) {
+        setVerifyState({ phase: "invalid" });
+        return;
+      }
       const canonical = new TextEncoder().encode(b.canonicalApproval);
-      const ok = await verifyEd25519(canonical, b.signature, key);
+      const ok = await verifyEd25519(canonical, b.signature, rawKey);
       setVerifyState(ok ? { phase: "valid" } : { phase: "invalid" });
     } catch (err) {
       setVerifyState({ phase: "error", message: errMessage(err) });
@@ -761,7 +764,7 @@ function ReproductionMode({
   }
 
   const unsigned = bundle.eSign.alg === "none";
-  const parsed = parseEnvelopeApproval(attestation.signedEnvelope);
+  const parsed = decodeApprovalEnvelope(attestation.signedEnvelope)?.fields;
   const facet = presentResponseFacet(bundle.response);
 
   return (
@@ -852,7 +855,7 @@ function ReproductionMode({
                 onClick={() => {
                   void runVerify();
                 }}
-                disabled={verifyState.phase === "verifying"}
+                disabled={rawKey === null || verifyState.phase === "verifying"}
               >
                 <ShieldCheck className="h-3.5 w-3.5" />
                 {verifyState.phase === "verifying"
@@ -930,30 +933,16 @@ function VerifyEnvelopeMode(): ReactElement {
     }
     setVerifyState({ phase: "verifying" });
     try {
-      const envJson = new TextDecoder().decode(base64urlToBytes(envelope));
-      const env = JSON.parse(envJson) as {
-        alg?: string;
-        signature?: string;
-        keyId?: string;
-        approval?: Record<string, unknown>;
-      };
-      if (!env.approval || typeof env.approval !== "object") {
+      const decoded = decodeApprovalEnvelope(envelope);
+      if (!decoded) {
         setVerifyState({ phase: "error", message: t("verify.pasteMalformed") });
         return;
       }
-      const fields = parseApprovalFields(env.approval);
-      // The signed bytes are the EXACT approval substring, never a re-stringify.
-      const canonical = extractApprovalJsonSubstring(envJson);
-      const keyId = fields.keyId || env.keyId || "";
-
-      const alg = fields.alg || env.alg || "";
+      const { fields, canonical, signature } = decoded;
+      const { keyId, alg } = fields;
       if (alg === "none") {
         setResult({ parsed: fields, canonical, keyId });
         setVerifyState({ phase: "unsigned" });
-        return;
-      }
-      if (!keyId) {
-        setVerifyState({ phase: "error", message: t("verify.pasteNoKeyId") });
         return;
       }
       let material: PublicKeyMaterial;
@@ -972,7 +961,7 @@ function VerifyEnvelopeMode(): ReactElement {
       }
       const ok = await verifyEd25519(
         new TextEncoder().encode(canonical),
-        env.signature ?? "",
+        signature,
         material.key,
       );
       setResult({ parsed: fields, canonical, keyId });
@@ -990,7 +979,12 @@ function VerifyEnvelopeMode(): ReactElement {
           value={envelope}
           spellCheck={false}
           rows={4}
-          onValueChange={(next) => setEnvelope(next)}
+          readOnly={verifyState.phase === "verifying"}
+          onValueChange={(next) => {
+            setEnvelope(next);
+            setResult(null);
+            setVerifyState({ phase: "idle" });
+          }}
           placeholder={t("paste.placeholder")}
           aria-label={t("paste.label")}
           className="resize-none font-mono text-[0.6875rem]"
@@ -1196,6 +1190,7 @@ export function OrderVerificationPanel({
               className="max-h-[62vh] overflow-y-auto pr-1"
             >
               <ReproductionMode
+                key={JSON.stringify([orderExternalId, eventId])}
                 orderExternalId={orderExternalId}
                 eventId={eventId}
               />

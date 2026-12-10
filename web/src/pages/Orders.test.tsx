@@ -250,7 +250,7 @@ function orderFilterWasRequested(
   );
 }
 const checkOrderMock = vi.fn();
-const createOrderMock = vi.fn();
+const submitOrderMock = vi.fn();
 const exportBusinessCsvMock = vi.fn();
 const fetchAccountsMock = vi.fn();
 const fetchAssetsMock = vi.fn();
@@ -387,7 +387,7 @@ function renderOrders(
       ...options,
       api: {
         checkOrder: checkOrderMock,
-        createOrder: createOrderMock,
+        submitOrder: submitOrderMock,
         exportBusinessCsv: exportBusinessCsvMock,
         fetchAccounts: fetchAccountsMock,
         fetchAssets: fetchAssetsMock,
@@ -412,7 +412,7 @@ function renderOrders(
 beforeEach(async () => {
   // Reset, not clear: clearing keeps queued *Once results, so a case that
   // ends before its submit (a timeout on a stalled machine) would hand its
-  // queued createOrder result to the next cases.
+  // queued submitOrder result to the next cases.
   vi.resetAllMocks();
   useTradingMock.mockReturnValue(defaultTradingResult);
   await i18n.changeLanguage("en");
@@ -425,14 +425,16 @@ beforeEach(async () => {
   fetchAssetsMock.mockResolvedValue([]);
   fetchTradingDestinationsMock.mockResolvedValue([]);
   checkOrderMock.mockResolvedValue({
+    verdict: "accept",
+    held: false,
     passed: true,
     rejects: [],
     reviews: [],
     wouldDisplayPrice: "",
     wouldBlock: null,
   });
-  createOrderMock.mockResolvedValue({
-    order: sampleOrder,
+  submitOrderMock.mockResolvedValue({
+    id: sampleOrder.id,
     approval: {
       signedApproval: "hold-envelope",
       keyId: "key-1",
@@ -1113,7 +1115,7 @@ describe("Orders submit mode", () => {
     expect(within(dialog).getByLabelText("Account")).toHaveFocus();
     await fillOrderFields(user, dialog);
     await user.click(within(dialog).getByRole("button", { name: "Add order" }));
-    await waitFor(() => expect(createOrderMock).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(submitOrderMock).toHaveBeenCalledTimes(1));
     const detail = await screen.findByRole("dialog", {
       name: `Order ${sampleOrder.id}`,
     });
@@ -1345,10 +1347,10 @@ describe("Orders submit mode", () => {
     expect(submitButton).toBeEnabled();
 
     await user.click(submitButton);
-    await waitFor(() => expect(createOrderMock).toHaveBeenCalledTimes(1));
-    const submitted = createOrderMock.mock.calls[0][0];
-    const missingAccount = createOrderMock.mock.calls[0][1];
-    const signal = createOrderMock.mock.calls[0][2];
+    await waitFor(() => expect(submitOrderMock).toHaveBeenCalledTimes(1));
+    const submitted = submitOrderMock.mock.calls[0][0];
+    const missingAccount = submitOrderMock.mock.calls[0][1];
+    const signal = submitOrderMock.mock.calls[0][2];
     expect(submitted).toMatchObject({
       id: "ord-supplied-000001",
       account: "desk-alpha",
@@ -1386,7 +1388,7 @@ describe("Orders submit mode", () => {
     expect(
       within(dialog).getByRole("button", { name: /add order/i }),
     ).toBeEnabled();
-    expect(createOrderMock).not.toHaveBeenCalled();
+    expect(submitOrderMock).not.toHaveBeenCalled();
 
     await user.click(within(dialog).getByRole("tab", { name: /^drop copy/i }));
     await user.clear(
@@ -1403,13 +1405,9 @@ describe("Orders submit mode", () => {
 
   it("requires confirmation for the exclusive drop-copy mode", async () => {
     const user = userEvent.setup();
-    createOrderMock.mockResolvedValueOnce({
-      order: {
-        ...sampleOrder,
-        id: "ord-drop-copy-000001",
-        source: "panel",
-        dropCopy: true,
-      },
+    submitOrderMock.mockResolvedValueOnce({
+      id: "ord-drop-copy-000001",
+      status: "committed",
     });
     renderOrders("/orders");
     const dialog = await openDialog(user);
@@ -1453,7 +1451,7 @@ describe("Orders submit mode", () => {
     );
 
     await user.click(submit);
-    expect(createOrderMock).not.toHaveBeenCalled();
+    expect(submitOrderMock).not.toHaveBeenCalled();
 
     const confirmation = await screen.findByRole("alertdialog", {
       name: /submit without enforced pre-trade approval/i,
@@ -1476,15 +1474,15 @@ describe("Orders submit mode", () => {
     );
     await user.click(confirmAction);
 
-    await waitFor(() => expect(createOrderMock).toHaveBeenCalledTimes(1));
-    expect(createOrderMock.mock.calls[0][0]).toMatchObject({
+    await waitFor(() => expect(submitOrderMock).toHaveBeenCalledTimes(1));
+    expect(submitOrderMock.mock.calls[0][0]).toMatchObject({
       mode: "drop_copy",
     });
-    expect(createOrderMock.mock.calls[0][0]).not.toHaveProperty("id");
-    expect(createOrderMock.mock.calls[0][0]).not.toHaveProperty("dropCopy");
+    expect(submitOrderMock.mock.calls[0][0]).not.toHaveProperty("id");
+    expect(submitOrderMock.mock.calls[0][0]).not.toHaveProperty("dropCopy");
     // Drop-copy reports a fact that already happened, so the account is
     // always created on demand rather than asked about.
-    expect(createOrderMock.mock.calls[0][1]).toBe("create");
+    expect(submitOrderMock.mock.calls[0][1]).toBe("create");
   });
 
   it("requires a provided decimal limit price to submit and settle", async () => {
@@ -1505,12 +1503,12 @@ describe("Orders submit mode", () => {
       "Limit price (required to settle)",
       "Market orders cannot be settled on submit. Use Submit and wait instead.",
     );
-    expect(createOrderMock).not.toHaveBeenCalled();
+    expect(submitOrderMock).not.toHaveBeenCalled();
   });
 
   it("offers to create a missing account for an immediate submit and resubmits with create", async () => {
     const user = userEvent.setup();
-    createOrderMock.mockRejectedValueOnce(
+    submitOrderMock.mockRejectedValueOnce(
       new ApiError(
         'block account: account "desk-new" does not exist',
         "account_missing",
@@ -1519,7 +1517,10 @@ describe("Orders submit mode", () => {
         "desk-new",
       ),
     );
-    createOrderMock.mockResolvedValueOnce({ order: sampleOrder });
+    submitOrderMock.mockResolvedValueOnce({
+      id: sampleOrder.id,
+      approval: { verdict: "accept" },
+    });
     renderOrders("/orders");
     const dialog = await openDialog(user);
 
@@ -1543,8 +1544,8 @@ describe("Orders submit mode", () => {
     const confirmation = await screen.findByRole("alertdialog", {
       name: "Account does not exist",
     });
-    expect(createOrderMock).toHaveBeenCalledTimes(1);
-    expect(createOrderMock.mock.calls[0][1]).toBe("reject");
+    expect(submitOrderMock).toHaveBeenCalledTimes(1);
+    expect(submitOrderMock.mock.calls[0][1]).toBe("reject");
 
     await user.click(
       within(confirmation).getByRole("button", {
@@ -1552,18 +1553,18 @@ describe("Orders submit mode", () => {
       }),
     );
 
-    await waitFor(() => expect(createOrderMock).toHaveBeenCalledTimes(2));
-    expect(createOrderMock.mock.calls[1][0]).toMatchObject({
+    await waitFor(() => expect(submitOrderMock).toHaveBeenCalledTimes(2));
+    expect(submitOrderMock.mock.calls[1][0]).toMatchObject({
       account: "desk-new",
       mode: "immediate",
     });
-    expect(createOrderMock.mock.calls[1][1]).toBe("create");
+    expect(submitOrderMock.mock.calls[1][1]).toBe("create");
   });
 
   it("surfaces a drop-copy validation error returned by the API", async () => {
     const user = userEvent.setup();
     const apiMessage = "Drop-copy market orders require a limit price.";
-    createOrderMock.mockRejectedValueOnce(
+    submitOrderMock.mockRejectedValueOnce(
       new ApiError(apiMessage, "validation", 400),
     );
     renderOrders("/orders");
@@ -1612,12 +1613,12 @@ describe("Orders submit mode", () => {
     expect(
       within(dialog).getByRole("button", { name: /add order/i }),
     ).toBeDisabled();
-    expect(createOrderMock).not.toHaveBeenCalled();
+    expect(submitOrderMock).not.toHaveBeenCalled();
   });
 
   it("forwards signed amounts and prices and displays the API refusal", async () => {
     const user = userEvent.setup();
-    createOrderMock.mockRejectedValue(
+    submitOrderMock.mockRejectedValue(
       new ApiError("Signed amount refused by API", "validation", 400),
     );
     renderOrders("/orders");
@@ -1655,7 +1656,7 @@ describe("Orders submit mode", () => {
     expect(submit).toBeEnabled();
     await user.click(submit);
     await waitFor(() =>
-      expect(createOrderMock).toHaveBeenCalledWith(
+      expect(submitOrderMock).toHaveBeenCalledWith(
         expect.objectContaining({
           amountValue: "-100.25",
           price: "-10.000000000000000001",
@@ -1670,37 +1671,9 @@ describe("Orders submit mode", () => {
     );
   });
 
-  it("shows create-order enrichment warnings in the detail dialog", async () => {
-    const user = userEvent.setup();
-    const warning =
-      "Order was created, but detail enrichment failed: store down";
-    createOrderMock.mockResolvedValueOnce({ order: sampleOrder, warning });
-    renderOrders("/orders");
-    const dialog = await openDialog(user);
-
-    await user.type(within(dialog).getByLabelText("Account"), "desk-alpha");
-    await user.type(within(dialog).getByLabelText("Base asset"), "AAPL");
-    await user.type(within(dialog).getByLabelText("Quote asset"), "USD");
-    await user.type(within(dialog).getByLabelText("Amount"), "100");
-    await user.click(within(dialog).getByRole("button", { name: /buy/i }));
-    await user.click(within(dialog).getByRole("button", { name: /quantity/i }));
-    await user.click(
-      within(dialog).getByRole("tab", { name: /submit and settle/i }),
-    );
-    await user.type(
-      within(dialog).getByLabelText("Limit price (required to settle)"),
-      "100",
-    );
-    await user.click(
-      within(dialog).getByRole("button", { name: /add order/i }),
-    );
-
-    expect(await screen.findByText(warning)).toBeInTheDocument();
-  });
-
   it("clears busy after aborting an in-flight submit", async () => {
     const user = userEvent.setup();
-    createOrderMock.mockImplementation(
+    submitOrderMock.mockImplementation(
       (_body, _missingAccount, signal) =>
         new Promise((_, reject) => {
           signal?.addEventListener(
@@ -1731,7 +1704,7 @@ describe("Orders submit mode", () => {
     await user.click(
       within(dialog).getByRole("button", { name: /add order/i }),
     );
-    await waitFor(() => expect(createOrderMock).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(submitOrderMock).toHaveBeenCalledTimes(1));
 
     await user.click(within(dialog).getByRole("button", { name: "Close" }));
     await waitFor(() =>
@@ -1901,8 +1874,8 @@ describe("Orders workflow confirm/cancel shortcuts", () => {
   it("does not offer shortcuts for a rejected workflow submit", async () => {
     const user = userEvent.setup();
     const rejectedOrder: Order = { ...sampleOrder, status: "rejected" };
-    createOrderMock.mockResolvedValueOnce({
-      order: rejectedOrder,
+    submitOrderMock.mockResolvedValueOnce({
+      id: rejectedOrder.id,
       approval: {
         signedApproval: "rejected-hold-envelope",
         keyId: "key-1",
@@ -1969,8 +1942,8 @@ describe("Orders workflow confirm/cancel shortcuts", () => {
   it("hides shortcuts for a terminal order even with a recorded approval", async () => {
     const user = userEvent.setup();
     const terminalOrder: Order = { ...sampleOrder, status: "filled" };
-    createOrderMock.mockResolvedValueOnce({
-      order: terminalOrder,
+    submitOrderMock.mockResolvedValueOnce({
+      id: terminalOrder.id,
       approval: {
         signedApproval: "hold-envelope",
         keyId: "key-1",
@@ -2339,8 +2312,8 @@ describe("Orders drop-copy submission id", () => {
       within(confirmation).getByRole("button", { name: /submit drop-copy/i }),
     );
 
-    await waitFor(() => expect(createOrderMock).toHaveBeenCalledTimes(1));
-    return createOrderMock.mock.calls[0][0];
+    await waitFor(() => expect(submitOrderMock).toHaveBeenCalledTimes(1));
+    return submitOrderMock.mock.calls[0][0];
   }
 
   it("does not send an ID when the operator leaves it blank", async () => {
@@ -4943,7 +4916,7 @@ describe("Orders venue sending", () => {
 
   it("keeps the existing submit request unchanged while sending is off", async () => {
     const user = userEvent.setup();
-    createOrderMock.mockRejectedValue(
+    submitOrderMock.mockRejectedValue(
       new ApiError("Request inspected", "validation", 400),
     );
     renderOrders("/orders");
@@ -4956,7 +4929,7 @@ describe("Orders venue sending", () => {
     await user.click(within(dialog).getByRole("button", { name: "Add order" }));
 
     await waitFor(() =>
-      expect(createOrderMock).toHaveBeenCalledWith(
+      expect(submitOrderMock).toHaveBeenCalledWith(
         {
           account: "desk-alpha",
           baseAsset: "AAPL",
@@ -5606,7 +5579,7 @@ describe("Orders venue sending", () => {
     expect(
       await within(dialog).findByText("Request inspected"),
     ).toBeInTheDocument();
-    expect(createOrderMock).not.toHaveBeenCalled();
+    expect(submitOrderMock).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -6102,8 +6075,8 @@ describe("Order review panel", () => {
     "opens a successful review submit with publish alert failure=%s",
     async (hasAlertFailure) => {
       const user = userEvent.setup();
-      createOrderMock.mockResolvedValue({
-        order: waiting.order,
+      submitOrderMock.mockResolvedValue({
+        id: waiting.order.id,
         approval: {
           verdict: "review",
           reviews: review.marks,
@@ -6149,7 +6122,7 @@ describe("Order review panel", () => {
       expect(
         await within(dialog).findByText("Size needs review"),
       ).toBeInTheDocument();
-      expect(createOrderMock).toHaveBeenCalledTimes(1);
+      expect(submitOrderMock).toHaveBeenCalledTimes(1);
       expect(
         screen.queryByRole("dialog", { name: "Add order" }),
       ).not.toBeInTheDocument();
@@ -6222,69 +6195,63 @@ describe("Order review panel", () => {
   );
 
   it.each([
-    [false, false, "Preview: would reject"],
-    [false, true, "Preview: would reject"],
-    [true, true, "Preview: would wait for review"],
-    [true, false, "Preview: would pass"],
-  ])(
-    "previews passed=%s with marks=%s as %s",
-    async (passed, marks, headline) => {
-      const user = userEvent.setup();
-      checkOrderMock.mockResolvedValue({
-        passed,
-        reviews: marks ? review.marks : [],
-        rejects: passed ? [] : [{ ...review.marks[0], reason: "Size refused" }],
-        wouldDisplayPrice: "",
-        wouldBlock: null,
-      });
-      renderOrders("/orders");
-      const dialog = await openDialog(user);
-      await fillOrderFields(user, dialog);
-      const preview = await within(dialog).findByText(headline);
-      if (passed && marks) {
-        expect(preview).toHaveClass("text-[var(--warn)]");
-        expect(
-          within(dialog).getByText("Size needs review"),
-        ).toBeInTheDocument();
-        expect(
-          within(dialog).getByText("Review without hold"),
-        ).toBeInTheDocument();
-        expect(
-          within(dialog).getByText(/policy\s+order_size/),
-        ).toBeInTheDocument();
-        expect(
-          within(dialog).queryByText("Preview: would pass"),
-        ).not.toBeInTheDocument();
-      } else {
-        expect(
-          within(dialog).queryByText("Size needs review"),
-        ).not.toBeInTheDocument();
-        expect(
-          within(dialog).queryByText("Review without hold"),
-        ).not.toBeInTheDocument();
-        expect(
-          within(dialog).queryByText("Preview: would wait for review"),
-        ).not.toBeInTheDocument();
-      }
-      if (!passed) {
-        expect(preview).toHaveClass("text-[var(--danger)]");
-        expect(within(dialog).getByText("Size refused")).toBeInTheDocument();
-      }
-    },
-  );
+    ["reject", "Preview: would reject"],
+    ["review", "Preview: would wait for review"],
+    ["accept", "Preview: would pass"],
+  ])("previews verdict %s as %s", async (verdict, headline) => {
+    const user = userEvent.setup();
+    checkOrderMock.mockResolvedValue({
+      verdict,
+      held: false,
+      passed: verdict !== "reject",
+      reviews: verdict === "review" ? review.marks : [],
+      rejects:
+        verdict === "reject"
+          ? [{ ...review.marks[0], reason: "Size refused" }]
+          : [],
+      wouldDisplayPrice: verdict === "accept" ? "100" : "",
+      wouldBlock: null,
+    });
+    renderOrders("/orders");
+    const dialog = await openDialog(user);
+    await fillOrderFields(user, dialog);
+    const preview = await within(dialog).findByText(headline);
+    if (verdict === "review") {
+      expect(preview).toHaveClass("text-[var(--warn)]");
+      expect(within(dialog).getByText("Size needs review")).toBeInTheDocument();
+      expect(
+        within(dialog).getByText("Review without hold"),
+      ).toBeInTheDocument();
+      expect(
+        within(dialog).getByText(/policy\s+order_size/),
+      ).toBeInTheDocument();
+      expect(
+        within(dialog).queryByText("Preview: would pass"),
+      ).not.toBeInTheDocument();
+    } else {
+      expect(
+        within(dialog).queryByText("Size needs review"),
+      ).not.toBeInTheDocument();
+      expect(
+        within(dialog).queryByText("Review without hold"),
+      ).not.toBeInTheDocument();
+      expect(
+        within(dialog).queryByText("Preview: would wait for review"),
+      ).not.toBeInTheDocument();
+    }
+    if (verdict === "reject") {
+      expect(preview).toHaveClass("text-[var(--danger)]");
+      expect(within(dialog).getByText("Size refused")).toBeInTheDocument();
+    }
+  });
 
-  it.each([
-    [undefined, true],
-    ["Detail enrichment failed", true],
-    ["Detail enrichment failed", false],
-  ])(
-    "opens a review submit with warning %s and detail available=%s in a waiting banner",
-    async (warning, detailAvailable) => {
+  it.each([true, false])(
+    "keeps the review decision with detail available=%s",
+    async (detailAvailable) => {
       const user = userEvent.setup();
-      createOrderMock.mockResolvedValue({
-        order: waiting.order,
+      submitOrderMock.mockResolvedValue({
+        id: waiting.order.id,
         approval: { verdict: "review", reviews: review.marks },
-        warning,
       });
       if (detailAvailable) {
         fetchOrderDetailMock.mockResolvedValue(waiting);
@@ -6308,7 +6275,7 @@ describe("Order review panel", () => {
       });
       expect(
         await within(dialog).findByText(
-          `Order added and awaiting operator review.${warning ? ` ${warning}` : ""}`,
+          "Order added and awaiting operator review.",
         ),
       ).toHaveClass("border-[var(--warn)]");
       expect(within(dialog).queryByText("Order added")).not.toBeInTheDocument();
@@ -6323,8 +6290,8 @@ describe("Order review panel", () => {
   it("reports a rejected submit as rejected when opening order detail", async () => {
     const user = userEvent.setup();
     const order = { ...sampleOrder, status: "rejected" };
-    createOrderMock.mockResolvedValue({
-      order,
+    submitOrderMock.mockResolvedValue({
+      id: order.id,
       approval: {
         verdict: "reject",
         reasons: [
@@ -6395,7 +6362,7 @@ describe("Order review panel", () => {
     try {
       const user = userEvent.setup();
       renderOrders("/orders", undefined, {
-        createOrder: api.createOrder,
+        submitOrder: api.submitOrder,
         fetchOrdersPage: api.fetchOrdersPage,
       });
       const submit = await openDialog(user, false);
@@ -7490,8 +7457,11 @@ describe("Order review panel", () => {
       within(dialog).getAllByRole("button", { name: "Close" }).at(-1)!,
     );
     const orderB = { ...sampleOrder, id: "order-B" };
-    const bannerB = "Order B enrichment warning";
-    createOrderMock.mockResolvedValue({ order: orderB, warning: bannerB });
+    const bannerB = "Order added and awaiting operator review.";
+    submitOrderMock.mockResolvedValue({
+      id: orderB.id,
+      approval: { verdict: "review", reviews: review.marks },
+    });
     fetchOrderDetailMock.mockResolvedValue({
       order: orderB,
       events: [],
@@ -7991,6 +7961,8 @@ describe("Order detail venue section", () => {
 // reject that causes it.
 function failedCheckBlocking(account: string, code: string, reason: string) {
   return {
+    verdict: "reject",
+    held: false,
     passed: false,
     reviews: [],
     rejects: [
@@ -8094,7 +8066,7 @@ describe("Orders add-order dialog with accounts hidden", () => {
     await user.click(within(dialog).getByRole("button", { name: "Add order" }));
 
     await waitFor(() =>
-      expect(createOrderMock).toHaveBeenCalledWith(
+      expect(submitOrderMock).toHaveBeenCalledWith(
         { ...order, mode: "hold" },
         "reject",
         expect.any(AbortSignal),
@@ -8124,7 +8096,7 @@ describe("Orders add-order dialog with accounts hidden", () => {
     );
 
     await waitFor(() =>
-      expect(createOrderMock).toHaveBeenCalledWith(
+      expect(submitOrderMock).toHaveBeenCalledWith(
         {
           account: "main",
           baseAsset: "AAPL",
@@ -8542,7 +8514,7 @@ describe("Orders split rights", () => {
     await user.click(
       within(dialog).getByRole("button", { name: /add order/i }),
     );
-    await waitFor(() => expect(createOrderMock).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(submitOrderMock).toHaveBeenCalledTimes(1));
     expect(checkOrderMock).not.toHaveBeenCalled();
   });
 

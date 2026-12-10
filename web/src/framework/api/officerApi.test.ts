@@ -221,7 +221,17 @@ describe("position ceilings", () => {
 
     const state = await createOfficerApi(
       client({
-        account: { status: "active", code: "acc-1" },
+        account: {
+          status: "active",
+          code: "acc-1",
+          blocked: false,
+          blockSource: "none",
+          blockReason: "",
+          accountBlocked: false,
+          accountBlockReason: "",
+          groupBlocked: false,
+          groupBlockReason: "",
+        },
         limits: {
           positionLimits: [{ ...key, asset: "AAPL", maxPosition, maxShort }],
         },

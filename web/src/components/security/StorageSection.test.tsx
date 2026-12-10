@@ -73,12 +73,14 @@ const signingOn: SigningKeysStatus = {
   keys: [
     {
       keyId: "old-key",
+      alg: "ed25519",
       fingerprint: "0000000000000000",
       createdAt: "2026-10-01T10:00:00Z",
       active: false,
     },
     {
       keyId: "active-key",
+      alg: "ed25519",
       fingerprint: FINGERPRINT,
       createdAt: "2026-10-15T14:10:00Z",
       active: true,

@@ -481,7 +481,7 @@
 
   "panel": {
     "title": "Reproduce and verify",
-    "description": "The exact artifacts a robot or agent received for this request, shown verbatim so you can copy them, verify the signature, or verify any pasted envelope.",
+    "description": "Verify a saved or pasted envelope. The response is reconstructed from the recorded event.",
     "verifyTokenButton": "Verify envelope",
     "tabReproduction": "Reproduction",
     "tabVerify": "Verify envelope"
@@ -506,10 +506,10 @@
     "noAttestation": "This event carries no persisted attestation, so there is nothing to reproduce.",
     "requestTypeLabel": "Request type",
     "tokenLabel": "Envelope",
-    "tokenNote": "The exact base64url envelope the robot received. Primary copy.",
+    "tokenNote": "The original base64url envelope stored with this event.",
     "requestLabel": "Signed request and recorded result",
     "requestNote": "The request bound in the attestation and the result Officer recorded for it.",
-    "responseNote": "The exact API response, reconstructed by the same server serializer.",
+    "responseNote": "Reconstructed from the recorded event. Execution reports omit balance changes by asset.",
     "responseTokenLabel": "Attestation envelope (verbatim)",
     "responseSubmit": "Submit response",
     "responseExecutionReport": "Execution-report response",
@@ -546,7 +546,6 @@
     "snippetKeyNote": "The public key is in raw-base64 form, resolved by this attestation's key id.",
     "pasteEmpty": "Paste an envelope to verify.",
     "pasteMalformed": "The pasted value could not be decoded as an attestation envelope.",
-    "pasteNoKeyId": "The envelope carries no key id, so its public key cannot be resolved.",
     "pasteUnknownKey": "No public key is known for key id {{keyId}}."
   },
 

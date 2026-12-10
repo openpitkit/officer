@@ -481,7 +481,7 @@
 
   "panel": {
     "title": "复现与验证",
-    "description": "机器人或智能体就此请求收到的确切工件，按字节原样显示，您可复制、验证签名，或验证任意粘贴的信封。",
+    "description": "验证已保存或粘贴的信封。响应根据事件记录重建。",
     "verifyTokenButton": "验证信封",
     "tabReproduction": "复现",
     "tabVerify": "验证信封"
@@ -506,10 +506,10 @@
     "noAttestation": "此事件没有持久化的认证，因此无可复现内容。",
     "requestTypeLabel": "请求类型",
     "tokenLabel": "信封",
-    "tokenNote": "机器人收到的确切 base64url 信封。主要复制项。",
+    "tokenNote": "随此事件保存的原始 base64url 信封。",
     "requestLabel": "已签名请求与记录结果",
     "requestNote": "认证中绑定的请求，以及 Officer 为其记录的结果。",
-    "responseNote": "确切的 API 响应，由同一服务端序列化器重建。",
+    "responseNote": "响应根据事件记录还原。执行报告不含各资产的余额变动。",
     "responseTokenLabel": "认证信封（原样）",
     "responseSubmit": "提交响应",
     "responseExecutionReport": "执行报告响应",
@@ -546,7 +546,6 @@
     "snippetKeyNote": "公钥为 raw-base64 形式，按此认证密钥 ID 解析。",
     "pasteEmpty": "请粘贴要验证的信封。",
     "pasteMalformed": "无法将粘贴的内容解码为认证信封。",
-    "pasteNoKeyId": "该信封不含密钥 ID，无法解析其公钥。",
     "pasteUnknownKey": "未知密钥 ID {{keyId}} 的公钥。"
   },
 

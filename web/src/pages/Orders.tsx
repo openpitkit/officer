@@ -236,8 +236,7 @@ const DIRECT_SUBMIT_ROUTES: Record<Exclude<SubmitTab, "venue">, string> = {
 };
 
 /** Submit modes whose every route the host allows, in tab order. Every mode
- *  ends by opening the new order's detail (`orders.get`), and createOrder
- *  reads the order back after the submit, so `orders.get` is on each path. */
+ *  ends by opening the new order's detail (orders.get). */
 function allowedSubmitTabs(can: Can): SubmitTab[] {
   if (!can("orders.get")) {
     return [];
@@ -588,13 +587,9 @@ function CheckPreview({ state }: { state: CheckState }) {
     );
   }
   const { result } = state;
-  const outcome = !result.passed
-    ? "reject"
-    : result.reviews.length > 0
-      ? "review"
-      : "pass";
+  const outcome = result.verdict;
   const presentation = {
-    pass: {
+    accept: {
       borderClass: "border-[var(--ok)] bg-[var(--ok-dim)]",
       textClass: "text-[var(--ok)]",
       headlineKey: "check.wouldPass",
@@ -717,7 +712,7 @@ function SubmitOrderDialog({
   const { t: tc } = useTranslation();
   const {
     checkOrder,
-    createOrder,
+    submitOrder,
     fetchAccounts,
     fetchTradingDestinations,
     sendPaperOrder,
@@ -953,11 +948,12 @@ function SubmitOrderDialog({
       setCheckState({ phase: "idle" });
       return;
     }
+    // The previous verdict belongs to different inputs, even during debounce.
+    setCheckState({ phase: "checking" });
     const timer = window.setTimeout(() => {
       checkAbortRef.current?.abort();
       const controller = new AbortController();
       checkAbortRef.current = controller;
-      setCheckState({ phase: "checking" });
       const body: Parameters<typeof checkOrder>[0] = {
         account: accountT,
         baseAsset: baseT,
@@ -1277,7 +1273,7 @@ function SubmitOrderDialog({
         amountValue: amountValue.trim(),
         ...(price.trim() ? { price: price.trim() } : {}),
       };
-      const body: Parameters<typeof createOrder>[0] = {
+      const body: Parameters<typeof submitOrder>[0] = {
         ...commonBody,
         ...(submissionID ? { id: submissionID } : {}),
         mode: tab,
@@ -1286,7 +1282,7 @@ function SubmitOrderDialog({
       // accepts "create" for an unknown account; "reject" is a 400 there.
       const effectiveMissingAccount: MissingAccountPolicy =
         tab === "drop_copy" ? "create" : missingAccount;
-      const result = await createOrder(
+      const result = await submitOrder(
         body,
         effectiveMissingAccount,
         controller.signal,
@@ -1295,12 +1291,7 @@ function SubmitOrderDialog({
         return;
       }
       const alertFailure = result.approval?.alertFailure;
-      const warning = [
-        result.warning,
-        alertFailure ? alertFailureMessage(t, alertFailure) : undefined,
-      ]
-        .filter(Boolean)
-        .join(" ");
+      const warning = alertFailure ? alertFailureMessage(t, alertFailure) : "";
       const verdict = result.approval?.verdict;
       let banner: DetailBanner | undefined;
       switch (verdict) {
@@ -1323,7 +1314,7 @@ function SubmitOrderDialog({
         case "accept":
         case undefined:
           if (warning) {
-            banner = { text: warning, tone: alertFailure ? "warn" : "ok" };
+            banner = { text: warning, tone: "warn" };
           }
           break;
         default:
@@ -1335,7 +1326,7 @@ function SubmitOrderDialog({
       onCreated();
       reset();
       onClose();
-      onOpenDetail(result.order.id, banner);
+      onOpenDetail(result.id, banner);
     } catch (err) {
       if (controller.signal.aborted) {
         return;

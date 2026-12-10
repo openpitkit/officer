@@ -317,6 +317,7 @@ beforeEach(async () => {
     keys: [
       {
         keyId: "test-key-id-1234",
+        alg: "ed25519",
         fingerprint: FINGERPRINT,
         createdAt: "2026-01-01T00:00:00Z",
         active: true,

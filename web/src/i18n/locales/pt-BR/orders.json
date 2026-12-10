@@ -481,7 +481,7 @@
 
   "panel": {
     "title": "Reproduzir e verificar",
-    "description": "Os artefatos exatos que um robô ou agente recebeu para esta solicitação, exibidos literalmente para que você possa copiá-los, verificar a assinatura ou verificar qualquer envelope colado.",
+    "description": "Verifique um envelope salvo ou colado. A resposta é reconstruída a partir do evento registrado.",
     "verifyTokenButton": "Verificar envelope",
     "tabReproduction": "Reprodução",
     "tabVerify": "Verificar envelope"
@@ -506,10 +506,10 @@
     "noAttestation": "Este evento não contém nenhuma atestação salva, portanto não há nada para reproduzir.",
     "requestTypeLabel": "Tipo de solicitação",
     "tokenLabel": "Envelope",
-    "tokenNote": "O envelope base64url exato que o robô recebeu. Cópia principal.",
+    "tokenNote": "O envelope original em base64url salvo com este evento.",
     "requestLabel": "Solicitação assinada e resultado registrado",
     "requestNote": "A solicitação vinculada na atestação e o resultado que o Officer registrou para ela.",
-    "responseNote": "A resposta exata da API, reconstruída pelo mesmo serializador do servidor.",
+    "responseNote": "Resposta reconstruída a partir do evento registrado. Os relatórios de execução omitem as alterações de saldo por ativo.",
     "responseTokenLabel": "Envelope de atestação (literal)",
     "responseSubmit": "Resposta do envio",
     "responseExecutionReport": "Resposta do relatório de execução",
@@ -546,7 +546,6 @@
     "snippetKeyNote": "A chave pública está no formato raw-base64, resolvida pelo ID da chave desta atestação.",
     "pasteEmpty": "Cole um envelope para verificar.",
     "pasteMalformed": "O valor colado não pôde ser decodificado como envelope de atestação.",
-    "pasteNoKeyId": "O envelope não contém ID da chave, portanto a chave pública dele não pode ser resolvida.",
     "pasteUnknownKey": "Nenhuma chave pública é conhecida para o ID da chave {{keyId}}."
   },
 

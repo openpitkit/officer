@@ -82,6 +82,7 @@ const setESignEnabledMock = vi.fn();
 function makeKey(overrides: Partial<SigningKey> = {}): SigningKey {
   return {
     keyId: "test-key-id-1234",
+    alg: "ed25519",
     fingerprint: "ab:cd:ef:01",
     createdAt: "2026-01-01T00:00:00Z",
     active: true,
@@ -143,11 +144,9 @@ beforeEach(() => {
   mockStorage(storage(true));
   generateSigningKeyMock.mockResolvedValue({
     key: makeKey(),
-    publicKey: "-----BEGIN...",
   });
   importSigningKeyMock.mockResolvedValue({
     key: makeKey(),
-    publicKey: "-----BEGIN...",
   });
   exportPublicKeyMock.mockResolvedValue(
     "-----BEGIN PUBLIC KEY-----\ntest\n-----END PUBLIC KEY-----",

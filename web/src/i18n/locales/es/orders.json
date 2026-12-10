@@ -481,7 +481,7 @@
 
   "panel": {
     "title": "Reproducir y verificar",
-    "description": "Los artefactos exactos que un robot o un agente recibió para esta solicitud, mostrados literalmente para que pueda copiarlos, verificar la firma o verificar cualquier sobre pegado.",
+    "description": "Verifique un sobre guardado o pegado. La respuesta se reconstruye a partir del evento registrado.",
     "verifyTokenButton": "Verificar sobre",
     "tabReproduction": "Reproducción",
     "tabVerify": "Verificar sobre"
@@ -506,10 +506,10 @@
     "noAttestation": "Este evento no contiene ninguna atestación guardada, por lo que no hay nada que reproducir.",
     "requestTypeLabel": "Tipo de solicitud",
     "tokenLabel": "Sobre",
-    "tokenNote": "El sobre base64url exacto que recibió el robot. Copia principal.",
+    "tokenNote": "El sobre original en base64url guardado con este evento.",
     "requestLabel": "Solicitud firmada y resultado registrado",
     "requestNote": "La solicitud vinculada en la atestación y el resultado que Officer registró para ella.",
-    "responseNote": "La respuesta exacta de la API, reconstruida por el mismo serializador del servidor.",
+    "responseNote": "Respuesta reconstruida a partir del evento registrado. Los informes de ejecución omiten los cambios de saldo por activo.",
     "responseTokenLabel": "Sobre de atestación (literal)",
     "responseSubmit": "Respuesta del envío",
     "responseExecutionReport": "Respuesta del informe de ejecución",
@@ -546,7 +546,6 @@
     "snippetKeyNote": "La clave pública está en formato raw-base64, resuelta por el ID de clave de esta atestación.",
     "pasteEmpty": "Pegue un sobre para verificarlo.",
     "pasteMalformed": "El valor pegado no se pudo decodificar como sobre de atestación.",
-    "pasteNoKeyId": "El sobre no contiene ningún ID de clave, por lo que no se puede resolver su clave pública.",
     "pasteUnknownKey": "No se conoce ninguna clave pública para el ID de clave {{keyId}}."
   },
 

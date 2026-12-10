@@ -118,9 +118,12 @@ async function buildSignedEnvelope(
   // Build the envelope by string concatenation so the "approval" value is the
   // EXACT canonical bytes (a JSON.stringify of the envelope would preserve them
   // too, but concatenation makes the byte-identity explicit for this test).
-  const envJson = `{"approval":${canonical},"signature":${JSON.stringify(
-    signature,
-  )},"keyId":${JSON.stringify(keyId)},"alg":"ed25519"}`;
+  const envJson =
+    approval.alg === "none"
+      ? '{"approval":' + canonical + ',"alg":"none"}'
+      : `{"approval":${canonical},"signature":${JSON.stringify(
+          signature,
+        )},"keyId":${JSON.stringify(keyId)},"alg":"ed25519"}`;
   const envelope = bytesToBase64Url(new TextEncoder().encode(envJson));
   return {
     envelope,
@@ -499,12 +502,25 @@ describe("OrderVerificationPanel - reproduction mode", () => {
     await user.click(screen.getByRole("button", { name: "Verify" }));
 
     await waitFor(() => expect(screen.getByText("VALID")).toBeInTheDocument());
-    // Verification resolved the ATTESTATION's key id, in raw-base64 (the on-load
-    // fetch may carry an AbortSignal as a third arg).
-    expect(fetchPublicKeyByIdMock).toHaveBeenCalled();
+    expect(fetchPublicKeyByIdMock).toHaveBeenCalledTimes(1);
     const [keyId, format] = fetchPublicKeyByIdMock.mock.calls[0];
     expect(keyId).toBe("key-1");
     expect(format).toBe("raw-base64");
+  });
+
+  it("keeps the event and shows a key lookup failure without retrying", async () => {
+    const fixture = await buildSignedEnvelope("retired");
+    fetchEventReproductionMock.mockResolvedValue(submitBundleFrom(fixture));
+    fetchPublicKeyByIdMock.mockRejectedValue(new Error("Key unavailable"));
+
+    renderPanel("ord-repro-1");
+    await screen.findByText(/Verification could not run.*Key unavailable/);
+    expect(textareaByValue(fixture.canonical)).toBeDefined();
+    const verify = screen.getByRole("button", { name: "Verify" });
+    expect(verify).toBeDisabled();
+    await userEvent.setup().click(verify);
+    expect(fetchPublicKeyByIdMock).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("VALID")).not.toBeInTheDocument();
   });
 
   it("reports an invalid signature when the bytes do not match", async () => {
@@ -532,7 +548,7 @@ describe("OrderVerificationPanel - reproduction mode", () => {
   });
 
   it("shows an unsigned state under eSign-off with no verify button", async () => {
-    const fixture = await buildSignedEnvelope("key-none", { alg: "none" });
+    const fixture = await buildSignedEnvelope("", { alg: "none" });
     const bundle = submitBundleFrom(fixture);
     bundle.attestation = { ...bundle.attestation!, alg: "none", signed: false };
     bundle.eSign = { alg: "none", noESign: true, signed: false };
@@ -601,6 +617,11 @@ describe("OrderVerificationPanel - verify envelope mode", () => {
     );
     // The read-only breakdown appears with the parsed fields.
     expect(screen.getByText("Human-readable breakdown")).toBeInTheDocument();
+    await user.clear(area);
+    expect(screen.queryByText("VALID")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Human-readable breakdown"),
+    ).not.toBeInTheDocument();
   });
 
   it("verifies a pasted envelope with an unknown review mode and shows the raw mode", async () => {
@@ -791,6 +812,20 @@ describe("OrderVerificationPanel - verify envelope mode", () => {
     await user.click(screen.getByRole("button", { name: "Verify" }));
 
     await waitFor(() => expect(screen.getByText("ERROR")).toBeInTheDocument());
+    expect(fetchPublicKeyByIdMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects inconsistent signing identities before looking up a key", async () => {
+    const fixture = await buildSignedEnvelope("outer", { keyId: "inner" });
+    const user = userEvent.setup();
+    renderPanel(null, null, "verify");
+    const area = await screen.findByLabelText("Envelope", {
+      selector: "textarea",
+    });
+    await user.click(area);
+    await user.paste(fixture.envelope);
+    await user.click(screen.getByRole("button", { name: "Verify" }));
+    expect(await screen.findByText("ERROR")).toBeInTheDocument();
     expect(fetchPublicKeyByIdMock).not.toHaveBeenCalled();
   });
 
