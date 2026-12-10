@@ -500,10 +500,22 @@ type RegisterDeps struct {
 	Caller     domain.Caller
 }
 
+// ToolFilter narrows the session caller's view of registered tools. It runs
+// on each listing and each call, including calls made without a prior listing.
+// A host that cannot establish access must return false.
+type ToolFilter func(context.Context, domain.Caller, string) bool
+
 // ToolRegistry stores descriptors in registration order, keyed by stable name.
 type ToolRegistry struct {
 	descriptors []ToolDescriptor
 	index       map[string]int
+	filter      ToolFilter
+}
+
+// SetToolFilter configures a host filter before serving. With nil the full
+// catalogue is visible. Authorization and operator toggles still gate calls.
+func (r *ToolRegistry) SetToolFilter(filter ToolFilter) {
+	r.filter = filter
 }
 
 // NewToolRegistry constructs an empty registry.
@@ -603,6 +615,9 @@ func buildServer(
 		Name:    serverName,
 		Version: serverVersion,
 	}, nil)
+	if reg != nil && reg.filter != nil {
+		server.AddReceivingMiddleware(filterTools(reg.filter, caller))
+	}
 	deps := RegisterDeps{Source: src, Authorizer: authorizer, Caller: caller}
 	for _, d := range reg.Descriptors() {
 		if d.Register == nil {
@@ -611,6 +626,37 @@ func buildServer(
 		d.Register(server, deps)
 	}
 	return server
+}
+
+func filterTools(filter ToolFilter, caller domain.Caller) sdkmcp.Middleware {
+	return func(next sdkmcp.MethodHandler) sdkmcp.MethodHandler {
+		return func(ctx context.Context, method string, req sdkmcp.Request) (sdkmcp.Result, error) {
+			switch r := req.(type) {
+			case *sdkmcp.CallToolRequest:
+				if r.Params != nil && !filter(ctx, caller, r.Params.Name) {
+					return toolDisabled(r.Params.Name), nil
+				}
+			case *sdkmcp.ListToolsRequest:
+				result, err := next(ctx, method, req)
+				if err != nil {
+					return nil, err
+				}
+				page, ok := result.(*sdkmcp.ListToolsResult)
+				if !ok || page == nil {
+					return nil, fmt.Errorf("mcp: unexpected tool list result %T", result)
+				}
+				visible := *page
+				visible.Tools = make([]*sdkmcp.Tool, 0, len(page.Tools))
+				for _, tool := range page.Tools {
+					if filter(ctx, caller, tool.Name) {
+						visible.Tools = append(visible.Tools, tool)
+					}
+				}
+				return &visible, nil
+			}
+			return next(ctx, method, req)
+		}
+	}
 }
 
 // ToolBody is the typed body wrapped by Guard. Its string is the one-line
@@ -665,7 +711,8 @@ func ToolError(err error) error {
 	return fmt.Errorf("%s: %s", public.Code, message)
 }
 
-// PublicToolError carries a handler's public REST body and client-visible message.
+// PublicToolError carries a client-visible message and a public body that
+// the tool explicitly accepts in its output schema. Other errors are text-only.
 type PublicToolError struct {
 	Body    any
 	Message string
@@ -697,12 +744,12 @@ func Guard[In, Out any](
 		}
 		ctx = auth.ContextWithCaller(ctx, deps.Caller)
 		if deps.Authorizer == nil {
-			return toolErr[Out]("permission denied"), nil
+			return toolErr("permission denied"), nil
 		}
 		if err := deps.Authorizer.Authorize(ctx, deps.Caller, d.Name); err != nil {
-			return toolErr[Out]("permission denied"), nil
+			return toolErr("permission denied"), nil
 		}
-		if ok, disabled := commandGate[Out](ctx, deps.Source, d); !ok {
+		if ok, disabled := commandGate(ctx, deps.Source, d); !ok {
 			return disabled, nil
 		}
 		text, out, err := inner(ctx, req.Session, args)
@@ -715,13 +762,13 @@ func Guard[In, Out any](
 					Content:           []sdkmcp.Content{&sdkmcp.TextContent{Text: public.Message}},
 				}, nil
 			}
-			return toolErr[Out](err.Error()), nil
+			return toolErr(err.Error()), nil
 		}
 		return toolOK(text, out), nil
 	}
 }
 
-func commandGate[Out any](
+func commandGate(
 	ctx context.Context,
 	src Source,
 	d ToolDescriptor,
@@ -729,7 +776,7 @@ func commandGate[Out any](
 	enabled, err := src.CommandEnabled(ctx, d.Name)
 	if err != nil {
 		if d.Mutating {
-			return false, toolErr[Out]("command access check failed; command not executed")
+			return false, toolErr("command access check failed; command not executed")
 		}
 		// Read-only tools fail open when the command-access store cannot be read:
 		// Guard has already authorized the caller, so the command toggle is an
@@ -737,16 +784,14 @@ func commandGate[Out any](
 		return true, nil
 	}
 	if !enabled {
-		return false, toolDisabled[Out](d.Name)
+		return false, toolDisabled(d.Name)
 	}
 	return true, nil
 }
 
-func toolErr[Out any](msg string) *sdkmcp.CallToolResult {
-	var out Out
+func toolErr(msg string) *sdkmcp.CallToolResult {
 	return &sdkmcp.CallToolResult{
-		IsError:           true,
-		StructuredContent: out,
+		IsError: true,
 		Content: []sdkmcp.Content{
 			&sdkmcp.TextContent{Text: msg},
 		},
@@ -766,7 +811,7 @@ func toolOK[Out any](text string, out Out) *sdkmcp.CallToolResult {
 	// their comparison signs and ampersands literal.
 	encoder.SetEscapeHTML(false)
 	if err := encoder.Encode(out); err != nil {
-		return toolErr[Out](fmt.Sprintf("encoding the tool result: %v", err))
+		return toolErr(fmt.Sprintf("encoding the tool result: %v", err))
 	}
 	data := strings.TrimSuffix(encoded.String(), "\n")
 	if text != "" {
@@ -780,8 +825,8 @@ func toolOK[Out any](text string, out Out) *sdkmcp.CallToolResult {
 
 // toolDisabled refuses a call to a command the operator has switched off: a
 // tool error carrying the panel notice.
-func toolDisabled[Out any](command string) *sdkmcp.CallToolResult {
-	return toolErr[Out](fmt.Sprintf(
+func toolDisabled(command string) *sdkmcp.CallToolResult {
+	return toolErr(fmt.Sprintf(
 		"Command %q is disabled in the Pit Officer panel by the operator.",
 		command,
 	))

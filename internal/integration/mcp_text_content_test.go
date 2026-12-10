@@ -416,7 +416,7 @@ func TestStandaloneNotificationInsertRefused(t *testing.T) {
 					textContent(result.Content) != "internal: internal error. Could not confirm storage of notification "+receipt.ID+". Resending risks a duplicate." {
 					t.Fatalf("uncertain write: receipt=%s, text=%q", wire, textContent(result.Content))
 				}
-			} else if textContent(result.Content) != tc.message || string(wire) != `{"id":""}` {
+			} else if textContent(result.Content) != tc.message || wire != nil {
 				t.Fatalf("refusal: isError=%t, receipt=%s, text=%q", result.IsError, wire, textContent(result.Content))
 			}
 			var count int

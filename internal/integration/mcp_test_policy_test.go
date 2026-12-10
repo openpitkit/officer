@@ -50,7 +50,7 @@ func (r policyPreCheckRuntime) PreCheck(ctx context.Context, order domain.Order,
 	return r.connector.(trading.PreChecker).PreCheck(ctx, trading.Order{AmountKind: order.AmountKind, Route: dest.Route})
 }
 
-func TestMCPTestPolicyKeepsPaperVolumeLegacyError(t *testing.T) {
+func TestMCPTestPolicyKeepsPaperVolumeErrorText(t *testing.T) {
 	_, target, realm := policyControlPlane(t)
 	connector, err := apptrading.TestProvider().Build(trading.BuildContext{
 		Connection: domain.TradingConnection{ExternalID: "test-policy-connection", Mode: domain.TradingModePaper, Credentials: `{}`},
@@ -72,10 +72,8 @@ func TestMCPTestPolicyKeepsPaperVolumeLegacyError(t *testing.T) {
 	if strings.Contains(string(result.Wire), "pointer") || strings.Contains(string(result.Wire), "errors") || strings.Contains(string(result.Wire), `"error"`) {
 		t.Fatalf("old volume error gained public body: %s", result.Wire)
 	}
-	for _, value := range result.StructuredContent {
-		if value != "" {
-			t.Fatalf("old volume error lost zero Out: %s", result.Wire)
-		}
+	if result.StructuredContent != nil {
+		t.Fatalf("unexpected success body on refusal: %s", result.Wire)
 	}
 }
 

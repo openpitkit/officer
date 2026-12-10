@@ -136,6 +136,5 @@ func testExecutionPolicyOutputSchema(state *jsonschema.Schema) *jsonschema.Schem
 	}}
 	state.Properties["rules"].Type = "array"
 	state.Properties["rules"].Types = nil
-	var zero any = dto.TestExecutionPolicyStateDTO{}
-	return &jsonschema.Schema{Type: "object", AnyOf: []*jsonschema.Schema{state, problem, envelope, {Const: &zero}}}
+	return &jsonschema.Schema{Type: "object", AnyOf: []*jsonschema.Schema{state, problem, envelope}}
 }

@@ -386,6 +386,16 @@ other tool that changes state ships disabled, stays disabled until an operator
 enables it by name, and refuses the call while it is off. An operator can
 disable any tool by name.
 
+An embedding host can call `ToolRegistry.SetToolFilter` before serving to
+restrict the tools visible to each session caller. The filter runs again on
+every call, including calls by name without a preceding listing. Hidden tools
+return the disabled-command notice. A filter cannot enable an operator-disabled
+tool or grant authorization. Standalone Officer lists its full catalog.
+
+Ordinary tool errors set `isError` and carry the message as text without
+`structuredContent`. An error can include a public body only when the tool's
+output schema explicitly allows it.
+
 An error Officer reports for a tool call answers a text of the form
 `<code>: <message>`, with the same code and message the REST API answers for
 that error (see Errors) - including a value Officer rejects (`validation`) and

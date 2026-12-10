@@ -220,12 +220,15 @@ func TestTestPolicyRESTMCPParityI10(t *testing.T) {
 		if err := json.Unmarshal(raw, &schema); err != nil {
 			t.Fatal(err)
 		}
-		if len(schema.AnyOf) != 4 {
-			t.Fatalf("%s output must admit state, problem, envelope and zero Out: %s", tool.Name, raw)
+		if len(schema.AnyOf) != 3 {
+			t.Fatalf("%s output must admit only state, problem and envelope: %s", tool.Name, raw)
 		}
 		resolved, err := schema.Resolve(nil)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if resolved.Validate(map[string]any{}) == nil {
+			t.Fatalf("%s accepts an empty success body", tool.Name)
 		}
 		schemas[tool.Name] = resolved
 		raw, err = json.Marshal(tool.InputSchema)
@@ -256,6 +259,9 @@ func TestTestPolicyRESTMCPParityI10(t *testing.T) {
 		result, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: name, Arguments: args})
 		if err != nil {
 			t.Fatal(err)
+		}
+		if result.IsError && result.StructuredContent == nil {
+			return result
 		}
 		if err := schemas[name].Validate(result.StructuredContent); err != nil {
 			t.Fatalf("%s result violates explicit schema: %+v: %v", name, result, err)
@@ -293,8 +299,8 @@ func TestTestPolicyRESTMCPParityI10(t *testing.T) {
 	}
 	initial := callTestPolicy(t, router, "/api/v1", http.MethodGet, testPolicyPath, "")
 	disabled := call(t, "set_test_execution_policy", testPolicyConnection, testPolicyExample)
-	if !disabled.IsError {
-		t.Fatal("disabled set succeeded")
+	if !disabled.IsError || disabled.StructuredContent != nil {
+		t.Fatalf("disabled set must return a text-only error: %+v", disabled)
 	}
 	requireTestPolicyJSON(t, callTestPolicy(t, router, "/api/v1", http.MethodGet, testPolicyPath, ""), 200, initial.Body.String())
 	source.enabled = true

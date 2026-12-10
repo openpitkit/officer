@@ -294,6 +294,45 @@ func TestBuildRunsToolAsItsCaller(t *testing.T) {
 	}
 }
 
+func TestToolFilterAppliesToListsAndDirectCallsPerCaller(t *testing.T) {
+	reg := callerRegistry()
+	var revoked atomic.Bool
+	reg.SetToolFilter(func(_ context.Context, caller domain.Caller, name string) bool {
+		return caller.Source == domain.SourceMCP && caller.Principal == "owner" && name == "caller" && !revoked.Load()
+	})
+	src := &callerSource{}
+	h, err := Handler(reg, src, nil, allowAuthorizer{}, func(r *http.Request) (domain.Caller, error) {
+		return domain.Caller{Principal: r.Header.Get("X-Test-Principal")}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(h)
+	defer server.Close()
+	owner := connectHTTPClient(t, server.URL, &principalTransport{principal: "owner"})
+	defer func() { _ = owner.Close() }()
+	guest := connectHTTPClient(t, server.URL, &principalTransport{principal: "guest"})
+	defer func() { _ = guest.Close() }()
+	check := func(session *sdkmcp.ClientSession, visible bool) {
+		t.Helper()
+		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "caller"})
+		if err != nil || result.IsError == visible || (!visible && !contentContains(result.Content, "is disabled")) {
+			t.Fatalf("direct call visible=%t: %+v, %v", visible, result, err)
+		}
+		list, err := session.ListTools(t.Context(), nil)
+		if err != nil || (visible && (len(list.Tools) != 1 || list.Tools[0].Name != "caller")) || (!visible && len(list.Tools) != 0) {
+			t.Fatalf("list visible=%t: %+v, %v", visible, list, err)
+		}
+	}
+	check(guest, false)
+	check(owner, true)
+	revoked.Store(true)
+	check(owner, false)
+	if src.onlyCaller(t).Principal != "owner" {
+		t.Fatal("filtered call reached source")
+	}
+}
+
 func TestHandlerSessionRunsAsOpeningCaller(t *testing.T) {
 	src := &callerSource{}
 	h := newCallerHTTPHandler(t, src)
@@ -1045,7 +1084,7 @@ func TestGuardPublicToolErrorAndLegacyTransport(t *testing.T) {
 	}{
 		{"public", &PublicToolError{Body: body, Message: "internal error"}, body, "internal error"},
 		{"wrapped public", fmt.Errorf("private wrapper: %w", &PublicToolError{Body: body, Message: "internal error"}), body, "internal error"},
-		{"legacy", errors.New("validation: old message"), output{}, "validation: old message"},
+		{"plain", errors.New("validation: old message"), nil, "validation: old message"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			handler := Guard(ToolDescriptor{Name: "test"}, RegisterDeps{Source: &guardSource{enabled: true}, Authorizer: allowAuthorizer{}},

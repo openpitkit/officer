@@ -46,6 +46,36 @@ const positionCeilingsText = "A position_limit barrier carries maxPosition, maxS
 	"While free money in a currency is negative, a sale that opens or extends a short settled in it " +
 	"triggers short_sale_restriction per the funds mode. "
 
+func TestDisabledToolErrorsAreTextOnly(t *testing.T) {
+	t.Parallel()
+	ctx := testCtx(t)
+	registry, closeRegistry := officerSession(t, ctx, &fakeSource{})
+	defer closeRegistry()
+	list, err := registry.ListTools(ctx, nil)
+	if err != nil || len(list.Tools) == 0 || list.NextCursor != "" {
+		t.Fatalf("complete tool catalogue: %v, %v", list, err)
+	}
+	disabled := make(map[string]bool)
+	for _, tool := range list.Tools {
+		disabled[tool.Name] = true
+	}
+	session, closeSession := officerSession(t, ctx, &fakeSource{disabledCommands: disabled})
+	defer closeSession()
+	for _, tool := range list.Tools {
+		t.Run(tool.Name, func(t *testing.T) {
+			result, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: tool.Name})
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireDisabledNotice(t, result.IsError, result.Content, tool.Name)
+			// A client validates structuredContent against the success schema even on error.
+			if result.StructuredContent != nil {
+				t.Fatalf("unexpected structured output on refusal: %#v", result.StructuredContent)
+			}
+		})
+	}
+}
+
 func TestServerToolSnapshot(t *testing.T) {
 	t.Parallel()
 	ctx := testCtx(t)
