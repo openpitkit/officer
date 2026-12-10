@@ -25,6 +25,31 @@ import (
 	"go.openpit.dev/officer/framework/domain"
 )
 
+func TestArchivedAccountBeforeMissingAsset(t *testing.T) {
+	t.Parallel()
+	svc, _ := controlPlaneTools(t)
+	ctx := systemCtx()
+	if _, err := svc.CreateAccount(ctx, domain.Account{Code: "desk"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SetAccountStatus(ctx, "desk", domain.AccountStatusArchived); err != nil {
+		t.Fatal(err)
+	}
+	router := restRouter(t, svc, nil)
+	operator := domain.Caller{Source: domain.SourceAPI, Principal: domain.PrincipalOperator}
+	for _, tc := range []struct{ path, body string }{
+		{"/limits/rate", `{"scope":"account_asset","account":"desk","asset":"NEW","windowMs":1000,"maxOrders":10}`},
+		{"/limits/order-size", `{"scope":"account_underlying_asset","account":"desk","asset":"NEW","maxQuantity":"3"}`},
+		{"/limits/position", `{"scope":"account_asset","account":"desk","asset":"NEW","maxPosition":"1"}`},
+		{"/accounts/desk/adjustments", `{"type":"deposit","asset":"NEW","balance":{"mode":"absolute","value":"10"}}`},
+	} {
+		res := restCall(t, router, operator, "POST", tc.path+"?missingAccount=reject&missingAsset=reject", tc.body)
+		if res.status != 409 || res.code != "conflict" {
+			t.Errorf("%s = %d %s, want 409 conflict", tc.path, res.status, res.body)
+		}
+	}
+}
+
 func TestAssetRegistrationRequiresConsent(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

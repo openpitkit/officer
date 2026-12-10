@@ -132,6 +132,15 @@ func checkLimitWrite(write domain.LimitWrite, key domain.LimitKey, exists bool) 
 	return nil
 }
 
+// Reject archived accounts before asset consent, but defer account creation
+// until after consent.
+func (n *localNode) rejectArchivedLimitAccount(ctx context.Context, key domain.LimitKey) error {
+	if key.Account() == "" {
+		return nil
+	}
+	return n.rejectArchivedAccount(ctx, key.Account())
+}
+
 // PutRateLimit writes with the given intent, reconfigures the rate policy from
 // the persisted barriers, reverts on engine-apply failure, and audits the action.
 // It returns a replacement market-data sink only when the engine was rebuilt.
@@ -165,6 +174,9 @@ func (n *localNode) PutRateLimit(
 		if err := limit.NoLooserThan(prev); err != nil {
 			return nil, fmt.Errorf("put rate limit: %w", err)
 		}
+	}
+	if err := n.rejectArchivedLimitAccount(ctx, key); err != nil {
+		return nil, err
 	}
 	assets, err := n.requestedAssets(ctx, missingAsset, limit.Asset)
 	if err != nil {
@@ -250,6 +262,9 @@ func (n *localNode) PutOrderSizeLimit(
 		ctx, limit, prev, hadPrev, caller,
 	); err != nil {
 		return nil, fmt.Errorf("put order-size limit: %w", err)
+	}
+	if err := n.rejectArchivedLimitAccount(ctx, key); err != nil {
+		return nil, err
 	}
 	assets, err := n.requestedAssets(ctx, missingAsset, limit.Asset)
 	if err != nil {
@@ -337,6 +352,9 @@ func (n *localNode) PutPositionLimit(
 		if err := limit.NoLooserThan(prev); err != nil {
 			return nil, fmt.Errorf("put position limit: %w", err)
 		}
+	}
+	if err := n.rejectArchivedLimitAccount(ctx, key); err != nil {
+		return nil, err
 	}
 	assets, err := n.requestedAssets(ctx, missingAsset, limit.Asset)
 	if err != nil {

@@ -124,6 +124,43 @@ func TestArchiveRechecksUnderGate(t *testing.T) {
 	}
 }
 
+func TestArchivedAccountBeforeMissingAsset(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	n, realm := newTestNode(t, newFakeEngine())
+	if _, err := realm.CreateAccount(ctx, domain.Account{Code: "desk"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := realm.SetAccountArchived(ctx, "desk", true, nil); err != nil {
+		t.Fatal(err)
+	}
+	key := NewMutationKey()
+	if _, err := n.PutRateLimit(ctx, key, domain.LimitRate{
+		Mode: domain.RuleModeReject, Scope: domain.ScopeAccountAsset, Account: "desk",
+		Asset: "NEW", Window: time.Minute, MaxOrders: 1,
+	}, domain.LimitWriteAdd, domain.MissingAccountReject, testCaller, domain.MissingAssetReject); !errors.Is(err, domain.ErrConflict) {
+		t.Errorf("rate limit: got %v, want conflict", err)
+	}
+	if _, err := n.PutOrderSizeLimit(ctx, key, domain.LimitOrderSize{
+		Mode: domain.RuleModeReject, Scope: domain.ScopeAccountUnderlyingAsset, Account: "desk",
+		Asset: "NEW", MaxQuantity: "3",
+	}, domain.LimitWriteAdd, domain.MissingAccountReject, testCaller, domain.MissingAssetReject); !errors.Is(err, domain.ErrConflict) {
+		t.Errorf("order size limit: got %v, want conflict", err)
+	}
+	if _, err := n.PutPositionLimit(ctx, key, domain.LimitPosition{
+		Mode: domain.RuleModeReject, Scope: domain.ScopeAccountAsset, Account: "desk",
+		Asset: "NEW", MaxPosition: "1",
+	}, domain.LimitWriteAdd, domain.MissingAccountReject, testCaller, domain.MissingAssetReject); !errors.Is(err, domain.ErrConflict) {
+		t.Errorf("position limit: got %v, want conflict", err)
+	}
+	if _, err := n.ApplyAdjustment(ctx, key, "desk", "", domain.AdjustmentRequest{
+		Type: domain.AdjustmentTypeDeposit, Asset: "NEW",
+		Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "10"},
+	}, domain.MissingAccountReject, testCaller, domain.MissingAssetReject); !errors.Is(err, domain.ErrConflict) {
+		t.Errorf("adjustment: got %v, want conflict", err)
+	}
+}
+
 func TestArchivedOperations(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -152,7 +189,7 @@ func TestArchivedOperations(t *testing.T) {
 		t.Errorf("authority took restart gate: %v", err)
 	}
 	n.restarting.Store(false)
-	if err := n.SetAccountCurrency(ctx, key, "desk", "", testCaller); !errors.Is(err, domain.ErrConflict) {
+	if err := n.SetAccountCurrency(ctx, key, "desk", "", testCaller, ""); !errors.Is(err, domain.ErrConflict) {
 		t.Errorf("clear currency: %v", err)
 	}
 	if _, err := n.CheckOrder(ctx, domain.OrderProbe{Account: "desk"}); !errors.Is(err, domain.ErrConflict) {
@@ -252,7 +289,7 @@ func TestClearCurrencyUnknownAccount(t *testing.T) {
 	eng := newFakeEngine()
 	eng.enforceResolver = true
 	n, _ := newTestNode(t, eng)
-	if err := n.SetAccountCurrency(t.Context(), NewMutationKey(), "unknown", "", testCaller); !errors.Is(err, domain.ErrInvalid) {
+	if err := n.SetAccountCurrency(t.Context(), NewMutationKey(), "unknown", "", testCaller, ""); !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("unknown account currency clear: %v, want validation", err)
 	}
 }
@@ -265,7 +302,7 @@ func TestScheduledResetAtRestartReservation(t *testing.T) {
 			old, next := newFakeEngine(), newFakeEngine()
 			defer next.Stop()
 			n, r := newTestNode(t, old)
-			if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{Code: "desk"}, testCaller); err != nil {
+			if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{Code: "desk"}, testCaller, ""); err != nil {
 				t.Fatal(err)
 			}
 			if err := r.SetAccountPnl(ctx, "desk", "7", ""); err != nil {

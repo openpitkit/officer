@@ -134,7 +134,7 @@ export function useAssetConfirmation(snapshot?: string) {
     try {
       await save("reject");
     } catch (error) {
-      const codes = [pair.baseAsset.trim(), pair.quoteAsset.trim()];
+      const codes = [pair.baseAsset, pair.quoteAsset];
       if (
         !(error instanceof ApiError) ||
         error.code !== "asset_missing" ||

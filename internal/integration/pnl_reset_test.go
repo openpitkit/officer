@@ -249,7 +249,7 @@ func TestArchivedScheduledReset(t *testing.T) {
 			n, r := newLocalNode(t)
 			caller := auth.SystemCaller()
 			key := node.NewMutationKey()
-			if _, err := n.CreateAccount(ctx, key, domain.Account{Code: "desk", Currency: "USD"}, caller); err != nil {
+			if _, err := n.CreateAccount(ctx, key, domain.Account{Code: "desk", Currency: "USD"}, caller, domain.MissingAssetCreate); err != nil {
 				t.Fatal(err)
 			}
 			if state == "realized" {

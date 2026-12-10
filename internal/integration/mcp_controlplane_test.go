@@ -350,7 +350,7 @@ func TestArchiveLazyFeeLookup(t *testing.T) {
 	n, realm := newLocalNode(t)
 	svc := newOfficerService(t, n, nil, nil)
 	for _, code := range []domain.AccountID{"desk", "other"} {
-		if _, err := svc.CreateAccount(ctx, domain.Account{Code: code}); err != nil {
+		if _, err := svc.CreateAccount(ctx, domain.Account{Code: code}, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -377,7 +377,7 @@ func TestArchiveRateWindowsAndAdministration(t *testing.T) {
 	agent := auth.ContextWithCaller(ctx, domain.Caller{Source: domain.SourceMCP, Principal: domain.PrincipalOperator})
 	svc, _ := controlPlaneTools(t)
 	for _, code := range []domain.AccountID{"desk", "live"} {
-		if _, err := svc.CreateAccount(ctx, domain.Account{Code: code}); err != nil {
+		if _, err := svc.CreateAccount(ctx, domain.Account{Code: code}, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -385,7 +385,7 @@ func TestArchiveRateWindowsAndAdministration(t *testing.T) {
 		t.Fatalf("invalid status: %v", err)
 	}
 	rate := domain.LimitRate{Mode: domain.RuleModeReject, Scope: domain.ScopeAccount, Account: "desk", Window: time.Minute, MaxOrders: 1}
-	if _, err := svc.PutRateLimit(ctx, rate, domain.LimitWriteAdd, domain.MissingAccountReject); err != nil {
+	if _, err := svc.PutRateLimit(ctx, rate, domain.LimitWriteAdd, domain.MissingAccountReject, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.SetAccountStatus(agent, "desk", "archived"); !errors.Is(err, domain.ErrLoosening) {
@@ -411,7 +411,7 @@ func TestArchiveRateWindowsAndAdministration(t *testing.T) {
 		t.Fatal(err)
 	}
 	rate.Account = "live"
-	if _, err := svc.PutRateLimit(ctx, rate, domain.LimitWriteAdd, domain.MissingAccountReject); err != nil {
+	if _, err := svc.PutRateLimit(ctx, rate, domain.LimitWriteAdd, domain.MissingAccountReject, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.DeleteLimit(ctx, node.LimitTarget{Policy: domain.PolicyRateLimit, Mode: rate.Mode, Scope: rate.Scope, Account: "desk"}); err != nil {
@@ -434,7 +434,7 @@ func TestArchiveRestoreAccountIdentity(t *testing.T) {
 			ctx := systemCtx()
 			n, realm := newLocalNode(t)
 			key, caller := node.NewMutationKey(), auth.SystemCaller()
-			if _, err := n.CreateAccount(ctx, key, domain.Account{Code: "desk"}, caller); err != nil {
+			if _, err := n.CreateAccount(ctx, key, domain.Account{Code: "desk"}, caller, ""); err != nil {
 				t.Fatal(err)
 			}
 			scope := backup.Scope{Sections: []backup.Section{backup.SectionAccountsGroups}}
@@ -477,7 +477,7 @@ func TestArchiveRestoreAuthorityAndAudit(t *testing.T) {
 	caller := auth.SystemCaller()
 	agent := domain.Caller{Source: domain.SourceMCP, Principal: domain.PrincipalOperator}
 	key := node.NewMutationKey()
-	if _, err := n.CreateAccount(ctx, key, domain.Account{Code: "desk"}, caller); err != nil {
+	if _, err := n.CreateAccount(ctx, key, domain.Account{Code: "desk"}, caller, ""); err != nil {
 		t.Fatal(err)
 	}
 	scope := backup.Scope{Sections: []backup.Section{backup.SectionAccountsGroups, backup.SectionRiskLimits}}
@@ -531,7 +531,7 @@ func TestArchiveRestoreAuthorityAndAudit(t *testing.T) {
 	restore(agent, backup.RestoreModeOverwrite, true, domain.ErrLoosening)
 	check(false, 2)
 	archive.Data.RateLimits = nil
-	if _, err := n.PutRateLimit(ctx, key, rate, domain.LimitWriteAdd, domain.MissingAccountReject, caller); err != nil {
+	if _, err := n.PutRateLimit(ctx, key, rate, domain.LimitWriteAdd, domain.MissingAccountReject, caller, ""); err != nil {
 		t.Fatal(err)
 	}
 	restore(agent, backup.RestoreModeReplaceAll, true, domain.ErrLoosening)
@@ -544,7 +544,7 @@ func TestAgentCannotReactivateAccount(t *testing.T) {
 	t.Parallel()
 	ctx := systemCtx()
 	service, src := controlPlaneTools(t)
-	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk"}); err != nil {
+	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk"}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := service.BlockAccount(ctx, "desk", "risk", domain.MissingAccountReject); err != nil {

@@ -329,10 +329,11 @@ func TestDailyResetArchiveDuringRun(t *testing.T) {
 	r, n, _, host, _ := resetTaskFixture(t)
 	ctx := context.Background()
 	caller := auth.SystemCaller()
-	for _, code := range []domain.AccountID{"before", "during"} {
-		if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: code, Currency: "USD"}, caller); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "before", Currency: "USD"}, caller, domain.MissingAssetCreate); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "during", Currency: "USD"}, caller, domain.MissingAssetReject); err != nil {
+		t.Fatal(err)
 	}
 	archive := func(code domain.AccountID) error {
 		_, err := n.SetAccountArchived(ctx, node.NewMutationKey(), code, node.AccountStatusChange{Archived: true}, caller)

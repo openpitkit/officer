@@ -115,16 +115,24 @@ func (n *localNode) registerAdjustmentIdentities(
 	if caller.TightenOnly() {
 		return n.ensureAccountAndAssetsRegisteredExclusive(ctx, account, missing, "adjustment", caller)
 	}
+	current, found, err := n.realm.GetAccount(ctx, account)
+	if err != nil {
+		return fmt.Errorf("read account for adjustment: %w", err)
+	}
+	if found {
+		if err := current.RequireActive(); err != nil {
+			return err
+		}
+	}
 	assets, err := n.requestedAssets(ctx, missingAsset, asset)
 	if err != nil {
 		return err
 	}
 	if len(assets) == 0 {
-		if _, ok, err := n.realm.GetAccount(ctx, account); err != nil {
-			return fmt.Errorf("read account for adjustment: %w", err)
-		} else if ok {
+		if found {
 			return nil
-		} else if missing == domain.MissingAccountReject {
+		}
+		if missing == domain.MissingAccountReject {
 			return domain.NewAccountMissingError(account)
 		}
 	}
@@ -132,7 +140,10 @@ func (n *localNode) registerAdjustmentIdentities(
 		return err
 	}
 	defer n.endLiveIdentityPublication()
-	// An asset can disappear while we wait to publish the account.
+	// The account can be archived or the asset removed while we wait.
+	if err := n.rejectArchivedAccount(ctx, account); err != nil {
+		return err
+	}
 	assets, err = n.requestedAssets(ctx, missingAsset, asset)
 	if err != nil {
 		return err

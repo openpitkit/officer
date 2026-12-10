@@ -485,7 +485,7 @@ func TestUpdateLimitOrderSizeOnControlPlane(t *testing.T) {
 func TestDuplicateOrdersInAccountReads(t *testing.T) {
 	t.Parallel()
 	service, src := controlPlaneTools(t)
-	if _, err := service.CreateAccount(systemCtx(), domain.Account{Code: "desk"}); err != nil {
+	if _, err := service.CreateAccount(systemCtx(), domain.Account{Code: "desk"}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := service.SetSetting(systemCtx(), domain.SettingKeyDuplicateOrders, `{"enabled":true,"threshold":3,"windowMs":500}`); err != nil {

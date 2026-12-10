@@ -90,7 +90,7 @@ func TestDuplicateOrders(t *testing.T) {
 	if _, err := target.ApplyAdjustment(ctx, node.NewMutationKey(), draft.Account, "deposit", domain.AdjustmentRequest{
 		Type: domain.AdjustmentTypeDeposit, Asset: "USD",
 		Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "1000"},
-	}, domain.MissingAccountCreate, caller); err != nil {
+	}, domain.MissingAccountCreate, caller, domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 	submit := func(o domain.Order, immediate bool, want domain.Verdict) node.OrderOutcome {
@@ -197,7 +197,7 @@ func TestDuplicateOrdersSerializeConcurrentAttempts(t *testing.T) {
 	if _, err := target.ApplyAdjustment(ctx, node.NewMutationKey(), draft.Account, "deposit", domain.AdjustmentRequest{
 		Type: domain.AdjustmentTypeDeposit, Asset: "USD",
 		Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "1000"},
-	}, domain.MissingAccountCreate, caller); err != nil {
+	}, domain.MissingAccountCreate, caller, domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 	if err := target.SetSetting(ctx, node.NewMutationKey(), domain.SettingKeyDuplicateOrders, `{"enabled":true,"threshold":3,"windowMs":180000}`, caller); err != nil {
