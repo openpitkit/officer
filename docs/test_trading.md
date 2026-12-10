@@ -14,12 +14,13 @@ execution policy in paper or live mode. Use the send operation for the
 connection's mode. Its venue identities, venue order IDs and refusal codes
 use `execution` in place of `test`.
 
-Read tools ship enabled, so `get_test_execution_policy` answers on an Execution
-connection and refuses a venue connection with `test_connection_required`.
-When the agent should not tell the Execution venue from a real one, disable
-that tool with `PUT /mcp-access/get_test_execution_policy` and the body
-`{"enabled": false}`, keep `set_test_execution_policy` disabled, and set the
-policy through REST or the panel.
+The read tool `get_test_execution_policy` starts enabled. It returns the
+policy for both simulator providers. A connection without this capability
+returns `execution_policy_unsupported`. To withhold the rules from an agent,
+disable the read tool with `PUT /mcp-access/get_test_execution_policy` and
+the body `{"enabled": false}`. Keep `set_test_execution_policy` disabled
+and manage the policy through REST or the panel. The trading catalogue
+still exposes the `executionPolicy` flag.
 
 ## Setup from an empty Officer
 
@@ -261,8 +262,9 @@ An invalid policy leaves the saved state unchanged. REST semantic validation
 answers Problem Details; for the two policy MCP tools, `isError: true` carries
 the same public error body in `structuredContent`, including validation
 `pointer` and `constraint`. Pointers start at `/rules`, not `/policy/rules`.
-Using either policy operation on a venue connection answers
-`409` `test_connection_required`. See [Errors](api.md#errors).
+Both operations return `409` with `execution_policy_unsupported` when the
+registered provider has no execution policy. If the provider cannot be
+resolved, the code is `trading_provider_unavailable`. See [Errors](api.md#errors).
 
 ## Step by step over MCP
 
