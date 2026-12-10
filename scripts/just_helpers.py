@@ -141,26 +141,9 @@ def clean_cli_value(value: object) -> object:
 
 def clean_cli_args(args: argparse.Namespace) -> argparse.Namespace:
     for name, value in vars(args).items():
-        setattr(args, name, clean_cli_value(value))
+        if name not in {"pit_checkout", "go_args", "tool_args"}:
+            setattr(args, name, clean_cli_value(value))
     return args
-
-
-def normalize_go_args(args: Sequence[str]) -> list[str]:
-    normalized: list[str] = []
-    index = 0
-    while index < len(args):
-        arg = args[index]
-        if (
-            arg == "-gcflags=all=-N"
-            and index + 1 < len(args)
-            and args[index + 1] == "-l"
-        ):
-            normalized.append("-gcflags=all=-N -l")
-            index += 2
-            continue
-        normalized.append(arg)
-        index += 1
-    return normalized
 
 
 def runtime_library_name() -> str:
@@ -700,7 +683,7 @@ def command_check_cgo_toolchain(_: argparse.Namespace) -> None:
 
 
 def command_go(args: argparse.Namespace) -> None:
-    run(["go", *normalize_go_args(args.go_args)], env=go_env())
+    run(["go", *args.go_args], env=go_env())
 
 
 def command_go_tool(args: argparse.Namespace) -> None:
@@ -750,7 +733,7 @@ def command_go_dev(args: argparse.Namespace) -> None:
         work_dir = Path(temp_dir)
         workspace_file = write_dev_workspace(args.pit_checkout, work_dir)
         run(
-            ["go", *normalize_go_args(args.go_args)],
+            ["go", *args.go_args],
             env=dev_go_env(args.pit_checkout, workspace_file, mode),
         )
 

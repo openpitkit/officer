@@ -28,6 +28,8 @@ set windows-shell := ["cmd.exe", "/c", "@"]
 
 just_helper := "scripts/just_helpers.py"
 officer_binary := if os_family() == "windows" { "pit-officer.exe" } else { "pit-officer" }
+# Expand the exported parameter as a single path in both sh and cmd.exe.
+pit_checkout_arg := if os_family() == "windows" { '"%pit_checkout%"' } else { '"$pit_checkout"' }
 sqlite_path := ""
 sqlite_path_args := if sqlite_path == "" { "" } else { "-sqlite-path " + quote(sqlite_path) }
 go_toolchain := "go" + env_var("CI_GO")
@@ -235,20 +237,20 @@ lint-go:
 lint-go-dev pit_checkout="../pit": (lint-go-release-dev pit_checkout)
 
 # Lint Go sources against a debug local Pit checkout.
-lint-go-debug-dev pit_checkout="../pit": (dylib-debug-dev pit_checkout)
+lint-go-debug-dev $pit_checkout="../pit": (dylib-debug-dev pit_checkout)
     "{{ python }}" {{ just_helper }} check-gofmt {{ go_dirs }}
     "{{ python }}" {{ just_helper }} check-public-packages
     go mod tidy -go={{ go_version }} -diff
-    just _go-dev-mode debug {{ quote(pit_checkout) }} "vet" "-all" {{ go_packages }}
-    just _go-tool-dev-mode debug {{ quote(pit_checkout) }} "golangci-lint" "run" "--timeout=5m" {{ go_packages }}
+    "{{ python }}" {{ just_helper }} go-dev debug {{ pit_checkout_arg }} vet -all {{ go_packages }}
+    "{{ python }}" {{ just_helper }} go-tool-dev debug {{ pit_checkout_arg }} golangci-lint run --timeout=5m {{ go_packages }}
 
 # Lint Go sources against an optimized local Pit checkout.
-lint-go-release-dev pit_checkout="../pit": (dylib-release-dev pit_checkout)
+lint-go-release-dev $pit_checkout="../pit": (dylib-release-dev pit_checkout)
     "{{ python }}" {{ just_helper }} check-gofmt {{ go_dirs }}
     "{{ python }}" {{ just_helper }} check-public-packages
     go mod tidy -go={{ go_version }} -diff
-    just _go-dev-mode release {{ quote(pit_checkout) }} "vet" "-all" {{ go_packages }}
-    just _go-tool-dev-mode release {{ quote(pit_checkout) }} "golangci-lint" "run" "--timeout=5m" {{ go_packages }}
+    "{{ python }}" {{ just_helper }} go-dev release {{ pit_checkout_arg }} vet -all {{ go_packages }}
+    "{{ python }}" {{ just_helper }} go-tool-dev release {{ pit_checkout_arg }} golangci-lint run --timeout=5m {{ go_packages }}
 
 # Check formatting and lint Python sources.
 lint-python: install-python-tools
@@ -301,12 +303,12 @@ test-go-release:
 test-go-dev pit_checkout="../pit": (test-go-release-dev pit_checkout)
 
 # Run all Go tests against a debug local Pit checkout.
-test-go-debug-dev pit_checkout="../pit": (dylib-debug-dev pit_checkout)
-    just _go-dev-mode debug {{ quote(pit_checkout) }} "test" "-gcflags=all=-N -l" -timeout={{ go_test_timeout }} "-count=1" {{ go_packages }}
+test-go-debug-dev $pit_checkout="../pit": (dylib-debug-dev pit_checkout)
+    "{{ python }}" {{ just_helper }} go-dev debug {{ pit_checkout_arg }} test "-gcflags=all=-N -l" -timeout={{ go_test_timeout }} -count=1 {{ go_packages }}
 
 # Run all Go tests against an optimized local Pit checkout.
-test-go-release-dev pit_checkout="../pit": (dylib-release-dev pit_checkout)
-    just _go-dev-mode release {{ quote(pit_checkout) }} "test" -timeout={{ go_test_timeout }} "-count=1" {{ go_packages }}
+test-go-release-dev $pit_checkout="../pit": (dylib-release-dev pit_checkout)
+    "{{ python }}" {{ just_helper }} go-dev release {{ pit_checkout_arg }} test -timeout={{ go_test_timeout }} -count=1 {{ go_packages }}
 
 # Run all Go tests with the race detector.
 [unix]
@@ -318,8 +320,8 @@ test-go-race:
 
 # Run all Go tests with the race detector against a local Pit checkout.
 [unix]
-test-go-race-dev pit_checkout="../pit": (dylib-release-dev pit_checkout)
-    just _go-dev-mode release {{ quote(pit_checkout) }} "test" "-race" "-count=1" {{ go_packages }}
+test-go-race-dev $pit_checkout="../pit": (dylib-release-dev pit_checkout)
+    "{{ python }}" {{ just_helper }} go-dev release {{ pit_checkout_arg }} test -race -count=1 {{ go_packages }}
 [windows]
 test-go-race-dev pit_checkout="../pit":
     @echo Skipping Go race tests on Windows: Go ThreadSanitizer is not compatible with the CGo toolchain.
@@ -420,45 +422,45 @@ check-release-version version:
 dylib-dev pit_checkout="../pit": (dylib-release-dev pit_checkout)
 
 # Build the native OpenPit runtime library from a local Pit checkout in debug mode.
-dylib-debug-dev pit_checkout="../pit":
-    "{{ python }}" {{ just_helper }} dylib-dev debug {{ quote(pit_checkout) }}
+dylib-debug-dev $pit_checkout="../pit":
+    "{{ python }}" {{ just_helper }} dylib-dev debug {{ pit_checkout_arg }}
 
 # Build the native OpenPit runtime library from a local Pit checkout optimized.
-dylib-release-dev pit_checkout="../pit":
-    "{{ python }}" {{ just_helper }} dylib-dev release {{ quote(pit_checkout) }}
+dylib-release-dev $pit_checkout="../pit":
+    "{{ python }}" {{ just_helper }} dylib-dev release {{ pit_checkout_arg }}
 
 # Build the pit-officer binary against a local Pit checkout.
 build-dev pit_checkout="../pit": (build-release-dev pit_checkout)
 
 # Build the pit-officer binary against a debug local Pit checkout.
-build-debug-dev pit_checkout="../pit": build-js (dylib-debug-dev pit_checkout)
-    just _go-dev-mode debug {{ quote(pit_checkout) }} "build" "-gcflags=all=-N -l" "-ldflags=-X=go.openpit.dev/officer/framework/backend.buildCommit={{ `git rev-parse HEAD` }}" "-o" {{ officer_binary }} "./cmd/pit-officer"
+build-debug-dev $pit_checkout="../pit": build-js (dylib-debug-dev pit_checkout)
+    "{{ python }}" {{ just_helper }} go-dev debug {{ pit_checkout_arg }} build "-gcflags=all=-N -l" "-ldflags=-X=go.openpit.dev/officer/framework/backend.buildCommit={{ `git rev-parse HEAD` }}" -o {{ officer_binary }} ./cmd/pit-officer
 
 # Build the pit-officer binary against an optimized local Pit checkout.
-build-release-dev pit_checkout="../pit": build-js (dylib-release-dev pit_checkout)
-    just _go-dev-mode release {{ quote(pit_checkout) }} "build" "-ldflags=-X=go.openpit.dev/officer/framework/backend.buildCommit={{ `git rev-parse HEAD` }}" "-o" {{ officer_binary }} "./cmd/pit-officer"
+build-release-dev $pit_checkout="../pit": build-js (dylib-release-dev pit_checkout)
+    "{{ python }}" {{ just_helper }} go-dev release {{ pit_checkout_arg }} build "-ldflags=-X=go.openpit.dev/officer/framework/backend.buildCommit={{ `git rev-parse HEAD` }}" -o {{ officer_binary }} ./cmd/pit-officer
 
 # Build all Go packages against a local Pit checkout.
 build-go-dev pit_checkout="../pit": (build-go-release-dev pit_checkout)
 
 # Build all Go packages against a debug local Pit checkout.
-build-go-debug-dev pit_checkout="../pit": (dylib-debug-dev pit_checkout)
-    just _go-dev-mode debug {{ quote(pit_checkout) }} "build" "-gcflags=all=-N -l" {{ go_packages }}
+build-go-debug-dev $pit_checkout="../pit": (dylib-debug-dev pit_checkout)
+    "{{ python }}" {{ just_helper }} go-dev debug {{ pit_checkout_arg }} build "-gcflags=all=-N -l" {{ go_packages }}
 
 # Build all Go packages against an optimized local Pit checkout.
-build-go-release-dev pit_checkout="../pit": (dylib-release-dev pit_checkout)
-    just _go-dev-mode release {{ quote(pit_checkout) }} "build" {{ go_packages }}
+build-go-release-dev $pit_checkout="../pit": (dylib-release-dev pit_checkout)
+    "{{ python }}" {{ just_helper }} go-dev release {{ pit_checkout_arg }} build {{ go_packages }}
 
 # Run go vet against a local Pit checkout.
 vet-dev pit_checkout="../pit": (vet-release-dev pit_checkout)
 
 # Run go vet against a debug local Pit checkout.
-vet-debug-dev pit_checkout="../pit": (dylib-debug-dev pit_checkout)
-    just _go-dev-mode debug {{ quote(pit_checkout) }} "vet" {{ go_packages }}
+vet-debug-dev $pit_checkout="../pit": (dylib-debug-dev pit_checkout)
+    "{{ python }}" {{ just_helper }} go-dev debug {{ pit_checkout_arg }} vet {{ go_packages }}
 
 # Run go vet against an optimized local Pit checkout.
-vet-release-dev pit_checkout="../pit": (dylib-release-dev pit_checkout)
-    just _go-dev-mode release {{ quote(pit_checkout) }} "vet" {{ go_packages }}
+vet-release-dev $pit_checkout="../pit": (dylib-release-dev pit_checkout)
+    "{{ python }}" {{ just_helper }} go-dev release {{ pit_checkout_arg }} vet {{ go_packages }}
 
 # Run tests against a local Pit checkout.
 test-dev pit_checkout="../pit": (test-all-release-dev pit_checkout)
@@ -470,43 +472,28 @@ test-debug-dev pit_checkout="../pit": (test-all-debug-dev pit_checkout)
 test-release-dev pit_checkout="../pit": (test-all-release-dev pit_checkout)
 
 # Run pit-officer in stdio MCP mode against a local Pit checkout.
-run-mcp-dev pit_checkout="../pit": (build-release-dev pit_checkout)
-    "{{ python }}" {{ just_helper }} run-officer-dev release {{ quote(pit_checkout) }} mcp
+run-mcp-dev $pit_checkout="../pit": (build-release-dev pit_checkout)
+    "{{ python }}" {{ just_helper }} run-officer-dev release {{ pit_checkout_arg }} mcp
 
 # Run pit-officer in stdio MCP mode against a debug local Pit checkout.
-run-mcp-debug-dev pit_checkout="../pit": (build-debug-dev pit_checkout)
-    "{{ python }}" {{ just_helper }} run-officer-dev debug {{ quote(pit_checkout) }} mcp
+run-mcp-debug-dev $pit_checkout="../pit": (build-debug-dev pit_checkout)
+    "{{ python }}" {{ just_helper }} run-officer-dev debug {{ pit_checkout_arg }} mcp
 
 # Run pit-officer in serve mode against a local Pit checkout.
-run-serve-dev pit_checkout="../pit": (build-release-dev pit_checkout)
-    "{{ python }}" {{ just_helper }} run-officer-dev release {{ quote(pit_checkout) }} serve {{ sqlite_path_args }}
+run-serve-dev $pit_checkout="../pit": (build-release-dev pit_checkout)
+    "{{ python }}" {{ just_helper }} run-officer-dev release {{ pit_checkout_arg }} serve {{ sqlite_path_args }}
 
 # Reset and initialize serve against a local Pit checkout.
-run-serve-reset-dev pit_checkout="../pit" init_config="examples/setup/simple.json": (build-release-dev pit_checkout)
-    "{{ python }}" {{ just_helper }} run-officer-dev --reset-init {{ quote(init_config) }} release {{ quote(pit_checkout) }} serve {{ sqlite_path_args }}
+run-serve-reset-dev $pit_checkout="../pit" init_config="examples/setup/simple.json": (build-release-dev pit_checkout)
+    "{{ python }}" {{ just_helper }} run-officer-dev --reset-init {{ quote(init_config) }} release {{ pit_checkout_arg }} serve {{ sqlite_path_args }}
 
 # Run pit-officer in serve mode against a debug local Pit checkout.
-run-serve-debug-dev pit_checkout="../pit": (build-debug-dev pit_checkout)
-    "{{ python }}" {{ just_helper }} run-officer-dev debug {{ quote(pit_checkout) }} serve {{ sqlite_path_args }}
+run-serve-debug-dev $pit_checkout="../pit": (build-debug-dev pit_checkout)
+    "{{ python }}" {{ just_helper }} run-officer-dev debug {{ pit_checkout_arg }} serve {{ sqlite_path_args }}
 
 # Reset and initialize debug serve against a local Pit checkout.
-run-serve-reset-debug-dev pit_checkout="../pit" init_config="examples/setup/simple.json": (build-debug-dev pit_checkout)
-    "{{ python }}" {{ just_helper }} run-officer-dev --reset-init {{ quote(init_config) }} debug {{ quote(pit_checkout) }} serve {{ sqlite_path_args }}
-# Run a Go command with a temporary workspace using the local OpenPit binding.
-_go-dev pit_checkout +go_args: (dylib-release-dev pit_checkout)
-    just _go-dev-mode release {{ quote(pit_checkout) }} {{ go_args }}
-
-# Run a Go command with a temporary workspace using the local OpenPit binding.
-_go-dev-mode mode pit_checkout +go_args:
-    "{{ python }}" {{ just_helper }} go-dev {{ mode }} {{ quote(pit_checkout) }} {{ go_args }}
-
-# Run a Go-adjacent tool with a temporary workspace using the local OpenPit binding.
-_go-tool-dev pit_checkout +tool_args: (dylib-release-dev pit_checkout)
-    just _go-tool-dev-mode release {{ quote(pit_checkout) }} {{ tool_args }}
-
-# Run a Go-adjacent tool with a temporary workspace using the local OpenPit binding.
-_go-tool-dev-mode mode pit_checkout +tool_args:
-    "{{ python }}" {{ just_helper }} go-tool-dev {{ mode }} {{ quote(pit_checkout) }} {{ tool_args }}
+run-serve-reset-debug-dev $pit_checkout="../pit" init_config="examples/setup/simple.json": (build-debug-dev pit_checkout)
+    "{{ python }}" {{ just_helper }} run-officer-dev --reset-init {{ quote(init_config) }} debug {{ pit_checkout_arg }} serve {{ sqlite_path_args }}
 
 # Seed a running Officer instance with demo accounts, balances, orders, and trades.
 seed:

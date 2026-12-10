@@ -1055,57 +1055,73 @@ class PythonToolRecipeTests(RecipeTestCase):
 
 
 class LocalPitRecipeTests(RecipeTestCase):
-    def fixed_mode_go_calls(self, recipe: dict[str, object]) -> list[tuple[list, int]]:
-        dispatchers = ("_go-dev-mode", "_go-tool-dev-mode")
-        prior_count = recipe["priors"]
-        calls = [
-            (dependency["arguments"], min(index, prior_count))
-            for index, dependency in enumerate(recipe["dependencies"])
-            if dependency["recipe"] in dispatchers
-        ]
-        for command in self.body_commands(recipe):
-            if (
-                self.just_call(command)
-                and len(command) > 1
-                and command[1] in dispatchers
+    def test_debug_recipe_preserves_checkout_and_compiler_flags(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            probe = Path(directory) / "probe.py"
+            probe.write_text(
+                "import json, sys\nprint(json.dumps(sys.argv[1:]))\n", encoding="utf-8"
+            )
+            checkout = "SDK path | with spaces"
+            result = subprocess.run(
+                [
+                    "just",
+                    "python=" + sys.executable,
+                    f'just_helper="{probe.as_posix()}"',
+                    "test-go-debug-dev",
+                    checkout,
+                ],
+                cwd=helpers.ROOT,
+                text=True,
+                capture_output=True,
+                check=True,
+            )
+            library, test = map(json.loads, result.stdout.splitlines())
+            self.assertEqual(library, ["dylib-dev", "debug", checkout])
+            self.assertEqual(
+                test[:5], ["go-dev", "debug", checkout, "test", "-gcflags=all=-N -l"]
+            )
+
+    def test_go_and_tool_arguments_reach_the_process_verbatim(self) -> None:
+        flags = ["-run", "Order|Report", "-gcflags=all=-N", "-l", "'literal'"]
+        for helper, command in (("go", ["test"]), ("go-tool", ["lint"])):
+            with (
+                self.subTest(helper=helper),
+                patch.object(sys, "argv", ["helper", helper, *command, *flags]),
+                patch.object(helpers, "go_env", return_value={}),
+                patch.object(helpers, "run") as run,
             ):
-                calls.append((command[2:], prior_count))
-            elif (
-                len(command) >= 3
-                and command[1]
-                in (["variable", "just_helper"], "scripts/just_helpers.py")
-                and command[2] in ("go-dev", "go-tool-dev")
-            ):
-                calls.append((command[3:], prior_count))
-        return [
-            (arguments, prior_limit)
-            for arguments, prior_limit in calls
-            if arguments and isinstance(arguments[0], str)
-        ]
+                helpers.main()
+                prefix = ["go"] if helper == "go" else []
+                run.assert_called_once_with([*prefix, *command, *flags], env={})
 
     def test_go_against_local_pit_builds_the_library_first(self) -> None:
         recipes = self.recipes()
         subjects = 0
         for name, recipe in recipes.items():
-            calls = self.fixed_mode_go_calls(recipe)
-            if not calls:
-                continue
-            subjects += 1
-            for (mode, *arguments), prior_limit in calls:
-                with self.subTest(recipe=name, mode=mode):
-                    if (
-                        prior_limit < recipe["priors"]
-                        and "parallel" in recipe["attributes"]
-                    ):
-                        prior_limit = 0
+            if "pit_checkout_arg" in self.variables(recipe["body"]):
+                with self.subTest(recipe=name):
+                    self.assertIn(
+                        "pit_checkout",
+                        [p["name"] for p in recipe["parameters"] if p["export"]],
+                    )
+            for command in self.body_commands(recipe):
+                if (
+                    len(command) < 3
+                    or command[1]
+                    not in (["variable", "just_helper"], "scripts/just_helpers.py")
+                    or command[2] not in ("go-dev", "go-tool-dev")
+                ):
+                    continue
+                subjects += 1
+                with self.subTest(recipe=name):
+                    mode, *arguments = command[3:]
+                    self.assertIn(mode, ("debug", "release"))
                     self.assertTrue(arguments, f"{name} must pass a checkout to Go")
-                    checkout = arguments[0]
-                    if isinstance(checkout, list) and checkout[:2] == ["call", "quote"]:
-                        checkout = checkout[2]
+                    self.assertEqual(arguments[0], ["variable", "pit_checkout_arg"])
                     library_recipe = f"dylib-{mode}-dev"
                     libraries = [
                         dependency["arguments"]
-                        for dependency in recipe["dependencies"][:prior_limit]
+                        for dependency in recipe["dependencies"][: recipe["priors"]]
                         if dependency["recipe"] == library_recipe
                     ]
                     self.assertTrue(
@@ -1114,10 +1130,9 @@ class LocalPitRecipeTests(RecipeTestCase):
                         "before running Go",
                     )
                     self.assertIn(
-                        checkout,
-                        [arguments[0] for arguments in libraries if arguments],
-                        f"{name} must build {library_recipe} with Go checkout "
-                        f"{checkout!r}",
+                        ["variable", "pit_checkout"],
+                        [args[0] for args in libraries if args],
+                        f"{name} must build {library_recipe} with the same checkout",
                     )
         self.assertGreater(subjects, 0, "no recipe runs Go with a fixed local Pit mode")
 
