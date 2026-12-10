@@ -84,7 +84,7 @@ func accountsFixture() *accountsSource {
 const storedAccountBody = `{"account":{"status":"active","code":"desk-2","title":"Desk two","pnl":"",` +
 	`"pnlHaltReason":"","group":"desks","currency":"USD","effectiveCurrency":"USD",` +
 	`"currencyOrigin":"account","currencyCascade":{"account":"USD","group":"EUR",` +
-	`"default":"USD"},"notes":"","positionCount":0,"blockReason":"desk halt",` +
+	`"default":"USD"},"notes":"","blockReason":"desk halt",` +
 	`"blockSource":"group","accountBlockReason":"","groupBlockReason":"desk halt",` +
 	`"blocked":true,"accountBlocked":false,"groupBlocked":true}}`
 

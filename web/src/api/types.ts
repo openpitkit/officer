@@ -95,6 +95,7 @@ export interface Account {
   notes: string;
   pnl?: string;
   pnlHaltReason: string;
+  /** Number of stored position rows, available on list rows only. */
   positionCount?: number;
   /**
    * Access to at least one trading connection, the account's own or its
@@ -207,7 +208,9 @@ export interface Group {
   notes: string;
   blocked: boolean;
   blockReason: string;
+  /** Member count on list rows and group detail responses. */
   accountCount?: number;
+  /** Number of stored position rows, available on list rows only. */
   positionCount?: number;
   /**
    * Access of the group itself to at least one trading connection, on

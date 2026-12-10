@@ -370,7 +370,6 @@ function normalizeAccount(v: unknown): Account {
     pnlHaltReason: asString(
       pick(o, "pnlHaltReason", "PnlHaltReason", "pnl_halt_reason"),
     ),
-    positionCount: asInt(pick(o, "positionCount", "PositionCount")),
     ...listVenueAccess(o, "account"),
   };
 }
@@ -406,10 +405,43 @@ function normalizeGroup(v: unknown): Group {
     notes: asString(pick(o, "notes", "Notes")),
     blocked: requireBooleanField(o, "blocked"),
     blockReason: requireStringField(o, "blockReason", "blockReason"),
-    accountCount: asInt(pick(o, "accountCount", "AccountCount")),
-    positionCount: asInt(pick(o, "positionCount", "PositionCount")),
     ...listVenueAccess(o, "group"),
   };
+}
+
+function readCount(
+  record: unknown,
+  name: "positionCount" | "accountCount",
+): number {
+  const count = isObject(record) ? record[name] : undefined;
+  if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) {
+    throw new ApiError(
+      `Invalid or missing ${name} in the API response`,
+      "internal",
+    );
+  }
+  return count;
+}
+
+function normalizeAccountRow(v: unknown): Account {
+  if (!isObject(v)) {
+    throw new ApiError("Expected an account list row", "internal");
+  }
+  const account = normalizeAccount(v);
+  account.positionCount = readCount(v, "positionCount");
+  account.venueAccess = requireBooleanField(v, "venueAccess");
+  return account;
+}
+
+function normalizeGroupRow(v: unknown): Group {
+  if (!isObject(v)) {
+    throw new ApiError("Expected a group list row", "internal");
+  }
+  const group = normalizeGroup(v);
+  group.accountCount = readCount(v, "accountCount");
+  group.positionCount = readCount(v, "positionCount");
+  group.venueAccess = requireBooleanField(v, "venueAccess");
+  return group;
 }
 
 function normalizeBalance(v: unknown): Balance {
@@ -600,13 +632,13 @@ function normalizeAdjustmentAccepted(
       "internal",
     );
   }
+  const delta = requireStringField(pnl, "delta", "delta");
+  const result = requireStringField(pnl, "result", "result");
   return {
     ...balanceChanges(v),
     shortProceeds,
-    realizedPnlResult: {
-      delta: requireStringField(pnl, "delta", "delta"),
-      result: requireStringField(pnl, "result", "result"),
-    },
+    realizedPnlResult:
+      delta === "" && result === "" ? undefined : { delta, result },
   };
 }
 
@@ -3277,7 +3309,7 @@ async function fetchAccountsPage(
   );
   const o = isObject(v) ? v : {};
   return {
-    items: normalizeArray(pick(o, "accounts", "Accounts"), normalizeAccount),
+    items: normalizeArray(pick(o, "accounts", "Accounts"), normalizeAccountRow),
     total: asInt(pick(o, "total", "Total")),
   };
 }
@@ -3459,7 +3491,7 @@ async function fetchGroupsPage(
   );
   const o = isObject(v) ? v : {};
   return {
-    items: normalizeArray(pick(o, "groups", "Groups"), normalizeGroup),
+    items: normalizeArray(pick(o, "groups", "Groups"), normalizeGroupRow),
     total: asInt(pick(o, "total", "Total")),
   };
 }
@@ -3520,11 +3552,18 @@ async function fetchGroupState(
   const v = await client.request(`${client.baseUrl}/groups/${encode(code)}`, {
     signal,
   });
-  const o = isObject(v) ? v : {};
-  return {
-    group: normalizeGroup(pick(o, "group", "Group")),
-    accounts: normalizeArray(pick(o, "accounts", "Accounts"), normalizeAccount),
-  };
+  if (!isObject(v) || !Array.isArray(v.accounts)) {
+    throw new ApiError("Missing group members in the API response", "internal");
+  }
+  const group = normalizeGroup(v.group);
+  group.accountCount = readCount(v.group, "accountCount");
+  if (group.accountCount !== v.accounts.length) {
+    throw new ApiError(
+      "Inconsistent group member count in the API response",
+      "internal",
+    );
+  }
+  return { group, accounts: v.accounts.map(normalizeAccount) };
 }
 
 /** PUT /groups/{code}/currency. Returns the updated group. */

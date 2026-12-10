@@ -58,7 +58,7 @@ func groupsFixture() *groupsSource {
 
 // storedGroupBody is the REST group body of groupsFixture's stored row.
 const storedGroupBody = `{"group":{"code":"traders","title":"Traders","currency":"EUR",` +
-	`"notes":"night shift","accountCount":0,"positionCount":0,"blockReason":"desk halt",` +
+	`"notes":"night shift","blockReason":"desk halt",` +
 	`"blocked":true}}`
 
 // groupToolInputs holds one valid input per group tool.

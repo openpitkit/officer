@@ -401,6 +401,9 @@ func TestGetGroup(t *testing.T) {
 	if !ok || len(accounts) != 2 {
 		t.Fatalf("want 2 member accounts, got %v", m["accounts"])
 	}
+	if g["accountCount"] != float64(len(accounts)) {
+		t.Fatalf("accountCount = %v, want %d members", g["accountCount"], len(accounts))
+	}
 }
 
 func TestGetGroup_NotFound(t *testing.T) {

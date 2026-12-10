@@ -302,6 +302,15 @@ Deleting a proceeds currency through REST returns `has_dependents` with
 accounts. REST force cannot remove a currency dependency. The MCP tool
 `delete_asset` always returns `loosening_refused` when called with force.
 
+## Account and group counts
+
+`GET /accounts` and `GET /groups` include `positionCount` on every row,
+including a measured zero. Each group row also includes `accountCount`.
+`GET /groups/{code}` returns the number of entries in its `accounts` array
+as `group.accountCount`. Detail responses omit position counts. Write
+responses omit both counts. The same distinction applies to MCP account and
+group tools. Read the corresponding list to refresh the counts.
+
 ## Realized account P&L reset
 
 The standalone host advertises `features.accountPnlReset` in `GET /account-mode`.

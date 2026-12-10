@@ -105,3 +105,6 @@ tighten-only rights it is refused if any rate limit was stored before. See
   stale quotes, trading permissions, signing or account blocks.
 - Event reproduction includes only the blocks from the attested result. Keep
   the live execution report response for per-asset balance changes.
+- REST and MCP: only list rows carry `positionCount`. A single account or
+  group read no longer answers a fixed zero, and a group read counts the
+  returned members in `accountCount`. Write responses omit both counts.

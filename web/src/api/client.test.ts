@@ -1930,7 +1930,9 @@ const backupArchive: BackupArchive = {
 };
 
 const unblocked = {
+  venueAccess: false,
   status: "active",
+  positionCount: 0,
   blocked: false,
   blockSource: "none",
   blockReason: "",
@@ -2020,7 +2022,49 @@ describe("accounts and groups client", () => {
     expect(result[0]).toMatchObject({ code: "acc-alpha", positionCount: 2 });
   });
 
-  describe.each(["accounts", "groups"] as const)("%s venue access", (list) => {
+  it("keeps a measured zero distinct from an absent position count", async () => {
+    const { positionCount, ...member } = { ...unblocked, code: "member" };
+    vi.mocked(fetch).mockResolvedValueOnce(
+      jsonResponse({
+        group: {
+          code: "desk",
+          blocked: false,
+          blockReason: "",
+          accountCount: 1,
+        },
+        accounts: [member],
+      }),
+    );
+    const result = await api().fetchGroupState("desk");
+    expect(result.group.accountCount).toBe(1);
+    expect(result.group).not.toHaveProperty("positionCount");
+    expect(result.accounts[0]).not.toHaveProperty("positionCount");
+    vi.mocked(fetch).mockResolvedValueOnce(
+      jsonResponse({
+        accounts: [{ ...member, positionCount, venueAccess: false }],
+      }),
+    );
+    expect((await fetchAccounts())[0].positionCount).toBe(0);
+  });
+
+  it("rejects a group count inconsistent with its members", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      jsonResponse({
+        group: {
+          code: "desk",
+          blocked: false,
+          blockReason: "",
+          accountCount: 0,
+        },
+        accounts: [unblocked],
+      }),
+    );
+    await expect(api().fetchGroupState("desk")).rejects.toThrow(
+      "Inconsistent group member count",
+    );
+  });
+
+  describe.each(["accounts", "groups"] as const)("%s list fields", (list) => {
     const fetchList = (filters?: { venue?: string }) =>
       list === "accounts" ? fetchAccounts(filters) : fetchGroups(filters);
 
@@ -2048,13 +2092,38 @@ describe("accounts and groups client", () => {
       );
     });
 
-    it("keeps venueAccess of list rows and omits it when absent", async () => {
+    it.each([undefined, null, "2", -1, 0.5, Number.MAX_SAFE_INTEGER + 1])(
+      "rejects a position count of %s",
+      async (positionCount) => {
+        vi.mocked(fetch).mockResolvedValueOnce(
+          jsonResponse({
+            [list]: [
+              { ...unblocked, code: "test", accountCount: 0, positionCount },
+            ],
+          }),
+        );
+        await expect(fetchList()).rejects.toThrow(
+          "Invalid or missing positionCount",
+        );
+      },
+    );
+
+    it("keeps venueAccess of list rows", async () => {
       vi.mocked(fetch).mockResolvedValueOnce(
         jsonResponse({
           [list]: [
-            { ...unblocked, code: "granted", venueAccess: true },
-            { ...unblocked, code: "plain", venueAccess: false },
-            { ...unblocked, code: "single" },
+            {
+              ...unblocked,
+              accountCount: 0,
+              code: "granted",
+              venueAccess: true,
+            },
+            {
+              ...unblocked,
+              accountCount: 0,
+              code: "plain",
+              venueAccess: false,
+            },
           ],
         }),
       );
@@ -2062,21 +2131,33 @@ describe("accounts and groups client", () => {
 
       expect(result[0]).toHaveProperty("venueAccess", true);
       expect(result[1]).toHaveProperty("venueAccess", false);
-      expect(result[2]).not.toHaveProperty("venueAccess");
     });
 
-    it.each(["yes", null, 1])("rejects a venueAccess of %s", async (value) => {
-      vi.mocked(fetch).mockResolvedValueOnce(
-        jsonResponse({
-          [list]: [{ ...unblocked, code: "malformed", venueAccess: value }],
-        }),
-      );
+    it.each([undefined, "yes", null, 1])(
+      "rejects a venueAccess of %s",
+      async (value) => {
+        vi.mocked(fetch).mockResolvedValueOnce(
+          jsonResponse({
+            [list]: [
+              {
+                ...unblocked,
+                accountCount: 0,
+                code: "malformed",
+                venueAccess: value,
+              },
+            ],
+          }),
+        );
 
-      await expect(fetchList()).rejects.toMatchObject({
-        code: "internal",
-        message: `Invalid ${list === "accounts" ? "account" : "group"} venueAccess in the API response`,
-      });
-    });
+        await expect(fetchList()).rejects.toMatchObject({
+          code: "internal",
+          message:
+            value === undefined
+              ? "Invalid or missing venueAccess in the API response"
+              : `Invalid ${list === "accounts" ? "account" : "group"} venueAccess in the API response`,
+        });
+      },
+    );
   });
 
   it.each([undefined, "inactive", " active "])(
@@ -2218,6 +2299,7 @@ describe("accounts and groups client", () => {
         groups: [
           {
             code: "desk-alpha",
+            venueAccess: false,
             title: "Desk alpha",
             notes: "",
             blocked: false,
@@ -2256,6 +2338,7 @@ describe("accounts and groups client", () => {
         groups: [
           {
             code: "the-code-of-group-withoit-title",
+            venueAccess: false,
             title: "",
             notes: "",
             blocked: false,

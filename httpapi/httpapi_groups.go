@@ -165,8 +165,11 @@ func handleGetGroup(svc backend.ControlPlane) http.HandlerFunc {
 			// without a second read.
 			dtos = append(dtos, httpx.ToAccountDTO(a, domain.ResolveAccountBlock(a, group)))
 		}
+		detail := httpx.ToGroupDTO(group)
+		memberCount := len(dtos)
+		detail.AccountCount = &memberCount
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{
-			"group":    httpx.ToGroupDTO(group),
+			"group":    detail,
 			"accounts": dtos,
 		})
 	}

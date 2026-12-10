@@ -1022,7 +1022,10 @@ paths:
                   accounts:
                     type: array
                     items:
-                      $ref: "#/components/schemas/Account"
+                      allOf:
+                        - $ref: "#/components/schemas/Account"
+                        - type: object
+                          required: [positionCount, venueAccess]
                   total:
                     type: integer
                     description: Total rows matching the filters before paging.
@@ -1849,7 +1852,10 @@ paths:
                   groups:
                     type: array
                     items:
-                      $ref: "#/components/schemas/Group"
+                      allOf:
+                        - $ref: "#/components/schemas/Group"
+                        - type: object
+                          required: [accountCount, positionCount, venueAccess]
                   total:
                     type: integer
                     description: >
@@ -1948,7 +1954,10 @@ paths:
                 required: [group, accounts]
                 properties:
                   group:
-                    $ref: "#/components/schemas/Group"
+                    allOf:
+                      - $ref: "#/components/schemas/Group"
+                      - type: object
+                        required: [accountCount]
                   accounts:
                     type: array
                     items:
@@ -8787,7 +8796,7 @@ components:
 
     Account:
       type: object
-      required: [code, title, status, pnl, pnlHaltReason, group, currency, effectiveCurrency, currencyOrigin, currencyCascade, notes, positionCount, blocked, blockReason, blockSource, accountBlocked, accountBlockReason, groupBlocked, groupBlockReason]
+      required: [code, title, status, pnl, pnlHaltReason, group, currency, effectiveCurrency, currencyOrigin, currencyCascade, notes, blocked, blockReason, blockSource, accountBlocked, accountBlockReason, groupBlocked, groupBlockReason]
       properties:
         code:
           type: string
@@ -8842,7 +8851,7 @@ components:
         positionCount:
           type: integer
           minimum: 0
-          description: Number of stored position/balance rows for the account.
+          description: Stored position/balance rows for the account. Only on GET /accounts list rows.
         venueAccess:
           type: boolean
           description: >-
@@ -8891,7 +8900,7 @@ components:
 
     Group:
       type: object
-      required: [code, title, notes, currency, accountCount, positionCount, blocked, blockReason]
+      required: [code, title, notes, currency, blocked, blockReason]
       properties:
         code:
           type: string
@@ -8907,11 +8916,11 @@ components:
         accountCount:
           type: integer
           minimum: 0
-          description: Number of accounts assigned to the group.
+          description: Number of member accounts in a group list row or group detail response. Omitted on writes.
         positionCount:
           type: integer
           minimum: 0
-          description: Total stored position/balance rows across group accounts.
+          description: Stored position/balance rows across group accounts. Only on GET /groups list rows.
         venueAccess:
           type: boolean
           description: >-

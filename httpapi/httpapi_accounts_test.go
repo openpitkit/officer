@@ -163,9 +163,9 @@ func TestListAccountsAndGroups_VenueFilter(t *testing.T) {
 	}
 }
 
-// TestListAccountsAndGroups_VenueAccessJSON checks that venueAccess is a list
-// row field, false included, and absent from the single-entity DTOs.
-func TestListAccountsAndGroups_VenueAccessJSON(t *testing.T) {
+// A measured zero belongs on the list row. A dictionary record alone
+// contains neither the aggregate counts nor the trading grant.
+func TestListAccountsAndGroups_ListFields(t *testing.T) {
 	svc := &fakeService{
 		accountRows: []store.AccountListRow{
 			{Account: domain.Account{Code: "acc-granted"}, VenueAccess: true},
@@ -192,7 +192,11 @@ func TestListAccountsAndGroups_VenueAccessJSON(t *testing.T) {
 		}
 		var got []any
 		for _, row := range rows {
-			value, present := row.(map[string]any)["venueAccess"]
+			fields := row.(map[string]any)
+			if fields["positionCount"] != float64(0) || (endpoint == "groups" && fields["accountCount"] != float64(0)) {
+				t.Fatalf("%s list row must retain measured zero counts: %v", endpoint, fields)
+			}
+			value, present := fields["venueAccess"]
 			if !present {
 				t.Fatalf("%s row %v carries no venueAccess", endpoint, row)
 			}
@@ -218,8 +222,10 @@ func TestListAccountsAndGroups_VenueAccessJSON(t *testing.T) {
 		if err := json.Unmarshal(data, &fields); err != nil {
 			t.Fatal(err)
 		}
-		if _, present := fields["venueAccess"]; present {
-			t.Fatalf("single %s DTO carries venueAccess: %v", name, fields)
+		for _, field := range []string{"venueAccess", "accountCount", "positionCount"} {
+			if _, present := fields[field]; present {
+				t.Fatalf("single %s DTO carries %s: %v", name, field, fields)
+			}
 		}
 	}
 }

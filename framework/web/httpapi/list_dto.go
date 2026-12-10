@@ -112,7 +112,8 @@ type AccountDTO struct {
 	CurrencyOrigin    string               `json:"currencyOrigin"`
 	CurrencyCascade   CurrencyCascadeDTO   `json:"currencyCascade"`
 	Notes             string               `json:"notes"`
-	PositionCount     int                  `json:"positionCount"`
+	// PositionCount is measured on list rows only.
+	PositionCount *int `json:"positionCount,omitempty"`
 	// VenueAccess is set on list rows only (ToAccountRowDTO), nil on a
 	// single-account read: a grant on at least one trading connection, the
 	// account's own or its group's.
@@ -170,7 +171,7 @@ func ToAccountRowDTO(
 	row store.AccountListRow, block domain.AccountBlockState,
 ) AccountDTO {
 	dto := ToAccountDTO(row.Account, block)
-	dto.PositionCount = row.PositionCount
+	dto.PositionCount = &row.PositionCount
 	dto.VenueAccess = &row.VenueAccess
 	return dto
 }
@@ -179,12 +180,13 @@ func ToAccountRowDTO(
 // record: its public handle is the code, paired with a mutable title.
 // The engine group id and the store surrogate id are never serialized.
 type GroupDTO struct {
-	Code          string `json:"code"`
-	Title         string `json:"title"`
-	Currency      string `json:"currency"`
-	Notes         string `json:"notes"`
-	AccountCount  int    `json:"accountCount"`
-	PositionCount int    `json:"positionCount"`
+	Code     string `json:"code"`
+	Title    string `json:"title"`
+	Currency string `json:"currency"`
+	Notes    string `json:"notes"`
+	// Group reads count the returned members. Only lists count positions.
+	AccountCount  *int `json:"accountCount,omitempty"`
+	PositionCount *int `json:"positionCount,omitempty"`
 	// VenueAccess is set on list rows only (ToGroupRowDTO), nil on a
 	// single-group read: a grant on at least one trading connection to the
 	// group itself.
@@ -209,8 +211,8 @@ func ToGroupDTO(g domain.AccountGroup) GroupDTO {
 // ToGroupRowDTO maps a list row onto the group wire DTO.
 func ToGroupRowDTO(row store.GroupListRow) GroupDTO {
 	dto := ToGroupDTO(row.Group)
-	dto.AccountCount = row.AccountCount
-	dto.PositionCount = row.PositionCount
+	dto.AccountCount = &row.AccountCount
+	dto.PositionCount = &row.PositionCount
 	dto.VenueAccess = &row.VenueAccess
 	return dto
 }
