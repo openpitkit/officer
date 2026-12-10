@@ -1635,6 +1635,53 @@ func (rt *restoreTx) restoreActivity(ctx context.Context, data backup.Data) erro
 	return nil
 }
 
+func restoreOptionalDecimal(field, value string) error {
+	if value != "" {
+		if err := domain.ValidateDecimal(value); err != nil {
+			return fmt.Errorf("%s: %w", field, restoreValidationError(err))
+		}
+	}
+	return nil
+}
+
+func validateRestoredAdjustment(rec domain.AccountAdjustmentRecord) error {
+	if err := rec.Request.ValidateDecimals(domain.ValidateDecimal); err != nil {
+		return restoreValidationError(err)
+	}
+	if a := rec.Accepted; a != nil {
+		for _, field := range []struct{ name, value string }{
+			{"balance delta", a.BalanceDelta}, {"balance result", a.BalanceResult},
+			{"held delta", a.HeldDelta}, {"held result", a.HeldResult},
+			{"incoming delta", a.IncomingDelta}, {"incoming result", a.IncomingResult},
+			{"realized P&L delta", a.RealizedPnlDelta}, {"realized P&L result", a.RealizedPnlResult},
+			{"average entry price", a.AverageEntryPrice},
+		} {
+			if err := restoreOptionalDecimal(field.name, field.value); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func validateRestoredFill(quantity, price, lock, leaves string, commission *domain.Commission) error {
+	if err := restoreOptionalDecimal("fill quantity", quantity); err != nil {
+		return err
+	}
+	if err := restoreOptionalDecimal("fill price", price); err != nil {
+		return err
+	}
+	if err := restoreOptionalDecimal("lock price", lock); err != nil {
+		return err
+	}
+	if leaves != "" {
+		if err := domain.ValidateLeavesQuantity(leaves); err != nil {
+			return restoreValidationError(err)
+		}
+	}
+	return restoreValidationError(ValidateCommission(commission))
+}
+
 func (rt *restoreTx) restoreAdjustment(
 	ctx context.Context, rec domain.AccountAdjustmentRecord,
 ) error {
@@ -1660,6 +1707,9 @@ func (rt *restoreTx) restoreAdjustment(
 			rec.ExternalID,
 			restoreValidationError(err),
 		)
+	}
+	if err := validateRestoredAdjustment(rec); err != nil {
+		return fmt.Errorf("store: restore %s adjustment %q: %w", backup.SectionActivityHistory, rec.ExternalID, err)
 	}
 	exists, err := rowExists(
 		ctx, rt.tx, `SELECT 1 FROM adjustment WHERE external_id = ?`, rec.ExternalID.Bytes(),
@@ -1728,12 +1778,18 @@ func (rt *restoreTx) restoreAdjustment(
 
 func (rt *restoreTx) restoreOrder(ctx context.Context, rec backup.OrderRecord) error {
 	o := rec.Order
+	if err := restoreValidationError(domain.ValidateDecimal(o.AmountValue)); err != nil {
+		return fmt.Errorf("store: restore %s order %q amount: %w", backup.SectionActivityHistory, o.ExternalID, err)
+	}
+	if err := restoreOptionalDecimal("price", o.Price); err != nil {
+		return fmt.Errorf("store: restore %s order %q: %w", backup.SectionActivityHistory, o.ExternalID, err)
+	}
 	if _, err := domain.ParseOpenQuantity(o.ReservedQuantity); err != nil {
 		return fmt.Errorf("store: restore %s order %q reservation: %w: %w",
 			backup.SectionActivityHistory, o.ExternalID, err, domain.ErrInvalid)
 	}
 	if o.Leaves != "" {
-		if _, err := domain.ParseOpenQuantity(o.Leaves); err != nil {
+		if err := restoreValidationError(domain.ValidateLeavesQuantity(o.Leaves)); err != nil {
 			return fmt.Errorf(
 				"store: restore %s order %q leaves: %w",
 				backup.SectionActivityHistory,
@@ -1861,6 +1917,15 @@ func (rt *restoreTx) restoreOrder(ctx context.Context, rec backup.OrderRecord) e
 }
 
 func (rt *restoreTx) restoreOrderEvent(ctx context.Context, ev domain.OrderEvent) error {
+	payload := ev.Payload
+	if err := validateRestoredFill(payload.FillQuantity, payload.FillPrice, payload.FillLockPrice, payload.LeavesQuantity, payload.Commission); err != nil {
+		return fmt.Errorf("store: restore %s order event %q: %w", backup.SectionActivityHistory, ev.ExternalID, err)
+	}
+	if report := payload.ExecutionReport; report != nil {
+		if err := validateRestoredFill(report.FillQuantity, report.FillPrice, report.LockPrice, report.LeavesQuantity, report.Commission); err != nil {
+			return fmt.Errorf("store: restore %s order event %q execution report: %w", backup.SectionActivityHistory, ev.ExternalID, err)
+		}
+	}
 	orderID, err := LookupOrderID(ctx, rt.tx, ev.Order)
 	if err != nil {
 		return err
@@ -2160,6 +2225,18 @@ func (rt *restoreTx) restoreEventAttestation(
 }
 
 func (rt *restoreTx) restoreTrade(ctx context.Context, t domain.Trade) error {
+	if err := restoreValidationError(domain.ValidateDecimal(t.Quantity)); err != nil {
+		return fmt.Errorf("store: restore trade %q quantity: %w", t.ExternalID, err)
+	}
+	if err := restoreValidationError(domain.ValidateDecimal(t.Price)); err != nil {
+		return fmt.Errorf("store: restore trade %q price: %w", t.ExternalID, err)
+	}
+	if err := restoreOptionalDecimal("lock price", t.LockPrice); err != nil {
+		return fmt.Errorf("store: restore trade %q: %w", t.ExternalID, err)
+	}
+	if err := restoreValidationError(ValidateCommission(t.Commission)); err != nil {
+		return fmt.Errorf("store: restore trade %q: %w", t.ExternalID, err)
+	}
 	orderID, err := LookupOrderID(ctx, rt.tx, t.Order)
 	if err != nil {
 		return err
@@ -2188,12 +2265,6 @@ func (rt *restoreTx) restoreTrade(ctx context.Context, t domain.Trade) error {
 	}
 	if rt.skipMachine(backup.SectionActivityHistory, exists) {
 		return nil
-	}
-	// Validate the commission before persisting: an archived one-sided or
-	// malformed commission is failed here rather than deferred to a later read,
-	// where a single bad row breaks the CommissionSubtotals rollup.
-	if err := restoreValidationError(ValidateCommission(t.Commission)); err != nil {
-		return fmt.Errorf("store: restore trade %q: %w", t.ExternalID, err)
 	}
 	if err := requireProvenance("trade", t.Source, t.At); err != nil {
 		return fmt.Errorf(

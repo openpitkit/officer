@@ -4466,3 +4466,68 @@ func internalFailureAnswer(err error) bool {
 	public := httpx.DescribeErr(err)
 	return public.Status == http.StatusInternalServerError && public.Code == "internal"
 }
+
+func TestMappedDecimalLength(t *testing.T) {
+	e := &openPitEngine{res: testResolver("acc-1")}
+	lock := storedExecutionReportLock(t)
+	for _, size := range []int{64, 65} {
+		value := strings.Repeat("0", size-1) + "1"
+		check := func(name string, err error, caller bool) {
+			t.Helper()
+			if size == 64 {
+				if err != nil {
+					t.Errorf("%s rejected 64 characters: %v", name, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "at most 64") || strings.Contains(err.Error(), value) || errors.Is(err, domain.ErrInvalid) != caller {
+				t.Errorf("%s with 65 characters = %v, want bounded refusal", name, err)
+			}
+		}
+		for _, kind := range []domain.OrderAmountKind{domain.OrderAmountKindQuantity, domain.OrderAmountKindVolume} {
+			for _, price := range []bool{false, true} {
+				probe := domain.OrderProbe{Account: "acc-1", BaseAsset: "AAPL", QuoteAsset: "USD", Side: domain.OrderSideBuy, AmountKind: kind, AmountValue: value, Price: "1"}
+				if price {
+					probe.AmountValue, probe.Price = "1", value
+				}
+				_, err := e.CheckOrderModel(probe)
+				check(fmt.Sprintf("check %s price=%t", kind, price), err, true)
+			}
+		}
+		for _, field := range []string{"balance", "lower", "upper", "average", "pnl"} {
+			req := domain.AdjustmentRequest{Asset: "AAPL", Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "1"}}
+			switch field {
+			case "balance":
+				req.Balance.Value = value
+			case "lower":
+				req.BalanceBounds = &domain.AdjustmentBounds{Lower: value}
+			case "upper":
+				req.BalanceBounds = &domain.AdjustmentBounds{Upper: value}
+			case "average":
+				req.AverageEntryPrice = value
+			case "pnl":
+				req.RealizedPnl = value
+			}
+			_, err := accountAdjustmentFromRequest(req, e.res)
+			check(field, err, true)
+		}
+		for _, field := range []string{"quantity", "price", "commission"} {
+			in := domain.ExecutionReportInput{Account: "acc-1", BaseAsset: "AAPL", QuoteAsset: "USD", Side: domain.OrderSideBuy, Lock: lock, OrderStatus: domain.OrderStatusFilled, FillPrice: "1", FillQuantity: "1"}
+			switch field {
+			case "price":
+				in.FillPrice = value
+			case "quantity":
+				in.FillQuantity = value
+			case "commission":
+				in.FillPrice, in.FillQuantity, in.OrderStatus = "", "", domain.OrderStatusCancelled
+				in.Commission = &domain.Commission{Currency: "USD", Amount: value}
+			}
+			_, err := executionReportFrom(in, "1", e.res)
+			check(field, err, true)
+		}
+		for name, update := range map[string]marketdata.QuoteUpdate{"mark": {Mark: value}, "bid": {Bid: value}, "ask": {Ask: value}} {
+			_, err := quoteFrom(update)
+			check(name, err, false)
+		}
+	}
+}

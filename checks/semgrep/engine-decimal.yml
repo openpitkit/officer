@@ -28,6 +28,113 @@ rules:
           - pattern: decimal.NewFromFloat(...)
           - pattern: decimal.NewFromFloat32(...)
           - pattern: decimal.NewFromFloatWithExponent(...)
+          - patterns:
+              - pattern-either:
+                  - pattern: '($D : decimal.Decimal).$METHOD(...)'
+                  - pattern: '($D : *decimal.Decimal).$METHOD(...)'
+                  - pattern: '($D : decimal.NullDecimal).$METHOD(...)'
+                  - pattern: '($D : *decimal.NullDecimal).$METHOD(...)'
+              - metavariable-regex:
+                  metavariable: $METHOD
+                  regex: ^(?:UnmarshalText|UnmarshalJSON|Scan)$
+          # Wire fields can be decoded in another file or by the MCP SDK.
+          - pattern-regex: >-
+              \bdecimal\.(?:Decimal|NullDecimal)\s+`[^`\n]*\bjson:
+          # Also guard untagged fields and direct decimal destinations.
+          - patterns:
+              - pattern-either:
+                  - pattern: json.Unmarshal(..., &$DST)
+                  - pattern: json.Unmarshal(..., $DST)
+                  - pattern: $DECODER.Decode(&$DST)
+                  - pattern: $DECODER.Decode($DST)
+                  - pattern: $HTTP.DecodeBody(..., &$DST)
+                  - pattern: $HTTP.DecodeBody(..., $DST)
+                  - pattern: $HTTP.DecodeBodyAllowUnknownFields(..., &$DST)
+                  - pattern: $HTTP.DecodeBodyAllowUnknownFields(..., $DST)
+                  - pattern: DecodeBody(..., &$DST)
+                  - pattern: DecodeBody(..., $DST)
+                  - pattern: DecodeBodyAllowUnknownFields(..., &$DST)
+                  - pattern: DecodeBodyAllowUnknownFields(..., $DST)
+              - pattern-either:
+                  - patterns:
+                      - pattern-inside: |
+                          var $DST struct {
+                            ...
+                            $FIELD $DECIMAL
+                            ...
+                          }
+                          ...
+                      - metavariable-regex:
+                          metavariable: $DECIMAL
+                          regex: ^\*?decimal\.(?:Decimal|NullDecimal)$
+                  - patterns:
+                      - pattern-either: &destinations
+                          - pattern-inside: |
+                              func $FUNC(..., $DST *$MODEL, ...) $RET { ... }
+                          - pattern-inside: |
+                              func $FUNC(..., $DST *$MODEL, ...) { ... }
+                          - pattern-inside: |
+                              func $FUNC(..., $DST $MODEL, ...) $RET { ... }
+                          - pattern-inside: |
+                              func $FUNC(..., $DST $MODEL, ...) { ... }
+                          - pattern-inside: |
+                              func ($DST *$MODEL) $FUNC(...) $RET { ... }
+                          - pattern: $CALL(..., &$MODEL{...})
+                          - pattern: $CALL(..., new($MODEL))
+                          - pattern-inside: |
+                              var $DST $MODEL
+                              ...
+                          - pattern-inside: |
+                              var $DST *$MODEL
+                              ...
+                          - pattern-inside: |
+                              var $DST []$MODEL
+                              ...
+                          - pattern-inside: |
+                              var $DST []*$MODEL
+                              ...
+                          - pattern-inside: |
+                              var $DST map[$K]$MODEL
+                              ...
+                          - pattern-inside: |
+                              var $DST map[$K]*$MODEL
+                              ...
+                          - pattern-inside: |
+                              $DST := new($MODEL)
+                              ...
+                          - pattern-inside: |
+                              $DST := $MODEL{...}
+                              ...
+                          - pattern-inside: |
+                              $DST := &$MODEL{...}
+                              ...
+                          - pattern-inside: |
+                              $DST := []$MODEL{...}
+                              ...
+                          - pattern-inside: |
+                              $DST := []*$MODEL{...}
+                              ...
+                          - pattern-inside: |
+                              $DST := map[$K]$MODEL{...}
+                              ...
+                          - pattern-inside: |
+                              $DST := map[$K]*$MODEL{...}
+                              ...
+                      - metavariable-regex:
+                          metavariable: $MODEL
+                          regex: ^decimal\.(?:Decimal|NullDecimal)$
+                  - patterns:
+                      - pattern-either: *destinations
+                      - pattern-inside: |
+                          type $MODEL struct {
+                            ...
+                            $FIELD $DECIMAL
+                            ...
+                          }
+                          ...
+                      - metavariable-regex:
+                          metavariable: $DECIMAL
+                          regex: ^\*?decimal\.(?:Decimal|NullDecimal)$
       # The collation only compares historical text. It never admits a value.
       - pattern-not-inside: |
           func CompareDecimalStrings(left, right string) int { ... }

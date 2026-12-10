@@ -22,6 +22,7 @@ import {
   renderWithApi as render,
   type RenderWithApiOptions,
 } from "@/test/apiClient";
+import { reopenFilterLink } from "@/test/pageHelpers";
 import { registerOfficerDefaults } from "@/register";
 import { I18nextProvider } from "react-i18next";
 import { MemoryRouter } from "react-router-dom";
@@ -171,7 +172,7 @@ function renderAssets(
   initialPath = "/assets",
   options: RenderWithApiOptions = {},
 ) {
-  render(
+  return render(
     <I18nextProvider i18n={i18n}>
       <ThemeProvider storageKey="pit-test-theme" defaultMode="light">
         <DisplayPreferencesProvider
@@ -713,3 +714,124 @@ describe("Assets split rights", () => {
     }
   });
 });
+
+it.each(["sort=wrong", "sort=title&order=no"])(
+  "blocks assets for %s until reset",
+  async (query) => {
+    const user = userEvent.setup();
+    renderAssets("/assets?" + query);
+    expect(
+      await screen.findByText(/Unknown filter in this link/),
+    ).toBeVisible();
+    expect(useAssetsMock.mock.calls.at(-1)?.[1]).toBe(false);
+    await user.click(
+      screen.getByRole("button", { name: /clear all filters/i }),
+    );
+    expect(screen.queryByText(/Unknown filter in this link/)).toBeNull();
+    expect(useAssetsMock.mock.calls.at(-1)?.[1]).toBe(true);
+  },
+);
+
+it.each(["sort=assetClass"])(
+  "blocks assets?tab=classes for %s until reset",
+  async (query) => {
+    const user = userEvent.setup();
+    renderAssets("/assets?tab=classes&" + query);
+    expect(
+      await screen.findByText(/Unknown filter in this link/),
+    ).toBeVisible();
+    expect(useAssetClassesMock.mock.calls.at(-1)?.[1]).toBe(false);
+    await user.click(
+      screen.getByRole("button", { name: /clear all filters/i }),
+    );
+    expect(screen.queryByText(/Unknown filter in this link/)).toBeNull();
+    expect(useAssetClassesMock.mock.calls.at(-1)?.[1]).toBe(true);
+  },
+);
+
+it("link recovery removes just the asset sort", async () => {
+  const user = userEvent.setup();
+  renderAssets("/assets?class=crypto&sort=bad");
+  await user.click(screen.getByRole("button", { name: "Clear sort" }));
+  expect(useAssetsMock.mock.calls.at(-1)?.[1]).toBe(true);
+  expect(useAssetsMock.mock.calls.at(-1)?.[0]).toMatchObject({
+    class: "crypto",
+  });
+});
+
+it("link recovery withholds sharing until reset", async () => {
+  const user = userEvent.setup();
+  renderAssets("/assets?sort=bad");
+  const share = () =>
+    screen.queryByRole("button", {
+      name: /copy a link to the current filter set/i,
+    });
+  expect(share()).toBeNull();
+  await user.click(screen.getByRole("button", { name: /clear all filters/i }));
+  expect(share()).toBeVisible();
+});
+
+it.each(["assets", "classes"])(
+  "allows sharing on the other tab when %s has a refused sort",
+  async (tab) => {
+    const user = userEvent.setup();
+    renderAssets("/assets?tab=" + tab + "&sort=bogus");
+    const other = tab === "assets" ? "Classes" : "Assets";
+    await user.click(screen.getByRole("button", { name: other }));
+    expect(
+      screen.queryByRole("button", {
+        name: /copy a link to the current filter set/i,
+      }),
+    ).toBeVisible();
+  },
+);
+
+it.each([
+  "asset=BTC&class=crypto&sort=title&order=desc",
+  "tab=classes&code=desk&sort=assetCount&order=asc",
+])("reopens the Assets share link for %s", (query) => {
+  reopenFilterLink(renderAssets, "/assets?" + query);
+});
+
+it.each(["assets", "classes"])(
+  "clears text before the first enabled %s request",
+  (tab) => {
+    const page = renderAssets(
+      "/assets?tab=" + tab + "&code=desk&sort=bogus&classSearch=stock",
+    );
+    const poll = tab === "assets" ? useAssetsMock : useAssetClassesMock;
+    expect(poll.mock.lastCall?.[1]).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: /clear all filters/i }));
+    const first = poll.mock.calls.find(([, enabled]) => enabled);
+    expect(first).toBeDefined();
+    expect(first?.[0]?.code).toBeUndefined();
+    if (tab === "assets")
+      expect(
+        useAssetsMock.mock.calls.find(([, enabled]) => enabled)?.[0]?.class,
+      ).toBeUndefined();
+    page.unmount();
+  },
+);
+
+it.each(["assets", "classes"])(
+  "keeps Refresh enabled when the %s poll is disabled",
+  async (tab) => {
+    const user = userEvent.setup();
+    if (tab === "assets") {
+      const actual =
+        await vi.importActual<typeof import("@/api/useAssets")>(
+          "@/api/useAssets",
+        );
+      useAssetsMock.mockImplementation(actual.useAssets);
+    } else {
+      const actual = await vi.importActual<
+        typeof import("@/api/useAssetClasses")
+      >("@/api/useAssetClasses");
+      useAssetClassesMock.mockImplementation(actual.useAssetClasses);
+    }
+    renderAssets("/assets?tab=" + tab + "&sort=bad");
+    const other = tab === "assets" ? "Classes" : "Assets";
+    await user.click(screen.getByRole("button", { name: other }));
+    expect(screen.getByRole("button", { name: "Refresh" })).toBeEnabled();
+  },
+);

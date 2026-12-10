@@ -49,8 +49,18 @@ import {
   type RenderWithApiOptions,
 } from "@/test/apiClient";
 import { deferred } from "@/test/deferred";
-import { shareLinkParams, skeletonColumns } from "@/test/pageHelpers";
-import { ApiError, type OfficerApi } from "@/framework";
+import {
+  shareLinkParams,
+  shareLinkUrl,
+  skeletonColumns,
+  reopenFilterLink,
+} from "@/test/pageHelpers";
+import {
+  ApiError,
+  type OfficerApi,
+  registerPolicy,
+  unregisterPolicy,
+} from "@/framework";
 import i18n from "@/i18n";
 import { setAccountScope } from "@/lib/accountScope";
 import { LimitDialog } from "@/pages/LimitDialog";
@@ -219,6 +229,12 @@ function readyPage(items: Limit[] = []): PollingResult<{
   };
 }
 
+function lastPolicyListCall() {
+  return [...useLimitsMock.mock.calls]
+    .reverse()
+    .find(([filters]) => filters?.limit !== 1);
+}
+
 function lastPolicyFilters(): PolicyListFilters | undefined {
   const calls = useLimitsMock.mock.calls;
   return calls[calls.length - 1]?.[0];
@@ -245,7 +261,7 @@ function renderLimits(
     auth?: RenderWithApiOptions["auth"];
   } = {},
 ) {
-  render(
+  return render(
     <I18nextProvider i18n={i18n}>
       <ThemeProvider storageKey="pit-test-theme" defaultMode="light">
         <DisplayPreferencesProvider
@@ -2859,4 +2875,139 @@ describe("Limits under split host rights", () => {
     expect(fetchAccountsMock).not.toHaveBeenCalled();
     expect(fetchGroupsMock).not.toHaveBeenCalled();
   });
+});
+
+it.each(["policy=wrong", "sort=account&order=bad", "sort=bad"])(
+  "blocks policies for %s until reset",
+  async (query) => {
+    const user = userEvent.setup();
+    renderLimits("/policies?" + query);
+    expect(
+      await screen.findByText(/Unknown filter in this link/),
+    ).toBeVisible();
+    expect(lastPolicyListCall()?.[1]).toBe(false);
+    await user.click(
+      screen.getByRole("button", { name: /clear all filters/i }),
+    );
+    expect(screen.queryByText(/Unknown filter in this link/)).toBeNull();
+    expect(lastPolicyListCall()?.[1]).toBe(true);
+  },
+);
+
+it("link recovery clears only the policies sort", async () => {
+  const user = userEvent.setup();
+  renderLimits("/policies?account=x&sort=bogus");
+  expect(lastPolicyListCall()?.[1]).toBe(false);
+  await user.click(screen.getByRole("button", { name: "Clear sort" }));
+  expect(lastPolicyListCall()?.[1]).toBe(true);
+  expect(lastPolicyListCall()?.[0]?.account).toBe("x");
+});
+
+it("link recovery withholds sharing until reset", async () => {
+  const user = userEvent.setup();
+  renderLimits("/policies?policy=bad");
+  const share = () =>
+    screen.queryByRole("button", {
+      name: /copy a link to the current filter set/i,
+    });
+  expect(share()).toBeNull();
+  await user.click(screen.getByRole("button", { name: /clear all filters/i }));
+  expect(share()).toBeVisible();
+});
+
+it.each([
+  "account=desk&policy=rate&sort=policy&order=desc",
+  "asset=BTC&policy=position",
+])("reopens the Limits share link for %s", (query) => {
+  reopenFilterLink(renderLimits, "/policies?" + query);
+});
+
+it.each<[string, Limit]>([
+  ["rate", accountRateLimit("desk")],
+  [
+    "order_size",
+    {
+      ...accountRateLimit("desk"),
+      policy: "order_size_limit",
+      values: { max_quantity: "5" },
+    },
+  ],
+  [
+    "position",
+    {
+      ...accountRateLimit("desk"),
+      policy: "position_limit",
+      values: { max_position: "5" },
+    },
+  ],
+  ["spot_funds_pnl_bounds", groupPnlLimit],
+  [
+    "spot_funds_unrealized_pnl_bounds",
+    {
+      ...groupPnlLimit,
+      policy: "spot_funds_unrealized_pnl_bounds_kill_switch",
+    },
+  ],
+  [
+    "spot_funds_total_pnl_bounds",
+    { ...groupPnlLimit, policy: "spot_funds_total_pnl_bounds_kill_switch" },
+  ],
+  ["spot_funds_limit_mode", modeLimit("enforce")],
+])("reopens the copied policy row link for %s", (policy, limit) => {
+  useLimitsMock.mockReturnValue(readyPage([limit]));
+  const page = renderLimits();
+  const url = shareLinkUrl(
+    screen.getByRole("button", { name: /^Copy link \(/ }),
+  );
+  page.unmount();
+  expect(url.pathname).toBe("/policies");
+  const reopened = renderLimits(url.pathname + url.search);
+  expect(screen.queryByText(/Unknown filter in this link/)).toBeNull();
+  expect(lastPolicyListCall()).toEqual([
+    expect.objectContaining({ policy }),
+    true,
+  ]);
+  reopened.unmount();
+});
+
+it("offers row links only for policies with a filter value", () => {
+  const policy = "customhost_policy";
+  registerPolicy({
+    id: policy,
+    allowedScopes: ["account"],
+    kinds: [{ kind: "threshold" }],
+    catalog: { group: "orders", wikiUrl: "https://openpit.dev", fields: [] },
+  });
+  try {
+    useLimitsMock.mockReturnValue(
+      readyPage([
+        { ...accountRateLimit("custom-desk"), policy },
+        accountRateLimit("standard-desk"),
+      ]),
+    );
+    renderLimits();
+    const share = { name: /^Copy link \(/ };
+    const custom = screen.getByRole("row", { name: /custom-desk/ });
+    const standard = screen.getByRole("row", { name: /standard-desk/ });
+    expect(within(custom).queryByRole("button", share)).toBeNull();
+    expect(within(standard).getByRole("button", share)).toBeVisible();
+  } finally {
+    unregisterPolicy(policy);
+  }
+});
+
+it("keeps the trimmed asset when All policies clears a refused policy", async () => {
+  const user = userEvent.setup();
+  renderLimits("/policies?policy=bad&asset=+BTC+");
+  const field = screen.getByText("Filter by policy").parentElement;
+  if (!field) throw new Error("policy filter field not found");
+  const policy = within(field).getByRole("combobox");
+  expect(policy.textContent).toBe("");
+  await user.click(policy);
+  await user.click(screen.getByRole("option", { name: "All policies" }));
+  expect(screen.queryByText(/Unknown filter in this link/)).toBeNull();
+  expect(lastPolicyListCall()).toEqual([
+    expect.objectContaining({ policy: "all", asset: "BTC" }),
+    true,
+  ]);
 });

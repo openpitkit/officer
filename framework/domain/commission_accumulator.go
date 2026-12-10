@@ -37,7 +37,7 @@ func (a *CommissionAccumulator) Add(commission *Commission) error {
 	}
 	amount, err := ParseEngineDecimal(commission.Amount)
 	if err != nil {
-		return fmt.Errorf("parse commission amount %q: %w", commission.Amount, err)
+		return Internal(fmt.Errorf("parse commission amount: %w", err))
 	}
 	if a.amounts == nil {
 		a.amounts = make(map[string]decimal.Decimal)

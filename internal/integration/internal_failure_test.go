@@ -21,6 +21,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -36,6 +37,7 @@ import (
 	"go.openpit.dev/officer/framework/alerts"
 	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/backend"
+	"go.openpit.dev/officer/framework/backup"
 	"go.openpit.dev/officer/framework/domain"
 	frameworkmcp "go.openpit.dev/officer/framework/mcp"
 	"go.openpit.dev/officer/framework/node"
@@ -786,4 +788,162 @@ func TestMCPCorruptStoredOrderSizeSetAnswersInternal(t *testing.T) {
 	requireInternalTool(t, "valid broker cap update over a corrupt neighboring stored barrier",
 		toolCall(t, session, "update_limit", map[string]any{"policy": "order_size_limit", "scope": "broker", "maxQuantity": "50"}))
 	requireValidationTool(t, "invalid requested cap while stored data is corrupt", toolCall(t, session, "update_limit", invalid))
+}
+
+func TestDecimalFailureSource(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "officer.db")
+	target, realm := newLocalNodeAt(t, path, engine.NewOpenPitEngineBuildFunc())
+	svc := newOfficerService(t, target, nil, nil)
+	ctx := systemCtx()
+	order, err := svc.SubmitDropCopyOrder(ctx, domain.Order{
+		ExternalID: "decimal-order", Account: "desk", BaseAsset: "AAPL", QuoteAsset: "USD",
+		Side: domain.OrderSideBuy, AmountKind: domain.OrderAmountKindQuantity, AmountValue: "1", Price: "150",
+	}, domain.MissingAccountCreate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := restRouter(t, svc, nil)
+	scope := backup.Scope{Sections: []backup.Section{backup.SectionActivityHistory}}
+	archive, err := realm.ExportBackup(ctx, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive.Data.Orders[0].Order.Leaves = "1e3"
+	body, err := json.Marshal(map[string]any{"archive": archive, "scope": scope, "mode": backup.RestoreModeOverwrite})
+	if err != nil {
+		t.Fatal(err)
+	}
+	operator := domain.Caller{Source: domain.SourcePanel, Principal: domain.PrincipalOperator}
+	requireValidationREST(t, "restore leaves", restCall(t, router, operator, http.MethodPost, "/backup/restore", string(body)))
+
+	event, err := realm.AppendOrderEvent(ctx, domain.OrderEvent{
+		Order: order.ExternalID, Type: domain.OrderEventCommission, Source: domain.SourcePanel,
+		Payload: domain.OrderEventPayload{ExecutionReport: &domain.ExecutionReportRequest{
+			OrderStatus: domain.OrderStatusFilled, Commission: &domain.Commission{Currency: "USD", Amount: "1"},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	event.Payload.ExecutionReport.Commission.Amount = "1e2"
+	payload, err := json.Marshal(event.Payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	corruptDB(t, path, "UPDATE order_event SET payload = ? WHERE external_id = ?", string(payload), event.ExternalID.Bytes())
+	for _, route := range []string{"/orders/" + order.ExternalID.String(), "/orders"} {
+		requireInternalREST(t, route, restCall(t, router, operator, http.MethodGet, route, ""))
+	}
+	for _, name := range []string{"get_order", "list_orders"} {
+		if err := svc.SetMcpAccess(ctx, name, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	session := controlPlaneSession(t, svc)
+	requireInternalTool(t, "get_order", toolCall(t, session, "get_order", map[string]any{"id": order.ExternalID.String()}))
+	requireInternalTool(t, "list_orders", toolCall(t, session, "list_orders", map[string]any{}))
+}
+
+func TestStoredReviewDecimalFailure(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{domain.SubmitModeHold, domain.SubmitModeImmediate} {
+		t.Run(mode, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "officer.db")
+			target, _ := newLocalNodeAt(t, path, engine.NewOpenPitEngineBuildFunc())
+			// Isolate model conversion from the signature check on the stored price.
+			svc := newOfficerService(t, target, nil, &fakeSigner{noESign: true})
+			order := seedHeldReviewNode(t, target, false)
+			submitted, err := submitReviewOrder(systemCtx(), target, mode, order, auth.SystemCaller())
+			if err != nil || submitted.Status != domain.OrderStatusAwaitingReview {
+				t.Fatalf("held submit = %+v, %v", submitted, err)
+			}
+			corruptDB(t, path, "UPDATE order_record SET price = ? WHERE external_id = ?",
+				strings.Repeat("0", 64)+"1", order.ExternalID.Bytes())
+			router := restRouter(t, svc, nil)
+			operator := domain.Caller{Source: domain.SourcePanel, Principal: domain.PrincipalOperator}
+			route := "/orders/" + order.ExternalID.String() + "/review/confirm"
+			requireInternalREST(t, route, restCall(t, router, operator, http.MethodPost, route, ""))
+		})
+	}
+}
+
+func TestCommissionBeforeRegistration(t *testing.T) {
+	t.Parallel()
+	target, _ := newLocalNodeAt(t, filepath.Join(t.TempDir(), "officer.db"), engine.NewOpenPitEngineBuildFunc())
+	ctx, caller := systemCtx(), auth.SystemCaller()
+	order, err := target.SubmitOrder(ctx, node.NewMutationKey(), domain.Order{
+		ExternalID: "commission-order", Account: "desk", BaseAsset: "AAPL", QuoteAsset: "USD",
+		Side: domain.OrderSideBuy, AmountKind: domain.OrderAmountKindQuantity, AmountValue: "1", Price: "1", DropCopy: true,
+	}, domain.MissingAccountCreate, caller, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, size := range []int{65, 64} {
+		value := strings.Repeat("0", size-1) + "1"
+		_, err := target.ApplyExecutionReport(ctx, node.NewMutationKey(), domain.ExecutionReportInput{
+			ExternalID: "fee", Order: order.ExternalID, OrderStatus: domain.OrderStatusCancelled,
+			Commission: &domain.Commission{Currency: "EUR", Amount: value},
+		}, caller)
+		if size == 64 && err != nil {
+			t.Fatalf("64 characters rejected: %v", err)
+		}
+		if size == 65 && (!errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "at most 64") || strings.Contains(err.Error(), value)) {
+			t.Fatalf("65 characters = %v, want bounded refusal", err)
+		}
+		assets, err := target.ListAssets(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		registered := false
+		for _, asset := range assets {
+			if asset.Code == "EUR" {
+				registered = true
+			}
+		}
+		if registered != (size == 64) {
+			t.Errorf("commission length %d: EUR registered = %t", size, registered)
+		}
+	}
+}
+
+func TestDecimalBeforeRegistration(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"hold", "immediate", "drop-copy", "adjustment"} {
+		t.Run(mode, func(t *testing.T) {
+			target, _ := newLocalNodeAt(t, filepath.Join(t.TempDir(), "officer.db"), engine.NewOpenPitEngineBuildFunc())
+			ctx := systemCtx()
+			caller := domain.Caller{Source: domain.SourcePanel, Principal: domain.PrincipalOperator}
+			for _, size := range []int{65, 64} {
+				value := strings.Repeat("0", size-1) + "1"
+				order := domain.Order{ExternalID: "decimal-order", Account: "desk", BaseAsset: "AAPL", QuoteAsset: "USD",
+					Side: domain.OrderSideBuy, AmountKind: domain.OrderAmountKindQuantity, AmountValue: value, Price: "1", DropCopy: mode == "drop-copy"}
+				var err error
+				switch mode {
+				case "hold", "drop-copy":
+					_, err = target.SubmitOrder(ctx, node.NewMutationKey(), order, domain.MissingAccountCreate, caller, nil)
+				case "immediate":
+					order.AmountValue, order.Price = "1", value
+					_, _, err = target.SubmitImmediate(ctx, node.NewMutationKey(), order, domain.MissingAccountCreate, caller, nil)
+				case "adjustment":
+					_, err = target.ApplyAdjustment(ctx, node.NewMutationKey(), "desk", "deposit", domain.AdjustmentRequest{
+						Type: domain.AdjustmentTypeDeposit, Asset: "USD", Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: value},
+					}, domain.MissingAccountCreate, caller)
+				}
+				if size == 64 {
+					if err != nil {
+						t.Errorf("64 characters rejected: %v", err)
+					}
+					continue
+				}
+				if !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "at most 64") || strings.Contains(err.Error(), value) {
+					t.Errorf("65 characters = %v, want bounded refusal", err)
+				}
+				accounts, err := target.ListAccounts(ctx)
+				if err != nil || len(accounts) != 0 {
+					t.Fatalf("accounts after refusal = %v, %v", accounts, err)
+				}
+			}
+		})
+	}
 }

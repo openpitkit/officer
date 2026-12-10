@@ -27,6 +27,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/jsonschema-go/jsonschema"
+	"go.openpit.dev/openpit/param"
+
 	"go.openpit.dev/officer/framework/backend"
 	"go.openpit.dev/officer/framework/domain"
 	frameworkmcp "go.openpit.dev/officer/framework/mcp"
@@ -409,10 +412,10 @@ func TestListToolsRejectOwnValues(t *testing.T) {
 		{"list_groups/negative-account-count", groups(listGroupsInput{Account: &countRangeInput{Min: ref(-1)}}), "account.min: -1 is negative"},
 		{"list_groups/inverted-position-count", groups(listGroupsInput{Position: &countRangeInput{Min: ref(3), Max: ref(2)}}), "position: min 3 is greater than max 2"},
 		// The core list-filter bounds reach the tools through the same Validate.
-		{"list_orders/amount-excess-scale", orders(listOrdersInput{Amount: &decimalRangeInput{Min: ref("0.00000000000000000000000000001")}}), `amount.min: "0.00000000000000000000000000001" is not a valid decimal`},
-		{"list_orders/amount-outside-engine-range", orders(listOrdersInput{Amount: &decimalRangeInput{Min: ref("1e2147483647")}}), `amount.min: "1e2147483647" is not a valid decimal`},
-		{"list_trades/lock-price-outside-engine-range", trades(listTradesInput{LockPrice: &decimalRangeInput{Max: ref("1e2147483647")}}), `lockPrice.max: "1e2147483647" is not a valid decimal`},
-		{"list_accounts/pnl-outside-engine-range", accounts(listAccountsInput{Pnl: &denominatedRangeInput{Currency: "USD", Range: &decimalRangeInput{Equal: ref("1e2147483647")}}}), `pnl.equal: "1e2147483647" is not a valid decimal`},
+		{"list_orders/amount-excess-scale", orders(listOrdersInput{Amount: &decimalRangeInput{Min: ref("0.00000000000000000000000000001")}}), listDecimalRefusal("amount.min", "0.00000000000000000000000000001")},
+		{"list_orders/amount-outside-engine-range", orders(listOrdersInput{Amount: &decimalRangeInput{Min: ref("1e2147483647")}}), listDecimalRefusal("amount.min", "1e2147483647")},
+		{"list_trades/lock-price-outside-engine-range", trades(listTradesInput{LockPrice: &decimalRangeInput{Max: ref("1e2147483647")}}), listDecimalRefusal("lockPrice.max", "1e2147483647")},
+		{"list_accounts/pnl-outside-engine-range", accounts(listAccountsInput{Pnl: &denominatedRangeInput{Currency: "USD", Range: &decimalRangeInput{Equal: ref("1e2147483647")}}}), listDecimalRefusal("pnl.equal", "1e2147483647")},
 		{"list_orders/base-asset-fragments", orders(listOrdersInput{BaseAsset: &textMatchInput{Fragments: seventeenFragments}}), "baseAsset: 17 fragments, at most 16"},
 		{"list_accounts/code-fragments", accounts(listAccountsInput{Code: &textMatchInput{Fragments: seventeenFragments}}), "code: 17 fragments, at most 16"},
 		{"list_trades/account-runes", trades(listTradesInput{Account: &textMatchInput{Fragments: []string{tooManyRunes}}}), tooManyRunesErr("account")},
@@ -823,4 +826,38 @@ func TestListGroupsSummary(t *testing.T) {
 			}
 		})
 	}
+}
+
+func listDecimalRefusal(field, value string) string {
+	_, reason := param.NewPnlFromString(value)
+	return fmt.Sprintf("%s: %q is not a valid decimal: %v", field, value, reason)
+}
+
+func TestPublishedDecimalRange(t *testing.T) {
+	reg := frameworkmcp.NewToolRegistry()
+	RegisterTools(reg, nil)
+	session := testPolicySession(t, reg, testPolicySchemaSource{})
+	list, err := session.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range list.Tools {
+		if tool.Name != "list_orders" {
+			continue
+		}
+		var schema jsonschema.Schema
+		if err := json.Unmarshal(policyTestSchemaJSON(t, tool.InputSchema), &schema); err != nil {
+			t.Fatal(err)
+		}
+		for _, field := range []string{"min", "max", "equal", "notEqual"} {
+			description := schema.Properties["amount"].Properties[field].Description
+			for _, term := range []string{"plain notation", "no exponent", "64 characters", "28 fractional digits", "trailing zeros", "79228162514264337593543950335"} {
+				if !strings.Contains(description, term) {
+					t.Errorf("amount.%s omits %q", field, term)
+				}
+			}
+		}
+		return
+	}
+	t.Fatal("list_orders not published")
 }

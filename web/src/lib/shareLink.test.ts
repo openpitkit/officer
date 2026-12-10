@@ -26,7 +26,7 @@ describe("shareLink", () => {
     ["group=++", ""],
     ["group=+desk+alpha+", "desk alpha"],
   ] as const)("reads the group filter from %j", (query, expected) => {
-    expect(textParam(new URLSearchParams(query), "group")).toBe(expected);
+    expect(textParam(new URLSearchParams(query).get("group"))).toBe(expected);
   });
 
   it("resolves in-app paths against the current origin", () => {

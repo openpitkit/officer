@@ -2041,8 +2041,15 @@ function normalizeDiagnostic(v: unknown): Diagnostic {
   if (!isObject(v) || ("actions" in v && !Array.isArray(v.actions))) {
     throw new ApiError("Invalid diagnostic in the API response", "internal");
   }
+  const level = diagnosticText(v, "level");
+  if (level !== "info" && level !== "warn" && level !== "error") {
+    throw new ApiError(
+      "Invalid diagnostic level in the API response",
+      "internal",
+    );
+  }
   const diag: Diagnostic = {
-    level: diagnosticText(v, "level"),
+    level,
     code: diagnosticText(v, "code"),
     kind: diagnosticText(v, "kind"),
     title: diagnosticText(v, "title"),

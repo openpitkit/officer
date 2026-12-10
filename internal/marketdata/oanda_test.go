@@ -289,6 +289,15 @@ func TestStreamOANDANonOKClosesBody(t *testing.T) {
 	if !body.closed {
 		t.Fatal("non-OK response body was not closed")
 	}
+
+	body = &trackingReadCloser{readErr: io.ErrUnexpectedEOF}
+	_, err = streamOANDA(context.Background(), "https://example.test/stream", "token")
+	if !errors.Is(err, io.ErrUnexpectedEOF) || !strings.Contains(err.Error(), "401") {
+		t.Errorf("read error = %v, want HTTP 401 wrapping unexpected EOF", err)
+	}
+	if !body.closed {
+		t.Fatal("unreadable response body was not closed")
+	}
 }
 
 func TestOANDAConnector_ReconnectsWithBackoff(t *testing.T) {
@@ -537,12 +546,16 @@ func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 type trackingReadCloser struct {
-	data   []byte
-	offset int
-	closed bool
+	readErr error
+	data    []byte
+	offset  int
+	closed  bool
 }
 
 func (b *trackingReadCloser) Read(p []byte) (int, error) {
+	if b.readErr != nil {
+		return 0, b.readErr
+	}
 	if b.offset >= len(b.data) {
 		return 0, io.EOF
 	}

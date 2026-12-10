@@ -15,6 +15,8 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import { useLinkFilters } from "@/lib/linkFilters";
+import { ClearSortButton } from "@/components/ClearSortButton";
 import {
   useCallback,
   useDeferredValue,
@@ -154,22 +156,19 @@ const POLICY_FILTERS: Exclude<PolicyFilter, "all">[] = [
   "spot_funds_limit_mode",
 ];
 
-function policyFilterFromParams(params: URLSearchParams): PolicyFilter {
-  const policy = params.get("policy");
-  return POLICY_FILTERS.find((filter) => filter === policy) ?? ALL;
-}
-
-function sortFromParams(params: URLSearchParams): {
-  sort?: string;
-  order?: SortOrder;
-} {
-  const sort = params.get("sort") ?? undefined;
-  const order = params.get("order");
-  return {
-    sort,
-    order: order === "asc" || order === "desc" ? order : undefined,
-  };
-}
+const LIMIT_SORT_KEYS = new Set([
+  "policy",
+  "scope",
+  "account",
+  "accountGroup",
+  "asset",
+  "maxOrders",
+  "maxQuantity",
+  "maxNotional",
+  "maxPosition",
+  "lowerBound",
+  "upperBound",
+]);
 
 function errMessage(err: unknown): string {
   if (err instanceof ApiError) {
@@ -223,7 +222,11 @@ function PolicyDescription({ policy }: { policy: PolicyFilter }) {
 
 /** Path of the policies screen filtered to this barrier's target; while
  *  accounts are hidden it carries neither the account nor the group. */
-function policyRowHref(limit: Limit): string {
+function policyRowHref(limit: Limit): string | null {
+  const policy = POLICY_FILTERS.find(
+    (filter) => POLICY_FILTER_KIND[filter] === limit.policy,
+  );
+  if (policy === undefined) return null;
   const query = new URLSearchParams();
   if (accountScope().showsAccounts) {
     if (limit.account !== "") {
@@ -233,7 +236,7 @@ function policyRowHref(limit: Limit): string {
       query.set("accountGroup", limit.accountGroup);
     }
   }
-  query.set("policy", limit.policy);
+  query.set("policy", policy);
   return `/policies?${query.toString()}`;
 }
 
@@ -470,6 +473,7 @@ function PoliciesTable({
           // The server refuses any named group while accounts are hidden, so
           // a group barrier is read-only then.
           const readOnly = !showsAccounts && limit.scope === "account_group";
+          const rowHref = readOnly ? null : policyRowHref(limit);
           return (
             <TableRow
               key={limitTargetKey(limit)}
@@ -541,13 +545,15 @@ function PoliciesTable({
               <TableCell className="text-right">
                 {!readOnly && (
                   <RowActions>
-                    <ShareLinkButton
-                      href={absoluteAppUrl(policyRowHref(limit))}
-                      title={tc("rowActions.shareTitle", {
-                        entity: policyLabel(tc, limit.policy),
-                      })}
-                      copiedTitle={tc("rowActions.copiedLink")}
-                    />
+                    {rowHref !== null && (
+                      <ShareLinkButton
+                        href={absoluteAppUrl(rowHref)}
+                        title={tc("rowActions.shareTitle", {
+                          entity: policyLabel(tc, limit.policy),
+                        })}
+                        copiedTitle={tc("rowActions.copiedLink")}
+                      />
+                    )}
                     {canWriteLimit(can, limit.policy, "put") && (
                       <EditButton
                         title={tc("rowActions.editTitle", {
@@ -576,6 +582,11 @@ function PoliciesTable({
 }
 
 export function Limits() {
+  const [params] = useSearchParams();
+  return <LimitsPage key={params.toString()} />;
+}
+
+function LimitsPage() {
   const can = useCan();
   const canList = can("limits.list.get");
   const canReadMode = can("limits.spot-funds-limit-mode.get");
@@ -595,12 +606,18 @@ export function Limits() {
   // While accounts are hidden the account and group filters stay empty, so no
   // request, share link or suggestion fetch from this page carries either.
   const initialAccount = showsAccounts
-    ? globalAccountFilter.account || textParam(searchParams, "account") || ""
+    ? globalAccountFilter.account ||
+      textParam(searchParams.get("account")) ||
+      ""
     : "";
   const initialAccountGroup = showsAccounts
-    ? (textParam(searchParams, "accountGroup") ?? "")
+    ? (textParam(searchParams.get("accountGroup")) ?? "")
     : "";
-  const initialAsset = textParam(searchParams, "asset") ?? "";
+  const initialAsset = textParam(searchParams.get("asset")) ?? "";
+  const link = useLinkFilters(searchParams, (reader) => ({
+    policy: reader.one("policy", [ALL, ...POLICY_FILTERS], ALL),
+    sort: reader.sort(LIMIT_SORT_KEYS),
+  }));
 
   const [accountFilter, setAccountFilter] = useState(initialAccount);
   const [accountGroupFilter, setAccountGroupFilter] =
@@ -608,11 +625,11 @@ export function Limits() {
   const [assetFilter, setAssetFilter] = useState(initialAsset);
   const [accountDraft, setAccountDraft] = useState(initialAccount);
   const [assetDraft, setAssetDraft] = useState(initialAsset);
-  const [policyFilter, setPolicyFilter] = useState<PolicyFilter>(() =>
-    policyFilterFromParams(searchParams),
+  const [policyFilter, setPolicyFilter] = useState<PolicyFilter>(
+    () => link.policy,
   );
-  const [sort, setSort] = useState<{ sort?: string; order?: SortOrder }>(() =>
-    sortFromParams(searchParams),
+  const [sort, setSort] = useState<{ sort?: string; order?: SortOrder }>(
+    () => link.sort,
   );
   const [page, setPage] = useState(0);
   const [size, setSize] = usePersistentPageSize(
@@ -629,6 +646,7 @@ export function Limits() {
     assetFilter !== "" ||
     policyFilter !== ALL;
   const clearFilters = () => {
+    link.reset();
     if (!accountGlobalLocked) {
       setAccountDraft("");
       setAccountFilter("");
@@ -673,7 +691,7 @@ export function Limits() {
     sort.order,
     sort.sort,
   ]);
-  const { load, reload } = useLimitsPage(filters, canList);
+  const { load, reload } = useLimitsPage(filters, canList && !link.problem);
   const rateCount = usePolicyCount(canList, "rate");
   const orderSizeRejectCount = usePolicyCount(canList, "order_size", "reject");
   const orderSizeReviewCount = usePolicyCount(
@@ -854,6 +872,7 @@ export function Limits() {
   );
 
   const onSortChange = (nextSort?: string, nextOrder?: SortOrder) => {
+    link.fix("sort", "order");
     setSort({ sort: nextSort, order: nextOrder });
     setPage(0);
   };
@@ -958,19 +977,23 @@ export function Limits() {
       {can("limits.duplicate-orders.get") && <DuplicateOrderGuard />}
       {canReadMode && <SpotFundsCurrencyWarning poll={spotFundsMode} />}
 
+      {link.problem && <ErrorBanner message={link.problem} />}
+      <ClearSortButton link={link} />
       <FilterBar
-        active={hasActiveFilters}
+        active={hasActiveFilters || !!link.problem}
         activeLabel={tc("filters.active")}
         onClearActive={clearFilters}
         clearActiveLabel={tc("filters.clearAll")}
         trailing={
           <div className="flex items-end">
-            <ShareLinkButton
-              href={shareHref}
-              title={tc("rowActions.shareFilters")}
-              copiedTitle={tc("rowActions.copiedLink")}
-              size={32}
-            />
+            {!link.problem && (
+              <ShareLinkButton
+                href={shareHref}
+                title={tc("rowActions.shareFilters")}
+                copiedTitle={tc("rowActions.copiedLink")}
+                size={32}
+              />
+            )}
           </div>
         }
       >
@@ -1031,8 +1054,9 @@ export function Limits() {
         <div className="grid gap-1">
           <FieldLabel>{t("filter.policy")}</FieldLabel>
           <Select
-            value={policyFilter}
+            value={link.invalid("policy") ? "" : policyFilter}
             onValueChange={(value) => {
+              link.fix("policy");
               setPolicyFilter(value as PolicyFilter);
               setPage(0);
             }}

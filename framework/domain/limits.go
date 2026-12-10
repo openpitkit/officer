@@ -947,7 +947,7 @@ func boundNoLooserThan(field, value, ref string, floor bool) error {
 	}
 	r, err := ParseEngineDecimal(ref)
 	if err != nil {
-		return fmt.Errorf("the current %s: %w", field, err)
+		return Internal(fmt.Errorf("the current %s: %w", field, err))
 	}
 	switch {
 	case floor && v.LessThan(r):

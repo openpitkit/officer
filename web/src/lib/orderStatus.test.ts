@@ -62,8 +62,9 @@ describe("parseStatusSet", () => {
     expect(parseStatusSet("all")).toEqual([]);
   });
 
-  it("keeps known statuses in canonical order and drops unknowns", () => {
-    expect(parseStatusSet("filled,submitted,bogus")).toEqual([
+  it("rejects mixed statuses and orders known statuses canonically", () => {
+    expect(parseStatusSet("filled,submitted,bogus")).toBeUndefined();
+    expect(parseStatusSet("filled,submitted")).toEqual([
       "submitted",
       "filled",
     ]);

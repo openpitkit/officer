@@ -15,6 +15,7 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import { useLinkFilters } from "@/lib/linkFilters";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ListFilter } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -24,6 +25,7 @@ import type { AuditActionGroup, AuditEntry } from "@/api/types";
 import { useAuditActions, useAuditPage } from "@/api/useAudit";
 import {
   EmptyState,
+  ErrorBanner,
   ErrorState,
   StaleState,
   TableSkeleton,
@@ -68,16 +70,13 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { operatorOptions } from "@/lib/dataControlLabels";
+import { TIME_FILTER_MODES, operatorOptions } from "@/lib/dataControlLabels";
 import { auditDetailText } from "@/i18n/auditDetail";
 import { sourceLabel } from "@/i18n/codeLabel";
 import { formatDateTime } from "@/i18n/format";
 import { shareUrl, textParam } from "@/lib/shareLink";
 import { usePersistentPageSize } from "@/lib/tablePageSize";
-import {
-  DEFAULT_SEARCH_DEBOUNCE_MS,
-  useDebouncedValue,
-} from "@/lib/useDebounce";
+import { useDebouncedFilter } from "@/lib/useDebounce";
 import {
   useGlobalAccountFilter,
   useGlobalAccountToggle,
@@ -385,6 +384,11 @@ function ActionTypeFilter({
 }
 
 export function Audit() {
+  const [params] = useSearchParams();
+  return <AuditPage key={params.toString()} />;
+}
+
+function AuditPage() {
   const { t } = useTranslation("audit");
   const { t: tc } = useTranslation();
   const [params] = useSearchParams();
@@ -397,22 +401,27 @@ export function Audit() {
   // Seed filter state from URL so dashboard activity links and per-account
   // quick-links land here pre-filtered. While accounts are hidden the account
   // and group filters stay empty, so no request or share link carries one.
-  const initialId = textParam(params, "id") ?? "";
+  const initialId = textParam(params.get("id")) ?? "";
   const [externalId, setExternalId] = useState(initialId);
   const [appliedExternalId, setAppliedExternalId] = useState(initialId);
   const [account, setAccount] = useState(
     showsAccounts
-      ? globalAccountFilter.account || textParam(params, "account") || ""
+      ? globalAccountFilter.account || textParam(params.get("account")) || ""
       : "",
   );
-  const [asset, setAsset] = useState(textParam(params, "asset") ?? "");
+  const [asset, setAsset] = useState(textParam(params.get("asset")) ?? "");
   // Exact account-group code; block-details deep links land here.
   const [group, setGroup] = useState(
-    showsAccounts ? (textParam(params, "group") ?? "") : "",
+    showsAccounts ? (textParam(params.get("group")) ?? "") : "",
   );
-  const [actor, setActor] = useState(textParam(params, "actor") ?? "");
-  const [source, setSource] = useState(textParam(params, "source") ?? "");
-  const [atMode, setAtMode] = useState(params.get("atMode") ?? "after");
+  const [actor, setActor] = useState(textParam(params.get("actor")) ?? "");
+  const link = useLinkFilters(params, (reader) => ({
+    source: reader.one("source", SOURCES, ""),
+    atMode: reader.one("atMode", TIME_FILTER_MODES, "after"),
+    category: reader.one("category", ["control", "all"], "control"),
+  }));
+  const [source, setSource] = useState<string>(link.source);
+  const [atMode, setAtMode] = useState<string>(link.atMode);
   const [atMin, setAtMin] = useState(params.get("atMin") ?? "");
   const [atMax, setAtMax] = useState(params.get("atMax") ?? "");
   const initialActions = useMemo(
@@ -423,29 +432,23 @@ export function Audit() {
         .filter((action) => action.length > 0),
     [params],
   );
-  const initialActionCategory = useMemo<ActionDefaultCategory>(
-    () =>
-      initialActions.length === 0 && params.get("category") === "all"
-        ? "all"
-        : "control",
-    [initialActions.length, params],
-  );
+  const initialActionCategory =
+    initialActions.length === 0 ? link.category : "control";
   const [size, setSize] = usePersistentPageSize("pit-officer-audit-page-size");
   const [page, setPage] = useState(0);
   const [selectedActions, setSelectedActions] = useState<Set<string> | null>(
-    initialActions.length > 0 ? new Set(initialActions) : null,
+    initialActions.length > 0 || link.invalid("category")
+      ? new Set(initialActions)
+      : null,
   );
   const [defaultActionCategory, setDefaultActionCategory] =
     useState<ActionDefaultCategory>(initialActionCategory);
-  const debouncedAccount = useDebouncedValue(
-    account,
-    DEFAULT_SEARCH_DEBOUNCE_MS,
-  );
-  const debouncedAsset = useDebouncedValue(asset, DEFAULT_SEARCH_DEBOUNCE_MS);
-  const debouncedGroup = useDebouncedValue(group, DEFAULT_SEARCH_DEBOUNCE_MS);
-  const debouncedActor = useDebouncedValue(actor, DEFAULT_SEARCH_DEBOUNCE_MS);
-  const debouncedAtMin = useDebouncedValue(atMin, DEFAULT_SEARCH_DEBOUNCE_MS);
-  const debouncedAtMax = useDebouncedValue(atMax, DEFAULT_SEARCH_DEBOUNCE_MS);
+  const debouncedAccount = useDebouncedFilter(account);
+  const debouncedAsset = useDebouncedFilter(asset);
+  const debouncedGroup = useDebouncedFilter(group);
+  const debouncedActor = useDebouncedFilter(actor);
+  const requestAtMin = useDebouncedFilter(atMin);
+  const requestAtMax = useDebouncedFilter(atMax);
 
   const resetPage = () => {
     setPage(0);
@@ -525,6 +528,7 @@ export function Audit() {
     atMax.trim() !== "" ||
     actionFilterActive;
   const clearFilters = () => {
+    link.reset();
     setExternalId("");
     setAppliedExternalId("");
     if (
@@ -555,15 +559,15 @@ export function Audit() {
   const accountGlobalLocked = accountGlobalToggle.active;
   const requestAtMode =
     atMode === "between"
-      ? debouncedAtMin.trim() !== "" && debouncedAtMax.trim() !== ""
+      ? requestAtMin.trim() !== "" && requestAtMax.trim() !== ""
         ? atMode
         : undefined
       : atMode === "after"
-        ? debouncedAtMin.trim() !== ""
+        ? requestAtMin.trim() !== ""
           ? atMode
           : undefined
         : atMode === "before"
-          ? debouncedAtMax.trim() !== ""
+          ? requestAtMax.trim() !== ""
             ? atMode
             : undefined
           : undefined;
@@ -580,8 +584,8 @@ export function Audit() {
       category: actionRequest.category,
       actions: actionRequest.actions,
       atMode: requestAtMode,
-      atMin: localDateTimeToApi(debouncedAtMin),
-      atMax: localDateTimeToApi(debouncedAtMax),
+      atMin: localDateTimeToApi(requestAtMin),
+      atMax: localDateTimeToApi(requestAtMax),
       limit: size,
       offset: page * size,
     }),
@@ -591,8 +595,8 @@ export function Audit() {
       debouncedAccount,
       debouncedActor,
       debouncedAsset,
-      debouncedAtMax,
-      debouncedAtMin,
+      requestAtMax,
+      requestAtMin,
       debouncedGroup,
       page,
       requestAtMode,
@@ -600,7 +604,7 @@ export function Audit() {
       source,
     ],
   );
-  const { load, reload } = useAuditPage(auditFilter, canList);
+  const { load, reload } = useAuditPage(auditFilter, canList && !link.problem);
   const auditPage = load.state === "ready" ? load.data : null;
   const pagedEntries = auditPage?.items ?? [];
   useEffect(() => {
@@ -704,19 +708,22 @@ export function Audit() {
 
       {canList && (
         <>
+          {link.problem && <ErrorBanner message={link.problem} />}
           <FilterBar
-            active={isFiltered}
+            active={isFiltered || !!link.problem}
             activeLabel={tc("filters.active")}
             onClearActive={clearFilters}
             clearActiveLabel={tc("filters.clearAll")}
             trailing={
               <div className="flex items-end">
-                <ShareLinkButton
-                  href={shareHref}
-                  title={tc("rowActions.shareFilters")}
-                  copiedTitle={tc("rowActions.copiedLink")}
-                  size={32}
-                />
+                {!link.problem && (
+                  <ShareLinkButton
+                    href={shareHref}
+                    title={tc("rowActions.shareFilters")}
+                    copiedTitle={tc("rowActions.copiedLink")}
+                    size={32}
+                  />
+                )}
               </div>
             }
             bottom={
@@ -811,8 +818,9 @@ export function Audit() {
                 <div className="grid gap-1.5">
                   <FieldLabel>{tc("fields.source")}</FieldLabel>
                   <Select
-                    value={source || "_all"}
+                    value={link.invalid("source") ? "" : source || "_all"}
                     onValueChange={(v) => {
+                      link.fix("source");
                       setSource(v === "_all" ? "" : v);
                       resetPage();
                     }}
@@ -821,7 +829,7 @@ export function Audit() {
                       className="h-8 w-32 text-xs"
                       aria-label={t("filter.source.ariaLabel")}
                     >
-                      <SelectValue placeholder={t("filter.source.all")} />
+                      <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="_all">
@@ -839,11 +847,13 @@ export function Audit() {
                   <FieldLabel>{tc("fields.time")}</FieldLabel>
                   <TimeRangeFilter
                     operator={atMode}
+                    refused={link.invalid("atMode")}
                     operators={operatorOptions(tc, "time")}
                     operatorAriaLabel={tc("fields.time")}
                     from={atMode === "before" ? atMax : atMin}
                     to={atMax}
                     onOperatorChange={(value) => {
+                      link.fix("atMode");
                       setAtMode(value);
                       resetPage();
                     }}
@@ -887,6 +897,7 @@ export function Audit() {
                 <ActionTypeFilter
                   selected={effectiveSelectedActions}
                   onChange={(next) => {
+                    link.fix("category");
                     setSelectedActions(next);
                     resetPage();
                   }}

@@ -26,6 +26,7 @@ import {
   filterSetShare,
   shareLinkParams,
   skeletonColumns,
+  reopenFilterLink,
 } from "@/test/pageHelpers";
 import { I18nextProvider } from "react-i18next";
 import { MemoryRouter } from "react-router-dom";
@@ -125,7 +126,7 @@ function renderAudit(
   initialEntry = "/audit",
   options: RenderWithApiOptions = {},
 ) {
-  render(
+  return render(
     <I18nextProvider i18n={i18n}>
       <ThemeProvider storageKey="pit-test-theme" defaultMode="light">
         <DisplayPreferencesProvider
@@ -583,4 +584,139 @@ describe("Audit under split rights", () => {
       screen.getByRole("button", { name: "Filter by event type" }),
     ).toBeDisabled();
   });
+});
+
+it.each(["category=no", "atMode=eq"])(
+  "blocks audit for %s until reset",
+  async (query) => {
+    const user = userEvent.setup();
+    renderAudit("/audit?" + query);
+    expect(
+      await screen.findByText(/Unknown filter in this link/),
+    ).toBeVisible();
+    expect(useAuditPageMock.mock.calls.at(-1)?.[1]).toBe(false);
+    await user.click(
+      screen.getByRole("button", { name: /clear all filters/i }),
+    );
+    expect(screen.queryByText(/Unknown filter in this link/)).toBeNull();
+    expect(useAuditPageMock.mock.calls.at(-1)?.[1]).toBe(true);
+  },
+);
+
+it("leaves refused category unselected until Control plane is chosen", async () => {
+  const user = userEvent.setup();
+  renderAudit("/audit?category=bad");
+  await user.click(
+    screen.getByRole("button", { name: "Filter by event type" }),
+  );
+  expect(
+    screen.queryAllByRole("menuitemcheckbox", { checked: true }),
+  ).toHaveLength(0);
+  await user.click(
+    screen.getByRole("menuitemcheckbox", { name: "Control plane" }),
+  );
+  await user.keyboard("{Escape}");
+  expect(screen.queryByText(/Unknown filter in this link/)).toBeNull();
+  expect(lastAuditFilter()?.category).toBe("control");
+});
+
+it("link recovery withholds sharing until reset", async () => {
+  const user = userEvent.setup();
+  renderAudit("/audit?category=bad");
+  const share = () =>
+    screen.queryByRole("button", {
+      name: /copy a link to the current filter set/i,
+    });
+  expect(share()).toBeNull();
+  await user.click(screen.getByRole("button", { name: /clear all filters/i }));
+  expect(share()).toBeVisible();
+});
+
+it("keeps audit rows while typing time and clears time immediately", () => {
+  useAuditPageMock.mockImplementation((_, enabled) =>
+    enabled
+      ? auditPage([sampleEntry])
+      : {
+          load: { state: "loading", data: null, error: null },
+          reload: vi.fn(),
+        },
+  );
+  const initial = "2026-01-01T12:00";
+  renderAudit("/audit?atMode=before&atMax=" + initial);
+  const field = screen.getByDisplayValue(initial);
+  fireEvent.change(field, { target: { value: "2026-01-02T12:00" } });
+  expect(screen.getByText("blocked desk-alpha")).toBeVisible();
+  expect(lastAuditFilter()?.atMax).toBe(new Date(initial).toISOString());
+  fireEvent.change(field, { target: { value: "" } });
+  expect(useAuditPageMock.mock.lastCall?.[1]).toBe(true);
+  expect(lastAuditFilter()?.atMax).toBeUndefined();
+  expect(lastAuditFilter()?.atMode).toBeUndefined();
+});
+
+it("link recovery never polls with a refused time operand after reset", async () => {
+  const user = userEvent.setup();
+  renderAudit("/audit?atMode=bad&atMin=2026-01-01T12%3A00");
+  expect(useAuditPageMock.mock.calls.at(-1)?.[1]).toBe(false);
+  await user.click(screen.getByRole("button", { name: /clear all filters/i }));
+  await waitFor(() =>
+    expect(useAuditPageMock.mock.calls.at(-1)?.[1]).toBe(true),
+  );
+  const first = useAuditPageMock.mock.calls.find(([, enabled]) => enabled);
+  expect(first?.[0]?.atMode).toBeUndefined();
+  expect(first?.[0]?.atMin).toBeUndefined();
+});
+
+it("lets Audit confirm after for a refused time operator", async () => {
+  const user = userEvent.setup();
+  const min = "2026-01-01T12:00";
+  renderAudit("/audit?atMode=bogus&atMin=" + min);
+  expect(useAuditPageMock.mock.lastCall?.[1]).toBe(false);
+  const operator = screen.getByRole("combobox", { name: "Time" });
+  expect(operator.textContent).toBe("");
+  await user.click(operator);
+  await user.click(screen.getByRole("option", { name: /after/i }));
+  expect(useAuditPageMock.mock.lastCall?.[1]).toBe(true);
+  expect(lastAuditFilter()).toMatchObject({
+    atMode: "after",
+    atMin: new Date(min).toISOString(),
+  });
+});
+
+it.each([
+  "account=desk&actions=block&source=panel",
+  "group=desk-a&actions=block_group",
+  "asset=BTC&category=all&source=system&atMode=between&atMin=2026-01-01T10:00&atMax=2026-01-02T10:00",
+])("reopens the Audit share link for %s", (query) => {
+  reopenFilterLink(renderAudit, "/audit?" + query);
+});
+
+it("clears a refused source by choosing All sources", async () => {
+  const user = userEvent.setup();
+  renderAudit("/audit?source=bad");
+  const poll = useAuditPageMock;
+  expect(poll.mock.lastCall?.[1]).toBe(false);
+  const source = screen.getByRole("combobox", { name: "Source" });
+  expect(source.textContent).toBe("");
+  await user.click(source);
+  await user.click(screen.getByRole("option", { name: "All sources" }));
+  expect(screen.queryByText(/Unknown filter in this link/)).toBeNull();
+  expect(poll.mock.lastCall?.[1]).toBe(true);
+  expect(poll.mock.lastCall?.[0]?.source).toBeUndefined();
+});
+
+it("clears text before the first enabled audit request", () => {
+  const page = renderAudit(
+    "/audit?account=desk&group=ops&asset=BTC&actor=user&source=bad",
+  );
+  expect(useAuditPageMock.mock.lastCall?.[1]).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: /clear all filters/i }));
+  const first = useAuditPageMock.mock.calls.find(([, enabled]) => enabled);
+  expect(first?.[0]).toMatchObject({
+    account: undefined,
+    group: undefined,
+    asset: undefined,
+    actor: undefined,
+    actorMatch: undefined,
+  });
+  page.unmount();
 });

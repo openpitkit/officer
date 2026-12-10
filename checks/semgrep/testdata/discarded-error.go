@@ -161,3 +161,37 @@ func handledError(f func() error) error {
 	}
 	return nil
 }
+
+func partialTargets(dto *request, m map[string]int, k string, p *int) {
+	// ruleid: discarded-error
+	dto.Secrets, _ = load()
+	// ruleid: discarded-error
+	m[k], _ = load()
+	// ruleid: discarded-error
+	*p, _ = load()
+	var err error
+	// ok: discarded-error
+	dto.Secrets, err = load()
+	// ok: discarded-error
+	m[k], err = load()
+	// ok: discarded-error
+	*p, err = load()
+}
+
+func (c *openAlgoConnector) storeClosedQuantity(id string, quantity openalgo.Decimal) {
+	// ok: discarded-error
+	if mapped, _ := c.orderState(id); !mapped {
+		return
+	}
+	// ruleid: discarded-error
+	if mapped, _ := other.orderState(id); !mapped {
+		return
+	}
+}
+
+func (c *differentConnector) storeClosedQuantity(id string, quantity openalgo.Decimal) {
+	// ruleid: discarded-error
+	if mapped, _ := c.orderState(id); !mapped {
+		return
+	}
+}

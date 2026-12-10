@@ -1113,7 +1113,7 @@ export interface DiagnosticAction {
 }
 
 export interface Diagnostic {
-  level: string;
+  level: "info" | "warn" | "error";
   code: string;
   kind: string;
   title: string;

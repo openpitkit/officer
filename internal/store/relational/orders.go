@@ -57,11 +57,8 @@ func ValidateCommission(c *domain.Commission) error {
 	if amount == "" {
 		return nil
 	}
-	if _, err := domain.ParseEngineDecimal(amount); err != nil {
-		return fmt.Errorf(
-			"store: commission amount %q is not a valid decimal: %w",
-			amount, domain.ErrInvalid,
-		)
+	if err := domain.ValidateDecimal(amount); err != nil {
+		return fmt.Errorf("store: commission amount: %w", err)
 	}
 	return nil
 }

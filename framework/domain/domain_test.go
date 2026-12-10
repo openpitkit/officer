@@ -34,6 +34,7 @@ import (
 	"unicode/utf8"
 
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/openpit/param"
 )
 
 func TestExecutionReportRequestFromInputOmitsInternalSettlementContext(t *testing.T) {
@@ -2106,7 +2107,8 @@ func TestParseEngineDecimal(t *testing.T) {
 		t.Run("not-decimal/"+value, func(t *testing.T) {
 			t.Parallel()
 			_, err := domain.ParseEngineDecimal(value)
-			want := fmt.Sprintf("%q is not a valid decimal: invalid", value)
+			_, reason := param.NewPnlFromString(value)
+			want := fmt.Sprintf("%q is not a valid decimal: %v: invalid", value, reason)
 			if !errors.Is(err, domain.ErrInvalid) || err.Error() != want {
 				t.Fatalf("ParseEngineDecimal(%q) = %v, want %q wrapping ErrInvalid", value, err, want)
 			}
@@ -2133,7 +2135,8 @@ func TestParseEngineDecimal(t *testing.T) {
 		t.Run("outside/"+value, func(t *testing.T) {
 			t.Parallel()
 			_, err := domain.ParseEngineDecimal(value)
-			want := fmt.Sprintf("%q is not a valid decimal: invalid", value)
+			_, reason := param.NewPnlFromString(value)
+			want := fmt.Sprintf("%q is not a valid decimal: %v: invalid", value, reason)
 			if !errors.Is(err, domain.ErrInvalid) || err.Error() != want {
 				t.Fatalf("ParseEngineDecimal(%q) = %v, want %q wrapping ErrInvalid", value, err, want)
 			}
@@ -2408,5 +2411,60 @@ func TestAssetMissingErrorMatching(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), `"USDT"`) {
 		t.Fatalf("message %q does not name the asset", err)
+	}
+}
+
+func TestDecimalErrorSource(t *testing.T) {
+	good := domain.LimitPosition{MaxPosition: "1"}
+	bad := domain.LimitPosition{MaxPosition: "1e3"}
+	if err := bad.NoLooserThan(good); !errors.Is(err, domain.ErrInvalid) {
+		t.Errorf("new bound = %v, want invalid", err)
+	}
+	if err := good.NoLooserThan(bad); err == nil || errors.Is(err, domain.ErrInvalid) {
+		t.Errorf("stored bound = %v, want internal", err)
+	}
+	_, reason := param.NewPnlFromString("1e3")
+	_, open := domain.ParseOpenQuantity("1e3")
+	_, decimalErr := domain.ParseEngineDecimal("1e3")
+	if open == nil || open.Error() != decimalErr.Error() {
+		t.Errorf("open = %v, want %v", open, decimalErr)
+	}
+	_, base := domain.AddDecimals("1e3", "")
+	_, delta := domain.AddDecimals("", "1e3")
+	for name, err := range map[string]error{"open": open, "base": base, "delta": delta, "quantity": orderSize("1e3", "").Validate()} {
+		if err == nil || !strings.Contains(err.Error(), reason.Error()) || errors.Is(err, domain.ErrInvalid) != (name != "open") {
+			t.Errorf("%s = %v, want SDK reason %v and source class", name, err, reason)
+		}
+	}
+}
+
+func TestOversizedManualPriceWithSpace(t *testing.T) {
+	price := " " + strings.Repeat("0", 63) + "1"
+	err := domain.ValidateMarketDataInstrument(domain.MarketDataInstrument{
+		Instance:       "manual",
+		ExternalSymbol: "AAPL",
+		BaseAsset:      "AAPL",
+		QuoteAsset:     "USD",
+		ManualPrice:    price,
+	})
+	if !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "at most 64") || strings.Contains(err.Error(), price) {
+		t.Errorf("oversized manual price = %v", err)
+	}
+}
+
+func TestReportLengthsBeforeRegistration(t *testing.T) {
+	for _, size := range []int{64, 65} {
+		value := strings.Repeat("0", size-1) + "1"
+		for name, in := range map[string]domain.ExecutionReportInput{
+			"commission": {OrderStatus: domain.OrderStatusCancelled, Commission: &domain.Commission{Currency: "USD", Amount: value}},
+			"leaves":     {OrderStatus: domain.OrderStatusPartiallyFilled, FillQuantity: "1", FillPrice: "1", LeavesQuantity: value},
+			"fill":       {OrderStatus: domain.OrderStatusFilled, FillQuantity: value, FillPrice: "1", LeavesQuantity: "0"},
+			"price":      {OrderStatus: domain.OrderStatusFilled, FillQuantity: "1", FillPrice: value, LeavesQuantity: "0"},
+		} {
+			_, err := domain.ExecutionReportRequiresEngine(in)
+			if size == 64 && err != nil || size == 65 && (!errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "at most 64") || strings.Contains(err.Error(), value)) {
+				t.Errorf("%s length %d = %v", name, size, err)
+			}
+		}
 	}
 }

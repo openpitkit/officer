@@ -309,6 +309,9 @@ func (n *localNode) submitOrder(
 	if err := n.authorizeOrder(ctx, domain.AttestationRequestSubmit, domain.SubmitModeHold, o, caller); err != nil {
 		return domain.Order{}, engine.OrderResult{}, err
 	}
+	if err := o.ValidateDecimalLengths(); err != nil {
+		return domain.Order{}, engine.OrderResult{}, err
+	}
 	// Resolve the account and register both order assets before the chain source
 	// is converted to its stable SDK identifiers.
 	if err := n.ensureAccountAndAssetsRegisteredExclusive(
@@ -901,6 +904,9 @@ func (n *localNode) submitImmediate(
 					"order settles at its own price and a market order has none")
 	}
 	if err := n.authorizeOrder(ctx, domain.AttestationRequestSubmit, domain.SubmitModeImmediate, o, caller); err != nil {
+		return domain.Order{}, engine.ImmediateResult{}, err
+	}
+	if err := o.ValidateDecimalLengths(); err != nil {
 		return domain.Order{}, engine.ImmediateResult{}, err
 	}
 	// Resolve the account and register both order assets before converting the

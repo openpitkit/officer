@@ -990,6 +990,9 @@ func ValidateExecutionReportStatus(status OrderStatus) error {
 // directly. A workflow status still cannot carry caller-supplied
 // settlement-lock fields.
 func ExecutionReportRequiresEngine(in ExecutionReportInput) (bool, error) {
+	if err := in.ValidateDecimalLengths(); err != nil {
+		return false, err
+	}
 	status := in.OrderStatus
 	if err := ValidateExecutionReportStatus(status); err != nil {
 		return false, err
@@ -1074,16 +1077,10 @@ func ValidateLeavesQuantity(value string) error {
 }
 
 func validateExecutionReportLockPrice(value string) error {
-	if value != strings.TrimSpace(value) || strings.ContainsAny(value, "eE") {
-		return NewValidationError(
-			"/lockPrice", "format",
-			fmt.Sprintf("invalid lockPrice: %q is not a plain decimal", value),
-		)
-	}
 	if _, err := ParseEngineDecimal(value); err != nil {
 		return NewValidationError(
 			"/lockPrice", "format",
-			fmt.Sprintf("invalid lockPrice: %q: %v", value, err),
+			fmt.Sprintf("invalid lockPrice: %v", err),
 		)
 	}
 	return nil
@@ -1096,12 +1093,9 @@ func validateExecutionReportLockPrice(value string) error {
 // no caller-fault sentinel: each caller decides whether the value came from a
 // request or from stored state.
 func ParseOpenQuantity(value string) (decimal.Decimal, error) {
-	if value != strings.TrimSpace(value) || strings.ContainsAny(value, "eE") {
-		return decimal.Decimal{}, fmt.Errorf("%q is not a plain decimal", value)
-	}
 	parsed, err := ParseEngineDecimal(value)
 	if err != nil {
-		return decimal.Decimal{}, fmt.Errorf("%q is not a plain decimal", value)
+		return decimal.Decimal{}, errors.New(err.Error())
 	}
 	if parsed.IsNegative() {
 		return decimal.Decimal{}, fmt.Errorf("%q must not be negative", value)
@@ -1807,4 +1801,74 @@ type ApprovalPayload struct {
 	Rejects []OrderReject `json:"rejects,omitempty"`
 	// Reviews is the ordered engine mark list, present only for review.
 	Reviews []ReviewMark `json:"reviews,omitempty"`
+}
+
+// ValidateDecimals checks each supplied adjustment field in request order.
+// An amount object requires a value, but either of its bounds may be absent.
+func (r AdjustmentRequest) ValidateDecimals(check func(string) error) error {
+	for _, part := range []struct {
+		name   string
+		amount *AdjustmentAmount
+		bounds *AdjustmentBounds
+	}{
+		{"balance", r.Balance, r.BalanceBounds},
+		{"held", r.Held, r.HeldBounds},
+		{"incoming", r.Incoming, r.IncomingBounds},
+	} {
+		if part.amount != nil {
+			if err := check(part.amount.Value); err != nil {
+				return fmt.Errorf("%s: %w", part.name, err)
+			}
+		}
+		if part.bounds != nil {
+			if part.bounds.Lower != "" {
+				if err := check(part.bounds.Lower); err != nil {
+					return fmt.Errorf("%s lower bound: %w", part.name, err)
+				}
+			}
+			if part.bounds.Upper != "" {
+				if err := check(part.bounds.Upper); err != nil {
+					return fmt.Errorf("%s upper bound: %w", part.name, err)
+				}
+			}
+		}
+	}
+	if r.AverageEntryPrice != "" {
+		if err := check(r.AverageEntryPrice); err != nil {
+			return fmt.Errorf("average entry price: %w", err)
+		}
+	}
+	if r.RealizedPnl != "" {
+		if err := check(r.RealizedPnl); err != nil {
+			return fmt.Errorf("realized P&L: %w", err)
+		}
+	}
+	return nil
+}
+
+// ValidateDecimalLengths checks the order before registration and SDK mapping.
+func (o Order) ValidateDecimalLengths() error {
+	if err := ValidateDecimalLength(o.AmountValue); err != nil {
+		return fmt.Errorf("order amount: %w", err)
+	}
+	if err := ValidateDecimalLength(o.Price); err != nil {
+		return fmt.Errorf("order price: %w", err)
+	}
+	return nil
+}
+
+// ValidateDecimalLengths bounds the report before provisioning commission assets.
+func (in ExecutionReportInput) ValidateDecimalLengths() error {
+	if err := ValidateDecimalLength(in.FillQuantity); err != nil {
+		return fmt.Errorf("fill quantity: %w", err)
+	}
+	if err := ValidateDecimalLength(in.FillPrice); err != nil {
+		return fmt.Errorf("fill price: %w", err)
+	}
+	if in.Commission != nil {
+		if err := ValidateDecimalLength(in.Commission.Amount); err != nil {
+			return fmt.Errorf("commission amount: %w", err)
+		}
+	}
+	return nil
 }

@@ -273,8 +273,8 @@ func TestLimitPositionNoLooserThan(t *testing.T) {
 	for _, values := range [][2]string{{"bad", "10"}, {"10", "bad"}} {
 		if err := (domain.LimitPosition{Mode: domain.RuleModeReject, MaxPosition: values[0]}).NoLooserThan(
 			domain.LimitPosition{Mode: domain.RuleModeReject, MaxPosition: values[1]},
-		); !errors.Is(err, domain.ErrInvalid) {
-			t.Fatalf("NoLooserThan(%q, %q) = %v, want ErrInvalid", values[0], values[1], err)
+		); err == nil || errors.Is(err, domain.ErrInvalid) != (values[0] == "bad") {
+			t.Fatalf("NoLooserThan(%q, %q) = %v, only a bad request is invalid", values[0], values[1], err)
 		}
 	}
 }
@@ -674,67 +674,66 @@ func TestAdjustmentRequestNoLooserThanFailsOnUnknownMode(t *testing.T) {
 	}
 }
 
-// TestNoLooserThanFailsOnUnparsableDecimal answers a compared cap, bound or
-// adjustment value that is not a decimal the engine can hold, on either side
-// of the comparison, with an error wrapping ErrInvalid and not ErrLoosening,
-// instead of deciding without it - also when the value would be the stricter
-// one, and within a second for an exponent the comparison would otherwise
-// rescale by, so a comparison that builds the power fails the test instead of
-// hanging it.
+// A malformed stored reference is internal. Only new values can be invalid
+// input. Neither is a loosening, even for an extreme exponent.
 func TestNoLooserThanFailsOnUnparsableDecimal(t *testing.T) {
 	t.Parallel()
-	for name, compare := range map[string]func() error{
-		"new quantity": func() error {
+	for _, tc := range []struct {
+		name    string
+		stored  bool
+		compare func() error
+	}{
+		{"new quantity", false, func() error {
 			return orderSize("1x", "").NoLooserThan(orderSize("100", ""))
-		},
-		"current notional": func() error {
+		}},
+		{"current notional", true, func() error {
 			return orderSize("", "100").NoLooserThan(orderSize("", "abc"))
-		},
-		"new lower bound": func() error {
+		}},
+		{"new lower bound", false, func() error {
 			return pnlBounds("USD", "-", "").NoLooserThan(pnlBounds("USD", "-100", ""))
-		},
-		"current upper bound": func() error {
+		}},
+		{"current upper bound", true, func() error {
 			return pnlBounds("USD", "", "1").NoLooserThan(pnlBounds("USD", "", "1..0"))
-		},
-		"new quantity finer than the engine scale": func() error {
+		}},
+		{"new quantity finer than the engine scale", false, func() error {
 			return orderSize("0.00000000000000000000000000001", "").
 				NoLooserThan(orderSize("100", ""))
-		},
-		"new quantity above the engine range": func() error {
+		}},
+		{"new quantity above the engine range", false, func() error {
 			return orderSize("1e29", "").NoLooserThan(orderSize("100", ""))
-		},
-		"new quantity with a huge exponent": func() error {
+		}},
+		{"new quantity with a huge exponent", false, func() error {
 			return orderSize("1e-2000000000", "").NoLooserThan(orderSize("100", ""))
-		},
-		"adjustment delta": func() error {
+		}},
+		{"adjustment delta", false, func() error {
 			return adjustUSD(delta("-1x"), nil, nil).NoLooserThan("USD", storedUSD)
-		},
-		"adjustment absolute": func() error {
+		}},
+		{"adjustment absolute", false, func() error {
 			return adjustUSD(nil, absolute("1..0"), nil).NoLooserThan("USD", storedUSD)
-		},
-		"adjustment delta with a huge exponent": func() error {
+		}},
+		{"adjustment delta with a huge exponent", false, func() error {
 			return adjustUSD(nil, nil, delta("-1e-2000000000")).
 				NoLooserThan("USD", storedUSD)
-		},
-		"current held": func() error {
+		}},
+		{"current held", true, func() error {
 			return adjustUSD(nil, absolute("-1"), nil).
 				NoLooserThan("USD", domain.Balance{Held: "abc"})
-		},
-		"new average entry price": func() error {
+		}},
+		{"new average entry price", false, func() error {
 			return domain.AdjustmentRequest{Asset: "USD", AverageEntryPrice: "x"}.
 				NoLooserThan("USD", storedUSD)
-		},
-		"current realized P&L": func() error {
+		}},
+		{"current realized P&L", true, func() error {
 			return domain.AdjustmentRequest{Asset: "USD", RealizedPnl: "1"}.
 				NoLooserThan("USD", domain.Balance{RealizedPnl: "1e"})
-		},
+		}},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			var err error
-			requireWithinASecond(t, "NoLooserThan", func() { err = compare() })
-			if !errors.Is(err, domain.ErrInvalid) || errors.Is(err, domain.ErrLoosening) {
-				t.Fatalf("NoLooserThan = %v, want ErrInvalid and not ErrLoosening", err)
+			requireWithinASecond(t, "NoLooserThan", func() { err = tc.compare() })
+			if err == nil || errors.Is(err, domain.ErrInvalid) == tc.stored || errors.Is(err, domain.ErrLoosening) {
+				t.Fatalf("NoLooserThan = %v, want ErrInvalid=%t and not ErrLoosening", err, !tc.stored)
 			}
 		})
 	}

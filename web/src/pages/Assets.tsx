@@ -15,6 +15,8 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import { useLinkFilters } from "@/lib/linkFilters";
+import { ClearSortButton } from "@/components/ClearSortButton";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -91,10 +93,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { ClearableInput } from "@/components/ClearableInput";
 import { ClearFieldButton } from "@/components/ClearFieldButton";
-import {
-  DEFAULT_SEARCH_DEBOUNCE_MS,
-  useDebouncedValue,
-} from "@/lib/useDebounce";
+import { useDebouncedFilter } from "@/lib/useDebounce";
 import { absoluteAppUrl, shareUrl, textParam } from "@/lib/shareLink";
 import { sortDirection } from "@/lib/sortDirection";
 import { knownPageCount } from "@/lib/tablePagination";
@@ -109,22 +108,6 @@ const ASSETS_TABS: AssetsTab[] = ["assets", "classes"];
 
 const ASSET_SORT_KEYS = new Set(["assetClass", "code", "title"]);
 const ASSET_CLASS_SORT_KEYS = new Set(["assetCount", "code", "title"]);
-
-function sortFromParams(
-  params: URLSearchParams,
-  allowed: Set<string>,
-): { sort?: string; order?: SortOrder } {
-  const sort = params.get("sort");
-  const order = params.get("order");
-  if (
-    sort !== null &&
-    allowed.has(sort) &&
-    (order === "asc" || order === "desc")
-  ) {
-    return { sort, order };
-  }
-  return {};
-}
 
 function sameStrings(left: string[], right: string[]): boolean {
   return (
@@ -1303,6 +1286,11 @@ function ClassesPanel({
 // ---------------------------------------------------------------------------
 
 export function Assets() {
+  const [params] = useSearchParams();
+  return <AssetsPage key={params.toString()} />;
+}
+
+function AssetsPage() {
   const can = useCan();
   const tabAllowed = {
     assets: can("assets.list.get"),
@@ -1316,10 +1304,20 @@ export function Assets() {
 
   const allowedTabs = ASSETS_TABS.filter((tabId) => tabAllowed[tabId]);
   // With no allowed tab there is none: no list is shown or requested.
-  const initialTab: AssetsTab | null =
-    (searchParams.get("tab") === "classes" && tabAllowed.classes
-      ? "classes"
-      : allowedTabs[0]) ?? null;
+  const link = useLinkFilters(searchParams, (reader) => {
+    const requested = reader.one("tab", ASSETS_TABS, null);
+    const tab =
+      requested !== null && tabAllowed[requested]
+        ? requested
+        : (allowedTabs[0] ?? null);
+    return {
+      tab,
+      sort: reader.sort(
+        tab === "classes" ? ASSET_CLASS_SORT_KEYS : ASSET_SORT_KEYS,
+      ),
+    };
+  });
+  const initialTab = link.tab;
   const seedAssets = initialTab === "assets";
   const seedClasses = initialTab === "classes";
   const [selectedTab, setTab] = useState<AssetsTab | null>(initialTab);
@@ -1328,13 +1326,11 @@ export function Assets() {
   const [assetSort, setAssetSort] = useState<{
     sort?: string;
     order?: SortOrder;
-  }>(() => (seedAssets ? sortFromParams(searchParams, ASSET_SORT_KEYS) : {}));
+  }>(() => (seedAssets ? link.sort : {}));
   const [classSort, setClassSort] = useState<{
     sort?: string;
     order?: SortOrder;
-  }>(() =>
-    seedClasses ? sortFromParams(searchParams, ASSET_CLASS_SORT_KEYS) : {},
-  );
+  }>(() => (seedClasses ? link.sort : {}));
   const [assetPage, setAssetPage] = useState(0);
   const [classPage, setClassPage] = useState(0);
   const [assetSize, setAssetSize] = usePersistentPageSize(
@@ -1347,26 +1343,23 @@ export function Assets() {
   // A shared deep link (?class=<code>) seeds the initial exact-class filter,
   // matching the "filter by class" action; the operator owns it thereafter.
   const [selectedClass, setSelectedClass] = useState<string | null>(() =>
-    seedAssets ? textParam(searchParams, "class") : null,
+    seedAssets ? textParam(searchParams.get("class")) : null,
   );
   const [selectedAsset, setSelectedAsset] = useState<string | null>(() =>
-    seedAssets ? textParam(searchParams, "asset") : null,
+    seedAssets ? textParam(searchParams.get("asset")) : null,
   );
   const [search, setSearch] = useState(
-    seedAssets ? (textParam(searchParams, "code") ?? "") : "",
+    seedAssets ? (textParam(searchParams.get("code")) ?? "") : "",
   );
-  const debouncedSearch = useDebouncedValue(search, DEFAULT_SEARCH_DEBOUNCE_MS);
+  const debouncedSearch = useDebouncedFilter(search);
   const [classSearch, setClassSearch] = useState(
     seedClasses
-      ? (textParam(searchParams, "code") ?? "")
+      ? (textParam(searchParams.get("code")) ?? "")
       : tabAllowed.classes
-        ? (textParam(searchParams, "classSearch") ?? "")
+        ? (textParam(searchParams.get("classSearch")) ?? "")
         : "",
   );
-  const debouncedClassSearch = useDebouncedValue(
-    classSearch,
-    DEFAULT_SEARCH_DEBOUNCE_MS,
-  );
+  const debouncedClassSearch = useDebouncedFilter(classSearch);
 
   const [editTarget, setEditTarget] = useState<Asset | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Asset | null>(null);
@@ -1427,10 +1420,12 @@ export function Assets() {
       debouncedClassSearch,
     ],
   );
-  const { load, reload } = useAssets(assetListFilters, tabAllowed.assets);
+  const assetsEnabled = tabAllowed.assets && !(seedAssets && link.problem);
+  const classesEnabled = tabAllowed.classes && !(seedClasses && link.problem);
+  const { load, reload } = useAssets(assetListFilters, assetsEnabled);
   const { load: classesLoad, reload: reloadClasses } = useAssetClasses(
     assetClassListFilters,
-    tabAllowed.classes,
+    classesEnabled,
   );
 
   const assetPageData = load.state === "ready" ? load.data : null;
@@ -1494,6 +1489,7 @@ export function Assets() {
     reloadClasses();
   };
   const clearAssetFilters = () => {
+    if (seedAssets) link.reset();
     setSelectedAsset(null);
     setSelectedClass(null);
     setSearch("");
@@ -1501,6 +1497,7 @@ export function Assets() {
     setAssetPage(0);
   };
   const clearClassFilters = () => {
+    if (seedClasses) link.reset();
     setClassSearch("");
     setClassPage(0);
   };
@@ -1613,8 +1610,8 @@ export function Assets() {
             <RefreshButton
               onClick={reloadAll}
               busy={
-                (tabAllowed.assets && load.state === "loading") ||
-                (tabAllowed.classes && classesLoad.state === "loading")
+                (assetsEnabled && load.state === "loading") ||
+                (classesEnabled && classesLoad.state === "loading")
               }
             />
             {can("asset_classes.create.post") && tabAllowed.classes && (
@@ -1638,7 +1635,10 @@ export function Assets() {
             <button
               key={tabId}
               type="button"
-              onClick={() => setTab(tabId)}
+              onClick={() => {
+                link.fix("tab");
+                setTab(tabId);
+              }}
               className={[
                 "rounded-badge px-3 py-1 text-xs font-medium transition-colors duration-[180ms]",
                 tab === tabId
@@ -1659,19 +1659,23 @@ export function Assets() {
             {t("assets.heading")}
           </p>
 
+          {seedAssets && link.problem && <ErrorBanner message={link.problem} />}
+          {seedAssets && <ClearSortButton link={link} />}
           <FilterBar
-            active={isFiltered}
+            active={isFiltered || (seedAssets && !!link.problem)}
             activeLabel={tc("filters.active")}
             onClearActive={clearAssetFilters}
             clearActiveLabel={tc("filters.clearAll")}
             trailing={
               <div className="flex items-end">
-                <ShareLinkButton
-                  href={shareHref}
-                  title={tc("rowActions.shareFilters")}
-                  copiedTitle={tc("rowActions.copiedLink")}
-                  size={32}
-                />
+                {!(seedAssets && link.problem) && (
+                  <ShareLinkButton
+                    href={shareHref}
+                    title={tc("rowActions.shareFilters")}
+                    copiedTitle={tc("rowActions.copiedLink")}
+                    size={32}
+                  />
+                )}
               </div>
             }
           >
@@ -1749,6 +1753,7 @@ export function Assets() {
                 activeSort={assetSort.sort}
                 activeOrder={assetSort.order}
                 onSortChange={(sort, order) => {
+                  if (seedAssets) link.fix("sort", "order");
                   setAssetSort({ sort, order });
                   setAssetPage(0);
                 }}
@@ -1794,19 +1799,25 @@ export function Assets() {
             {t("classes.heading")}
           </p>
 
+          {seedClasses && link.problem && (
+            <ErrorBanner message={link.problem} />
+          )}
+          {seedClasses && <ClearSortButton link={link} />}
           <FilterBar
-            active={isClassFiltered}
+            active={isClassFiltered || (seedClasses && !!link.problem)}
             activeLabel={tc("filters.active")}
             onClearActive={clearClassFilters}
             clearActiveLabel={tc("filters.clearAll")}
             trailing={
               <div className="flex items-end">
-                <ShareLinkButton
-                  href={shareHref}
-                  title={tc("rowActions.shareFilters")}
-                  copiedTitle={tc("rowActions.copiedLink")}
-                  size={32}
-                />
+                {!(seedClasses && link.problem) && (
+                  <ShareLinkButton
+                    href={shareHref}
+                    title={tc("rowActions.shareFilters")}
+                    copiedTitle={tc("rowActions.copiedLink")}
+                    size={32}
+                  />
+                )}
               </div>
             }
           >
@@ -1858,6 +1869,7 @@ export function Assets() {
                 activeSort={classSort.sort}
                 activeOrder={classSort.order}
                 onSortChange={(sort, order) => {
+                  if (seedClasses) link.fix("sort", "order");
                   setClassSort({ sort, order });
                   setClassPage(0);
                 }}

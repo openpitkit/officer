@@ -172,7 +172,7 @@ func streamOANDA(
 			slog.Warn("oanda pricing stream: close error response body", "error", err)
 		}
 		if readErr != nil {
-			return nil, fmt.Errorf("oanda pricing stream: read error response: %w", readErr)
+			return nil, fmt.Errorf("oanda pricing stream: unexpected status %d: read error response: %w", resp.StatusCode, readErr)
 		}
 		msg := strings.TrimSpace(string(raw))
 		if msg == "" {

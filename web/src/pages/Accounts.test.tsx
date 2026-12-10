@@ -24,15 +24,20 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
+  chooseDialogOption,
+  confirmRefusedSegment,
+  reopenFilterLink,
+} from "@/test/pageHelpers";
+import {
   answeringAccountMode,
   limitedAccountVisibility,
   renderWithApi as render,
   type RenderWithApiOptions,
 } from "@/test/apiClient";
 import { registerOfficerDefaults } from "@/register";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { I18nextProvider } from "react-i18next";
-import { MemoryRouter } from "react-router-dom";
+import { Link, MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AccountModeState } from "@/api/accountMode";
@@ -299,8 +304,9 @@ function renderDialog(
 function renderAccounts(
   initialEntry = "/accounts",
   options: RenderWithApiOptions = {},
+  navigation?: ReactNode,
 ) {
-  render(
+  return render(
     <I18nextProvider i18n={i18n}>
       <ThemeProvider storageKey="pit-test-theme" defaultMode="light">
         <DisplayPreferencesProvider
@@ -308,6 +314,7 @@ function renderAccounts(
           tradeStyleStorageKey="pit-test-style"
         >
           <MemoryRouter initialEntries={[initialEntry]}>
+            {navigation}
             <SidebarProvider>
               <Accounts />
             </SidebarProvider>
@@ -572,7 +579,7 @@ describe("Accounts video guides", () => {
   );
 
   it.each(["accounts", "groups"])(
-    "keeps %s guides hidden while a cleared search is still debouncing",
+    "keeps %s guides hidden when clearing a search before the debounce expires",
     async (tab) => {
       vi.useFakeTimers();
       try {
@@ -602,7 +609,7 @@ describe("Accounts video guides", () => {
         });
         const lastFilters =
           tab === "groups" ? lastGroupFilters : lastAccountFilters;
-        expect(lastFilters()?.code).toBe("zzz");
+        expect(lastFilters()?.code).toBeUndefined();
         expect(
           screen.queryByRole("link", { name: /^Video:/ }),
         ).not.toBeInTheDocument();
@@ -4086,3 +4093,267 @@ it.each([
     await screen.findByText(/Unknown filter in this link/),
   ).toHaveTextContent(name);
 });
+
+it.each(["status=active&status=blocked", "notesMatch=no"])(
+  "blocks accounts for %s until reset",
+  async (query) => {
+    const user = userEvent.setup();
+    const message = query.startsWith("status=")
+      ? /status appears more than once/
+      : /Unknown filter in this link/;
+    renderAccounts("/accounts?" + query);
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(useAccountsMock.mock.calls.at(-1)?.[1]).toBe(false);
+    await user.click(
+      screen.getByRole("button", { name: /clear all filters/i }),
+    );
+    expect(screen.queryByText(message)).toBeNull();
+    expect(useAccountsMock.mock.calls.at(-1)?.[1]).toBe(true);
+  },
+);
+
+it("uses the groups sort with implicit ascending direction under groups-only rights", () => {
+  renderAccounts("/accounts?sort=accountCount", {
+    auth: { can: (id) => id !== "accounts.list.get" },
+  });
+  expect(lastGroupFilters()).toMatchObject({
+    sort: "accountCount",
+    order: "asc",
+  });
+});
+
+it.each(["accounts", "groups"])(
+  "leaves refused status unselected on %s",
+  async (tab) => {
+    const user = userEvent.setup();
+    renderAccounts("/accounts?tab=" + tab + "&status=bad");
+    await confirmRefusedSegment(user, "Status filter", "All statuses");
+  },
+);
+
+it.each(["accounts", "groups"])(
+  "link recovery clears only the %s sort",
+  async (tab) => {
+    const user = userEvent.setup();
+    renderAccounts("/accounts?tab=" + tab + "&code=ab&sort=bogus");
+    const list = tab === "accounts" ? useAccountsMock : useGroupsMock;
+    expect(list.mock.lastCall?.[1]).toBe(false);
+    await user.click(screen.getByRole("button", { name: "Clear sort" }));
+    expect(list.mock.lastCall?.[1]).toBe(true);
+    expect(list.mock.lastCall?.[0]?.code).toBe("ab");
+  },
+);
+
+it.each(["accounts", "groups"])(
+  "link recovery allows sharing with an invalid %s link on the other tab",
+  async (tab) => {
+    const user = userEvent.setup();
+    renderAccounts("/accounts?tab=" + tab + "&status=bad");
+    const other = tab === "accounts" ? "Groups" : "Accounts";
+    await user.click(screen.getByRole("button", { name: other }));
+    expect(
+      screen.getByRole("button", {
+        name: /copy a link to the current filter set/i,
+      }),
+    ).toBeVisible();
+  },
+);
+
+it.each([
+  ["accounts", "Account Operator", "contains"],
+  ["groups", "Group Operator", "exact"],
+])("lets %s confirm a refused code match", async (tab, name, match) => {
+  const user = userEvent.setup();
+  renderAccounts(`/accounts?tab=${tab}&code=desk&codeMatch=bogus`);
+  const list = tab === "accounts" ? useAccountsMock : useGroupsMock;
+  expect(list.mock.lastCall?.[1]).toBe(false);
+  const operator = screen.getByRole("combobox", { name });
+  expect(operator.textContent).toBe("");
+  await user.click(operator);
+  await user.click(screen.getByRole("option", { name: match }));
+  expect(list.mock.lastCall?.[1]).toBe(true);
+  expect(list.mock.lastCall?.[0]).toMatchObject({
+    code: "desk",
+    codeMatch: match,
+  });
+});
+
+it("link recovery follows account navigation in both directions", async () => {
+  const user = userEvent.setup();
+  renderAccounts(
+    "/accounts?status=active",
+    {},
+    <>
+      <Link to="?status=bad">Invalid link</Link>
+      <Link to="?status=blocked">Valid link</Link>
+    </>,
+  );
+  expect(lastAccountFilters()?.status).toBe("active");
+  await user.click(screen.getByText("Invalid link"));
+  expect(useAccountsMock.mock.calls.at(-1)?.[1]).toBe(false);
+  expect(screen.getByText(/Unknown filter in this link/)).toHaveTextContent(
+    "status",
+  );
+  await user.click(screen.getByText("Valid link"));
+  expect(useAccountsMock.mock.calls.at(-1)?.[1]).toBe(true);
+  expect(lastAccountFilters()?.status).toBe("blocked");
+  expect(screen.queryByText(/Unknown filter in this link/)).toBeNull();
+});
+
+it("link recovery keeps settings links on a list and CSV available", () => {
+  renderAccounts("/accounts?tab=settings&status=bad");
+  expect(useAccountsMock.mock.calls.at(-1)?.[1]).toBe(false);
+  expect(screen.getByText(/Unknown filter in this link/)).toHaveTextContent(
+    "status",
+  );
+  expect(
+    screen.getByRole("button", { name: /export accounts csv/i }),
+  ).toBeVisible();
+});
+
+it.each(["accounts", "groups"])(
+  "link recovery keeps untouched %s operators blocked",
+  async (tab) => {
+    const user = userEvent.setup();
+    renderAccounts(
+      "/accounts?tab=" + tab + "&positionCountMode=bad&blockReasonMatch=bad",
+    );
+    await user.click(screen.getByRole("button", { name: /more filters/i }));
+    const dialog = within(screen.getByRole("dialog"));
+    await user.type(dialog.getAllByPlaceholderText("Value")[0], "1");
+    await user.click(
+      dialog.getByRole("button", { name: /apply advanced filter/i }),
+    );
+    const list = tab === "accounts" ? useAccountsMock : useGroupsMock;
+    expect(list.mock.calls.at(-1)?.[1]).toBe(false);
+    const warning = screen.getByText(/Unknown filter in this link/);
+    expect(warning).toHaveTextContent("blockReasonMatch");
+    expect(warning).not.toHaveTextContent("positionCountMode");
+  },
+);
+
+it("link recovery withholds sharing until reset", async () => {
+  const user = userEvent.setup();
+  renderAccounts("/accounts?status=bad");
+  const share = () =>
+    screen.queryByRole("button", {
+      name: /copy a link to the current filter set/i,
+    });
+  expect(share()).toBeNull();
+  await user.click(screen.getByRole("button", { name: /clear all filters/i }));
+  expect(share()).toBeVisible();
+});
+
+it.each(["notesMatch", "accountCountMode"])(
+  "Apply removes the hidden %s issue without clearing account filters",
+  async (name) => {
+    const user = userEvent.setup();
+    renderAccounts("/accounts?code=ab&" + name + "=bogus");
+    expect(useAccountsMock.mock.lastCall?.[1]).toBe(false);
+    await user.click(screen.getByRole("button", { name: /more filters/i }));
+    await user.click(
+      screen.getByRole("button", { name: /apply advanced filter/i }),
+    );
+    expect(useAccountsMock.mock.lastCall?.[1]).toBe(true);
+    expect(screen.getByDisplayValue("ab")).toBeVisible();
+    expect(lastAccountFilters()?.code).toBe("ab");
+  },
+);
+
+it.each([
+  ["accounts", "positionCount", "Position count"],
+  ["groups", "positionCount", "Position count"],
+  ["groups", "accountCount", "Account count"],
+])("lets %s confirm equality for a refused %s", async (tab, key, name) => {
+  const user = userEvent.setup();
+  renderAccounts(`/accounts?tab=${tab}&${key}Mode=bogus&${key}Min=3`);
+  const list = tab === "accounts" ? useAccountsMock : useGroupsMock;
+  expect(list.mock.lastCall?.[1]).toBe(false);
+  await user.click(screen.getByRole("button", { name: /more filters/i }));
+  const dialog = within(screen.getByRole("dialog"));
+  const operator = dialog.getByRole("combobox", { name });
+  expect(operator.textContent).toBe("");
+  await chooseDialogOption(user, operator, /Equals/);
+  await user.click(
+    dialog.getByRole("button", { name: /apply advanced filter/i }),
+  );
+  expect(list.mock.lastCall?.[1]).toBe(true);
+  expect(list.mock.lastCall?.[0]).toMatchObject({
+    [key + "Mode"]: "eq",
+    [key + "Min"]: "3",
+  });
+});
+
+it.each([
+  ["accounts", "blockReason", /block reason operator/i, "contains"],
+  ["groups", "blockReason", /block reason operator/i, "exact"],
+  ["groups", "notes", /notes operator/i, "contains"],
+] as const)(
+  "lets %s confirm a refused %s match",
+  async (tab, key, name, match) => {
+    const user = userEvent.setup();
+    renderAccounts(`/accounts?tab=${tab}&${key}Match=bogus&${key}=desk`);
+    const list = tab === "accounts" ? useAccountsMock : useGroupsMock;
+    expect(list.mock.lastCall?.[1]).toBe(false);
+    await user.click(screen.getByRole("button", { name: /more filters/i }));
+    const dialog = within(screen.getByRole("dialog"));
+    const operator = dialog.getByRole("combobox", { name });
+    expect(operator.textContent).toBe("");
+    await chooseDialogOption(user, operator, match);
+    await user.click(
+      dialog.getByRole("button", { name: /apply advanced filter/i }),
+    );
+    expect(list.mock.lastCall?.[1]).toBe(true);
+    expect(list.mock.lastCall?.[0]).toMatchObject({
+      [key]: "desk",
+      [key + "Match"]: match,
+    });
+  },
+);
+
+it.each([
+  "group=desk-a&code=desk&codeMatch=starts_with&status=blocked&sort=code&order=desc",
+  "tab=groups&notes=day&notesMatch=exact&accountCountMode=gt&accountCountMin=2&sort=accountCount&order=asc",
+])("reopens the Accounts share link for %s", (query) => {
+  reopenFilterLink(renderAccounts, "/accounts?" + query);
+});
+
+it.each(["accounts", "groups"])(
+  "clears text before the first enabled %s request",
+  (tab) => {
+    const page = renderAccounts(
+      "/accounts?tab=" + tab + "&code=desk&codeMatch=bogus",
+    );
+    const poll = tab === "accounts" ? useAccountsMock : useGroupsMock;
+    expect(poll.mock.lastCall?.[1]).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: /clear all filters/i }));
+    const first = poll.mock.calls.find(([, enabled]) => enabled);
+    expect(first).toBeDefined();
+    expect(first?.[0]?.code).toBeUndefined();
+    page.unmount();
+  },
+);
+
+it.each(["accounts", "groups"])(
+  "keeps Refresh enabled when the %s poll is disabled",
+  async (tab) => {
+    const user = userEvent.setup();
+    if (tab === "accounts") {
+      const actual =
+        await vi.importActual<typeof import("@/api/useAccounts")>(
+          "@/api/useAccounts",
+        );
+      useAccountsMock.mockImplementation(actual.useAccountsPage);
+    } else {
+      const actual =
+        await vi.importActual<typeof import("@/api/useGroups")>(
+          "@/api/useGroups",
+        );
+      useGroupsMock.mockImplementation(actual.useGroupsPage);
+    }
+    renderAccounts("/accounts?tab=" + tab + "&sort=bad");
+    const other = tab === "accounts" ? "Groups" : "Accounts";
+    await user.click(screen.getByRole("button", { name: other }));
+    expect(screen.getByRole("button", { name: "Refresh" })).toBeEnabled();
+  },
+);

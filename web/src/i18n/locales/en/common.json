@@ -6,7 +6,8 @@
     "description": "Asset {{asset}} does not exist. Create it and continue?",
     "confirm": "Create asset"
   },
-  "unknownLinkFilter": "Unknown filter in this link. Check {{name}} and open the link again.",
+  "unknownLinkFilter": "Unknown filter in this link. Check {{name}} or clear all filters.",
+  "repeatedLinkFilter": "The filter {{name}} appears more than once. Select one value or clear all filters.",
   "videoGuide": {
     "title": "Learn how this section works",
     "link": "Video: {{name}}",

@@ -231,7 +231,7 @@ func (n *localNode) confirmOrderReview(
 	held := detail.Review != nil && detail.Review.Held
 	source, err := eng.OrderModel(detail.Order, engine.ReviewFlags{Confirmed: true, AlreadyHeld: held})
 	if err != nil {
-		return domain.Order{}, engine.OrderResult{}, fmt.Errorf("confirm order review: %w", err)
+		return domain.Order{}, engine.OrderResult{}, fmt.Errorf("confirm order review: %w", domain.Internal(err))
 	}
 	state := &orderReviewChainState{held: held}
 	var result engine.OrderResult
@@ -350,7 +350,7 @@ func (n *localNode) confirmImmediateReview(
 	held := detail.Review != nil && detail.Review.Held
 	source, err := eng.OrderModel(detail.Order, engine.ReviewFlags{Confirmed: true, AlreadyHeld: held})
 	if err != nil {
-		return domain.Order{}, engine.ImmediateResult{}, fmt.Errorf("confirm immediate review: %w", err)
+		return domain.Order{}, engine.ImmediateResult{}, fmt.Errorf("confirm immediate review: %w", domain.Internal(err))
 	}
 	state := &orderReviewChainState{held: held}
 	var result engine.ImmediateResult

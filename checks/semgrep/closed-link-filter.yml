@@ -1,0 +1,57 @@
+# Copyright The Pit Project Owners. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Please see https://officer.openpit.dev and the OWNERS file for details.
+
+rules:
+  - id: closed-link-filter
+    message: Read closed URL filters through useLinkFilters.
+    languages: [typescript, javascript]
+    severity: ERROR
+    patterns:
+      - pattern-either:
+          - pattern: '($PARAMS: URLSearchParams).$READ($KEY)'
+          - pattern: new URLSearchParams(...).$READ($KEY)
+          - pattern: $URL.searchParams.$READ($KEY)
+          - patterns:
+              - pattern: $PARAMS.$READ($KEY)
+              - pattern-either:
+                  - pattern-inside: |
+                      const [$PARAMS, ...] = useSearchParams(...)
+                      ...
+                  - pattern-inside: |
+                      const $PARAMS = new URLSearchParams(...)
+                      ...
+                  - pattern-inside: |
+                      const $PARAMS = $URL.searchParams
+                      ...
+      - metavariable-regex:
+          metavariable: $READ
+          regex: ^(?:get|getAll|has)$
+      # Computed keys may name a closed filter. Range operands are open.
+      - metavariable-regex:
+          metavariable: $KEY
+          regex: >-
+            ^(?:["'`](?:tab|sort|order|policy|category|status|side|source|type|\w+(?:Mode|Match))["'`]|(?!["'`][^"`']*["'`]$).+|`.*\$\{.*\}(?:Mode|Match)`)$
+      - pattern-not-regex: >-
+          \.get(?:All)?\(\s*`\$\{\w+\}(?:Min|Max|Currency)`\s*\)
+      # The order card uses an opaque order id.
+      - pattern-not-inside: const linkedOrder = $PARAMS.get("order")
+    paths:
+      exclude:
+        - "/web/src/lib/linkFilters.ts"
+        - "/checks/semgrep/testdata/**"
+        - "**/*.test.ts"
+        - "**/*.test.tsx"

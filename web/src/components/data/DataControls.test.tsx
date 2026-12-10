@@ -36,6 +36,7 @@ import {
   Segmented,
   ShareLinkButton,
   SortableHeader,
+  TextFilter,
   TimeRangeFilter,
   TradingButton,
   VenueAccessButton,
@@ -478,6 +479,35 @@ describe("data controls", () => {
       );
     });
   });
+
+  it.each([
+    { Filter: NumberRangeFilter, operator: "eq", name: /Equals/ },
+    { Filter: TimeRangeFilter, operator: "after", name: /After/ },
+    { Filter: TextFilter, operator: "contains", name: /Contains/ },
+  ] as const)(
+    "lets the user confirm a refused $operator",
+    async ({ Filter, operator, name }) => {
+      const user = userEvent.setup();
+      const onOperatorChange = vi.fn();
+      const props = { operator, refused: true, onOperatorChange };
+      if (operator === "contains") {
+        const onValueChange = vi.fn();
+        render(<Filter {...props} trim={true} onValueChange={onValueChange} />);
+        fireEvent.change(screen.getByRole("textbox"), {
+          target: { value: " desk " },
+        });
+        expect(onValueChange).toHaveBeenCalledWith("desk");
+      } else {
+        render(<Filter {...props} />);
+      }
+
+      const select = screen.getByRole("combobox");
+      expect(select.textContent).toBe("");
+      await user.click(select);
+      await user.click(screen.getByRole("option", { name }));
+      expect(onOperatorChange).toHaveBeenCalledWith(operator);
+    },
+  );
 
   it("marks inverted number ranges invalid", async () => {
     render(<NumberRangeFilter min="10" max="5" />);

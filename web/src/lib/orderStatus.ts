@@ -64,17 +64,17 @@ export function isOrderStatus(value: string): value is OrderStatusValue {
 }
 
 /** Parse a comma-separated status filter into a canonical, deduplicated set.
- *  "all" and unknown values are dropped; an empty result means no filter. */
-export function parseStatusSet(raw: string | null): OrderStatusValue[] {
+ *  An unknown member invalidates the entire set. */
+export function parseStatusSet(raw: string | null): OrderStatusValue[] | undefined {
   if (raw === null || raw.trim() === "") {
     return [];
   }
   const seen = new Set<OrderStatusValue>();
   for (const part of raw.split(",")) {
     const trimmed = part.trim();
-    if (trimmed !== "" && trimmed !== "all" && isOrderStatus(trimmed)) {
-      seen.add(trimmed);
-    }
+    if (trimmed === "all") continue;
+    if (!isOrderStatus(trimmed)) return undefined;
+    seen.add(trimmed);
   }
   return ALL_ORDER_STATUSES.filter((status) => seen.has(status));
 }

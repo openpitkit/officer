@@ -302,7 +302,7 @@ func decimalBoundFromQuery(
 	value, err := domain.ParseEngineDecimal(raw)
 	if err != nil {
 		return "", decimal.Decimal{}, domain.NewValidationError(
-			"/"+key, "decimal", fmt.Sprintf("invalid %s", key),
+			"/"+key, "decimal", fmt.Sprintf("%s: %v", key, err),
 		)
 	}
 	return raw, value, nil

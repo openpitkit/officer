@@ -45,11 +45,11 @@ export interface DiagnosticPanelProps {
   onRemoveInstrument?: (externalSymbol: string) => void;
 }
 
-function diagnosticLevelVariant(level: string): "danger" | "warn" | "neutral" {
-  if (level === "error") return "danger";
-  if (level === "warn") return "warn";
-  return "neutral";
-}
+const diagnosticLevels = {
+  error: { variant: "danger", label: "diagnostics.levelError" },
+  warn: { variant: "warn", label: "diagnostics.levelWarn" },
+  info: { variant: "neutral", label: "diagnostics.levelInfo" },
+} as const;
 
 function diagnosticActionKey(action: DiagnosticAction): string {
   return `${action.type}:${action.target ?? ""}`;
@@ -116,14 +116,10 @@ function DiagnosticGroup({
           >
             <div className="flex flex-wrap items-start gap-2">
               <Badge
-                variant={diagnosticLevelVariant(d.level)}
+                variant={diagnosticLevels[d.level].variant}
                 className="mt-px shrink-0"
               >
-                {d.level === "error"
-                  ? t("diagnostics.levelError")
-                  : d.level === "warn"
-                    ? t("diagnostics.levelWarn")
-                    : t("diagnostics.levelInfo")}
+                {t(diagnosticLevels[d.level].label)}
               </Badge>
               <span className="font-semibold text-text">{d.title}</span>
               {d.instrument && (

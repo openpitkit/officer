@@ -6,7 +6,8 @@
     "description": "O ativo {{asset}} não existe. Criar e continuar?",
     "confirm": "Criar ativo"
   },
-  "unknownLinkFilter": "Filtro desconhecido no link. Verifique o parâmetro {{name}} e abra o link novamente.",
+  "unknownLinkFilter": "Filtro desconhecido neste link. Verifique {{name}} ou limpe todos os filtros.",
+  "repeatedLinkFilter": "O filtro {{name}} aparece mais de uma vez. Selecione um valor ou limpe todos os filtros.",
   "videoGuide": {
     "title": "Como esta seção funciona",
     "link": "Vídeo: {{name}}",

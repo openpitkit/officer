@@ -15,6 +15,7 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import { useLinkFilters, type LinkFilters } from "@/lib/linkFilters";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
 import type { TFunction } from "i18next";
@@ -93,13 +94,17 @@ import {
 import { useTrading } from "@/api/useTrading";
 import { useVenueConnectionLabels } from "@/lib/useVenueConnectionLabels";
 import { useTradesPage } from "@/api/useTrades";
-import { operatorOptions } from "@/lib/dataControlLabels";
+import {
+  NUMBER_FILTER_MODES,
+  RANGE_MODES,
+  TIME_FILTER_MODES,
+  operatorOptions,
+} from "@/lib/dataControlLabels";
 import {
   ACTIVE_ORDER_STATUSES,
   ACTIVE_STATUS_SET,
   ALL_ORDER_STATUSES,
   FILL_ELIGIBLE_ORDER_STATUSES,
-  parseStatusSet,
   sameStatusSet,
   TERMINAL_ORDER_STATUSES,
   type OrderStatusValue,
@@ -4750,39 +4755,19 @@ function TradesTable({
 // ---------------------------------------------------------------------------
 
 const SOURCES = ["", "panel", "api", "mcp", "system"] as const;
-const RANGE_MODES: RangeFilterMode[] = [
-  "all",
-  "greater_than",
-  "less_than",
-  "between",
-];
-const NUMBER_FILTER_MODES: RangeFilterMode[] = [
-  "eq",
-  "neq",
-  "gt",
-  "lt",
-  "gte",
-  "lte",
-  "between",
-];
-const TIME_FILTER_MODES: RangeFilterMode[] = ["after", "before", "between"];
+
+function sharedOrderFilters(reader: LinkFilters) {
+  return {
+    side: reader.one("side", ["all", "buy", "sell"], "all"),
+    source: reader.one("source", [...SOURCES, "_all"], ""),
+  };
+}
+
 function normalizeSourceFilter(value: string): Source | undefined {
   if (value === "" || value === "_all") {
     return undefined;
   }
   return value as Source;
-}
-
-function rangeModeFromParams(
-  params: URLSearchParams,
-  key: string,
-  modes: RangeFilterMode[] = RANGE_MODES,
-  fallback: RangeFilterMode = "all",
-): RangeFilterMode {
-  const value = params.get(key);
-  return modes.includes(value as RangeFilterMode)
-    ? (value as RangeFilterMode)
-    : fallback;
 }
 
 function appendShareParam(
@@ -4893,6 +4878,7 @@ function addAtRange(
 
 function RangeFilterControls({
   label,
+  refused,
   mode,
   min,
   max,
@@ -4902,6 +4888,7 @@ function RangeFilterControls({
   onMax,
 }: {
   label: string;
+  refused: boolean;
   mode: RangeFilterMode;
   min: string;
   max: string;
@@ -4955,6 +4942,7 @@ function RangeFilterControls({
       {inputType === "datetime-local" ? (
         <TimeRangeFilter
           operator={activeMode}
+          refused={refused && mode === "all"}
           operators={rangeOperators}
           operatorAriaLabel={label}
           from={firstValue}
@@ -4969,6 +4957,7 @@ function RangeFilterControls({
       ) : (
         <NumberRangeFilter
           operator={activeMode}
+          refused={refused && mode === "all"}
           operators={rangeOperators}
           operatorAriaLabel={label}
           min={firstValue}
@@ -5005,16 +4994,16 @@ type OrderAdvancedFilterDraft = {
 
 type TradeAdvancedFilterDraft = {
   venue: string;
-  atMode: RangeFilterMode;
+  atMode: RangeFilterMode | "";
   atMin: string;
   atMax: string;
-  quantityMode: RangeFilterMode;
+  quantityMode: RangeFilterMode | "";
   quantityMin: string;
   quantityMax: string;
-  priceMode: RangeFilterMode;
+  priceMode: RangeFilterMode | "";
   priceMin: string;
   priceMax: string;
-  lockPriceMode: RangeFilterMode;
+  lockPriceMode: RangeFilterMode | "";
   lockPriceMin: string;
   lockPriceMax: string;
 };
@@ -5136,6 +5125,13 @@ function OrderStatusFilterGroup({
 }
 
 export function Orders() {
+  const [params] = useSearchParams();
+  const filters = new URLSearchParams(params);
+  filters.delete("order");
+  return <OrdersPage key={filters.toString()} />;
+}
+
+function OrdersPage() {
   const { t } = useTranslation("orders");
   const { t: tc } = useTranslation("common");
   const { fetchAccounts, fetchOrderDetail } = useOfficerApi();
@@ -5164,48 +5160,68 @@ export function Orders() {
   // A deep link from the Assets screen lands on the trades tab when asked
   // (?tab=trades) and seeds the matching base-asset filter on both tabs. A tab
   // whose list the host denies is never selected.
+  const link = useLinkFilters(params, (reader) => {
+    const orders = reader.forTab("orders");
+    const trades = reader.forTab("trades");
+    return {
+      requested: reader.one("tab", ["orders", "trades"], "orders"),
+      orders: {
+        ...sharedOrderFilters(orders),
+        statuses: orders.statuses(),
+        amountMode: orders.one("amountMode", RANGE_MODES, "all"),
+        price: orders.range("price", RANGE_MODES, NUMBER_FILTER_MODES, "all"),
+        at: orders.range("at", RANGE_MODES, TIME_FILTER_MODES, "all"),
+      },
+      trades: {
+        ...sharedOrderFilters(trades),
+        price: trades.range("price", NUMBER_FILTER_MODES, RANGE_MODES, "eq"),
+        at: trades.range("at", TIME_FILTER_MODES, RANGE_MODES, "after"),
+        quantityMode: trades.one("quantityMode", NUMBER_FILTER_MODES, "eq"),
+        lockPriceMode: trades.one("lockPriceMode", NUMBER_FILTER_MODES, "eq"),
+      },
+    };
+  });
   const initialTab: TabId =
-    tabAllowed.trades && (!tabAllowed.orders || params.get("tab") === "trades")
+    tabAllowed.trades && (!tabAllowed.orders || link.requested === "trades")
       ? "trades"
       : "orders";
   const [selectedTab, setTab] = useState<TabId>(initialTab);
   const tab = tabAllowed[selectedTab] ? selectedTab : initialTab;
-  const initialBaseAsset = textParam(params, "baseAsset") ?? "";
+  const orderLink = link.orders;
+  const tradeLink = link.trades;
+  const activeLink = link.forTab(tab);
+  const linkProblem = activeLink.problem;
+  const initialBaseAsset = textParam(params.get("baseAsset")) ?? "";
   // While accounts are hidden the account filter stays empty, so no request,
   // export or share link from this page carries an account.
   const initialAccount = showsAccounts
-    ? globalAccountFilter.account || textParam(params, "account") || ""
+    ? globalAccountFilter.account || textParam(params.get("account")) || ""
     : "";
   const initialVenue = normalizeVenueFilterValue(params.get("venue") ?? "");
 
   // Filter state - seeded from URL on mount
   const [orderAccount, setOrderAccount] = useState(initialAccount);
   const [orderAccountDraft, setOrderAccountDraft] = useState(initialAccount);
-  const initialSource = textParam(params, "source") ?? "";
-  const [orderSource, setOrderSource] = useState(initialSource);
+  const [orderSource, setOrderSource] = useState<string>(orderLink.source);
   const [orderVenue, setOrderVenue] = useState(initialVenue);
-  const [orderSide, setOrderSide] = useState<"all" | OrderSide>(
-    params.get("side") === "buy" || params.get("side") === "sell"
-      ? (params.get("side") as OrderSide)
-      : "all",
-  );
+  const [orderSide, setOrderSide] = useState<"all" | OrderSide>(orderLink.side);
   // The applied status filter is a set; empty means "all statuses". The quick
   // buttons and the advanced checkbox group are shorthands over this one set.
-  const [orderStatuses, setOrderStatuses] = useState<OrderStatusValue[]>(() =>
-    parseStatusSet(params.get("status")),
+  const [orderStatuses, setOrderStatuses] = useState<OrderStatusValue[]>(
+    () => orderLink.statuses,
   );
   const [orderStatusesDraft, setOrderStatusesDraft] = useState<
     OrderStatusValue[]
-  >(() => parseStatusSet(params.get("status")));
+  >(() => orderLink.statuses);
   const [orderBaseAsset, setOrderBaseAsset] = useState(initialBaseAsset);
   const [orderBaseAssetDraft, setOrderBaseAssetDraft] =
     useState(initialBaseAsset);
-  const initialQuoteAsset = textParam(params, "quoteAsset") ?? "";
+  const initialQuoteAsset = textParam(params.get("quoteAsset")) ?? "";
   const [orderQuoteAsset, setOrderQuoteAsset] = useState(initialQuoteAsset);
   const [orderQuoteAssetDraft, setOrderQuoteAssetDraft] =
     useState(initialQuoteAsset);
   const [orderAmountMode, setOrderAmountMode] = useState<RangeFilterMode>(
-    rangeModeFromParams(params, "amountMode"),
+    orderLink.amountMode,
   );
   const [orderAmountMin, setOrderAmountMin] = useState(
     params.get("amountMin") ?? "",
@@ -5214,19 +5230,15 @@ export function Orders() {
     params.get("amountMax") ?? "",
   );
   const [orderPriceMode, setOrderPriceMode] = useState<RangeFilterMode>(
-    rangeModeFromParams(params, "priceMode"),
+    orderLink.price.mode,
   );
-  const [orderPriceMin, setOrderPriceMin] = useState(
-    params.get("priceMin") ?? "",
-  );
-  const [orderPriceMax, setOrderPriceMax] = useState(
-    params.get("priceMax") ?? "",
-  );
+  const [orderPriceMin, setOrderPriceMin] = useState(orderLink.price.min);
+  const [orderPriceMax, setOrderPriceMax] = useState(orderLink.price.max);
   const [orderAtMode, setOrderAtMode] = useState<RangeFilterMode>(
-    rangeModeFromParams(params, "atMode"),
+    orderLink.at.mode,
   );
-  const [orderAtMin, setOrderAtMin] = useState(params.get("atMin") ?? "");
-  const [orderAtMax, setOrderAtMax] = useState(params.get("atMax") ?? "");
+  const [orderAtMin, setOrderAtMin] = useState(orderLink.at.min);
+  const [orderAtMax, setOrderAtMax] = useState(orderLink.at.max);
   const [orderSize, setOrderSize] = usePersistentPageSize(
     "pit-officer-orders-page-size",
   );
@@ -5238,17 +5250,13 @@ export function Orders() {
 
   const [tradeAccount, setTradeAccount] = useState(initialAccount);
   const [tradeAccountDraft, setTradeAccountDraft] = useState(initialAccount);
-  const initialId = textParam(params, "id") ?? "";
+  const initialId = textParam(params.get("id")) ?? "";
   const [tradeExternalId, setTradeExternalId] = useState(initialId);
   const [appliedTradeExternalId, setAppliedTradeExternalId] =
     useState(initialId);
-  const [tradeSource, setTradeSource] = useState(initialSource);
+  const [tradeSource, setTradeSource] = useState<string>(tradeLink.source);
   const [tradeVenue, setTradeVenue] = useState(initialVenue);
-  const [tradeSide, setTradeSide] = useState<"all" | OrderSide>(
-    params.get("side") === "buy" || params.get("side") === "sell"
-      ? (params.get("side") as OrderSide)
-      : "all",
-  );
+  const [tradeSide, setTradeSide] = useState<"all" | OrderSide>(tradeLink.side);
   const [tradeBaseAsset, setTradeBaseAsset] = useState(initialBaseAsset);
   const [tradeBaseAssetDraft, setTradeBaseAssetDraft] =
     useState(initialBaseAsset);
@@ -5256,12 +5264,12 @@ export function Orders() {
   const [tradeQuoteAssetDraft, setTradeQuoteAssetDraft] =
     useState(initialQuoteAsset);
   const [tradeAtMode, setTradeAtMode] = useState<RangeFilterMode>(
-    rangeModeFromParams(params, "atMode", TIME_FILTER_MODES, "after"),
+    tradeLink.at.mode,
   );
-  const [tradeAtMin, setTradeAtMin] = useState(params.get("atMin") ?? "");
-  const [tradeAtMax, setTradeAtMax] = useState(params.get("atMax") ?? "");
+  const [tradeAtMin, setTradeAtMin] = useState(tradeLink.at.min);
+  const [tradeAtMax, setTradeAtMax] = useState(tradeLink.at.max);
   const [tradeQuantityMode, setTradeQuantityMode] = useState<RangeFilterMode>(
-    rangeModeFromParams(params, "quantityMode", NUMBER_FILTER_MODES, "eq"),
+    tradeLink.quantityMode,
   );
   const [tradeQuantityMin, setTradeQuantityMin] = useState(
     params.get("quantityMin") ?? "",
@@ -5270,16 +5278,12 @@ export function Orders() {
     params.get("quantityMax") ?? "",
   );
   const [tradePriceMode, setTradePriceMode] = useState<RangeFilterMode>(
-    rangeModeFromParams(params, "priceMode", NUMBER_FILTER_MODES, "eq"),
+    tradeLink.price.mode,
   );
-  const [tradePriceMin, setTradePriceMin] = useState(
-    params.get("priceMin") ?? "",
-  );
-  const [tradePriceMax, setTradePriceMax] = useState(
-    params.get("priceMax") ?? "",
-  );
+  const [tradePriceMin, setTradePriceMin] = useState(tradeLink.price.min);
+  const [tradePriceMax, setTradePriceMax] = useState(tradeLink.price.max);
   const [tradeLockPriceMode, setTradeLockPriceMode] = useState<RangeFilterMode>(
-    rangeModeFromParams(params, "lockPriceMode", NUMBER_FILTER_MODES, "eq"),
+    tradeLink.lockPriceMode,
   );
   const [tradeLockPriceMin, setTradeLockPriceMin] = useState(
     params.get("lockPriceMin") ?? "",
@@ -5333,62 +5337,7 @@ export function Orders() {
     tradeAccountDraft,
     DEFAULT_SEARCH_DEBOUNCE_MS,
   );
-  const debouncedTradeAtMin = useDebouncedValue(
-    tradeAtMin,
-    DEFAULT_SEARCH_DEBOUNCE_MS,
-  );
-  const debouncedTradeAtMax = useDebouncedValue(
-    tradeAtMax,
-    DEFAULT_SEARCH_DEBOUNCE_MS,
-  );
-  const debouncedTradeQuantityMin = useDebouncedValue(
-    tradeQuantityMin.trim(),
-    DEFAULT_SEARCH_DEBOUNCE_MS,
-  );
-  const debouncedTradeQuantityMax = useDebouncedValue(
-    tradeQuantityMax.trim(),
-    DEFAULT_SEARCH_DEBOUNCE_MS,
-  );
-  const debouncedTradePriceMin = useDebouncedValue(
-    tradePriceMin.trim(),
-    DEFAULT_SEARCH_DEBOUNCE_MS,
-  );
-  const debouncedTradePriceMax = useDebouncedValue(
-    tradePriceMax.trim(),
-    DEFAULT_SEARCH_DEBOUNCE_MS,
-  );
-  const debouncedTradeLockPriceMin = useDebouncedValue(
-    tradeLockPriceMin.trim(),
-    DEFAULT_SEARCH_DEBOUNCE_MS,
-  );
-  const debouncedTradeLockPriceMax = useDebouncedValue(
-    tradeLockPriceMax.trim(),
-    DEFAULT_SEARCH_DEBOUNCE_MS,
-  );
-  const debouncedOrderAmountMin = useDebouncedValue(
-    orderAmountMin.trim(),
-    DEFAULT_SEARCH_DEBOUNCE_MS,
-  );
-  const debouncedOrderAmountMax = useDebouncedValue(
-    orderAmountMax.trim(),
-    DEFAULT_SEARCH_DEBOUNCE_MS,
-  );
-  const debouncedOrderPriceMin = useDebouncedValue(
-    orderPriceMin.trim(),
-    DEFAULT_SEARCH_DEBOUNCE_MS,
-  );
-  const debouncedOrderPriceMax = useDebouncedValue(
-    orderPriceMax.trim(),
-    DEFAULT_SEARCH_DEBOUNCE_MS,
-  );
-  const debouncedOrderAtMin = useDebouncedValue(
-    orderAtMin,
-    DEFAULT_SEARCH_DEBOUNCE_MS,
-  );
-  const debouncedOrderAtMax = useDebouncedValue(
-    orderAtMax,
-    DEFAULT_SEARCH_DEBOUNCE_MS,
-  );
+  // Range edits stay in the dialog draft until Apply or Clear.
   const normalizedOrderSource = normalizeSourceFilter(orderSource);
   const normalizedTradeSource = normalizeSourceFilter(tradeSource);
 
@@ -5414,7 +5363,9 @@ export function Orders() {
 
   function syncAdvancedDrafts() {
     setOrderStatusesDraft(
-      orderStatuses.length === 0 ? [...ALL_ORDER_STATUSES] : orderStatuses,
+      orderStatuses.length === 0 && !activeLink.invalid("status")
+        ? [...ALL_ORDER_STATUSES]
+        : orderStatuses,
     );
     setOrderAdvancedDraft({
       venue: orderVenue,
@@ -5430,16 +5381,18 @@ export function Orders() {
     });
     setTradeAdvancedDraft({
       venue: tradeVenue,
-      atMode: tradeAtMode,
+      atMode: activeLink.invalid("atMode") ? "" : tradeAtMode,
       atMin: tradeAtMin,
       atMax: tradeAtMax,
-      quantityMode: tradeQuantityMode,
+      quantityMode: activeLink.invalid("quantityMode") ? "" : tradeQuantityMode,
       quantityMin: tradeQuantityMin,
       quantityMax: tradeQuantityMax,
-      priceMode: tradePriceMode,
+      priceMode: activeLink.invalid("priceMode") ? "" : tradePriceMode,
       priceMin: tradePriceMin,
       priceMax: tradePriceMax,
-      lockPriceMode: tradeLockPriceMode,
+      lockPriceMode: activeLink.invalid("lockPriceMode")
+        ? ""
+        : tradeLockPriceMode,
       lockPriceMin: tradeLockPriceMin,
       lockPriceMax: tradeLockPriceMax,
     });
@@ -5454,6 +5407,12 @@ export function Orders() {
         return;
       }
       const nextStatuses = normalizeOrderStatusSet(orderStatusesDraft);
+      activeLink.fix("status");
+      if (orderAdvancedDraft.amountMode !== orderAmountMode)
+        activeLink.fix("amountMode");
+      if (orderAdvancedDraft.priceMode !== orderPriceMode)
+        activeLink.fix("priceMode");
+      if (orderAdvancedDraft.atMode !== orderAtMode) activeLink.fix("atMode");
       setOrderStatuses(nextStatuses);
       setOrderStatusesDraft(nextStatuses);
       setOrderAmountMode(orderAdvancedDraft.amountMode);
@@ -5468,17 +5427,49 @@ export function Orders() {
       setOrderAtMax(orderAdvancedDraft.atMax);
       setOrderPage(0);
     } else {
-      setTradeAtMode(tradeAdvancedDraft.atMode);
+      if (
+        tradeAdvancedDraft.atMode !== "" ||
+        ((tradeAtMin || tradeAtMax) &&
+          !tradeAdvancedDraft.atMin &&
+          !tradeAdvancedDraft.atMax)
+      )
+        activeLink.fix("atMode");
+      if (
+        tradeAdvancedDraft.priceMode !== "" ||
+        ((tradePriceMin || tradePriceMax) &&
+          !tradeAdvancedDraft.priceMin &&
+          !tradeAdvancedDraft.priceMax)
+      )
+        activeLink.fix("priceMode");
+      if (
+        tradeAdvancedDraft.quantityMode !== "" ||
+        ((tradeQuantityMin || tradeQuantityMax) &&
+          !tradeAdvancedDraft.quantityMin &&
+          !tradeAdvancedDraft.quantityMax)
+      )
+        activeLink.fix("quantityMode");
+      if (
+        tradeAdvancedDraft.lockPriceMode !== "" ||
+        ((tradeLockPriceMin || tradeLockPriceMax) &&
+          !tradeAdvancedDraft.lockPriceMin &&
+          !tradeAdvancedDraft.lockPriceMax)
+      )
+        activeLink.fix("lockPriceMode");
+      if (tradeAdvancedDraft.atMode !== "")
+        setTradeAtMode(tradeAdvancedDraft.atMode);
       setTradeVenue(tradeAdvancedDraft.venue);
       setTradeAtMin(tradeAdvancedDraft.atMin);
       setTradeAtMax(tradeAdvancedDraft.atMax);
-      setTradeQuantityMode(tradeAdvancedDraft.quantityMode);
+      if (tradeAdvancedDraft.quantityMode !== "")
+        setTradeQuantityMode(tradeAdvancedDraft.quantityMode);
       setTradeQuantityMin(tradeAdvancedDraft.quantityMin);
       setTradeQuantityMax(tradeAdvancedDraft.quantityMax);
-      setTradePriceMode(tradeAdvancedDraft.priceMode);
+      if (tradeAdvancedDraft.priceMode !== "")
+        setTradePriceMode(tradeAdvancedDraft.priceMode);
       setTradePriceMin(tradeAdvancedDraft.priceMin);
       setTradePriceMax(tradeAdvancedDraft.priceMax);
-      setTradeLockPriceMode(tradeAdvancedDraft.lockPriceMode);
+      if (tradeAdvancedDraft.lockPriceMode !== "")
+        setTradeLockPriceMode(tradeAdvancedDraft.lockPriceMode);
       setTradeLockPriceMin(tradeAdvancedDraft.lockPriceMin);
       setTradeLockPriceMax(tradeAdvancedDraft.lockPriceMax);
       resetTradePage();
@@ -5532,12 +5523,14 @@ export function Orders() {
   }
 
   function applyAllStatuses() {
+    if (linkProblem) activeLink.fix("status");
     setOrderStatuses([]);
     setOrderStatusesDraft([]);
     setOrderPage(0);
   }
 
   function applyActiveStatuses() {
+    if (linkProblem) activeLink.fix("status");
     setOrderStatuses(ACTIVE_STATUS_SET);
     setOrderStatusesDraft(ACTIVE_STATUS_SET);
     setOrderPage(0);
@@ -5644,29 +5637,29 @@ export function Orders() {
     addAmountRange(
       filter,
       orderAmountMode,
-      debouncedOrderAmountMin,
-      debouncedOrderAmountMax,
+      orderAmountMin.trim(),
+      orderAmountMax.trim(),
     );
     addPriceRange(
       filter,
       orderPriceMode,
-      debouncedOrderPriceMin,
-      debouncedOrderPriceMax,
+      orderPriceMin.trim(),
+      orderPriceMax.trim(),
     );
     addAtRange(
       filter,
       orderAtMode,
-      dateTimeFilter(debouncedOrderAtMin),
-      dateTimeFilter(debouncedOrderAtMax),
+      dateTimeFilter(orderAtMin),
+      dateTimeFilter(orderAtMax),
     );
     return filter;
   }, [
-    debouncedOrderAmountMax,
-    debouncedOrderAmountMin,
-    debouncedOrderAtMax,
-    debouncedOrderAtMin,
-    debouncedOrderPriceMax,
-    debouncedOrderPriceMin,
+    orderAmountMax,
+    orderAmountMin,
+    orderAtMax,
+    orderAtMin,
+    orderPriceMax,
+    orderPriceMin,
     normalizedOrderSource,
     orderVenue,
     orderAccount,
@@ -5682,7 +5675,10 @@ export function Orders() {
     orderSort.sort,
     orderStatuses,
   ]);
-  const ordersResult = useOrdersPage(orderListFilters, tabAllowed.orders);
+  const ordersResult = useOrdersPage(
+    orderListFilters,
+    tabAllowed.orders && !link.forTab("orders").problem,
+  );
   const tradeListFilters = useMemo<TradesFilter>(() => {
     const filter: TradesFilter = {
       id: appliedTradeExternalId || undefined,
@@ -5705,8 +5701,8 @@ export function Orders() {
     if (tradeQuoteAsset !== "") {
       filter.quoteAsset = tradeQuoteAsset;
     }
-    const tradeAtFrom = dateTimeFilter(debouncedTradeAtMin);
-    const tradeAtTo = dateTimeFilter(debouncedTradeAtMax);
+    const tradeAtFrom = dateTimeFilter(tradeAtMin);
+    const tradeAtTo = dateTimeFilter(tradeAtMax);
     if (tradeAtMode === "after" && tradeAtFrom !== undefined) {
       filter.atMode = tradeAtMode;
       filter.atMin = tradeAtFrom;
@@ -5723,52 +5719,46 @@ export function Orders() {
       filter.atMax = tradeAtTo;
     }
     if (tradeQuantityMode === "between") {
-      if (
-        debouncedTradeQuantityMin !== "" &&
-        debouncedTradeQuantityMax !== ""
-      ) {
+      if (tradeQuantityMin.trim() !== "" && tradeQuantityMax.trim() !== "") {
         filter.quantityMode = tradeQuantityMode;
-        filter.quantityMin = debouncedTradeQuantityMin;
-        filter.quantityMax = debouncedTradeQuantityMax;
+        filter.quantityMin = tradeQuantityMin.trim();
+        filter.quantityMax = tradeQuantityMax.trim();
       }
-    } else if (debouncedTradeQuantityMin !== "") {
+    } else if (tradeQuantityMin.trim() !== "") {
       filter.quantityMode = tradeQuantityMode as RangeFilterMode;
-      filter.quantityMin = debouncedTradeQuantityMin;
+      filter.quantityMin = tradeQuantityMin.trim();
     }
     if (tradePriceMode === "between") {
-      if (debouncedTradePriceMin !== "" && debouncedTradePriceMax !== "") {
+      if (tradePriceMin.trim() !== "" && tradePriceMax.trim() !== "") {
         filter.priceMode = tradePriceMode;
-        filter.priceMin = debouncedTradePriceMin;
-        filter.priceMax = debouncedTradePriceMax;
+        filter.priceMin = tradePriceMin.trim();
+        filter.priceMax = tradePriceMax.trim();
       }
-    } else if (debouncedTradePriceMin !== "") {
+    } else if (tradePriceMin.trim() !== "") {
       filter.priceMode = tradePriceMode as RangeFilterMode;
-      filter.priceMin = debouncedTradePriceMin;
+      filter.priceMin = tradePriceMin.trim();
     }
     if (tradeLockPriceMode === "between") {
-      if (
-        debouncedTradeLockPriceMin !== "" &&
-        debouncedTradeLockPriceMax !== ""
-      ) {
+      if (tradeLockPriceMin.trim() !== "" && tradeLockPriceMax.trim() !== "") {
         filter.lockPriceMode = tradeLockPriceMode;
-        filter.lockPriceMin = debouncedTradeLockPriceMin;
-        filter.lockPriceMax = debouncedTradeLockPriceMax;
+        filter.lockPriceMin = tradeLockPriceMin.trim();
+        filter.lockPriceMax = tradeLockPriceMax.trim();
       }
-    } else if (debouncedTradeLockPriceMin !== "") {
+    } else if (tradeLockPriceMin.trim() !== "") {
       filter.lockPriceMode = tradeLockPriceMode as RangeFilterMode;
-      filter.lockPriceMin = debouncedTradeLockPriceMin;
+      filter.lockPriceMin = tradeLockPriceMin.trim();
     }
     return filter;
   }, [
     appliedTradeExternalId,
-    debouncedTradeAtMax,
-    debouncedTradeAtMin,
-    debouncedTradeLockPriceMax,
-    debouncedTradeLockPriceMin,
-    debouncedTradePriceMax,
-    debouncedTradePriceMin,
-    debouncedTradeQuantityMax,
-    debouncedTradeQuantityMin,
+    tradeAtMax,
+    tradeAtMin,
+    tradeLockPriceMax,
+    tradeLockPriceMin,
+    tradePriceMax,
+    tradePriceMin,
+    tradeQuantityMax,
+    tradeQuantityMin,
     normalizedTradeSource,
     tradeVenue,
     tradeAtMode,
@@ -5784,7 +5774,10 @@ export function Orders() {
     tradeSort.order,
     tradeSort.sort,
   ]);
-  const tradesResult = useTradesPage(tradeListFilters, tabAllowed.trades);
+  const tradesResult = useTradesPage(
+    tradeListFilters,
+    tabAllowed.trades && !link.forTab("trades").problem,
+  );
 
   const accountSuggestionQuery =
     tab === "orders" ? debouncedOrderAccountDraft : debouncedTradeAccountDraft;
@@ -5859,9 +5852,10 @@ export function Orders() {
   >(undefined);
   // The requested order opens only when the host allows reading one; a deep
   // link, a trade link or a submit then leaves the detail closed and unread.
+  const linkedOrder = params.get("order");
   const [requestedDetailOrderId, setDetailOrderExternalId] = useState<
     string | null
-  >(params.get("order"));
+  >(linkedOrder);
   const detailOrderExternalId = canGetOrder ? requestedDetailOrderId : null;
   const [detailRefreshKey, setDetailRefreshKey] = useState(0);
   const [inFlightReviewActions, setInFlightReviewActions] = useState<
@@ -5874,7 +5868,6 @@ export function Orders() {
   const [detailSuccessBanner, setDetailSuccessBanner] = useState<
     DetailBanner | undefined
   >(undefined);
-  const linkedOrder = params.get("order");
   useEffect(() => {
     if (linkedOrder !== null) {
       // A router navigation may target another order without remounting.
@@ -6020,9 +6013,6 @@ export function Orders() {
   // When the active tab is filtered to a single account, opening "Add order"
   // pre-fills that account; with no account filter, the form opens blank.
   const activeAccountFilter = tab === "orders" ? orderAccount : tradeAccount;
-  const activeAccountGlobalLocked =
-    globalAccountFilter.account !== "" &&
-    activeAccountFilter === globalAccountFilter.account;
   const activeSourceFilter =
     tab === "orders" ? normalizedOrderSource : normalizedTradeSource;
   const activeExportFilters = {
@@ -6160,9 +6150,12 @@ export function Orders() {
     [tc],
   );
 
-  const activeFilterChips = useMemo(() => {
-    const entries: Array<{ key: string; label: string; onRemove: () => void }> =
-      [];
+  function filterChipsFor(tab: TabId) {
+    const entries: Array<{
+      key: string;
+      label: string;
+      onRemove: () => void;
+    }> = [];
     const add = (key: string, label: string, onRemove: () => void) => {
       entries.push({ key, label, onRemove });
     };
@@ -6414,75 +6407,40 @@ export function Orders() {
       );
     }
     return entries;
-  }, [
-    appliedTradeExternalId,
-    normalizedOrderSource,
-    normalizedTradeSource,
-    orderVenue,
-    tradeVenue,
-    numberRangeValue,
-    orderAccount,
-    orderAmountMax,
-    orderAmountMin,
-    orderAmountMode,
-    orderAtMax,
-    orderAtMin,
-    orderAtMode,
-    orderBaseAsset,
-    orderRangeValue,
-    orderPriceMax,
-    orderPriceMin,
-    orderPriceMode,
-    orderQuoteAsset,
-    orderSide,
-    orderStatuses,
-    statusIsActive,
-    t,
-    tc,
-    venueLabels,
-    tab,
-    tradeAccount,
-    tradeAtMax,
-    tradeAtMin,
-    tradeAtMode,
-    tradeBaseAsset,
-    tradeLockPriceMax,
-    tradeLockPriceMin,
-    tradeLockPriceMode,
-    tradePriceMax,
-    tradePriceMin,
-    tradePriceMode,
-    tradeQuantityMax,
-    tradeQuantityMin,
-    tradeQuantityMode,
-    tradeQuoteAsset,
-    tradeSide,
-    timeRangeValue,
-    globalAccountFilter,
-  ]);
+  }
 
-  const visibleFilterChips = useMemo(
-    () =>
-      tab === "orders"
-        ? activeFilterChips.filter(
-            (entry) =>
-              ["venue", "amount", "price", "at"].includes(entry.key) ||
-              (entry.key === "status" && !statusIsActive),
-          )
-        : activeFilterChips.filter((entry) =>
-            ["venue", "at", "quantity", "price", "lockPrice"].includes(
-              entry.key,
-            ),
-          ),
-    [activeFilterChips, statusIsActive, tab],
-  );
+  const activeFilterChips = filterChipsFor(tab);
+  const visibleFilterChips =
+    tab === "orders"
+      ? activeFilterChips.filter(
+          (entry) =>
+            ["venue", "amount", "price", "at"].includes(entry.key) ||
+            (entry.key === "status" && !statusIsActive),
+        )
+      : activeFilterChips.filter((entry) =>
+          ["venue", "at", "quantity", "price", "lockPrice"].includes(entry.key),
+        );
+  function removeAdvanced(entry: (typeof visibleFilterChips)[number]) {
+    activeLink.fix(entry.key === "status" ? "status" : entry.key + "Mode");
+    entry.onRemove();
+  }
   const advancedFilterCount = visibleFilterChips.length;
   const clearActiveFilters = () => {
-    for (const entry of activeFilterChips) {
-      if (entry.key === "account" && activeAccountGlobalLocked) {
-        continue;
+    link.reset();
+    // Inactive order operators can still have operands from the link.
+    setOrderAmountMin("");
+    setOrderAmountMax("");
+    setOrderPriceMin("");
+    setOrderPriceMax("");
+    setOrderAtMin("");
+    setOrderAtMax("");
+    for (const list of ["orders", "trades"] as const) {
+      const account = list === "orders" ? orderAccount : tradeAccount;
+      for (const entry of filterChipsFor(list)) {
+        if (entry.key === "account" && account === globalAccountFilter.account)
+          continue;
+        entry.onRemove();
       }
-      entry.onRemove();
     }
   };
 
@@ -6617,18 +6575,20 @@ export function Orders() {
                 onClick={activeReload}
                 busy={activeLoad.load.state === "loading"}
               />
-              <CsvTransferMenu
-                exports={[
-                  {
-                    entity: tab,
-                    filters: activeExportFilters,
-                    label:
-                      tab === "orders"
-                        ? t("businessCsv.exportOrdersCsv")
-                        : t("businessCsv.exportTradesCsv"),
-                  },
-                ]}
-              />
+              {!linkProblem && (
+                <CsvTransferMenu
+                  exports={[
+                    {
+                      entity: tab,
+                      filters: activeExportFilters,
+                      label:
+                        tab === "orders"
+                          ? t("businessCsv.exportOrdersCsv")
+                          : t("businessCsv.exportTradesCsv"),
+                    },
+                  ]}
+                />
+              )}
             </>
           )}
           {can("signing.keys.public.get") && (
@@ -6661,14 +6621,21 @@ export function Orders() {
       {hasListTab && (
         <Tabs
           value={tab}
-          onValueChange={(value) => setTab(value as TabId)}
+          onValueChange={(value) => {
+            link.fix("tab");
+            setTab(value as TabId);
+          }}
           className="flex flex-col gap-y-[var(--dens-row-gap)]"
         >
           <TabsList aria-label={t("title")}>
             {(["orders", "trades"] as TabId[])
               .filter((tabId) => tabAllowed[tabId])
               .map((tabId) => (
-                <TabsTrigger key={tabId} value={tabId}>
+                <TabsTrigger
+                  key={tabId}
+                  value={tabId}
+                  onClick={() => link.fix("tab")}
+                >
                   {t(`tab.${tabId}`)}
                 </TabsTrigger>
               ))}
@@ -6676,8 +6643,9 @@ export function Orders() {
 
           {/* Filters */}
           <div ref={filterRegionRef}>
+            {linkProblem && <ErrorBanner message={linkProblem} />}
             <FilterBar
-              active={activeFilterChips.length > 0}
+              active={!!linkProblem || activeFilterChips.length > 0}
               activeLabel={tc("filters.active")}
               onClearActive={clearActiveFilters}
               clearActiveLabel={tc("filters.clearAll")}
@@ -6689,7 +6657,7 @@ export function Orders() {
                         key={entry.key}
                         label={entry.label}
                         removeLabel={tc("filters.removeAdvanced")}
-                        onRemove={entry.onRemove}
+                        onRemove={() => removeAdvanced(entry)}
                       />
                     ))}
                     <Button
@@ -6699,7 +6667,7 @@ export function Orders() {
                       className="h-6 text-[0.6875rem]"
                       onClick={() => {
                         for (const entry of visibleFilterChips) {
-                          entry.onRemove();
+                          removeAdvanced(entry);
                         }
                       }}
                     >
@@ -6719,12 +6687,14 @@ export function Orders() {
                     }}
                   />
                   <div className="flex items-end">
-                    <ShareLinkButton
-                      href={shareHref}
-                      title={tc("rowActions.shareFilters")}
-                      copiedTitle={tc("rowActions.copiedLink")}
-                      size={32}
-                    />
+                    {!linkProblem && (
+                      <ShareLinkButton
+                        href={shareHref}
+                        title={tc("rowActions.shareFilters")}
+                        copiedTitle={tc("rowActions.copiedLink")}
+                        size={32}
+                      />
+                    )}
                   </div>
                 </>
               }
@@ -6851,8 +6821,15 @@ export function Orders() {
                   <div className="grid gap-1">
                     <FieldLabel>{t("filter.quickStatusLabel")}</FieldLabel>
                     <Segmented
+                      ariaLabel={t("filter.quickStatusLabel")}
                       value={
-                        statusIsAll ? "all" : statusIsActive ? "active" : ""
+                        activeLink.invalid("status")
+                          ? undefined
+                          : statusIsAll
+                            ? "all"
+                            : statusIsActive
+                              ? "active"
+                              : ""
                       }
                       options={[
                         { value: "all", label: t("filter.quickStatus.all") },
@@ -6873,13 +6850,15 @@ export function Orders() {
                   <div className="grid gap-1">
                     <FieldLabel>{t("filter.sideLabel")}</FieldLabel>
                     <Segmented
-                      value={orderSide}
+                      ariaLabel={t("filter.sideLabel")}
+                      value={activeLink.invalid("side") ? undefined : orderSide}
                       options={[
                         { value: "all", label: t("filter.side.all") },
                         { value: "buy", label: t("filter.side.buy") },
                         { value: "sell", label: t("filter.side.sell") },
                       ]}
                       onChange={(next) => {
+                        if (linkProblem) activeLink.fix("side");
                         setOrderSide(next as "all" | OrderSide);
                         setOrderPage(0);
                       }}
@@ -6888,8 +6867,13 @@ export function Orders() {
                   <div className="grid gap-1">
                     <FieldLabel>{t("filter.sourceAriaLabel")}</FieldLabel>
                     <Select
-                      value={orderSource || "_all"}
+                      value={
+                        activeLink.invalid("source")
+                          ? ""
+                          : orderSource || "_all"
+                      }
                       onValueChange={(value) => {
+                        if (linkProblem) activeLink.fix("source");
                         setOrderSource(value === "_all" ? "" : value);
                         setOrderPage(0);
                       }}
@@ -6898,7 +6882,7 @@ export function Orders() {
                         className="h-8 w-44 text-xs"
                         aria-label={t("filter.sourceAriaLabel")}
                       >
-                        <SelectValue placeholder={t("filter.sourceAll")} />
+                        <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="_all">
@@ -6997,13 +6981,15 @@ export function Orders() {
                   <div className="grid gap-1">
                     <FieldLabel>{t("filter.sideLabel")}</FieldLabel>
                     <Segmented
-                      value={tradeSide}
+                      ariaLabel={t("filter.sideLabel")}
+                      value={activeLink.invalid("side") ? undefined : tradeSide}
                       options={[
                         { value: "all", label: t("filter.side.all") },
                         { value: "buy", label: t("filter.side.buy") },
                         { value: "sell", label: t("filter.side.sell") },
                       ]}
                       onChange={(next) => {
+                        if (linkProblem) activeLink.fix("side");
                         setTradeSide(next as "all" | OrderSide);
                         resetTradePage();
                       }}
@@ -7012,8 +6998,13 @@ export function Orders() {
                   <div className="grid gap-1">
                     <FieldLabel>{t("filter.sourceAriaLabel")}</FieldLabel>
                     <Select
-                      value={tradeSource || "_all"}
+                      value={
+                        activeLink.invalid("source")
+                          ? ""
+                          : tradeSource || "_all"
+                      }
                       onValueChange={(value) => {
+                        if (linkProblem) activeLink.fix("source");
                         setTradeSource(value === "_all" ? "" : value);
                         resetTradePage();
                       }}
@@ -7022,7 +7013,7 @@ export function Orders() {
                         className="h-8 w-44 text-xs"
                         aria-label={t("filter.sourceAriaLabel")}
                       >
-                        <SelectValue placeholder={t("filter.sourceAll")} />
+                        <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="_all">
@@ -7084,6 +7075,7 @@ export function Orders() {
                     <RangeFilterControls
                       label={t("filter.amountLabel")}
                       mode={orderAdvancedDraft.amountMode}
+                      refused={activeLink.invalid("amountMode")}
                       min={orderAdvancedDraft.amountMin}
                       max={orderAdvancedDraft.amountMax}
                       onMode={(value) =>
@@ -7108,6 +7100,7 @@ export function Orders() {
                     <RangeFilterControls
                       label={t("filter.priceLabel")}
                       mode={orderAdvancedDraft.priceMode}
+                      refused={activeLink.invalid("priceMode")}
                       min={orderAdvancedDraft.priceMin}
                       max={orderAdvancedDraft.priceMax}
                       onMode={(value) =>
@@ -7132,6 +7125,7 @@ export function Orders() {
                     <RangeFilterControls
                       label={t("filter.timeLabel")}
                       mode={orderAdvancedDraft.atMode}
+                      refused={activeLink.invalid("atMode")}
                       min={orderAdvancedDraft.atMin}
                       max={orderAdvancedDraft.atMax}
                       inputType="datetime-local"
@@ -7179,7 +7173,8 @@ export function Orders() {
                     <div className="grid gap-1">
                       <FieldLabel>{t("filter.timeLabel")}</FieldLabel>
                       <TimeRangeFilter
-                        operator={tradeAdvancedDraft.atMode}
+                        operator={tradeAdvancedDraft.atMode || tradeAtMode}
+                        refused={tradeAdvancedDraft.atMode === ""}
                         operators={operatorOptions(t, "time")}
                         operatorAriaLabel={t("table.time")}
                         from={tradeAdvancedDraft.atMin}
@@ -7209,7 +7204,10 @@ export function Orders() {
                     <div className="grid gap-1">
                       <FieldLabel>{t("table.qty")}</FieldLabel>
                       <NumberRangeFilter
-                        operator={tradeAdvancedDraft.quantityMode}
+                        operator={
+                          tradeAdvancedDraft.quantityMode || tradeQuantityMode
+                        }
+                        refused={tradeAdvancedDraft.quantityMode === ""}
                         operators={operatorOptions(t, "number")}
                         operatorAriaLabel={t("table.qty")}
                         min={tradeAdvancedDraft.quantityMin}
@@ -7238,7 +7236,10 @@ export function Orders() {
                     <div className="grid gap-1">
                       <FieldLabel>{t("table.price")}</FieldLabel>
                       <NumberRangeFilter
-                        operator={tradeAdvancedDraft.priceMode}
+                        operator={
+                          tradeAdvancedDraft.priceMode || tradePriceMode
+                        }
+                        refused={tradeAdvancedDraft.priceMode === ""}
                         operators={operatorOptions(t, "number")}
                         operatorAriaLabel={t("table.price")}
                         min={tradeAdvancedDraft.priceMin}
@@ -7267,7 +7268,10 @@ export function Orders() {
                     <div className="grid gap-1">
                       <FieldLabel>{t("table.lockPrice")}</FieldLabel>
                       <NumberRangeFilter
-                        operator={tradeAdvancedDraft.lockPriceMode}
+                        operator={
+                          tradeAdvancedDraft.lockPriceMode || tradeLockPriceMode
+                        }
+                        refused={tradeAdvancedDraft.lockPriceMode === ""}
                         operators={operatorOptions(t, "number")}
                         operatorAriaLabel={t("table.lockPrice")}
                         min={tradeAdvancedDraft.lockPriceMin}

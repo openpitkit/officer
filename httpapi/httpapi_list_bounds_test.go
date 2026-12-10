@@ -32,6 +32,7 @@ import (
 
 	"go.openpit.dev/officer/framework/store"
 	httpx "go.openpit.dev/officer/framework/web/httpapi"
+	"go.openpit.dev/openpit/param"
 )
 
 // Source: openapi.yaml - GET list text-filter parameter descriptions.
@@ -430,43 +431,36 @@ func TestListBoundsRejectBeforeRead(t *testing.T) {
 		{
 			name: "balances/held", list: boundsBalances,
 			query:   "heldMode=gte&heldMin=1e29",
-			detail:  "invalid heldMin",
 			pointer: "/heldMin",
 		},
 		{
 			name: "balances/average-entry-price", list: boundsBalances,
 			query:   "averageEntryPriceMode=eq&averageEntryPriceMin=1e29&averageEntryPriceCurrency=USD",
-			detail:  "invalid averageEntryPriceMin",
 			pointer: "/averageEntryPriceMin",
 		},
 		{
 			name: "orders/amount-excess-scale", list: boundsOrders,
 			query:   "amountMode=gte&amountMin=0.00000000000000000000000000001",
-			detail:  "invalid amountMin",
 			pointer: "/amountMin",
 		},
 		{
 			name: "orders/amount", list: boundsOrders,
 			query:   "amountMode=gte&amountMin=1e2147483647",
-			detail:  "invalid amountMin",
 			pointer: "/amountMin",
 		},
 		{
 			name: "orders/price", list: boundsOrders,
 			query:   "priceMode=lt&priceMax=1e2147483647",
-			detail:  "invalid priceMax",
 			pointer: "/priceMax",
 		},
 		{
 			name: "orders/amount-between", list: boundsOrders,
 			query:   "amountMode=between&amountMin=-1e2147483647&amountMax=0e2147483647",
-			detail:  "invalid amountMin",
 			pointer: "/amountMin",
 		},
 		{
 			name: "orders/amount-zero-exponent", list: boundsOrders,
 			query:   "amountMode=gte&amountMin=0e2147483647",
-			detail:  "invalid amountMin",
 			pointer: "/amountMin",
 		},
 		{
@@ -482,31 +476,26 @@ func TestListBoundsRejectBeforeRead(t *testing.T) {
 		{
 			name: "trades/quantity", list: boundsTrades,
 			query:   "quantityMode=gte&quantityMin=1e2147483647",
-			detail:  "invalid quantityMin",
 			pointer: "/quantityMin",
 		},
 		{
 			name: "trades/price", list: boundsTrades,
 			query:   "priceMode=eq&priceMin=1e2147483647",
-			detail:  "invalid priceMin",
 			pointer: "/priceMin",
 		},
 		{
 			name: "trades/lock-price", list: boundsTrades,
 			query:   "lockPriceMode=gte&lockPriceMin=1e2147483647",
-			detail:  "invalid lockPriceMin",
 			pointer: "/lockPriceMin",
 		},
 		{
 			name: "trades/lock-price-between", list: boundsTrades,
 			query:   "lockPriceMode=between&lockPriceMin=1&lockPriceMax=1e2147483647",
-			detail:  "invalid lockPriceMax",
 			pointer: "/lockPriceMax",
 		},
 		{
 			name: "trades/quantity-length", list: boundsTrades,
 			query:   "quantityMode=lte&quantityMax=" + decimal65,
-			detail:  "invalid quantityMax",
 			pointer: "/quantityMax",
 		},
 		{
@@ -517,13 +506,11 @@ func TestListBoundsRejectBeforeRead(t *testing.T) {
 		{
 			name: "accounts/pnl", list: boundsAccounts,
 			query:   "pnlMode=gte&pnlMin=1e2147483647&pnlCurrency=USD",
-			detail:  "invalid pnlMin",
 			pointer: "/pnlMin",
 		},
 		{
 			name: "accounts/pnl-between", list: boundsAccounts,
 			query:   "pnlMode=between&pnlMin=1e-2147483648&pnlMax=1e2147483647&pnlCurrency=USD",
-			detail:  "invalid pnlMin",
 			pointer: "/pnlMin",
 		},
 		{
@@ -561,6 +548,23 @@ func TestListBoundsRejectBeforeRead(t *testing.T) {
 				t.Fatalf("status = %d, want 422: %s", rec.Code, rec.Body.String())
 			}
 			problem := validationProblem(t, rec.Body.Bytes())
+			if tc.pointer != "" && tc.detail == "" {
+				query, err := url.ParseQuery(tc.query)
+				if err != nil {
+					t.Fatal(err)
+				}
+				key := strings.TrimPrefix(tc.pointer, "/")
+				value := query.Get(key)
+				if value == decimal65 {
+					tc.detail = key + ": 65 code points, at most 64: invalid"
+				} else {
+					_, reason := param.NewPnlFromString(value)
+					tc.detail = fmt.Sprintf("%s: %q is not a valid decimal: %v: invalid", key, value, reason)
+				}
+				if problem.Errors[0].Constraint != "decimal" {
+					t.Errorf("constraint = %q, want decimal", problem.Errors[0].Constraint)
+				}
+			}
 			if problem.Detail != tc.detail || problem.Errors[0].Pointer != tc.pointer {
 				t.Fatalf("problem = %+v, want validation at %q with detail %q",
 					problem, tc.pointer, tc.detail)
@@ -700,5 +704,31 @@ func TestListBoundsAcceptAtBounds(t *testing.T) {
 			}
 			tc.check(t, svc)
 		})
+	}
+}
+
+func TestOpenAPIListDecimalBounds(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		list   boundsList
+		fields []string
+	}{
+		{boundsAccounts, []string{"pnl"}},
+		{boundsBalances, []string{"available", "held", "incoming", "averageEntryPrice", "realizedPnl"}},
+		{boundsOrders, []string{"amount", "price"}},
+		{boundsTrades, []string{"quantity", "price", "lockPrice"}},
+	} {
+		for _, field := range tc.fields {
+			for _, suffix := range []string{"Min", "Max"} {
+				name := field + suffix
+				block := openAPIListParameter(t, strings.TrimPrefix(tc.list.path, "/api/v1"), name)
+				description := openAPIParameterField(t, block, "description")
+				for _, term := range []string{"plain notation", "no exponent", "64 characters", "28 fractional digits", "trailing zeros", "79228162514264337593543950335"} {
+					if !strings.Contains(description, term) {
+						t.Errorf("%s %s omits %q", tc.list.path, name, term)
+					}
+				}
+			}
+		}
 	}
 }

@@ -1347,6 +1347,7 @@ describe("trading client", () => {
 
   it.each([
     { Level: "error" },
+    { level: "critical" },
     { level: "" },
     { level: "error", actions: [{ Type: "open_docs" }] },
   ])(
@@ -4878,6 +4879,36 @@ describe("backup client", () => {
 });
 
 describe("market-data client settings payloads", () => {
+  it("rejects an unknown market-data diagnostic level", async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      jsonResponse({
+        marketData: {
+          providers: [],
+          instances: [
+            {
+              id: "ib-1",
+              provider: "ib",
+              label: "IB Gateway",
+              enabled: true,
+              instruments: [],
+              diagnostics: [
+                {
+                  level: "critical",
+                  code: "feed",
+                  kind: "provider",
+                  title: "Unavailable",
+                  detail: "No access",
+                  at: "2026-10-13T08:00:00Z",
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    );
+    await expect(api().fetchMarketData()).rejects.toThrow(/diagnostic/i);
+  });
+
   it("normalizes the synthetic inverse flag to a required boolean", async () => {
     vi.mocked(fetch).mockResolvedValue(
       jsonResponse({

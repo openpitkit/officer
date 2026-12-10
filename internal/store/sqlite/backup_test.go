@@ -3188,11 +3188,11 @@ func TestBackupRestoreRejectsInvalidOrderLeavesAndRollsBack(t *testing.T) {
 	_, err := rs.RestoreBackup(ctx, archive, backup.RestoreOptions{
 		Scope: scope, Mode: backup.RestoreModeOverwrite,
 	})
-	if err == nil {
-		t.Fatal("RestoreBackup succeeded, want invalid leaves error")
+	if !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("restore leaves = %v, want ErrInvalid", err)
 	}
 	for _, want := range []string{
-		string(backup.SectionActivityHistory), badID.String(), "leaves", "plain decimal",
+		string(backup.SectionActivityHistory), badID.String(), "leaves", "valid decimal",
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("RestoreBackup error = %q, want context %q", err, want)
@@ -6162,4 +6162,89 @@ func auditHasExternalID(got, want []domain.AuditRow) bool {
 		}
 	}
 	return true
+}
+
+func TestBackupActivityDecimals(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	_, rs := newRealmStore(t, domain.DefaultRealm)
+	seedRealm(t, ctx, rs)
+	scope := backup.Scope{Sections: []backup.Section{backup.SectionActivityHistory}}
+	before := snapshotBackupData(t, ctx, rs)
+	// Give each corruption its own copy without exporting the whole database.
+	seed, err := json.Marshal(backup.Data{
+		Adjustments: before.Adjustments, Orders: before.Orders,
+		OrderEvents: before.OrderEvents, Trades: before.Trades,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []backup.RestoreMode{backup.RestoreModeOverwrite, backup.RestoreModeInsertMissing} {
+		for _, bad := range []string{strings.Repeat("0", 64) + "1", "1e2", "0." + strings.Repeat("0", 29)} {
+			for _, field := range []string{
+				"amount", "price", "trade.quantity", "trade.price", "trade.lock", "trade.commission",
+				"adjustment", "bound", "outcome", "flat.fill", "nested.fill", "flat.fee", "nested.fee",
+			} {
+				t.Run(string(mode)+"/"+field+"/"+bad, func(t *testing.T) {
+					var data backup.Data
+					if err := json.Unmarshal(seed, &data); err != nil {
+						t.Fatal(err)
+					}
+					order := data.Orders[0]
+					order.Order.ExternalID = mustExternalID(t)
+					data.Orders = append([]backup.OrderRecord{order}, data.Orders...)
+					fresh := data.Adjustments[0]
+					fresh.ExternalID = mustExternalID(t)
+					data.Adjustments = append([]domain.AccountAdjustmentRecord{fresh}, data.Adjustments...)
+					adj := &data.Adjustments[1]
+					payload := &data.OrderEvents[0].Payload
+					payload.Commission = &domain.Commission{Currency: "USD", Amount: "1"}
+					payload.ExecutionReport = &domain.ExecutionReportRequest{
+						FillQuantity: payload.FillQuantity, FillPrice: payload.FillPrice,
+						Commission: &domain.Commission{Currency: "USD", Amount: "1"},
+					}
+					switch field {
+					case "amount":
+						data.Orders[1].Order.AmountValue = bad
+					case "price":
+						data.Orders[1].Order.Price = bad
+					case "trade.quantity":
+						data.Trades[0].Quantity = bad
+					case "trade.price":
+						data.Trades[0].Price = bad
+					case "trade.lock":
+						data.Trades[0].LockPrice = bad
+					case "trade.commission":
+						data.Trades[0].Commission.Amount = bad
+					case "adjustment":
+						adj.Request.Held = &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: bad}
+					case "bound":
+						adj.Request.IncomingBounds = &domain.AdjustmentBounds{Upper: bad}
+					case "outcome":
+						outcome := *adj.Accepted
+						outcome.RealizedPnlResult = bad
+						adj.Accepted = &outcome
+					case "flat.fill":
+						payload.FillPrice = bad
+					case "nested.fill":
+						payload.ExecutionReport.FillPrice = bad
+					case "flat.fee":
+						payload.Commission.Amount = bad
+					case "nested.fee":
+						payload.ExecutionReport.Commission.Amount = bad
+					}
+					archive := backup.NewArchive(time.Now().UTC(), "test", backup.RealmLabel{Code: string(domain.DefaultRealm)},
+						scope, data, backup.CredentialFormPlaintext)
+					_, err := rs.RestoreBackup(ctx, archive, backup.RestoreOptions{Scope: scope, Mode: mode})
+					if !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "at most 64") && !strings.Contains(err.Error(), "valid decimal") {
+						t.Errorf("%s restore = %v, want decimal validation", field, err)
+					}
+				})
+			}
+		}
+	}
+	// Adjustments restore before orders. Both sentinels must roll back.
+	if !reflect.DeepEqual(before, snapshotBackupData(t, ctx, rs)) {
+		t.Fatal("activity changed after failed restore")
+	}
 }

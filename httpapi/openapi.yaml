@@ -925,12 +925,12 @@ paths:
           in: query
           schema:
             type: string
-          description: Exact decimal lower bound for account P&L.
+          description: Exact decimal lower bound for account P&L. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: pnlMax
           in: query
           schema:
             type: string
-          description: Exact decimal upper bound for account P&L.
+          description: Exact decimal upper bound for account P&L. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: pnlCurrency
           in: query
           schema:
@@ -2415,12 +2415,12 @@ paths:
           in: query
           schema:
             type: string
-          description: Exact decimal lower bound for available amount.
+          description: Exact decimal lower bound for available amount. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: availableMax
           in: query
           schema:
             type: string
-          description: Exact decimal upper bound for available amount.
+          description: Exact decimal upper bound for available amount. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: heldMode
           in: query
           schema:
@@ -2432,12 +2432,12 @@ paths:
           in: query
           schema:
             type: string
-          description: Exact decimal lower bound for held amount.
+          description: Exact decimal lower bound for held amount. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: heldMax
           in: query
           schema:
             type: string
-          description: Exact decimal upper bound for held amount.
+          description: Exact decimal upper bound for held amount. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: incomingMode
           in: query
           schema:
@@ -2449,12 +2449,12 @@ paths:
           in: query
           schema:
             type: string
-          description: Exact decimal lower bound for incoming amount.
+          description: Exact decimal lower bound for incoming amount. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: incomingMax
           in: query
           schema:
             type: string
-          description: Exact decimal upper bound for incoming amount.
+          description: Exact decimal upper bound for incoming amount. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: averageEntryPriceMode
           in: query
           schema:
@@ -2466,12 +2466,12 @@ paths:
           in: query
           schema:
             type: string
-          description: Exact decimal lower bound for average entry price.
+          description: Exact decimal lower bound for average entry price. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: averageEntryPriceMax
           in: query
           schema:
             type: string
-          description: Exact decimal upper bound for average entry price.
+          description: Exact decimal upper bound for average entry price. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: averageEntryPriceCurrency
           in: query
           schema:
@@ -2494,12 +2494,12 @@ paths:
           in: query
           schema:
             type: string
-          description: Exact decimal lower bound for realized P&L.
+          description: Exact decimal lower bound for realized P&L. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: realizedPnlMax
           in: query
           schema:
             type: string
-          description: Exact decimal upper bound for realized P&L.
+          description: Exact decimal upper bound for realized P&L. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: realizedPnlCurrency
           in: query
           schema:
@@ -2755,12 +2755,12 @@ paths:
           in: query
           schema:
             type: string
-          description: Exact decimal lower bound for order amount.
+          description: Exact decimal lower bound for order amount. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: amountMax
           in: query
           schema:
             type: string
-          description: Exact decimal upper bound for order amount.
+          description: Exact decimal upper bound for order amount. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: priceMode
           in: query
           schema:
@@ -2772,12 +2772,12 @@ paths:
           in: query
           schema:
             type: string
-          description: Exact decimal lower bound for order price.
+          description: Exact decimal lower bound for order price. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: priceMax
           in: query
           schema:
             type: string
-          description: Exact decimal upper bound for order price.
+          description: Exact decimal upper bound for order price. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: atMode
           in: query
           schema:
@@ -3284,12 +3284,12 @@ paths:
           in: query
           schema:
             type: string
-          description: Exact decimal lower bound for trade quantity.
+          description: Exact decimal lower bound for trade quantity. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: quantityMax
           in: query
           schema:
             type: string
-          description: Exact decimal upper bound for trade quantity.
+          description: Exact decimal upper bound for trade quantity. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: priceMode
           in: query
           schema:
@@ -3301,12 +3301,12 @@ paths:
           in: query
           schema:
             type: string
-          description: Exact decimal lower bound for trade price.
+          description: Exact decimal lower bound for trade price. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: priceMax
           in: query
           schema:
             type: string
-          description: Exact decimal upper bound for trade price.
+          description: Exact decimal upper bound for trade price. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: lockPriceMode
           in: query
           schema:
@@ -3318,12 +3318,12 @@ paths:
           in: query
           schema:
             type: string
-          description: Exact decimal lower bound for trade lock price.
+          description: Exact decimal lower bound for trade lock price. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: lockPriceMax
           in: query
           schema:
             type: string
-          description: Exact decimal upper bound for trade lock price.
+          description: Exact decimal upper bound for trade lock price. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: sort
           in: query
           schema:
@@ -11343,7 +11343,7 @@ components:
       properties:
         level:
           type: string
-          description: Severity level (e.g. `info`, `warn`, `error`).
+          enum: [info, warn, error]
         code:
           type: string
           description: Machine-readable diagnostic code.

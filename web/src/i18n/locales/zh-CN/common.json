@@ -6,7 +6,8 @@
     "description": "资产 {{asset}} 不存在。是否创建并继续？",
     "confirm": "创建资产"
   },
-  "unknownLinkFilter": "链接中有未知筛选条件。请检查参数 {{name}}，然后重新打开链接。",
+  "unknownLinkFilter": "链接中有未知筛选条件。请检查参数 {{name}} 或清除所有筛选条件。",
+  "repeatedLinkFilter": "筛选条件 {{name}} 重复出现。请选择一个值或清除所有筛选条件。",
   "videoGuide": {
     "title": "了解本节的使用方法",
     "link": "视频：{{name}}",

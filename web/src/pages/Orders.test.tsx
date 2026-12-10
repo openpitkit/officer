@@ -31,7 +31,13 @@ import {
   renderWithApi as render,
   type RenderWithApiOptions,
 } from "@/test/apiClient";
-import { filterSetShare, shareLinkParams } from "@/test/pageHelpers";
+import {
+  chooseDialogOption,
+  confirmRefusedSegment,
+  filterSetShare,
+  shareLinkParams,
+  reopenFilterLink,
+} from "@/test/pageHelpers";
 import { holdPolling } from "@/test/polling";
 import { I18nextProvider } from "react-i18next";
 import { Link, MemoryRouter, useLocation } from "react-router-dom";
@@ -361,7 +367,7 @@ function renderOrders(
   apiOverrides?: Partial<OfficerApi>,
   options: Pick<RenderWithApiOptions, "auth" | "persistGlobalAccount"> = {},
 ) {
-  render(
+  return render(
     <I18nextProvider i18n={i18n}>
       <ThemeProvider storageKey="pit-test-theme" defaultMode="light">
         <DisplayPreferencesProvider
@@ -789,20 +795,12 @@ async function enablePaperSending(
 async function chooseTimeInForce(
   user: ReturnType<typeof userEvent.setup>,
   dialog: HTMLElement,
-  option: string,
+  option: string | RegExp,
 ) {
-  const focusSpy = vi
-    .spyOn(HTMLElement.prototype, "focus")
-    .mockImplementation(() => {});
-  try {
-    const select = await within(dialog).findByRole("combobox", {
-      name: "Time in force",
-    });
-    await user.click(select);
-    await user.click(await screen.findByRole("option", { name: option }));
-  } finally {
-    focusSpy.mockRestore();
-  }
+  const select = await within(dialog).findByRole("combobox", {
+    name: "Time in force",
+  });
+  await chooseDialogOption(user, select, option);
 }
 
 describe("Orders status filter", () => {
@@ -2784,12 +2782,11 @@ describe("Execution report leaves contract", () => {
     user: ReturnType<typeof userEvent.setup>,
     label: string,
   ) {
-    const focusSpy = vi
-      .spyOn(HTMLElement.prototype, "focus")
-      .mockImplementation(() => {});
-    await user.click(screen.getByLabelText("Target status"));
-    await user.click(screen.getByRole("option", { name: label }));
-    focusSpy.mockRestore();
+    await chooseDialogOption(
+      user,
+      screen.getByLabelText("Target status"),
+      label,
+    );
   }
 
   it.each([
@@ -4141,22 +4138,12 @@ describe("Orders venue sending", () => {
       expect(submit).toBeDisabled();
       await user.click(submit);
       expect(sendPaperOrderMock).not.toHaveBeenCalled();
-      const focusSpy = vi
-        .spyOn(HTMLElement.prototype, "focus")
-        .mockImplementation(() => {});
-      try {
-        await user.click(select);
-        expect(
-          (await screen.findAllByRole("option")).map(
-            (option) => option.textContent,
-          ),
-        ).toEqual(["CNC - delivery", "MIS - intraday"]);
-        await user.click(
-          screen.getByRole("option", { name: "CNC - delivery" }),
-        );
-      } finally {
-        focusSpy.mockRestore();
-      }
+      await chooseDialogOption(user, select, "CNC - delivery", (options) => {
+        expect(options.map((option) => option.textContent)).toEqual([
+          "CNC - delivery",
+          "MIS - intraday",
+        ]);
+      });
       expect(submit).toBeEnabled();
       await user.click(submit);
       await waitFor(() =>
@@ -4440,21 +4427,13 @@ describe("Orders venue sending", () => {
             within(dialog).getByRole("link", { name: "About time in force" }),
           ).toHaveAttribute("href", docsUrl);
 
-          const focusSpy = vi
-            .spyOn(HTMLElement.prototype, "focus")
-            .mockImplementation(() => {});
-          try {
-            await user.click(select);
-            const options = await screen.findAllByRole("option");
+          await chooseDialogOption(user, select, label, (options) => {
             expect(options.map((option) => option.textContent)).toEqual([
               "GTC - Good till cancelled",
               "IOC - Immediate or cancel",
               "FOK - Fill or kill",
             ]);
-            await user.click(screen.getByRole("option", { name: label }));
-          } finally {
-            focusSpy.mockRestore();
-          }
+          });
           expect(submit).toBeEnabled();
           await user.click(submit);
           await waitFor(() =>
@@ -4649,21 +4628,16 @@ describe("Orders venue sending", () => {
       name: "Submit PAPER order",
     });
     expect(submit).toBeDisabled();
-    const focusSpy = vi
-      .spyOn(HTMLElement.prototype, "focus")
-      .mockImplementation(() => {});
-    try {
-      await user.click(select);
-      const options = await screen.findAllByRole("option");
-      expect(options.map((option) => option.textContent)).toEqual([
-        "IOC - Immediate or cancel",
-      ]);
-      await user.click(
-        screen.getByRole("option", { name: "IOC - Immediate or cancel" }),
-      );
-    } finally {
-      focusSpy.mockRestore();
-    }
+    await chooseDialogOption(
+      user,
+      select,
+      "IOC - Immediate or cancel",
+      (options) => {
+        expect(options.map((option) => option.textContent)).toEqual([
+          "IOC - Immediate or cancel",
+        ]);
+      },
+    );
     expect(submit).toBeEnabled();
     await user.click(submit);
     await waitFor(() =>
@@ -4754,24 +4728,18 @@ describe("Orders venue sending", () => {
       name: "Submit PAPER order",
     });
     expect(submit).toBeDisabled();
-    const focusSpy = vi
-      .spyOn(HTMLElement.prototype, "focus")
-      .mockImplementation(() => {});
-    try {
-      await user.click(tif);
-      expect(
-        screen.getAllByRole("option").map((option) => option.textContent),
-      ).toEqual([
-        "DAY - Day",
-        "GTC - Good till cancelled",
-        "IOC - Immediate or cancel",
-      ]);
-      await user.click(
-        screen.getByRole("option", { name: "IOC - Immediate or cancel" }),
-      );
-    } finally {
-      focusSpy.mockRestore();
-    }
+    await chooseDialogOption(
+      user,
+      tif,
+      "IOC - Immediate or cancel",
+      (options) => {
+        expect(options.map((option) => option.textContent)).toEqual([
+          "DAY - Day",
+          "GTC - Good till cancelled",
+          "IOC - Immediate or cancel",
+        ]);
+      },
+    );
     expect(submit).toBeEnabled();
     await user.click(submit);
     expect(sendPaperOrderMock).toHaveBeenCalledWith(
@@ -4799,24 +4767,12 @@ describe("Orders venue sending", () => {
     const target = await within(dialog).findByRole("combobox", {
       name: "Target",
     });
-    const focusSpy = vi
-      .spyOn(HTMLElement.prototype, "focus")
-      .mockImplementation(() => {});
-    try {
-      await user.click(target);
-      await user.click(screen.getByRole("option", { name: /Primary Alpaca/ }));
-      await user.click(
-        await within(dialog).findByRole("combobox", { name: "Time in force" }),
-      );
-      await user.click(screen.getByRole("option", { name: /^OPG/ }));
-      expect(
-        within(dialog).getByRole("button", { name: "Submit PAPER order" }),
-      ).toBeEnabled();
-      await user.click(target);
-      await user.click(screen.getByRole("option", { name: /IB paper/ }));
-    } finally {
-      focusSpy.mockRestore();
-    }
+    await chooseDialogOption(user, target, /Primary Alpaca/);
+    await chooseTimeInForce(user, dialog, /^OPG/);
+    expect(
+      within(dialog).getByRole("button", { name: "Submit PAPER order" }),
+    ).toBeEnabled();
+    await chooseDialogOption(user, target, /IB paper/);
     expect(
       within(dialog).getByRole("combobox", { name: "Time in force" }),
     ).toHaveTextContent("Choose time in force");
@@ -5388,24 +5344,19 @@ describe("Orders venue sending", () => {
       within(dialog).getByRole("button", { name: "Submit PAPER order" }),
     ).toBeDisabled();
 
-    const focusSpy = vi
-      .spyOn(HTMLElement.prototype, "focus")
-      .mockImplementation(() => {});
-    try {
-      await user.click(target);
-      const targets = await screen.findByRole("listbox");
-      const primary = within(targets).getByRole("option", {
-        name: /Primary Alpaca.*PA-1/,
-      });
-      const secondary = within(targets).getByRole("option", {
-        name: /Secondary Alpaca.*PA-2/,
-      });
-      expect(primary).toHaveAttribute("data-state", "unchecked");
-      expect(secondary).toHaveAttribute("data-state", "unchecked");
-      await user.click(secondary);
-    } finally {
-      focusSpy.mockRestore();
-    }
+    await chooseDialogOption(
+      user,
+      target,
+      /Secondary Alpaca.*PA-2/,
+      (_, secondary) => {
+        const targets = screen.getByRole("listbox");
+        const primary = within(targets).getByRole("option", {
+          name: /Primary Alpaca.*PA-1/,
+        });
+        expect(primary).toHaveAttribute("data-state", "unchecked");
+        expect(secondary).toHaveAttribute("data-state", "unchecked");
+      },
+    );
     expect(target).toHaveTextContent(/Secondary Alpaca.*PA-2/);
     await chooseTimeInForce(user, dialog, "GTC - Good till cancelled");
     expect(
@@ -5482,23 +5433,18 @@ describe("Orders venue sending", () => {
     const target = await within(dialog).findByRole("combobox", {
       name: "Target",
     });
-    const focusSpy = vi
-      .spyOn(HTMLElement.prototype, "focus")
-      .mockImplementation(() => {});
-    try {
-      await user.click(target);
-      const targets = await screen.findByRole("listbox");
-      expect(
-        within(targets).getByRole("option", { name: /Primary Alpaca/ }),
-      ).not.toHaveTextContent("Degraded");
-      const degraded = within(targets).getByRole("option", {
-        name: /Degraded Alpaca.*PA-2.*Degraded: Trade updates refused/,
-      });
-      expect(degraded).not.toHaveAttribute("data-disabled");
-      await user.click(degraded);
-    } finally {
-      focusSpy.mockRestore();
-    }
+    await chooseDialogOption(
+      user,
+      target,
+      /Degraded Alpaca.*PA-2.*Degraded: Trade updates refused/,
+      (_, degraded) => {
+        const targets = screen.getByRole("listbox");
+        expect(
+          within(targets).getByRole("option", { name: /Primary Alpaca/ }),
+        ).not.toHaveTextContent("Degraded");
+        expect(degraded).not.toHaveAttribute("data-disabled");
+      },
+    );
     expect(target).toHaveTextContent(
       /Degraded Alpaca.*Degraded: Trade updates refused/,
     );
@@ -8707,3 +8653,303 @@ describe("Orders split rights", () => {
     ).not.toBeInTheDocument();
   });
 });
+
+it.each(["side=no", "status=filled,bogus", "amountMode=eq", "atMode=bad"])(
+  "blocks orders for %s until reset",
+  async (query) => {
+    const user = userEvent.setup();
+    renderOrders("/orders?" + query);
+    expect(
+      await screen.findByText(/Unknown filter in this link/),
+    ).toBeVisible();
+    expect(useOrdersMock.mock.calls.at(-1)?.[1]).toBe(false);
+    await user.click(
+      screen.getByRole("button", { name: /clear all filters/i }),
+    );
+    expect(screen.queryByText(/Unknown filter in this link/)).toBeNull();
+    expect(useOrdersMock.mock.calls.at(-1)?.[1]).toBe(true);
+  },
+);
+
+it.each([
+  "side=no",
+  "atMode=bad",
+  "quantityMode=greater_than",
+  "priceMode=bad",
+  "lockPriceMode=bad",
+])("blocks orders?tab=trades for %s until reset", async (query) => {
+  const user = userEvent.setup();
+  renderOrders("/orders?tab=trades&" + query);
+  expect(await screen.findByText(/Unknown filter in this link/)).toBeVisible();
+  expect(useTradesMock.mock.calls.at(-1)?.[1]).toBe(false);
+  await user.click(screen.getByRole("button", { name: /clear all filters/i }));
+  expect(screen.queryByText(/Unknown filter in this link/)).toBeNull();
+  expect(useTradesMock.mock.calls.at(-1)?.[1]).toBe(true);
+});
+
+it("link recovery keeps an Orders time range out of Trades", async () => {
+  const user = userEvent.setup();
+  const atMin = "2026-01-01T00:00";
+  renderOrders("/orders?atMode=greater_than&atMin=" + atMin);
+  expect(lastOrderFilters()).toMatchObject({
+    atMode: "greater_than",
+    atMin: new Date(atMin).toISOString(),
+  });
+  expect(useTradesMock.mock.calls.at(-1)?.[1]).toBe(true);
+  expect(lastTradeFilters()).not.toHaveProperty("atMin");
+  expect(shareLinkParams(filterSetShare("link")).get("atMode")).toBe(
+    "greater_than",
+  );
+  await user.click(screen.getByRole("tab", { name: "Trades" }));
+  const shared = shareLinkParams(filterSetShare("link"));
+  expect(shared.has("atMode")).toBe(false);
+  expect(shared.has("atMin")).toBe(false);
+});
+
+it("link recovery keeps a Trades price range out of Orders", async () => {
+  const user = userEvent.setup();
+  renderOrders("/orders?tab=trades&priceMode=gt&priceMin=10");
+  expect(lastTradeFilters()).toMatchObject({ priceMode: "gt", priceMin: "10" });
+  expect(useOrdersMock.mock.calls.at(-1)?.[1]).toBe(true);
+  expect(shareLinkParams(filterSetShare("link")).get("priceMode")).toBe("gt");
+  await user.click(screen.getByRole("tab", { name: "Orders" }));
+  expect(lastOrderFilters()).not.toHaveProperty("priceMode");
+  const shared = shareLinkParams(filterSetShare("link"));
+  expect(shared.has("priceMode")).toBe(false);
+  expect(shared.has("priceMin")).toBe(false);
+});
+
+it.each([
+  ["at", "Time", "2026-01-01T12:00"],
+  ["quantity", "Qty", "10"],
+  ["price", "Price", "10"],
+  ["lockPrice", "Order lock price", "10"],
+])("lets Trades confirm a refused %s operator", async (key, name, min) => {
+  const user = userEvent.setup();
+  renderOrders(`/orders?tab=trades&${key}Mode=bogus&${key}Min=${min}`);
+  expect(useTradesMock.mock.calls.at(-1)?.[1]).toBe(false);
+  await user.click(screen.getByRole("button", { name: /more filters/i }));
+  const dialog = within(screen.getByRole("dialog"));
+  const operator = dialog.getByRole("combobox", { name });
+  expect(operator.textContent).toBe("");
+  const time = key === "at";
+  await chooseDialogOption(user, operator, time ? /after/i : /Equals/);
+  await user.click(
+    dialog.getByRole("button", { name: /apply advanced filter/i }),
+  );
+  expect(useTradesMock.mock.calls.at(-1)?.[1]).toBe(true);
+  expect(lastTradeFilters()).toMatchObject({
+    [key + "Mode"]: time ? "after" : "eq",
+    [key + "Min"]: time ? new Date(min).toISOString() : min,
+  });
+  if (key === "price" || time)
+    expect(useOrdersMock.mock.calls.at(-1)?.[1]).toBe(false);
+  expect(filterSetShare("link")).toBeVisible();
+});
+
+it("link recovery seeds both price ranges before and after a tab switch", async () => {
+  const user = userEvent.setup();
+  renderOrders("/orders?priceMode=between&priceMin=10&priceMax=20");
+  const range = { priceMode: "between", priceMin: "10", priceMax: "20" };
+  expect(lastOrderFilters()).toMatchObject(range);
+  expect(lastTradeFilters()).toMatchObject(range);
+  await user.click(screen.getByRole("tab", { name: /^trades$/i }));
+  expect(lastTradeFilters()).toMatchObject(range);
+  expect(useTradesMock.mock.calls.at(-1)?.[1]).toBe(true);
+});
+
+it("link recovery blocks both price readers and clears both tabs", async () => {
+  const user = userEvent.setup();
+  renderOrders("/orders?priceMode=bad&priceMin=10&side=no");
+  expect(useOrdersMock.mock.calls.at(-1)?.[1]).toBe(false);
+  expect(useTradesMock.mock.calls.at(-1)?.[1]).toBe(false);
+  await user.click(screen.getByRole("tab", { name: /^trades$/i }));
+  expect(screen.getByText(/Unknown filter in this link/)).toHaveTextContent(
+    "priceMode",
+  );
+  await user.click(screen.getByRole("button", { name: /clear all filters/i }));
+  expect(useOrdersMock.mock.calls.at(-1)?.[1]).toBe(true);
+  expect(useTradesMock.mock.calls.at(-1)?.[1]).toBe(true);
+  await user.click(screen.getByRole("tab", { name: /^orders$/i }));
+  expect(screen.queryByText(/Unknown filter in this link/)).toBeNull();
+});
+
+it("keeps the pinned account on both tabs when clearing a refused link", async () => {
+  const user = userEvent.setup();
+  localStorage.setItem("pit-officer-global-account-filter", "desk-alpha");
+  renderOrders("/orders?side=bad", undefined, undefined, {
+    persistGlobalAccount: true,
+  });
+  await user.click(screen.getByRole("button", { name: /clear all filters/i }));
+  expect(lastOrderFilters()?.account).toBe("desk-alpha");
+  expect(lastTradeFilters()?.account).toBe("desk-alpha");
+});
+
+it("link recovery clears a refused trade operand before the first poll", async () => {
+  const user = userEvent.setup();
+  renderOrders("/orders?tab=trades&quantityMode=bad&quantityMin=7");
+  await user.click(screen.getByRole("button", { name: /clear all filters/i }));
+  const first = useTradesMock.mock.calls.find(([, enabled]) => enabled);
+  expect(first?.[0]).not.toHaveProperty("quantityMin");
+  expect(first?.[0]).not.toHaveProperty("quantityMode");
+});
+
+it.each([
+  ["trades", "priceMode=bad&priceMin=10", "priceMode"],
+  ["orders", "status=filled,bogus", "status"],
+])(
+  "link recovery keeps an untouched %s filter blocked on apply",
+  async (tab, query, name) => {
+    const user = userEvent.setup();
+    renderOrders("/orders?tab=" + tab + "&" + query);
+    await user.click(screen.getByRole("button", { name: /more filters/i }));
+    const dialog = within(screen.getByRole("dialog"));
+    await user.type(dialog.getAllByPlaceholderText("Value")[0], "2");
+    await user.click(
+      dialog.getByRole("button", { name: /apply advanced filter/i }),
+    );
+    const list = tab === "orders" ? useOrdersMock : useTradesMock;
+    expect(list.mock.calls.at(-1)?.[1]).toBe(false);
+    expect(screen.getByText(/Unknown filter in this link/)).toHaveTextContent(
+      name,
+    );
+  },
+);
+
+it("link recovery accepts a click on the selected Orders tab", async () => {
+  const user = userEvent.setup();
+  renderOrders("/orders?tab=bogus");
+  expect(useOrdersMock.mock.calls.at(-1)?.[1]).toBe(false);
+  await user.click(screen.getByRole("tab", { name: "Orders" }));
+  expect(useOrdersMock.mock.calls.at(-1)?.[1]).toBe(true);
+  expect(screen.queryByText(/Unknown filter in this link/)).toBeNull();
+});
+
+it("link recovery clears only the tab issue on valid tab selection", async () => {
+  const user = userEvent.setup();
+  renderOrders("/orders?tab=bad&side=no");
+  const warning = screen.getByText(/Unknown filter in this link/);
+  expect(warning).toHaveTextContent("side");
+  expect(warning).toHaveTextContent("tab");
+  await user.click(screen.getByRole("tab", { name: /^trades$/i }));
+  expect(screen.getByText(/Unknown filter in this link/)).not.toHaveTextContent(
+    "tab",
+  );
+  expect(useTradesMock.mock.calls.at(-1)?.[1]).toBe(false);
+});
+
+it("link recovery ignores order-card navigation after an edit", async () => {
+  const user = userEvent.setup();
+  renderOrders(
+    "/orders?side=no",
+    <Link to="?side=no&order=ord-alpha-1">Open card</Link>,
+  );
+  await user.click(screen.getByRole("button", { name: /clear all filters/i }));
+  await user.click(screen.getByText("Open card"));
+  expect(useOrdersMock.mock.calls.at(-1)?.[1]).toBe(true);
+});
+
+it("link recovery withholds sharing until reset", async () => {
+  const user = userEvent.setup();
+  renderOrders("/orders?status=filled,bogus");
+  const share = () =>
+    screen.queryByRole("link", {
+      name: /copy a link to the current filter set/i,
+    });
+  expect(share()).toBeNull();
+  await user.click(screen.getByRole("button", { name: /clear all filters/i }));
+  expect(share()).toBeVisible();
+});
+
+it("link recovery scopes a refused price operator to each consumer", async () => {
+  const user = userEvent.setup();
+  renderOrders("/orders?tab=trades&priceMode=bad&priceMin=10");
+  expect(useOrdersMock.mock.calls.at(-1)?.[1]).toBe(false);
+  expect(useTradesMock.mock.calls.at(-1)?.[1]).toBe(false);
+  await user.click(
+    screen.getByRole("button", { name: "Remove advanced filter" }),
+  );
+  expect(useTradesMock.mock.calls.at(-1)?.[1]).toBe(true);
+  expect(lastTradeFilters()).not.toHaveProperty("priceMin");
+  expect(useOrdersMock.mock.calls.at(-1)?.[1]).toBe(false);
+  await user.click(screen.getByRole("tab", { name: "Orders" }));
+  expect(screen.getByText(/Unknown filter in this link/)).toHaveTextContent(
+    "priceMode",
+  );
+});
+
+it.each([
+  ["amount", "Amount", "10"],
+  ["price", "Price", "10"],
+  ["at", "Submitted", "2026-01-01T12:00"],
+])("lets Orders confirm greater than for %s", async (key, name, min) => {
+  const user = userEvent.setup();
+  renderOrders(`/orders?${key}Mode=bogus&${key}Min=${min}`);
+  expect(useOrdersMock.mock.lastCall?.[1]).toBe(false);
+  await user.click(screen.getByRole("button", { name: /more filters/i }));
+  const dialog = within(screen.getByRole("dialog"));
+  const operator = dialog.getByRole("combobox", { name });
+  expect(operator.textContent).toBe("");
+  await chooseDialogOption(user, operator, /Greater than/);
+  await user.click(
+    dialog.getByRole("button", { name: /apply advanced filter/i }),
+  );
+  expect(useOrdersMock.mock.lastCall?.[1]).toBe(true);
+  expect(lastOrderFilters()).toMatchObject({
+    [key + "Mode"]: "greater_than",
+    [key + "Min"]: key === "at" ? new Date(min).toISOString() : min,
+  });
+});
+
+it.each([
+  "account=desk&status=submitted,accepted,committed,partially_filled&source=api&side=sell&amountMode=greater_than&amountMin=2",
+  "tab=trades&baseAsset=BTC&side=buy&source=mcp&priceMode=gt&priceMin=1",
+])("reopens the Orders share link for %s", (query) => {
+  reopenFilterLink(renderOrders, "/orders?" + query, "link");
+});
+
+it.each(["orders", "trades"])(
+  "leaves refused side unselected on %s",
+  async (tab) => {
+    const user = userEvent.setup();
+    renderOrders("/orders?tab=" + tab + "&side=bad");
+    await confirmRefusedSegment(user, "Side", "All sides");
+  },
+);
+
+it("leaves refused order status unselected in quick filters", async () => {
+  const user = userEvent.setup();
+  renderOrders("/orders?status=bad");
+  await confirmRefusedSegment(user, "Orders", "All");
+});
+
+it("leaves refused order status unselected in advanced filters", async () => {
+  const user = userEvent.setup();
+  renderOrders("/orders?status=bad");
+  await user.click(screen.getByRole("button", { name: /more filters/i }));
+  const dialog = within(screen.getByRole("dialog", { name: /more filters/i }));
+  expect(dialog.queryAllByRole("checkbox", { checked: true })).toHaveLength(0);
+  await user.click(dialog.getAllByRole("button", { name: "Select all" })[0]);
+  await user.click(
+    dialog.getByRole("button", { name: /apply advanced filter/i }),
+  );
+  expect(screen.queryByText(/Unknown filter in this link/)).toBeNull();
+  expect(useOrdersMock.mock.lastCall?.[1]).toBe(true);
+});
+
+it.each(["orders", "trades"])(
+  "clears a refused source on %s by choosing All sources",
+  async (tab) => {
+    const user = userEvent.setup();
+    renderOrders("/orders?tab=" + tab + "&source=bad");
+    const poll = tab === "orders" ? useOrdersMock : useTradesMock;
+    expect(poll.mock.lastCall?.[1]).toBe(false);
+    const source = screen.getByRole("combobox", { name: "Source" });
+    expect(source.textContent).toBe("");
+    await user.click(source);
+    await user.click(screen.getByRole("option", { name: "All sources" }));
+    expect(screen.queryByText(/Unknown filter in this link/)).toBeNull();
+    expect(poll.mock.lastCall?.[1]).toBe(true);
+    expect(poll.mock.lastCall?.[0]?.source).toBeUndefined();
+  },
+);

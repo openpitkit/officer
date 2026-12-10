@@ -159,7 +159,7 @@ describe("DiagnosticPanel", () => {
     { levels: ["warn", "error", "info"], variant: DANGER },
     { levels: ["info", "warn"], variant: WARN },
     { levels: ["info"], variant: NEUTRAL },
-  ])(
+  ] satisfies { levels: Diagnostic["level"][]; variant: string }[])(
     "marks the summary by the worst level of $levels",
     ({ levels, variant }) => {
       renderPanel({

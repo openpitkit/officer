@@ -182,6 +182,9 @@ func (n *localNode) ApplyAdjustment(
 	if err := domain.ValidateAsset(req.Asset); err != nil {
 		return domain.AccountAdjustmentRecord{}, err
 	}
+	if err := req.ValidateDecimals(domain.ValidateDecimalLength); err != nil {
+		return domain.AccountAdjustmentRecord{}, err
+	}
 	// A tighten-only caller may not take an id in the trading runtime's
 	// namespace, refused before anything is read. It may adjust only its
 	// account's own currency, an asset that exists, so any other is refused

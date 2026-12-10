@@ -32,7 +32,6 @@ export function shareUrl(path: string, params: URLSearchParams): string {
 }
 
 /** An empty filter can select the default group. Only absence means no filter. */
-export function textParam(params: URLSearchParams, key: string): string | null {
-  const value = params.get(key);
+export function textParam(value: string | null): string | null {
   return value === null ? null : value.trim();
 }

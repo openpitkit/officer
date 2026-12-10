@@ -15,6 +15,8 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import { useLinkFilters, type LinkFilters } from "@/lib/linkFilters";
+import { ClearSortButton } from "@/components/ClearSortButton";
 import {
   useEffect,
   useId,
@@ -138,6 +140,7 @@ import { absoluteAppUrl, shareUrl, textParam } from "@/lib/shareLink";
 import { ACTIVE_STATUS_QUERY } from "@/lib/orderStatus";
 import {
   DEFAULT_SEARCH_DEBOUNCE_MS,
+  useDebouncedFilter,
   useDebouncedValue,
 } from "@/lib/useDebounce";
 import { useAccountCodeSuggestions } from "@/lib/useAccountCodeSuggestions";
@@ -147,7 +150,12 @@ import {
   useGlobalAccountFilter,
   useGlobalAccountToggle,
 } from "@/lib/globalAccountFilter";
-import { operatorOptions } from "@/lib/dataControlLabels";
+import {
+  COUNT_MODES,
+  TIME_FILTER_MODES,
+  UPDATED_AT_MODES,
+  operatorOptions,
+} from "@/lib/dataControlLabels";
 import { downloadBlob } from "@/lib/download";
 import { isDecimalRangeValid } from "@/lib/numberStep";
 import { cn } from "@/lib/utils";
@@ -599,7 +607,10 @@ function needsCurrency(
  *  full range filter set. Numeric ranges mirror the API `<key>Mode/Min/Max`
  *  params, plus `<key>Currency` for the denominated ones; the updatedAt range
  *  mirrors `updatedAtMode/updatedAfter/updatedBefore`. */
-function balanceRangesFromParams(params: URLSearchParams): BalanceRangeDrafts {
+function balanceRangesFromParams(
+  params: URLSearchParams,
+  reader: LinkFilters,
+): BalanceRangeDrafts {
   const ranges: BalanceRangeDrafts = {
     available: { ...EMPTY_BALANCE_RANGES.available },
     held: { ...EMPTY_BALANCE_RANGES.held },
@@ -608,14 +619,19 @@ function balanceRangesFromParams(params: URLSearchParams): BalanceRangeDrafts {
     realizedPnl: { ...EMPTY_BALANCE_RANGES.realizedPnl },
     updatedAt: { ...EMPTY_BALANCE_RANGES.updatedAt },
   };
+  // Keep operands editable for a refused mode, but ignore orphan bounds.
+  function readMode(name: string, modes: readonly RangeFilterMode[]) {
+    const mode = reader.one(name, modes, null);
+    return reader.issues.some((issue) => issue.name === name) ? "all" : mode;
+  }
   for (const key of NUMERIC_RANGE_KEYS) {
-    const mode = params.get(`${key}Mode`);
+    const mode = readMode(key + "Mode", COUNT_MODES);
     if (mode !== null) {
       const draft = {
-        mode: mode as RangeFilterMode,
+        mode,
         min: params.get(`${key}Min`) ?? "",
         max: params.get(`${key}Max`) ?? "",
-        currency: textParam(params, `${key}Currency`) ?? "",
+        currency: textParam(params.get(`${key}Currency`)) ?? "",
       };
       ranges[key] =
         isDenominatedRangeKey(key) && needsCurrency(true, draft)
@@ -623,10 +639,10 @@ function balanceRangesFromParams(params: URLSearchParams): BalanceRangeDrafts {
           : draft;
     }
   }
-  const updatedMode = params.get("updatedAtMode");
+  const updatedMode = readMode("updatedAtMode", UPDATED_AT_MODES);
   if (updatedMode !== null) {
     ranges.updatedAt = {
-      mode: updatedMode as RangeFilterMode,
+      mode: updatedMode,
       min: params.get("updatedAfter") ?? "",
       max: params.get("updatedBefore") ?? "",
       currency: "",
@@ -798,6 +814,7 @@ function hasActiveRange(draft: BalanceRangeDraft): boolean {
  *  condition with no currency is reported inline and blocks Apply. */
 function PositionRangeFilter({
   label,
+  refused,
   draft,
   inputType = "text",
   denominated = false,
@@ -805,6 +822,7 @@ function PositionRangeFilter({
   onChange,
 }: {
   label: string;
+  refused: boolean;
   draft: BalanceRangeDraft;
   inputType?: "text" | "datetime-local";
   denominated?: boolean;
@@ -836,6 +854,7 @@ function PositionRangeFilter({
           {inputType === "datetime-local" ? (
             <TimeRangeFilter
               operator={operator}
+              refused={refused && draft.mode === "all"}
               from={draft.min}
               to={draft.max}
               fluid
@@ -870,6 +889,7 @@ function PositionRangeFilter({
           ) : (
             <NumberRangeFilter
               operator={operator}
+              refused={refused && draft.mode === "all"}
               min={draft.min}
               max={draft.max}
               fluid
@@ -3414,43 +3434,12 @@ const HISTORY_SORT_KEYS = new Set([
   "type",
 ]);
 
-function sortFromParams(
-  params: URLSearchParams,
-  allowed: Set<string>,
-  fallback: { sort?: string; order?: SortOrder },
-): { sort?: string; order?: SortOrder } {
-  const sort = params.get("sort");
-  const order = params.get("order");
-  if (
-    sort !== null &&
-    allowed.has(sort) &&
-    (order === "asc" || order === "desc")
-  ) {
-    return { sort, order };
-  }
-  return fallback;
-}
-
 export function Positions() {
   const [params] = useSearchParams();
-  const { t } = useTranslation("common");
-  const sortKeys =
-    params.get("tab") === "history" ? HISTORY_SORT_KEYS : BALANCE_SORT_KEYS;
-  const filters: Record<string, (value: string) => boolean> = {
-    source: (value) => value === "all" || SOURCES.includes(value as Source),
-    status: (value) => ["accepted", "rejected", "all"].includes(value),
-    sort: (value) => sortKeys.has(value),
-    order: (value) => value === "asc" || value === "desc",
-  };
-  for (const [name, accepts] of Object.entries(filters)) {
-    if (params.getAll(name).some((value) => !accepts(value))) {
-      return <ErrorBanner message={t("unknownLinkFilter", { name })} />;
-    }
-  }
-  return <PositionsContent />;
+  return <PositionsPage key={params.toString()} />;
 }
 
-function PositionsContent() {
+function PositionsPage() {
   const { t } = useTranslation("positions");
   const { t: tc } = useTranslation("common");
   const { fetchAccounts, fetchAdjustmentsPage, fetchGroups } = useOfficerApi();
@@ -3466,14 +3455,36 @@ function PositionsContent() {
   // While accounts are hidden the account and group filters stay empty, so no
   // request, export or share link from this page carries either.
   const initialAccount = showsAccounts
-    ? globalAccountFilter.account || textParam(searchParams, "account") || ""
+    ? globalAccountFilter.account ||
+      textParam(searchParams.get("account")) ||
+      ""
     : "";
   const initialGroup = showsAccounts
-    ? (textParam(searchParams, "group") ?? "")
+    ? (textParam(searchParams.get("group")) ?? "")
     : "";
-  const initialAsset = textParam(searchParams, "asset") ?? "";
-  const initialTab: PositionsTab =
-    searchParams.get("tab") === "history" ? "history" : "positions";
+  const initialAsset = textParam(searchParams.get("asset")) ?? "";
+  const link = useLinkFilters(searchParams, (reader) => {
+    const requested = reader.one("tab", ["positions", "history"], "positions");
+    const history = canHistory && (!canBalances || requested === "history");
+    const balances = reader.forTab("positions");
+    const adjustments = reader.forTab("history");
+    return {
+      history,
+      sort: history
+        ? adjustments.sort(HISTORY_SORT_KEYS, { sort: "at", order: "desc" })
+        : balances.sort(BALANCE_SORT_KEYS, { sort: "account", order: "asc" }),
+      ranges: balanceRangesFromParams(searchParams, balances),
+      type: adjustments.adjustmentType(),
+      source: adjustments.one("source", [...SOURCES, "all"], "all"),
+      status: adjustments.one("status", ["accepted", "rejected", "all"], "all"),
+      atMode: adjustments.one("atMode", TIME_FILTER_MODES, "after"),
+    };
+  });
+  const initialTab: PositionsTab = link.history ? "history" : "positions";
+  const balanceLink = link.forTab("positions");
+  const history = link.forTab("history");
+  const balanceProblem = balanceLink.problem;
+  const historyProblem = history.problem;
 
   const tabAllowed: Record<PositionsTab, boolean> = {
     positions: canBalances,
@@ -3493,31 +3504,24 @@ function PositionsContent() {
   const [accountDraft, setAccountDraft] = useState(initialAccount);
   const [groupDraft, setGroupDraft] = useState(initialGroup);
   const [assetDraft, setAssetDraft] = useState(initialAsset);
-  const [sourceFilter, setSourceFilter] = useState<Source | "__all__">(() => {
-    const source = searchParams.get("source");
-    return SOURCES.includes(source as Source) ? (source as Source) : "__all__";
-  });
+  const [sourceFilter, setSourceFilter] = useState<Source | "__all__">(
+    link.source === "all" ? "__all__" : link.source,
+  );
   // The history type as the link or the Type control states it, "" for every
   // type. Only a known type narrows the history; any other value is reported
   // instead of being read as every type.
-  const [typeParam, setTypeParam] = useState(() => {
-    const type = searchParams.get("type");
-    return type === null || type === "all" ? "" : type;
-  });
+  const [typeParam, setTypeParam] = useState(link.type);
   const typeFilter = ADJUSTMENT_TYPES.find((type) => type === typeParam);
   const unknownTypeParam = typeParam !== "" && typeFilter === undefined;
-  const initialId = textParam(searchParams, "id") ?? "";
+  const initialId = textParam(searchParams.get("id")) ?? "";
   const [historyExternalId, setHistoryExternalId] = useState(initialId);
   const [appliedHistoryExternalId, setAppliedHistoryExternalId] =
     useState(initialId);
   const [historyStatusFilter, setHistoryStatusFilter] = useState<
     Adjustment["status"] | "__all__"
-  >(() => {
-    const status = searchParams.get("status");
-    return status === "accepted" || status === "rejected" ? status : "__all__";
-  });
+  >(link.status === "all" ? "__all__" : link.status);
   const [historyAtMode, setHistoryAtMode] = useState<RangeFilterMode>(
-    (searchParams.get("atMode") as RangeFilterMode | null) ?? "after",
+    link.atMode,
   );
   const [historyAtMin, setHistoryAtMin] = useState(
     searchParams.get("atMin") ?? "",
@@ -3538,29 +3542,17 @@ function PositionsContent() {
     sort?: string;
     order?: SortOrder;
   }>(() =>
-    initialTab === "positions"
-      ? sortFromParams(searchParams, BALANCE_SORT_KEYS, {
-          sort: "account",
-          order: "asc",
-        })
-      : { sort: "account", order: "asc" },
+    initialTab === "positions" ? link.sort : { sort: "account", order: "asc" },
   );
   const [historySort, setHistorySort] = useState<{
     sort?: string;
     order?: SortOrder;
   }>(() =>
-    initialTab === "history"
-      ? sortFromParams(searchParams, HISTORY_SORT_KEYS, {
-          sort: "at",
-          order: "desc",
-        })
-      : { sort: "at", order: "desc" },
+    initialTab === "history" ? link.sort : { sort: "at", order: "desc" },
   );
-  const [balanceRanges, setBalanceRanges] = useState(() =>
-    balanceRangesFromParams(searchParams),
-  );
-  const [balanceRangeDrafts, setBalanceRangeDrafts] = useState(() =>
-    balanceRangesFromParams(searchParams),
+  const [balanceRanges, setBalanceRanges] = useState(() => link.ranges);
+  const [balanceRangeDrafts, setBalanceRangeDrafts] = useState(
+    () => link.ranges,
   );
   const advancedFilterDialogRef = useRef<HTMLDivElement | null>(null);
   const [moreFiltersOpen, setMoreFiltersOpen] = useState(false);
@@ -3568,6 +3560,12 @@ function PositionsContent() {
   const [historyExportError, setHistoryExportError] = useState<string | null>(
     null,
   );
+
+  function sortHistory(field: string, next: SortOrder | "none") {
+    if (link.history) link.fix("sort", "order");
+    setHistorySort(next === "none" ? {} : { sort: field, order: next });
+    setHistoryPage(0);
+  }
 
   const resetHistoryPage = () => {
     setHistoryPage(0);
@@ -3642,18 +3640,15 @@ function PositionsContent() {
   const deferredAccount = accountFilter;
   const deferredGroup = groupFilter;
   const deferredAsset = assetFilter;
-  const debouncedBalanceRanges = useDebouncedValue(
-    balanceRanges,
+  // A blocked list has no previous query to keep during the debounce.
+  const delayedRanges = useDebouncedValue(
+    balanceProblem ? null : balanceRanges,
     DEFAULT_SEARCH_DEBOUNCE_MS,
   );
-  const debouncedHistoryAtMin = useDebouncedValue(
-    historyAtMin,
-    DEFAULT_SEARCH_DEBOUNCE_MS,
-  );
-  const debouncedHistoryAtMax = useDebouncedValue(
-    historyAtMax,
-    DEFAULT_SEARCH_DEBOUNCE_MS,
-  );
+  const requestBalanceRanges =
+    delayedRanges === null ? balanceRanges : delayedRanges;
+  const debouncedHistoryAtMin = useDebouncedFilter(historyAtMin);
+  const debouncedHistoryAtMax = useDebouncedFilter(historyAtMax);
 
   const balanceListFilters = useMemo<BalanceListFilters>(() => {
     const filter: BalanceListFilters = {
@@ -3665,28 +3660,31 @@ function PositionsContent() {
       sort: balanceSort.sort,
       order: balanceSort.order,
     };
-    addBalanceRange(filter, "available", debouncedBalanceRanges.available);
-    addBalanceRange(filter, "held", debouncedBalanceRanges.held);
-    addBalanceRange(filter, "incoming", debouncedBalanceRanges.incoming);
+    addBalanceRange(filter, "available", requestBalanceRanges.available);
+    addBalanceRange(filter, "held", requestBalanceRanges.held);
+    addBalanceRange(filter, "incoming", requestBalanceRanges.incoming);
     addBalanceRange(
       filter,
       "averageEntryPrice",
-      debouncedBalanceRanges.averageEntryPrice,
+      requestBalanceRanges.averageEntryPrice,
     );
-    addBalanceRange(filter, "realizedPnl", debouncedBalanceRanges.realizedPnl);
-    addUpdatedAtRange(filter, debouncedBalanceRanges.updatedAt);
+    addBalanceRange(filter, "realizedPnl", requestBalanceRanges.realizedPnl);
+    addUpdatedAtRange(filter, requestBalanceRanges.updatedAt);
     return filter;
   }, [
     balancePage,
     balanceSize,
     balanceSort.order,
     balanceSort.sort,
-    debouncedBalanceRanges,
+    requestBalanceRanges,
     deferredAccount,
     deferredAsset,
     deferredGroup,
   ]);
-  const balancesLoad = useBalancesPage(balanceListFilters, canBalances);
+  const balancesLoad = useBalancesPage(
+    balanceListFilters,
+    canBalances && !balanceProblem,
+  );
   const balancesUnfiltered =
     balanceListFilters.account === undefined &&
     balanceListFilters.groupCode === undefined &&
@@ -3726,7 +3724,10 @@ function PositionsContent() {
     limit: historySize,
     offset: historyPage * historySize,
   };
-  const adjustmentsLoad = useAdjustmentsPage(historyFilters, canHistory);
+  const adjustmentsLoad = useAdjustmentsPage(
+    historyFilters,
+    canHistory && !historyProblem && !unknownTypeParam,
+  );
   const historyUnfiltered =
     historyFilters.id === undefined &&
     historyFilters.account === undefined &&
@@ -3877,6 +3878,7 @@ function PositionsContent() {
     key: BalanceRangeKey,
     next: BalanceRangeDraft,
   ) => {
+    balanceLink.fix(key + "Mode");
     setBalanceRanges((current) => ({ ...current, [key]: next }));
     setBalancePage(0);
   };
@@ -3893,6 +3895,14 @@ function PositionsContent() {
   const applyAdvancedFilters = () => {
     if (!reportInvalidFilterControls(advancedFilterDialogRef.current)) {
       return;
+    }
+    for (const key of Object.keys(balanceRangeDrafts) as BalanceRangeKey[]) {
+      // Removing all drafts also discards refused modes with no operands.
+      if (
+        balanceRangeDrafts[key] === EMPTY_BALANCE_RANGES[key] ||
+        balanceRanges[key].mode !== balanceRangeDrafts[key].mode
+      )
+        balanceLink.fix(key + "Mode");
     }
     setBalanceRanges(cloneBalanceRanges(balanceRangeDrafts));
     setBalancePage(0);
@@ -4129,147 +4139,152 @@ function PositionsContent() {
     }
     return tc(`operators.number.${mode}`);
   };
-  const activeFilterChips = [
-    tab === "history" && appliedHistoryExternalId !== ""
-      ? {
-          key: "externalId",
-          label: t("history.columns.externalId"),
-          value: appliedHistoryExternalId,
-          clear: () => {
-            setHistoryExternalId("");
-            setAppliedHistoryExternalId("");
-            resetHistoryPage();
-          },
-        }
-      : null,
-    tab === "positions" && groupFilter !== ""
-      ? {
-          key: "group",
-          label: t("filters.byGroup"),
-          value: groupFilter,
-          clear: () => {
-            setGroupDraft("");
-            setGroupFilter("");
-            setBalancePage(0);
-          },
-        }
-      : null,
-    accountFilter !== ""
-      ? {
-          key: "account",
-          label: t("filters.byAccount"),
-          value: accountFilter,
-          clear: () => {
-            setAccountDraft("");
-            setAccountFilter("");
-            setBalancePage(0);
-            resetHistoryPage();
-          },
-        }
-      : null,
-    assetFilter !== ""
-      ? {
-          key: "asset",
-          label: t("filters.byAsset"),
-          value: assetFilter,
-          clear: () => {
-            setAssetDraft("");
-            setAssetFilter("");
-            setBalancePage(0);
-            resetHistoryPage();
-          },
-        }
-      : null,
-    tab === "history" && sourceFilter !== "__all__"
-      ? {
-          key: "source",
-          label: t("history.sourceLabel"),
-          value: sourceLabel(sourceFilter),
-          clear: () => {
-            setSourceFilter("__all__");
-            resetHistoryPage();
-          },
-        }
-      : null,
-    tab === "history" && typeParam !== ""
-      ? {
-          key: "type",
-          label: t("history.typeLabel"),
-          value:
-            typeFilter === undefined
-              ? typeParam
-              : adjustmentTypeLabel(t, typeFilter),
-          clear: () => {
-            setTypeParam("");
-            resetHistoryPage();
-          },
-        }
-      : null,
-    tab === "history" && historyStatusFilter !== "__all__"
-      ? {
-          key: "status",
-          label: t("history.columns.status"),
-          value: t(`history.status.${historyStatusFilter}`),
-          clear: () => {
-            setHistoryStatusFilter("__all__");
-            resetHistoryPage();
-          },
-        }
-      : null,
-    tab === "history" &&
-    (historyAtMin.trim() !== "" || historyAtMax.trim() !== "")
-      ? {
-          key: "historyAt",
-          label: t("history.columns.time"),
-          value: rangeChipValue(
-            tc(`operators.time.${historyAtMode}`),
-            historyAtMode,
-            historyAtMin,
-            historyAtMax,
-          ),
-          clear: () => {
-            setHistoryAtMode("after");
-            setHistoryAtMin("");
-            setHistoryAtMax("");
-            resetHistoryPage();
-          },
-        }
-      : null,
-    ...(tab === "positions"
-      ? (Object.keys(balanceRanges) as BalanceRangeKey[])
-          .filter((key) => hasActiveRange(balanceRanges[key]))
-          .map((key) => {
-            const draft = balanceRanges[key];
-            return {
-              key,
-              label: balanceRangeLabels[key],
-              value: rangeChipValue(
-                balanceRangeOperatorLabel(key, draft.mode),
-                draft.mode,
-                draft.min,
-                draft.max,
-                isDenominatedRangeKey(key) ? draft.currency : "",
-              ),
-              clear: () =>
-                updateBalanceRange(key, {
-                  mode: "all",
-                  min: "",
-                  max: "",
-                  currency: "",
-                }),
-            };
-          })
-      : []),
-  ].filter(
-    (
-      entry,
-    ): entry is {
-      key: string;
-      label: string;
-      value: string;
-      clear: () => void;
-    } => entry !== null,
-  );
+  function filterChipsFor(view: PositionsTab | "all") {
+    const includeHistory = view !== "positions";
+    return [
+      includeHistory && appliedHistoryExternalId !== ""
+        ? {
+            key: "externalId",
+            label: t("history.columns.externalId"),
+            value: appliedHistoryExternalId,
+            clear: () => {
+              setHistoryExternalId("");
+              setAppliedHistoryExternalId("");
+              resetHistoryPage();
+            },
+          }
+        : null,
+      view !== "history" && groupFilter !== ""
+        ? {
+            key: "group",
+            label: t("filters.byGroup"),
+            value: groupFilter,
+            clear: () => {
+              setGroupDraft("");
+              setGroupFilter("");
+              setBalancePage(0);
+            },
+          }
+        : null,
+      accountFilter !== ""
+        ? {
+            key: "account",
+            label: t("filters.byAccount"),
+            value: accountFilter,
+            clear: () => {
+              setAccountDraft("");
+              setAccountFilter("");
+              setBalancePage(0);
+              resetHistoryPage();
+            },
+          }
+        : null,
+      assetFilter !== ""
+        ? {
+            key: "asset",
+            label: t("filters.byAsset"),
+            value: assetFilter,
+            clear: () => {
+              setAssetDraft("");
+              setAssetFilter("");
+              setBalancePage(0);
+              resetHistoryPage();
+            },
+          }
+        : null,
+      includeHistory && sourceFilter !== "__all__"
+        ? {
+            key: "source",
+            label: t("history.sourceLabel"),
+            value: sourceLabel(sourceFilter),
+            clear: () => {
+              setSourceFilter("__all__");
+              resetHistoryPage();
+            },
+          }
+        : null,
+      includeHistory && typeParam !== ""
+        ? {
+            key: "type",
+            label: t("history.typeLabel"),
+            value:
+              typeFilter === undefined
+                ? typeParam
+                : adjustmentTypeLabel(t, typeFilter),
+            clear: () => {
+              setTypeParam("");
+              resetHistoryPage();
+            },
+          }
+        : null,
+      includeHistory && historyStatusFilter !== "__all__"
+        ? {
+            key: "status",
+            label: t("history.columns.status"),
+            value: t(`history.status.${historyStatusFilter}`),
+            clear: () => {
+              setHistoryStatusFilter("__all__");
+              resetHistoryPage();
+            },
+          }
+        : null,
+      includeHistory &&
+      (historyAtMin.trim() !== "" || historyAtMax.trim() !== "")
+        ? {
+            key: "historyAt",
+            label: t("history.columns.time"),
+            value: rangeChipValue(
+              tc(`operators.time.${historyAtMode}`),
+              historyAtMode,
+              historyAtMin,
+              historyAtMax,
+            ),
+            clear: () => {
+              history.fix("atMode");
+              setHistoryAtMode("after");
+              setHistoryAtMin("");
+              setHistoryAtMax("");
+              resetHistoryPage();
+            },
+          }
+        : null,
+      ...(view === "positions"
+        ? (Object.keys(balanceRanges) as BalanceRangeKey[])
+            .filter((key) => hasActiveRange(balanceRanges[key]))
+            .map((key) => {
+              const draft = balanceRanges[key];
+              return {
+                key,
+                label: balanceRangeLabels[key],
+                value: rangeChipValue(
+                  balanceRangeOperatorLabel(key, draft.mode),
+                  draft.mode,
+                  draft.min,
+                  draft.max,
+                  isDenominatedRangeKey(key) ? draft.currency : "",
+                ),
+                clear: () =>
+                  updateBalanceRange(key, {
+                    mode: "all",
+                    min: "",
+                    max: "",
+                    currency: "",
+                  }),
+              };
+            })
+        : []),
+    ].filter(
+      (
+        entry,
+      ): entry is {
+        key: string;
+        label: string;
+        value: string;
+        clear: () => void;
+      } => entry !== null,
+    );
+  }
+  const activeFilterChips = filterChipsFor(tab);
   const visibleFilterChips =
     tab === "positions"
       ? activeFilterChips.filter((entry) =>
@@ -4285,7 +4300,10 @@ function PositionsContent() {
       : [];
   const advancedFilterCount = visibleFilterChips.length;
   const clearActiveFilters = () => {
-    for (const entry of activeFilterChips) {
+    link.reset();
+    setBalanceRanges(EMPTY_BALANCE_RANGES);
+    setBalancePage(0);
+    for (const entry of filterChipsFor("all")) {
       if (entry.key === "account" && accountGlobalLocked) {
         continue;
       }
@@ -4325,15 +4343,17 @@ function PositionsContent() {
           {tab === "positions"
             ? canBalances && (
                 <>
-                  <CsvTransferMenu
-                    exports={[
-                      {
-                        entity: "positions",
-                        filters: positionCsvFilters,
-                        label: t("actions.exportCsv"),
-                      },
-                    ]}
-                  />
+                  {!balanceProblem && (
+                    <CsvTransferMenu
+                      exports={[
+                        {
+                          entity: "positions",
+                          filters: positionCsvFilters,
+                          label: t("actions.exportCsv"),
+                        },
+                      ]}
+                    />
+                  )}
                   {canAdjust && (
                     <Button size="sm" onClick={openNewAdjust}>
                       <Plus className="h-3.5 w-3.5" />
@@ -4347,7 +4367,9 @@ function PositionsContent() {
                   size="sm"
                   variant="outline"
                   onClick={() => void exportHistory()}
-                  disabled={historyExportBusy || unknownTypeParam}
+                  disabled={
+                    historyExportBusy || unknownTypeParam || !!historyProblem
+                  }
                 >
                   <Download className="h-3.5 w-3.5" />
                   {historyExportBusy
@@ -4358,9 +4380,15 @@ function PositionsContent() {
         </>
       }
     >
-      {/* Filters */}
+      {link.problem && <ErrorBanner message={link.problem} />}
+      {unknownTypeParam && (
+        <ErrorBanner message={t("history.unknownType", { type: typeParam })} />
+      )}
+      <ClearSortButton link={link.forTab(tab)} />
       <FilterBar
-        active={activeFilterChips.length > 0}
+        active={
+          !!link.problem || unknownTypeParam || activeFilterChips.length > 0
+        }
         activeLabel={tc("filters.active")}
         onClearActive={clearActiveFilters}
         clearActiveLabel={tc("filters.clearAll")}
@@ -4401,12 +4429,14 @@ function PositionsContent() {
               />
             )}
             <div className="flex items-end">
-              <ShareLinkButton
-                href={shareHref}
-                title={tc("rowActions.shareFilters")}
-                copiedTitle={tc("rowActions.copiedLink")}
-                size={32}
-              />
+              {!link.problem && !unknownTypeParam && (
+                <ShareLinkButton
+                  href={shareHref}
+                  title={tc("rowActions.shareFilters")}
+                  copiedTitle={tc("rowActions.copiedLink")}
+                  size={32}
+                />
+              )}
             </div>
           </>
         }
@@ -4511,7 +4541,8 @@ function PositionsContent() {
             <div className="grid gap-1">
               <FieldLabel>{t("history.sourceLabel")}</FieldLabel>
               <Segmented
-                value={sourceFilter}
+                ariaLabel={t("history.sourceLabel")}
+                value={history.invalid("source") ? undefined : sourceFilter}
                 options={[
                   { value: "__all__", label: t("history.sourceAll") },
                   ...SOURCES.map((source) => ({
@@ -4520,6 +4551,7 @@ function PositionsContent() {
                   })),
                 ]}
                 onChange={(value) => {
+                  history.fix("source");
                   setSourceFilter(value as Source | "__all__");
                   resetHistoryPage();
                 }}
@@ -4529,7 +4561,13 @@ function PositionsContent() {
               <FieldLabel>{t("history.typeLabel")}</FieldLabel>
               <Segmented
                 ariaLabel={t("history.typeLabel")}
-                value={typeFilter ?? (typeParam === "" ? "__all__" : undefined)}
+                value={
+                  history.invalid("type")
+                    ? undefined
+                    : typeParam === ""
+                      ? "__all__"
+                      : typeFilter
+                }
                 options={[
                   { value: "__all__", label: t("history.sourceAll") },
                   ...ADJUSTMENT_TYPES.map((type) => ({
@@ -4538,6 +4576,7 @@ function PositionsContent() {
                   })),
                 ]}
                 onChange={(value) => {
+                  history.fix("type");
                   setTypeParam(value === "__all__" ? "" : value);
                   resetHistoryPage();
                 }}
@@ -4546,13 +4585,17 @@ function PositionsContent() {
             <div className="grid gap-1">
               <FieldLabel>{t("history.columns.status")}</FieldLabel>
               <Segmented
-                value={historyStatusFilter}
+                ariaLabel={t("history.columns.status")}
+                value={
+                  history.invalid("status") ? undefined : historyStatusFilter
+                }
                 options={[
                   { value: "__all__", label: t("history.sourceAll") },
                   { value: "accepted", label: t("history.status.accepted") },
                   { value: "rejected", label: t("history.status.rejected") },
                 ]}
                 onChange={(value) => {
+                  history.fix("status");
                   setHistoryStatusFilter(
                     value as Adjustment["status"] | "__all__",
                   );
@@ -4564,11 +4607,13 @@ function PositionsContent() {
               <FieldLabel>{t("history.columns.time")}</FieldLabel>
               <TimeRangeFilter
                 operator={historyAtMode}
+                refused={history.invalid("atMode")}
                 from={historyAtMin}
                 to={historyAtMax}
                 showPresets={false}
                 operators={operatorOptions(tc, "time")}
                 onOperatorChange={(value) => {
+                  history.fix("atMode");
                   setHistoryAtMode(value as RangeFilterMode);
                   resetHistoryPage();
                 }}
@@ -4608,21 +4653,25 @@ function PositionsContent() {
               <PositionRangeFilter
                 label={t("balances.columns.available")}
                 draft={balanceRangeDrafts.available}
+                refused={balanceLink.invalid("availableMode")}
                 onChange={(next) => updateBalanceRangeDraft("available", next)}
               />
               <PositionRangeFilter
                 label={t("balances.columns.held")}
                 draft={balanceRangeDrafts.held}
+                refused={balanceLink.invalid("heldMode")}
                 onChange={(next) => updateBalanceRangeDraft("held", next)}
               />
               <PositionRangeFilter
                 label={t("balances.columns.incoming")}
                 draft={balanceRangeDrafts.incoming}
+                refused={balanceLink.invalid("incomingMode")}
                 onChange={(next) => updateBalanceRangeDraft("incoming", next)}
               />
               <PositionRangeFilter
                 label={t("balances.columns.avgEntryPrice")}
                 draft={balanceRangeDrafts.averageEntryPrice}
+                refused={balanceLink.invalid("averageEntryPriceMode")}
                 denominated
                 currencySuggestions={accountCurrencySuggestions}
                 onChange={(next) =>
@@ -4632,6 +4681,7 @@ function PositionsContent() {
               <PositionRangeFilter
                 label={t("balances.columns.realizedPnl")}
                 draft={balanceRangeDrafts.realizedPnl}
+                refused={balanceLink.invalid("realizedPnlMode")}
                 denominated
                 currencySuggestions={accountCurrencySuggestions}
                 onChange={(next) =>
@@ -4641,6 +4691,7 @@ function PositionsContent() {
               <PositionRangeFilter
                 label={t("balances.columns.updated")}
                 draft={balanceRangeDrafts.updatedAt}
+                refused={balanceLink.invalid("updatedAtMode")}
                 inputType="datetime-local"
                 onChange={(next) => updateBalanceRangeDraft("updatedAt", next)}
               />
@@ -4650,9 +4701,7 @@ function PositionsContent() {
                 type="button"
                 variant="outline"
                 onClick={() => {
-                  setBalanceRangeDrafts(
-                    cloneBalanceRanges(EMPTY_BALANCE_RANGES),
-                  );
+                  setBalanceRangeDrafts(EMPTY_BALANCE_RANGES);
                 }}
               >
                 {tc("filters.removeAdvanced")}
@@ -4677,7 +4726,10 @@ function PositionsContent() {
               <button
                 key={tabId}
                 type="button"
-                onClick={() => setTab(tabId)}
+                onClick={() => {
+                  link.fix("tab");
+                  setTab(tabId);
+                }}
                 className={[
                   "rounded-badge px-3 py-1 text-xs font-medium transition-colors duration-[180ms]",
                   tab === tabId
@@ -4752,6 +4804,7 @@ function PositionsContent() {
                 accountSuggestions={accountSuggestions}
                 assetSuggestions={assetSuggestions.codes}
                 onSortChange={(sort, order) => {
+                  if (!link.history) link.fix("sort", "order");
                   setBalanceSort({ sort, order });
                   setBalancePage(0);
                 }}
@@ -4779,27 +4832,30 @@ function PositionsContent() {
           </p>
 
           {historyExportError && <ErrorBanner message={historyExportError} />}
-          {unknownTypeParam && (
-            <ErrorBanner
-              message={t("history.unknownType", { type: typeParam })}
-            />
-          )}
-          {!unknownTypeParam && adjustmentsLoad.load.state === "loading" && (
-            <TableSkeleton cols={showsAccounts ? 10 : 9} />
-          )}
-          {!unknownTypeParam && <StaleState {...adjustmentsLoad} />}
-          {!unknownTypeParam && adjustmentsLoad.load.state === "error" && (
-            <ErrorState
-              message={adjustmentsLoad.load.error}
-              onRetry={adjustmentsLoad.reload}
-            />
+          {!unknownTypeParam &&
+            !historyProblem &&
+            adjustmentsLoad.load.state === "loading" && (
+              <TableSkeleton cols={showsAccounts ? 10 : 9} />
+            )}
+          {!unknownTypeParam && !historyProblem && (
+            <StaleState {...adjustmentsLoad} />
           )}
           {!unknownTypeParam &&
+            !historyProblem &&
+            adjustmentsLoad.load.state === "error" && (
+              <ErrorState
+                message={adjustmentsLoad.load.error}
+                onRetry={adjustmentsLoad.reload}
+              />
+            )}
+          {!unknownTypeParam &&
+            !historyProblem &&
             adjustmentsLoad.load.state === "ready" &&
             adjustmentsLoad.load.error === null &&
             adjustmentsLoad.load.data.total === 0 &&
             historyUnfiltered && <VideoGuideNotice videos={["balances"]} />}
           {!unknownTypeParam &&
+            !historyProblem &&
             adjustmentsLoad.load.state === "ready" &&
             (adjustmentsLoad.load.data.total === 0 ? (
               <EmptyState
@@ -4822,14 +4878,7 @@ function PositionsContent() {
                             historySort.order,
                             "at",
                           )}
-                          onSort={(field, next) => {
-                            setHistorySort(
-                              next === "none"
-                                ? {}
-                                : { sort: field, order: next },
-                            );
-                            resetHistoryPage();
-                          }}
+                          onSort={sortHistory}
                         />
                       </TableHead>
                       {showsAccounts && (
@@ -4845,14 +4894,7 @@ function PositionsContent() {
                               historySort.order,
                               "account",
                             )}
-                            onSort={(field, next) => {
-                              setHistorySort(
-                                next === "none"
-                                  ? {}
-                                  : { sort: field, order: next },
-                              );
-                              resetHistoryPage();
-                            }}
+                            onSort={sortHistory}
                           />
                         </TableHead>
                       )}
@@ -4866,14 +4908,7 @@ function PositionsContent() {
                             historySort.order,
                             "asset",
                           )}
-                          onSort={(field, next) => {
-                            setHistorySort(
-                              next === "none"
-                                ? {}
-                                : { sort: field, order: next },
-                            );
-                            resetHistoryPage();
-                          }}
+                          onSort={sortHistory}
                         />
                       </TableHead>
                       <TableHead className="w-[var(--positions-source-column-width)]">
@@ -4886,14 +4921,7 @@ function PositionsContent() {
                             historySort.order,
                             "source",
                           )}
-                          onSort={(field, next) => {
-                            setHistorySort(
-                              next === "none"
-                                ? {}
-                                : { sort: field, order: next },
-                            );
-                            resetHistoryPage();
-                          }}
+                          onSort={sortHistory}
                         />
                       </TableHead>
                       <TableHead>
@@ -4906,14 +4934,7 @@ function PositionsContent() {
                             historySort.order,
                             "type",
                           )}
-                          onSort={(field, next) => {
-                            setHistorySort(
-                              next === "none"
-                                ? {}
-                                : { sort: field, order: next },
-                            );
-                            resetHistoryPage();
-                          }}
+                          onSort={sortHistory}
                         />
                       </TableHead>
                       <TableHead>
@@ -4933,14 +4954,7 @@ function PositionsContent() {
                             historySort.order,
                             "status",
                           )}
-                          onSort={(field, next) => {
-                            setHistorySort(
-                              next === "none"
-                                ? {}
-                                : { sort: field, order: next },
-                            );
-                            resetHistoryPage();
-                          }}
+                          onSort={sortHistory}
                         />
                       </TableHead>
                       <TableHead>

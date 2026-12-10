@@ -145,7 +145,7 @@ describe("MarketDataCard", () => {
 
   it("clips a source error and otherwise names its latest diagnostic", () => {
     const diagnostic = {
-      level: "error",
+      level: "error" as const,
       code: "auth",
       kind: "auth",
       detail: "",

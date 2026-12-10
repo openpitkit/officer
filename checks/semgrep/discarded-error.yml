@@ -15,24 +15,10 @@
 #
 # Please see https://officer.openpit.dev and the OWNERS file for details.
 
-# golangci-lint's errcheck runs with its default config here (officer has no
-# .golangci.yml), which means check-blank is false: explicit all-blank
-# assignments (any number of blanks, with one or more calls on the right,
-# including untyped `var` declarations)
-# tell errcheck "ignored on purpose", and it accepts them silently. This rule
-# fills that gap; bare calls with unchecked errors remain errcheck's job,
-# including its default exclusions for calls such as (hash.Hash).Write.
-#
-# A discarded error is a fallback: execution continues on an assumption that
-# was never checked. Scope is the whole Go tree - narrowing it by package only
-# moves the problem somewhere less watched.
-# Fixtures are excluded because they contain intentional violations.
-#
-# Exemptions: `_ = $X.Close(...)` (owned by discarded-close-error), typed
-# `var _ $TYPE = $CALL(...)`, and receive/index/type-assertion/slice right sides.
-# Every other discard is a finding, including
-# `_ = tx.Rollback()`/`_ = rows.Err()`-shaped calls in internal/store/sqlite,
-# which this exemption deliberately does not cover.
+# errcheck does not inspect blank targets by default. Flag call assignments
+# and untyped declarations ending in a blank, including partial discards.
+# This is syntactic: known non-error results are exempted below. A discarded
+# Close belongs to discarded-close-error. Tests and fixtures are excluded.
 
 rules:
   - id: discarded-error
@@ -46,14 +32,21 @@ rules:
       - pattern: $LEFT = $RIGHT
       - metavariable-regex:
           metavariable: $LEFT
-          regex: ^(?:[A-Za-z_]\w*\s*,\s*)*_$
+          regex: '^(?:[\s\S]*,\s*)?_$'
       - metavariable-pattern:
           metavariable: $RIGHT
           pattern: $CALL(...)
       # These calls return a non-error second result.
       - pattern-not: $X, _ = domain.ResolveCurrencyCascade(...)
       - pattern-not: $X, _ = domain.SpotFundsPnlAxisOf(...)
-      - pattern-not: $X, _ = $C.orderState(...)
+      - pattern-either:
+          - patterns:
+              - pattern: $LEFT = $RIGHT
+              - pattern-not: $X, _ = $C.orderState(...)
+          - patterns:
+              - pattern: $X, _ = $C.orderState(...)
+              - pattern-not-inside: |
+                  func ($C *openAlgoConnector) storeClosedQuantity(...) { ... }
       - pattern-not: $X, _ = pem.Decode(...)
       - pattern-not: $X, _, _ = strings.Cut(...)
       - pattern-not: _ = $X.Close(...)

@@ -17,6 +17,8 @@
 
 import { useAssetConfirmation } from "@/components/useAssetConfirmation";
 import type { MissingAssetPolicy } from "@/framework";
+import { useLinkFilters, type LinkFilters } from "@/lib/linkFilters";
+import { ClearSortButton } from "@/components/ClearSortButton";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ComponentProps, CSSProperties } from "react";
 import type { TFunction } from "i18next";
@@ -160,7 +162,11 @@ import { ClearableInput } from "@/components/ClearableInput";
 import { ClearFieldButton } from "@/components/ClearFieldButton";
 import { useDisplayPreferences } from "@/theme/display-context";
 import type { DensityMode } from "@/theme/display-context";
-import { operatorOptions } from "@/lib/dataControlLabels";
+import {
+  COUNT_MODES,
+  TEXT_MATCH_MODES,
+  operatorOptions,
+} from "@/lib/dataControlLabels";
 import { isNonNegativeIntegerRangeValid } from "@/lib/numberStep";
 import { knownPageCount } from "@/lib/tablePagination";
 import { absoluteAppUrl, shareUrl, textParam } from "@/lib/shareLink";
@@ -174,10 +180,7 @@ import {
   useGlobalAccountFilter,
   useGlobalAccountToggle,
 } from "@/lib/globalAccountFilter";
-import {
-  DEFAULT_SEARCH_DEBOUNCE_MS,
-  useDebouncedValue,
-} from "@/lib/useDebounce";
+import { useDebouncedFilter } from "@/lib/useDebounce";
 import { useReferencePageFeatures } from "@/lib/referencePageFeatures";
 import { useAssetCodeSuggestions } from "@/lib/useAssetCodeSuggestions";
 import { cn } from "@/lib/utils";
@@ -236,9 +239,9 @@ type AdvancedListFilters = {
   accountMin: string;
   accountMax: string;
   notes: string;
-  notesMatch: TextMatchMode;
+  notesMatch: TextMatchMode | undefined;
   blockReason: string;
-  blockReasonMatch: TextMatchMode;
+  blockReasonMatch: TextMatchMode | undefined;
 };
 
 const DEFAULT_ADVANCED_FILTERS: AdvancedListFilters = {
@@ -260,35 +263,16 @@ function trimmedOrUndefined(value: string): string | undefined {
   return trimmed === "" ? undefined : trimmed;
 }
 
-const TEXT_MATCH_MODES: TextMatchMode[] = [
-  "contains",
-  "starts_with",
-  "ends_with",
-  "exact",
-];
-
 function isTextMatchMode(value: string | null): value is TextMatchMode {
   return value !== null && (TEXT_MATCH_MODES as string[]).includes(value);
 }
 
-const COUNT_MODES: PositionCountFilterMode[] = [
-  "all",
-  "eq",
-  "neq",
-  "gt",
-  "gte",
-  "lt",
-  "lte",
-  "greater_than",
-  "less_than",
-  "between",
-];
-
-function countModeFromParam(value: string | null): PositionCountFilterMode {
-  return value !== null && (COUNT_MODES as string[]).includes(value)
-    ? (value as PositionCountFilterMode)
-    : "all";
-}
+const advancedParams = {
+  position: "positionCountMode",
+  account: "accountCountMode",
+  notes: "notesMatch",
+  blockReason: "blockReasonMatch",
+} as const;
 
 /** A mode that takes one value. The dialog edits that value in the `*Min`
  *  field for every such mode, "less than" ones included; the request maps it
@@ -297,45 +281,16 @@ function countModeIsSingleValue(mode: PositionCountFilterMode): boolean {
   return mode !== "all" && mode !== "between";
 }
 
-/** Read the shared `codeMatch` param, defaulting to "contains". */
-function textMatchFromParams(params: URLSearchParams): TextMatchMode {
-  const value = params.get("codeMatch");
-  return isTextMatchMode(value) ? value : "contains";
-}
-
-/** Read the shared `status` param, defaulting to "all". */
-function statusFromParams(params: URLSearchParams): StatusListFilter {
-  const value = params.get("status");
-  return value === "active" || value === "blocked" ? value : "all";
-}
-
-/** Read the shared `sort`/`order` params into a sort state object. */
-function sortFromParams(
-  params: URLSearchParams,
-  allowed: Set<string>,
-): {
-  sort?: string;
-  order?: SortOrder;
-} {
-  const sort = params.get("sort");
-  const order = params.get("order");
-  if (
-    sort !== null &&
-    allowed.has(sort) &&
-    (order === "asc" || order === "desc")
-  ) {
-    return { sort, order };
-  }
-  return {};
-}
-
 /** Read the advanced (position/account count, notes, block reason) filters from
  *  the shared params, mirroring the API param names. */
-function advancedFromParams(params: URLSearchParams): AdvancedListFilters {
-  const positionMode = countModeFromParam(params.get("positionCountMode"));
-  const accountMode = countModeFromParam(params.get("accountCountMode"));
-  const notes = textParam(params, "notes") ?? "";
-  const blockReason = textParam(params, "blockReason") ?? "";
+function advancedFromParams(
+  params: URLSearchParams,
+  link: LinkFilters,
+): AdvancedListFilters {
+  const positionMode = link.one("positionCountMode", COUNT_MODES, "all");
+  const accountMode = link.one("accountCountMode", COUNT_MODES, "all");
+  const notes = textParam(params.get("notes")) ?? "";
+  const blockReason = textParam(params.get("blockReason")) ?? "";
   return {
     venue: normalizeVenueFilterValue(params.get("venue") ?? ""),
     positionMode,
@@ -345,15 +300,13 @@ function advancedFromParams(params: URLSearchParams): AdvancedListFilters {
     accountMin: params.get("accountCountMin") ?? "",
     accountMax: params.get("accountCountMax") ?? "",
     notes,
-    notesMatch:
-      notes !== "" && isTextMatchMode(params.get("notesMatch"))
-        ? (params.get("notesMatch") as TextMatchMode)
-        : DEFAULT_ADVANCED_FILTERS.notesMatch,
+    notesMatch: link.one("notesMatch", TEXT_MATCH_MODES, "contains"),
     blockReason,
-    blockReasonMatch:
-      blockReason !== "" && isTextMatchMode(params.get("blockReasonMatch"))
-        ? (params.get("blockReasonMatch") as TextMatchMode)
-        : DEFAULT_ADVANCED_FILTERS.blockReasonMatch,
+    blockReasonMatch: link.one(
+      "blockReasonMatch",
+      TEXT_MATCH_MODES,
+      "contains",
+    ),
   };
 }
 
@@ -406,14 +359,14 @@ function appendAdvancedParams(
   const notes = filters.notes || undefined;
   if (entity === "groups" && notes !== undefined) {
     query.set("notes", notes);
-    if (filters.notesMatch !== "contains") {
+    if (filters.notesMatch && filters.notesMatch !== "contains") {
       query.set("notesMatch", filters.notesMatch);
     }
   }
   const blockReason = filters.blockReason || undefined;
   if (blockReason !== undefined) {
     query.set("blockReason", blockReason);
-    if (filters.blockReasonMatch !== "contains") {
+    if (filters.blockReasonMatch && filters.blockReasonMatch !== "contains") {
       query.set("blockReasonMatch", filters.blockReasonMatch);
     }
   }
@@ -667,7 +620,7 @@ function advancedFilterSummary(
       field: "notes",
       text: t("filters.advanced.summary.text", {
         field: t("filters.advanced.notesShort"),
-        match: t(matchLabelKey(filters.notesMatch)),
+        match: filters.notesMatch && t(matchLabelKey(filters.notesMatch)),
         value: notes,
       }),
     });
@@ -678,7 +631,9 @@ function advancedFilterSummary(
       field: "blockReason",
       text: t("filters.advanced.summary.text", {
         field: t("filters.advanced.blockReasonShort"),
-        match: t(matchLabelKey(filters.blockReasonMatch)),
+        match:
+          filters.blockReasonMatch &&
+          t(matchLabelKey(filters.blockReasonMatch)),
         value: blockReason,
       }),
     });
@@ -724,9 +679,11 @@ function clearAdvancedField(
 }
 
 function ListFilters({
+  problem,
   entity,
   code,
   codeMatch,
+  codeMatchRefused,
   codeSuggestions,
   codeLoading,
   groupSearch,
@@ -745,18 +702,20 @@ function ListFilters({
   onOpenAdvanced,
   accountGlobalToggle,
 }: {
+  problem: string;
   entity: "accounts" | "groups";
   code: string;
   codeMatch: TextMatchMode;
+  codeMatchRefused: boolean;
   codeSuggestions?: string[];
   codeLoading?: boolean;
   groupSearch?: string;
   groupSuggestions?: string[];
   groupLoading?: boolean;
   groupActive?: boolean;
-  status: StatusListFilter;
+  status: StatusListFilter | undefined;
   advancedSummary: AdvancedSummaryEntry[];
-  shareHref: string;
+  shareHref?: string;
   onClearAll: () => void;
   onCode: (value: string) => void;
   onCodeMatch: (value: TextMatchMode) => void;
@@ -776,6 +735,7 @@ function ListFilters({
     groupSearch !== undefined &&
     onGroupSearch !== undefined;
   const active =
+    problem !== "" ||
     code !== "" ||
     (groupActive ?? (groupSearch ?? "") !== "") ||
     status !== "all" ||
@@ -823,6 +783,7 @@ function ListFilters({
           <div className="grid gap-1.5">
             <FieldLabel>{t("filters.status.ariaLabel")}</FieldLabel>
             <Segmented
+              ariaLabel={t("filters.status.ariaLabel")}
               value={status}
               options={statusOptions}
               onChange={(value) => onStatus(value as StatusListFilter)}
@@ -834,12 +795,14 @@ function ListFilters({
             onClick={onOpenAdvanced}
           />
           <div className="flex items-end">
-            <ShareLinkButton
-              href={shareHref}
-              title={tc("rowActions.shareFilters")}
-              copiedTitle={tc("rowActions.copiedLink")}
-              size={32}
-            />
+            {shareHref !== undefined && (
+              <ShareLinkButton
+                href={shareHref}
+                title={tc("rowActions.shareFilters")}
+                copiedTitle={tc("rowActions.copiedLink")}
+                size={32}
+              />
+            )}
           </div>
         </>
       }
@@ -885,6 +848,7 @@ function ListFilters({
           />
           <FilterOperatorSelect
             value={codeMatch}
+            refused={codeMatchRefused}
             options={operatorOptions(t, "text")}
             ariaLabel={
               entity === "groups"
@@ -908,6 +872,7 @@ function AdvancedFilterDialog({
   entity,
   open,
   draft,
+  invalid,
   venueConnections,
   onDraftChange,
   onApply,
@@ -916,6 +881,7 @@ function AdvancedFilterDialog({
   entity: "accounts" | "groups";
   open: boolean;
   draft: AdvancedListFilters;
+  invalid: (name: string) => boolean;
   /** Trading connections for the venue field; undefined hides the field. */
   venueConnections: { id: string; label: string }[] | undefined;
   onDraftChange: (next: AdvancedListFilters) => void;
@@ -928,6 +894,13 @@ function AdvancedFilterDialog({
     key: K,
     value: AdvancedListFilters[K],
   ) => onDraftChange({ ...draft, [key]: value });
+  const updateText = (field: "notes" | "blockReason", value: string) => {
+    if (value === "" && draft[advancedParams[field]] === undefined) {
+      onDraftChange(clearAdvancedField(draft, field));
+    } else {
+      update(field, value);
+    }
+  };
   const updatePositionCount = (
     patch: Partial<
       Pick<AdvancedListFilters, "positionMode" | "positionMin" | "positionMax">
@@ -1015,6 +988,10 @@ function AdvancedFilterDialog({
                 integerOnly
                 fluid
                 operator={numberOperatorFromCountMode(draft.positionMode)}
+                refused={
+                  draft.positionMode === "all" &&
+                  invalid(advancedParams.position)
+                }
                 operators={operatorOptions(t, "number")}
                 operatorAriaLabel={t("filters.advanced.positionLabel")}
                 min={draft.positionMin}
@@ -1040,6 +1017,10 @@ function AdvancedFilterDialog({
                   integerOnly
                   fluid
                   operator={numberOperatorFromCountMode(draft.accountMode)}
+                  refused={
+                    draft.accountMode === "all" &&
+                    invalid(advancedParams.account)
+                  }
                   operators={operatorOptions(t, "number")}
                   operatorAriaLabel={t("filters.advanced.accountLabel")}
                   min={draft.accountMin}
@@ -1068,10 +1049,11 @@ function AdvancedFilterDialog({
                 fluid
                 value={draft.notes}
                 operator={draft.notesMatch}
+                refused={draft.notesMatch === undefined}
                 operators={operatorOptions(t, "text")}
                 placeholder={t(`${entity}.filters.notesPlaceholder`)}
-                onValueChange={(value) => update("notes", value)}
-                onClear={() => update("notes", "")}
+                onValueChange={(value) => updateText("notes", value)}
+                onClear={() => updateText("notes", "")}
                 clearLabel={t("common:filters.clearField")}
                 onOperatorChange={(value) => {
                   if (isTextMatchMode(value)) {
@@ -1091,10 +1073,11 @@ function AdvancedFilterDialog({
               fluid
               value={draft.blockReason}
               operator={draft.blockReasonMatch}
+              refused={draft.blockReasonMatch === undefined}
               operators={operatorOptions(t, "text")}
               placeholder={t(`${entity}.filters.blockReasonPlaceholder`)}
-              onValueChange={(value) => update("blockReason", value)}
-              onClear={() => update("blockReason", "")}
+              onValueChange={(value) => updateText("blockReason", value)}
+              onClear={() => updateText("blockReason", "")}
               clearLabel={t("common:filters.clearField")}
               onOperatorChange={(value) => {
                 if (isTextMatchMode(value)) {
@@ -3771,30 +3754,10 @@ export function AccountsTable({
 
 export function Accounts() {
   const [params] = useSearchParams();
-  const { t } = useTranslation("common");
-  const sortKeys =
-    params.get("tab") === "groups" ? GROUP_SORT_KEYS : ACCOUNT_SORT_KEYS;
-  const filters: Record<string, (value: string) => boolean> = {
-    codeMatch: isTextMatchMode,
-    notesMatch: isTextMatchMode,
-    blockReasonMatch: isTextMatchMode,
-    status: (value) => ["active", "blocked", "all"].includes(value),
-    positionCountMode: (value) =>
-      COUNT_MODES.includes(value as PositionCountFilterMode),
-    accountCountMode: (value) =>
-      COUNT_MODES.includes(value as PositionCountFilterMode),
-    sort: (value) => sortKeys.has(value),
-    order: (value) => value === "asc" || value === "desc",
-  };
-  for (const [name, accepts] of Object.entries(filters)) {
-    if (params.getAll(name).some((value) => !accepts(value))) {
-      return <ErrorBanner message={t("unknownLinkFilter", { name })} />;
-    }
-  }
-  return <AccountsContent />;
+  return <AccountsPage key={params.toString()} />;
 }
 
-function AccountsContent() {
+function AccountsPage() {
   const features = useReferencePageFeatures();
   const can = useCan();
   const tabAllowed = {
@@ -3822,41 +3785,74 @@ function AccountsContent() {
   // A shared deep link seeds the initial filter set for the active tab (defaults
   // to accounts); the operator owns it thereafter.
   // With no allowed tab there is none: no list is shown or requested.
-  const initialTab: AccountsTab | null =
-    (searchParams.get("tab") === "groups" && tabAllowed.groups
-      ? "groups"
-      : allowedTabs[0]) ?? null;
+  const link = useLinkFilters(searchParams, (reader) => {
+    const requested = reader.one("tab", ACCOUNTS_TABS, null);
+    const tab =
+      requested !== null && requested !== "settings" && tabAllowed[requested]
+        ? requested
+        : (allowedTabs[0] ?? null);
+    return {
+      tab,
+      status: reader.one("status", ["active", "blocked", "all"], "all"),
+      codeMatch: reader.one("codeMatch", TEXT_MATCH_MODES, "contains"),
+      sort: reader.sort(tab === "groups" ? GROUP_SORT_KEYS : ACCOUNT_SORT_KEYS),
+      advanced: advancedFromParams(searchParams, reader),
+    };
+  });
+  function fixAdvanced(
+    current: AdvancedListFilters,
+    next: AdvancedListFilters,
+  ) {
+    if (current.positionMode !== next.positionMode)
+      link.fix(advancedParams.position);
+    if (current.accountMode !== next.accountMode)
+      link.fix(advancedParams.account);
+    if (
+      current.notesMatch !== next.notesMatch ||
+      (current.notes && !next.notes)
+    )
+      link.fix(advancedParams.notes);
+    if (
+      current.blockReasonMatch !== next.blockReasonMatch ||
+      (current.blockReason && !next.blockReason)
+    )
+      link.fix(advancedParams.blockReason);
+  }
+  const initialTab = link.tab;
   const seedAccounts = initialTab === "accounts";
   const seedGroups = initialTab === "groups";
   // The legacy `?group=<code>` link seeds the exact-group filter on the accounts
   // tab, matching the "filter by group" action.
   const [selectedGroupCode, setSelectedGroupCode] = useState<string | null>(
-    () => (seedAccounts ? textParam(searchParams, "group") : null),
+    () => (seedAccounts ? textParam(searchParams.get("group")) : null),
   );
   const [accountCode, setAccountCode] = useState(
     seedAccounts
-      ? globalAccountFilter.account || textParam(searchParams, "code") || ""
+      ? globalAccountFilter.account || textParam(searchParams.get("code")) || ""
       : "",
   );
   const [accountCodeMatch, setAccountCodeMatch] = useState<TextMatchMode>(() =>
-    seedAccounts ? textMatchFromParams(searchParams) : "contains",
+    seedAccounts ? link.codeMatch : "contains",
   );
   const [accountStatus, setAccountStatus] = useState<StatusListFilter>(() =>
-    seedAccounts ? statusFromParams(searchParams) : "all",
+    seedAccounts ? link.status : "all",
   );
   const [accountSort, setAccountSort] = useState<{
     sort?: string;
     order?: SortOrder;
-  }>(() =>
-    seedAccounts ? sortFromParams(searchParams, ACCOUNT_SORT_KEYS) : {},
-  );
-  const initialAccountAdvanced = useMemo(
-    () =>
-      seedAccounts
-        ? advancedFromParams(searchParams)
-        : DEFAULT_ADVANCED_FILTERS,
-    [seedAccounts, searchParams],
-  );
+  }>(() => (seedAccounts ? link.sort : {}));
+  const initialAdvanced: AdvancedListFilters = {
+    ...link.advanced,
+    notesMatch: link.invalid("notesMatch")
+      ? undefined
+      : link.advanced.notesMatch,
+    blockReasonMatch: link.invalid("blockReasonMatch")
+      ? undefined
+      : link.advanced.blockReasonMatch,
+  };
+  const initialAccountAdvanced = seedAccounts
+    ? initialAdvanced
+    : DEFAULT_ADVANCED_FILTERS;
   const [accountAdvancedDraft, setAccountAdvancedDraft] =
     useState<AdvancedListFilters>(initialAccountAdvanced);
   const [accountAdvanced, setAccountAdvanced] = useState<AdvancedListFilters>(
@@ -3866,40 +3862,29 @@ function AccountsContent() {
   const [accountGroupSearch, setAccountGroupSearch] = useState("");
   const accountGroupSearchRef = useRef(accountGroupSearch);
   const [groupCode, setGroupCode] = useState(
-    seedGroups ? (textParam(searchParams, "code") ?? "") : "",
+    seedGroups ? (textParam(searchParams.get("code")) ?? "") : "",
   );
   const [groupCodeMatch, setGroupCodeMatch] = useState<TextMatchMode>(() =>
-    seedGroups ? textMatchFromParams(searchParams) : "contains",
+    seedGroups ? link.codeMatch : "contains",
   );
   const [groupStatus, setGroupStatus] = useState<StatusListFilter>(() =>
-    seedGroups ? statusFromParams(searchParams) : "all",
+    seedGroups ? link.status : "all",
   );
   const [groupSort, setGroupSort] = useState<{
     sort?: string;
     order?: SortOrder;
-  }>(() => (seedGroups ? sortFromParams(searchParams, GROUP_SORT_KEYS) : {}));
-  const initialGroupAdvanced = useMemo(
-    () =>
-      seedGroups ? advancedFromParams(searchParams) : DEFAULT_ADVANCED_FILTERS,
-    [seedGroups, searchParams],
-  );
+  }>(() => (seedGroups ? link.sort : {}));
+  const initialGroupAdvanced = seedGroups
+    ? initialAdvanced
+    : DEFAULT_ADVANCED_FILTERS;
   const [groupAdvancedDraft, setGroupAdvancedDraft] =
     useState<AdvancedListFilters>(initialGroupAdvanced);
   const [groupAdvanced, setGroupAdvanced] =
     useState<AdvancedListFilters>(initialGroupAdvanced);
   const [groupAdvancedOpen, setGroupAdvancedOpen] = useState(false);
-  const debouncedAccountCode = useDebouncedValue(
-    accountCode,
-    DEFAULT_SEARCH_DEBOUNCE_MS,
-  );
-  const debouncedAccountGroupSearch = useDebouncedValue(
-    accountGroupSearch,
-    DEFAULT_SEARCH_DEBOUNCE_MS,
-  );
-  const debouncedGroupCode = useDebouncedValue(
-    groupCode,
-    DEFAULT_SEARCH_DEBOUNCE_MS,
-  );
+  const debouncedAccountCode = useDebouncedFilter(accountCode);
+  const debouncedAccountGroupSearch = useDebouncedFilter(accountGroupSearch);
+  const debouncedGroupCode = useDebouncedFilter(groupCode);
   const [accountCodeSuggestions, setAccountCodeSuggestions] = useState<
     string[]
   >([]);
@@ -4018,7 +4003,8 @@ function AccountsContent() {
     };
     if (blockReason !== undefined) {
       filters.blockReason = blockReason;
-      filters.blockReasonMatch = accountAdvanced.blockReasonMatch;
+      if (accountAdvanced.blockReasonMatch)
+        filters.blockReasonMatch = accountAdvanced.blockReasonMatch;
     }
     if (selectedGroupCode !== null) {
       filters.group = selectedGroupCode;
@@ -4046,11 +4032,13 @@ function AccountsContent() {
     };
     if (notes !== undefined) {
       filters.notes = notes;
-      filters.notesMatch = groupAdvanced.notesMatch;
+      if (groupAdvanced.notesMatch)
+        filters.notesMatch = groupAdvanced.notesMatch;
     }
     if (blockReason !== undefined) {
       filters.blockReason = blockReason;
-      filters.blockReasonMatch = groupAdvanced.blockReasonMatch;
+      if (groupAdvanced.blockReasonMatch)
+        filters.blockReasonMatch = groupAdvanced.blockReasonMatch;
     }
     if (groupAdvanced.venue !== "") {
       filters.venue = groupAdvanced.venue;
@@ -4145,13 +4133,16 @@ function AccountsContent() {
       showVenueAccess,
     ],
   );
+  const accountsEnabled =
+    tabAllowed.accounts && !(seedAccounts && link.problem);
+  const groupsEnabled = tabAllowed.groups && !(seedGroups && link.problem);
   const { load: accountsLoad, reload: reloadAccounts } = useAccountsPage(
     accountListFilters,
-    tabAllowed.accounts,
+    accountsEnabled,
   );
   const { load: groupsLoad, reload: reloadGroups } = useGroupsPage(
     groupListFilters,
-    tabAllowed.groups,
+    groupsEnabled,
   );
   const accountFilterKey = useMemo(
     () => JSON.stringify(accountListFilters),
@@ -4206,6 +4197,7 @@ function AccountsContent() {
     showVenueAccess,
   ]);
   const clearGroupFilters = () => {
+    if (seedGroups) link.reset();
     setGroupCode("");
     setGroupCodeMatch("contains");
     setGroupStatus("all");
@@ -4214,6 +4206,7 @@ function AccountsContent() {
     setGroupPage(0);
   };
   const clearAccountFilters = () => {
+    if (seedAccounts) link.reset();
     if (!accountGlobalLocked) {
       setAccountCode("");
       setAccountCodeMatch("contains");
@@ -4415,8 +4408,8 @@ function AccountsContent() {
   const accountCsvFilters =
     selectedGroupCode === null ? undefined : { groupCode: selectedGroupCode };
   const isLoading =
-    (tabAllowed.accounts && accountsLoad.state === "loading") ||
-    (tabAllowed.groups && groupsLoad.state === "loading");
+    (accountsEnabled && accountsLoad.state === "loading") ||
+    (groupsEnabled && groupsLoad.state === "loading");
   const accountLoadError =
     accountsLoad.state === "error" ? accountsLoad.error : null;
   const groupLoadError = groupsLoad.state === "error" ? groupsLoad.error : null;
@@ -4506,7 +4499,10 @@ function AccountsContent() {
             <button
               key={tabId}
               type="button"
-              onClick={() => setTab(tabId)}
+              onClick={() => {
+                link.fix("tab");
+                setTab(tabId);
+              }}
               className={[
                 "rounded-badge px-3 py-1 text-xs font-medium transition-colors duration-[180ms]",
                 tab === tabId
@@ -4528,29 +4524,39 @@ function AccountsContent() {
           <p className="text-xs font-medium text-muted">
             {t("groups.heading")}
           </p>
+          {seedGroups && link.problem && <ErrorBanner message={link.problem} />}
+          {seedGroups && <ClearSortButton link={link} />}
           <ListFilters
+            problem={seedGroups ? link.problem : ""}
             entity="groups"
             code={groupCode}
             codeMatch={groupCodeMatch}
+            codeMatchRefused={seedGroups && link.invalid("codeMatch")}
             codeSuggestions={visibleGroupCodeSuggestions}
             codeLoading={groupsLoad.state === "loading" && groupCode !== ""}
-            status={groupStatus}
+            status={
+              seedGroups && link.invalid("status") ? undefined : groupStatus
+            }
             advancedSummary={groupAdvancedSummary}
-            shareHref={groupShareHref}
+            shareHref={seedGroups && link.problem ? undefined : groupShareHref}
             onClearAll={clearGroupFilters}
             onCode={(value) => {
               setGroupCode(value);
               setGroupPage(0);
             }}
             onCodeMatch={(value) => {
+              if (seedGroups) link.fix("codeMatch");
               setGroupCodeMatch(value);
               setGroupPage(0);
             }}
             onStatus={(value) => {
+              if (seedGroups) link.fix("status");
               setGroupStatus(value);
               setGroupPage(0);
             }}
             onClearAdvanced={(field) => {
+              if (seedGroups && field !== "venue")
+                link.fix(advancedParams[field]);
               setGroupAdvanced((prev) => clearAdvancedField(prev, field));
               setGroupAdvancedDraft((prev) => clearAdvancedField(prev, field));
               setGroupPage(0);
@@ -4583,6 +4589,7 @@ function AccountsContent() {
                   setTab("accounts");
                 }}
                 onSortChange={(sort, order) => {
+                  if (seedGroups) link.fix("sort", "order");
                   setGroupSort({ sort, order });
                   setGroupPage(0);
                 }}
@@ -4611,10 +4618,16 @@ function AccountsContent() {
           <p className="text-xs font-medium text-muted">
             {t("accounts.heading")}
           </p>
+          {seedAccounts && link.problem && (
+            <ErrorBanner message={link.problem} />
+          )}
+          {seedAccounts && <ClearSortButton link={link} />}
           <ListFilters
+            problem={seedAccounts ? link.problem : ""}
             entity="accounts"
             code={accountCode}
             codeMatch={accountCodeMatch}
+            codeMatchRefused={seedAccounts && link.invalid("codeMatch")}
             codeSuggestions={visibleAccountCodeSuggestions}
             codeLoading={accountsLoad.state === "loading" && accountCode !== ""}
             groupSearch={
@@ -4629,9 +4642,13 @@ function AccountsContent() {
               groupsLoad.state === "loading" && accountGroupSearch !== ""
             }
             groupActive={selectedGroupCode !== null}
-            status={accountStatus}
+            status={
+              seedAccounts && link.invalid("status") ? undefined : accountStatus
+            }
             advancedSummary={accountAdvancedSummary}
-            shareHref={accountShareHref}
+            shareHref={
+              seedAccounts && link.problem ? undefined : accountShareHref
+            }
             onClearAll={clearAccountFilters}
             onCode={(value) => {
               if (accountGlobalLocked && value === "") {
@@ -4641,6 +4658,7 @@ function AccountsContent() {
               setAccountPage(0);
             }}
             onCodeMatch={(value) => {
+              if (seedAccounts) link.fix("codeMatch");
               setAccountCodeMatch(value);
               setAccountPage(0);
             }}
@@ -4657,10 +4675,13 @@ function AccountsContent() {
               setAccountPage(0);
             }}
             onStatus={(value) => {
+              if (seedAccounts) link.fix("status");
               setAccountStatus(value);
               setAccountPage(0);
             }}
             onClearAdvanced={(field) => {
+              if (seedAccounts && field !== "venue")
+                link.fix(advancedParams[field]);
               setAccountAdvanced((prev) => clearAdvancedField(prev, field));
               setAccountAdvancedDraft((prev) =>
                 clearAdvancedField(prev, field),
@@ -4717,6 +4738,7 @@ function AccountsContent() {
                 selectedGroupCode={selectedGroupCode}
                 groupsByCode={groupsByCode}
                 onSortChange={(sort, order) => {
+                  if (seedAccounts) link.fix("sort", "order");
                   setAccountSort({ sort, order });
                   setAccountPage(0);
                 }}
@@ -4769,10 +4791,16 @@ function AccountsContent() {
         entity="accounts"
         open={accountAdvancedOpen}
         draft={accountAdvancedDraft}
+        invalid={(name) => seedAccounts && link.invalid(name)}
         venueConnections={showVenueAccess ? venueConnections : undefined}
         onDraftChange={setAccountAdvancedDraft}
         onCancel={() => setAccountAdvancedOpen(false)}
         onApply={() => {
+          if (seedAccounts) {
+            // The Accounts dialog has no group-only controls to edit.
+            link.fix(advancedParams.notes, advancedParams.account);
+            fixAdvanced(accountAdvanced, accountAdvancedDraft);
+          }
           setAccountAdvanced(accountAdvancedDraft);
           setAccountPage(0);
           setAccountAdvancedOpen(false);
@@ -4782,10 +4810,12 @@ function AccountsContent() {
         entity="groups"
         open={groupAdvancedOpen}
         draft={groupAdvancedDraft}
+        invalid={(name) => seedGroups && link.invalid(name)}
         venueConnections={showVenueAccess ? venueConnections : undefined}
         onDraftChange={setGroupAdvancedDraft}
         onCancel={() => setGroupAdvancedOpen(false)}
         onApply={() => {
+          if (seedGroups) fixAdvanced(groupAdvanced, groupAdvancedDraft);
           setGroupAdvanced(groupAdvancedDraft);
           setGroupPage(0);
           setGroupAdvancedOpen(false);

@@ -30,9 +30,12 @@ import {
 } from "@/test/apiClient";
 import { deferred } from "@/test/deferred";
 import {
+  chooseDialogOption,
+  confirmRefusedSegment,
   filterSetShare,
   shareLinkParams,
   skeletonColumns,
+  reopenFilterLink,
 } from "@/test/pageHelpers";
 import { I18nextProvider } from "react-i18next";
 import { MemoryRouter, useLocation } from "react-router-dom";
@@ -402,73 +405,68 @@ describe("Positions video guides", () => {
   it.each([
     ["positions", "availableMode=gt&availableMin=1"],
     ["history", "atMin=2026-01-01T12%3A00"],
-  ])(
-    "keeps %s guides hidden while a cleared range is still debouncing",
-    async (tab, filter) => {
-      vi.useFakeTimers();
-      try {
-        useBalancesMock.mockImplementation((filters) =>
-          readyPage<Balance>(filters?.availableMode ? [] : [balance]),
-        );
-        useAdjustmentsMock.mockImplementation((filters) =>
-          readyPage<Adjustment>(
-            filters?.atMode
-              ? []
-              : [
-                  acceptedAdjustment({
-                    type: "deposit",
-                    asset: "USD",
-                    balance: { mode: "absolute", value: "10" },
-                  }),
-                ],
-          ),
-        );
-        await act(async () => {
-          renderPositions(`/positions?tab=${tab}&${filter}`);
-        });
-        expect(screen.queryAllByRole("link", { name: /^Video:/ })).toHaveLength(
-          0,
-        );
+  ])("keeps %s guides hidden when clearing a range", async (tab, filter) => {
+    vi.useFakeTimers();
+    try {
+      useBalancesMock.mockImplementation((filters) =>
+        readyPage<Balance>(filters?.availableMode ? [] : [balance]),
+      );
+      useAdjustmentsMock.mockImplementation((filters) =>
+        readyPage<Adjustment>(
+          filters?.atMode
+            ? []
+            : [
+                acceptedAdjustment({
+                  type: "deposit",
+                  asset: "USD",
+                  balance: { mode: "absolute", value: "10" },
+                }),
+              ],
+        ),
+      );
+      await act(async () => {
+        renderPositions(`/positions?tab=${tab}&${filter}`);
+      });
+      expect(screen.queryAllByRole("link", { name: /^Video:/ })).toHaveLength(
+        0,
+      );
 
-        fireEvent.click(
-          screen.getByRole("button", { name: /clear all filters/i }),
-        );
-        await act(async () => {
-          await vi.advanceTimersByTimeAsync(299);
-        });
-        if (tab === "positions") {
-          expect(lastBalanceFilters()?.availableMode).toBe("gt");
-          expect(screen.getByText("No matching balances")).toBeInTheDocument();
-        } else {
-          expect(useAdjustmentsMock.mock.calls.at(-1)?.[0]?.atMode).toBe(
-            "after",
-          );
-          expect(screen.getByText("No adjustments")).toBeInTheDocument();
-        }
-        expect(screen.queryAllByRole("link", { name: /^Video:/ })).toHaveLength(
-          0,
-        );
-
-        await act(async () => {
-          await vi.advanceTimersByTimeAsync(1);
-        });
-        if (tab === "positions") {
-          expect(lastBalanceFilters()?.availableMode).toBeUndefined();
-          expect(screen.queryByText("No balances")).not.toBeInTheDocument();
-        } else {
-          expect(
-            useAdjustmentsMock.mock.calls.at(-1)?.[0]?.atMode,
-          ).toBeUndefined();
-          expect(screen.queryByText("No adjustments")).not.toBeInTheDocument();
-        }
-        expect(screen.queryAllByRole("link", { name: /^Video:/ })).toHaveLength(
-          0,
-        );
-      } finally {
-        vi.useRealTimers();
+      fireEvent.click(
+        screen.getByRole("button", { name: /clear all filters/i }),
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(299);
+      });
+      if (tab === "positions") {
+        expect(lastBalanceFilters()?.availableMode).toBe("gt");
+        expect(screen.getByText("No matching balances")).toBeInTheDocument();
+      } else {
+        expect(lastAdjustmentsFilter()?.atMode).toBeUndefined();
+        expect(screen.getByText("adj-alpha-10")).toBeVisible();
       }
-    },
-  );
+      expect(screen.queryAllByRole("link", { name: /^Video:/ })).toHaveLength(
+        0,
+      );
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      if (tab === "positions") {
+        expect(lastBalanceFilters()?.availableMode).toBeUndefined();
+        expect(screen.queryByText("No balances")).not.toBeInTheDocument();
+      } else {
+        expect(
+          useAdjustmentsMock.mock.calls.at(-1)?.[0]?.atMode,
+        ).toBeUndefined();
+        expect(screen.queryByText("No adjustments")).not.toBeInTheDocument();
+      }
+      expect(screen.queryAllByRole("link", { name: /^Video:/ })).toHaveLength(
+        0,
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it.each([
     "asset=USD",
@@ -2634,6 +2632,7 @@ describe("Positions history adjustment type", () => {
       );
       renderPositions(`/positions?tab=history&type=${type}`);
 
+      expect(useAdjustmentsMock.mock.calls.at(-1)?.[1]).toBe(false);
       expect(
         screen.getByText(`unknown adjustment type: ${type}.`, { exact: false }),
       ).toBeInTheDocument();
@@ -3383,7 +3382,11 @@ describe("Positions under split host rights", () => {
 
   it("neither requests nor shows the balances when balances.list.get is denied", async () => {
     await act(async () => {
-      renderPositions("/positions", denying("balances.list.get"));
+      renderPositions("/positions?sort=type", denying("balances.list.get"));
+    });
+    expect(useAdjustmentsMock.mock.calls.at(-1)?.[0]).toMatchObject({
+      sort: "type",
+      order: "asc",
     });
 
     expect(screen.queryByRole("button", { name: "Positions" })).toBeNull();
@@ -3513,5 +3516,257 @@ it.each(["source", "status", "order", "sort"])(
     expect(
       await screen.findByText(/Unknown filter in this link/),
     ).toHaveTextContent(name);
+  },
+);
+
+it.each(["availableMode=before", "updatedAtMode=eq"])(
+  "blocks positions for %s until reset",
+  async (query) => {
+    const user = userEvent.setup();
+    renderPositions("/positions?" + query);
+    expect(
+      await screen.findByText(/Unknown filter in this link/),
+    ).toBeVisible();
+    expect(useBalancesMock.mock.calls.at(-1)?.[1]).toBe(false);
+    await user.click(
+      screen.getByRole("button", { name: /clear all filters/i }),
+    );
+    expect(screen.queryByText(/Unknown filter in this link/)).toBeNull();
+    expect(useBalancesMock.mock.calls.at(-1)?.[1]).toBe(true);
+  },
+);
+
+it.each(["atMode=eq", "sort=held"])(
+  "blocks positions?tab=history for %s until reset",
+  async (query) => {
+    const user = userEvent.setup();
+    renderPositions("/positions?tab=history&" + query);
+    expect(
+      await screen.findByText(/Unknown filter in this link/),
+    ).toBeVisible();
+    expect(useAdjustmentsMock.mock.calls.at(-1)?.[1]).toBe(false);
+    await user.click(
+      screen.getByRole("button", { name: /clear all filters/i }),
+    );
+    expect(screen.queryByText(/Unknown filter in this link/)).toBeNull();
+    expect(useAdjustmentsMock.mock.calls.at(-1)?.[1]).toBe(true);
+  },
+);
+
+it("link recovery removes just the positions sort, then fixes one range", async () => {
+  const user = userEvent.setup();
+  renderPositions(
+    "/positions?asset=AAPL&availableMode=bad&heldMode=bad&sort=bad",
+  );
+  const warning = screen.getByText(/Unknown filter in this link/);
+  expect(warning).toHaveTextContent("sort");
+  expect(warning).toHaveTextContent("availableMode");
+  await user.click(screen.getByRole("button", { name: "Clear sort" }));
+  await user.click(screen.getByRole("button", { name: /more filters/i }));
+  const dialog = within(screen.getByRole("dialog"));
+  await user.type(dialog.getAllByPlaceholderText("Value")[0], "2");
+  await user.click(
+    dialog.getByRole("button", { name: /apply advanced filter/i }),
+  );
+  const remaining = screen.getByText(/Unknown filter in this link/);
+  expect(remaining).toHaveTextContent("heldMode");
+  expect(remaining).not.toHaveTextContent(/availableMode|sort/);
+  expect(useBalancesMock.mock.calls.at(-1)?.[1]).toBe(false);
+  expect(lastBalanceFilters()?.asset).toBe("AAPL");
+});
+
+it("link recovery withholds sharing until reset", async () => {
+  const user = userEvent.setup();
+  renderPositions("/positions?sort=bad");
+  const share = () =>
+    screen.queryByRole("button", {
+      name: /copy a link to the current filter set/i,
+    });
+  expect(share()).toBeNull();
+  await user.click(screen.getByRole("button", { name: /clear all filters/i }));
+  expect(share()).toBeVisible();
+});
+
+it("keeps history rows while typing time and clears time immediately", () => {
+  const adjustment = acceptedAdjustment({
+    type: "deposit",
+    asset: "USD",
+    balance: { mode: "absolute", value: "10" },
+  });
+  useAdjustmentsMock.mockImplementation((_, enabled) =>
+    enabled
+      ? readyPage([adjustment])
+      : {
+          load: { state: "loading", data: null, error: null },
+          reload: vi.fn(),
+        },
+  );
+  const initial = "2026-01-01T12:00";
+  renderPositions("/positions?tab=history&atMin=" + initial);
+  const field = screen.getByDisplayValue(initial);
+  fireEvent.change(field, { target: { value: "2026-01-02T12:00" } });
+  expect(screen.getByText("adj-alpha-10")).toBeVisible();
+  expect(lastAdjustmentsFilter()?.atMin).toBe(new Date(initial).toISOString());
+  fireEvent.change(field, { target: { value: "" } });
+  expect(useAdjustmentsMock.mock.lastCall?.[1]).toBe(true);
+  expect(lastAdjustmentsFilter()?.atMin).toBeUndefined();
+  expect(lastAdjustmentsFilter()?.atMode).toBeUndefined();
+});
+
+it.each(["atMin", "atMax"])(
+  "never restores cleared history %s while typing its replacement",
+  (key) => {
+    const min = "2026-01-01T12:00";
+    const max = "2026-01-03T12:00";
+    renderPositions(
+      `/positions?tab=history&atMode=between&atMin=${min}&atMax=${max}`,
+    );
+    const field = screen.getByDisplayValue(key === "atMin" ? min : max);
+    expect(lastAdjustmentsFilter()?.atMode).toBe("between");
+    fireEvent.change(field, { target: { value: "" } });
+    fireEvent.change(field, { target: { value: "2026-01-02T12:00" } });
+    expect(lastAdjustmentsFilter()?.atMode).toBeUndefined();
+  },
+);
+
+it("link recovery never polls with a refused time operand after reset", async () => {
+  const user = userEvent.setup();
+  renderPositions("/positions?tab=history&atMode=bad&atMin=2026-01-01T12%3A00");
+  expect(useAdjustmentsMock.mock.calls.at(-1)?.[1]).toBe(false);
+  await user.click(screen.getByRole("button", { name: /clear all filters/i }));
+  await waitFor(() =>
+    expect(useAdjustmentsMock.mock.calls.at(-1)?.[1]).toBe(true),
+  );
+  const first = useAdjustmentsMock.mock.calls.find(([, enabled]) => enabled);
+  expect(first?.[0]?.atMode).toBeUndefined();
+  expect(first?.[0]?.atMin).toBeUndefined();
+});
+
+it.each([
+  ["available", "Available"],
+  ["held", "Held"],
+  ["incoming", "Incoming"],
+  ["averageEntryPrice", "Avg entry price"],
+  ["realizedPnl", "Realized P&L"],
+  ["updatedAt", "Updated"],
+])("lets Positions confirm a refused %s operator", async (key, name) => {
+  const user = userEvent.setup();
+  const time = key === "updatedAt";
+  const min = time ? "2026-01-01T12:00" : "1";
+  const bound = time ? "updatedAfter" : key + "Min";
+  const currency =
+    key === "averageEntryPrice" || key === "realizedPnl"
+      ? `&${key}Currency=USD`
+      : "";
+  renderPositions(`/positions?${key}Mode=bogus&${bound}=${min}${currency}`);
+  expect(useBalancesMock.mock.lastCall?.[1]).toBe(false);
+  await user.click(screen.getByRole("button", { name: /more filters/i }));
+  const dialog = within(screen.getByRole("dialog"));
+  const operator = dialog.getByRole("combobox", { name });
+  expect(operator.textContent).toBe("");
+  await chooseDialogOption(user, operator, time ? /after/i : /Equals/);
+  await user.click(
+    dialog.getByRole("button", { name: /apply advanced filter/i }),
+  );
+  expect(useBalancesMock.mock.lastCall?.[1]).toBe(true);
+  expect(lastBalanceFilters()).toMatchObject({
+    [key + "Mode"]: time ? "after" : "eq",
+    [bound]: time ? new Date(min).toISOString() : min,
+  });
+});
+
+it.each([
+  ["source=bad", "Source"],
+  ["status=bad", "Status"],
+  ["type=all&type=venue_fee", "Type"],
+])("leaves refused history %s unselected", async (query, name) => {
+  const user = userEvent.setup();
+  renderPositions("/positions?tab=history&" + query);
+  await confirmRefusedSegment(user, name, "All");
+});
+
+it("lets Positions confirm after for a refused time operator", async () => {
+  const user = userEvent.setup();
+  const min = "2026-01-01T12:00";
+  renderPositions("/positions?tab=history&atMode=bogus&atMin=" + min);
+  expect(useAdjustmentsMock.mock.lastCall?.[1]).toBe(false);
+  const operator = screen.getByRole("combobox", { name: "Filter operator" });
+  expect(operator.textContent).toBe("");
+  await user.click(operator);
+  await user.click(screen.getByRole("option", { name: /after/i }));
+  expect(useAdjustmentsMock.mock.lastCall?.[1]).toBe(true);
+  expect(lastAdjustmentsFilter()).toMatchObject({
+    atMode: "after",
+    atMin: new Date(min).toISOString(),
+  });
+});
+
+it.each([
+  "account=desk&asset=BTC&availableMode=gt&availableMin=1&sort=available&order=desc",
+  "tab=history&source=system&type=venue_fee&status=accepted&sort=at&order=desc",
+])("reopens the Positions share link for %s", (query) => {
+  reopenFilterLink(renderPositions, "/positions?" + query);
+});
+
+it.each([
+  [
+    "adjustments.list.get",
+    "status=bogus",
+    /Unknown filter in this link.*status/,
+  ],
+  ["adjustments.list.get", "type=bogus", /unknown adjustment type/],
+  [
+    "balances.list.get",
+    "availableMode=bogus",
+    /Unknown filter in this link.*availableMode/,
+  ],
+] as const)(
+  "shows and clears the hidden tab issue with %s denied for %s",
+  (denied, query, message) => {
+    renderPositions("/positions?" + query, {
+      can: (route) => route !== denied,
+    });
+    expect(screen.getByText(message)).toBeVisible();
+    expect(
+      screen.queryByRole("button", {
+        name: /copy a link to the current filter set/i,
+      }),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /clear all filters/i }));
+    expect(screen.queryByText(message)).toBeNull();
+    expect(filterSetShare("button")).toBeVisible();
+  },
+);
+
+it.each(["Clear all", "Remove advanced"])(
+  "discards a refused range with %s",
+  async (action) => {
+    const user = userEvent.setup();
+    renderPositions(
+      "/positions?availableMode=bad&availableMin=123&heldMode=bad",
+    );
+    expect(useBalancesMock.mock.lastCall?.[1]).toBe(false);
+    const open = () =>
+      user.click(screen.getByRole("button", { name: /more filters/i }));
+    if (action === "Clear all") {
+      await user.click(
+        screen.getByRole("button", { name: /clear all filters/i }),
+      );
+    } else {
+      await open();
+      const dialog = within(screen.getByRole("dialog"));
+      await user.click(
+        dialog.getByRole("button", { name: "Remove advanced filter" }),
+      );
+      await user.click(
+        dialog.getByRole("button", { name: /apply advanced filter/i }),
+      );
+    }
+    expect(screen.queryByText(/Unknown filter in this link/)).toBeNull();
+    expect(useBalancesMock.mock.lastCall?.[1]).toBe(true);
+    await open();
+    expect(
+      within(screen.getByRole("dialog")).queryByDisplayValue("123"),
+    ).toBeNull();
   },
 );

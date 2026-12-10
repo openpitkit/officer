@@ -46,6 +46,7 @@ export interface FilterOperatorSelectProps {
   /** Accessible name for the operator menu. */
   ariaLabel?: string;
   value?: string;
+  refused?: boolean;
   onChange?: (operator: string) => void;
   width?: number;
   style?: CSSProperties;
@@ -56,6 +57,7 @@ export function FilterOperatorSelect({
   type = "text",
   options,
   ariaLabel = "Filter operator",
+  refused,
   value,
   onChange,
   width = 130,
@@ -65,7 +67,7 @@ export function FilterOperatorSelect({
 
   return (
     <Select
-      value={value ?? operators[0]?.value}
+      value={refused ? "" : (value ?? operators[0]?.value)}
       onValueChange={(next) => onChange?.(next)}
     >
       <SelectTrigger
@@ -162,6 +164,7 @@ export function Segmented<Value extends string = string>({
 export interface TextFilterProps {
   trim: boolean;
   operator?: string;
+  refused?: boolean;
   /** Localized operator options forwarded to the inner select. */
   operators?: OperatorOption[];
   value?: string;
@@ -185,6 +188,7 @@ export interface TextFilterProps {
 export function TextFilter({
   trim,
   operator = "contains",
+  refused,
   operators,
   value = "",
   onOperatorChange,
@@ -232,6 +236,7 @@ export function TextFilter({
         options={operators}
         ariaLabel={operatorAriaLabel ?? fallbackOperatorLabel}
         value={operator}
+        refused={refused}
         onChange={onOperatorChange}
         width={140}
       />
@@ -243,6 +248,7 @@ export interface NumberRangeFilterProps {
   /** Restrict both bounds to unsigned whole numbers. */
   integerOnly?: boolean;
   operator?: string;
+  refused?: boolean;
   /** Localized operator options forwarded to the inner select. */
   operators?: OperatorOption[];
   operatorAriaLabel?: string;
@@ -262,6 +268,7 @@ export interface NumberRangeFilterProps {
 export function NumberRangeFilter({
   integerOnly = false,
   operator = "between",
+  refused,
   operators,
   operatorAriaLabel,
   min = "",
@@ -296,6 +303,7 @@ export function NumberRangeFilter({
         options={operators}
         ariaLabel={operatorAriaLabel}
         value={operator}
+        refused={refused}
         onChange={onOperatorChange}
         width={122}
       />
@@ -346,6 +354,7 @@ const TIME_PRESETS: SegmentedOption[] = [
 
 export interface TimeRangeFilterProps {
   operator?: string;
+  refused?: boolean;
   /** Localized operator options forwarded to the inner select. */
   operators?: OperatorOption[];
   operatorAriaLabel?: string;
@@ -419,6 +428,7 @@ export function DateTimeField({
 /** Operator + datetime input(s) + quick presets. */
 export function TimeRangeFilter({
   operator = "between",
+  refused,
   operators,
   operatorAriaLabel,
   presets,
@@ -453,6 +463,7 @@ export function TimeRangeFilter({
           options={operators}
           ariaLabel={operatorAriaLabel}
           value={operator}
+          refused={refused}
           onChange={onOperatorChange}
           width={fluid ? undefined : 122}
         />

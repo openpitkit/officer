@@ -1121,19 +1121,27 @@ func ValidateDecimal(value string) error {
 	return err
 }
 
+// ValidateDecimalLength bounds external text before any typed SDK conversion.
+func ValidateDecimalLength(value string) error {
+	const maxLength = 64
+	if length := utf8.RuneCountInString(value); length > maxLength {
+		return fmt.Errorf(
+			"%d code points, at most %d: %w", length, maxLength, ErrInvalid,
+		)
+	}
+	return nil
+}
+
 // ParseEngineDecimal checks the input length before handing the original text
 // to OpenPit. Pnl is the SDK's unrestricted signed decimal, including zero.
 // Decimal copies the parsed coefficient and scale without a second text parse.
 func ParseEngineDecimal(value string) (decimal.Decimal, error) {
-	const maxLength = 64
-	if length := utf8.RuneCountInString(value); length > maxLength {
-		return decimal.Decimal{}, fmt.Errorf(
-			"%d code points, at most %d: %w", length, maxLength, ErrInvalid,
-		)
+	if err := ValidateDecimalLength(value); err != nil {
+		return decimal.Decimal{}, err
 	}
 	parsed, err := param.NewPnlFromString(value)
 	if err != nil {
-		return decimal.Decimal{}, fmt.Errorf("%q is not a valid decimal: %w", value, ErrInvalid)
+		return decimal.Decimal{}, fmt.Errorf("%q is not a valid decimal: %v: %w", value, err, ErrInvalid)
 	}
 	return parsed.Decimal(), nil
 }
@@ -1181,6 +1189,9 @@ func ValidateMarketDataInstrument(instrument MarketDataInstrument) error {
 			instrument.QuoteAsset, ErrInvalid)
 	}
 	if instrument.ManualPrice != strings.TrimSpace(instrument.ManualPrice) {
+		if err := ValidateDecimalLength(instrument.ManualPrice); err != nil {
+			return fmt.Errorf("market-data manual price: %w", err)
+		}
 		return fmt.Errorf("market-data manual price %q is not canonical: %w",
 			instrument.ManualPrice, ErrInvalid)
 	}
@@ -1268,13 +1279,13 @@ func AddDecimals(base, delta string) (string, error) {
 	if base != "" {
 		baseD, err = ParseEngineDecimal(base)
 		if err != nil {
-			return "", fmt.Errorf("base %q is not a valid decimal: %w", base, ErrInvalid)
+			return "", fmt.Errorf("base: %w", err)
 		}
 	}
 	if delta != "" {
 		deltaD, err = ParseEngineDecimal(delta)
 		if err != nil {
-			return "", fmt.Errorf("delta %q is not a valid decimal: %w", delta, ErrInvalid)
+			return "", fmt.Errorf("delta: %w", err)
 		}
 	}
 	return baseD.Add(deltaD).String(), nil
@@ -1283,7 +1294,10 @@ func AddDecimals(base, delta string) (string, error) {
 // validatePositiveDecimal returns an error when s is not a positive decimal.
 func validatePositiveDecimal(s string) error {
 	d, err := ParseEngineDecimal(s)
-	if err != nil || !d.IsPositive() {
+	if err != nil {
+		return err
+	}
+	if !d.IsPositive() {
 		return fmt.Errorf("%q is not a positive decimal: %w", s, ErrInvalid)
 	}
 	return nil

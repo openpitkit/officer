@@ -1147,6 +1147,9 @@ func accountAdjustmentFromRequest(
 	req domain.AdjustmentRequest,
 	res idResolver,
 ) (model.AccountAdjustment, error) {
+	if err := req.ValidateDecimals(domain.ValidateDecimalLength); err != nil {
+		return model.AccountAdjustment{}, err
+	}
 	asset, err := res.asset(req.Asset)
 	if err != nil {
 		return model.AccountAdjustment{}, err
@@ -1654,6 +1657,9 @@ func orderModelFromAccount(
 	account param.AccountID,
 	res idResolver,
 ) (model.Order, error) {
+	if err := o.ValidateDecimalLengths(); err != nil {
+		return model.Order{}, err
+	}
 	base, err := res.asset(o.BaseAsset)
 	if err != nil {
 		return model.Order{}, err
@@ -1839,6 +1845,9 @@ func executionReportFromAccount(
 	reservationRemainder string,
 	res idResolver,
 ) (model.ExecutionReport, error) {
+	if err := in.ValidateDecimalLengths(); err != nil {
+		return model.ExecutionReport{}, err
+	}
 	base, err := res.asset(in.BaseAsset)
 	if err != nil {
 		return model.ExecutionReport{}, err

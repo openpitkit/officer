@@ -63,6 +63,7 @@ import zhTrading from "@/i18n/locales/zh-CN/trading.json";
 import { setAccountScope } from "@/lib/accountScope";
 import { TradingConnections } from "@/pages/TradingConnections";
 import { accountRow, jsonResponse, renderWithApi } from "@/test/apiClient";
+import { chooseDialogOption } from "@/test/pageHelpers";
 import { holdPolling } from "@/test/polling";
 import { DisplayPreferencesProvider } from "@/theme/DisplayPreferencesProvider";
 import { ThemeProvider } from "@/theme/ThemeProvider";
@@ -6586,25 +6587,6 @@ describe("Trading provider credential fields", () => {
   const unknownCredentials =
     "This panel does not know the credential fields of this provider.";
 
-  async function chooseConnectionSite(
-    user: ReturnType<typeof userEvent.setup>,
-    trigger: HTMLElement,
-    name: string,
-    inspect?: (options: HTMLElement[]) => void,
-  ) {
-    const focusSpy = vi
-      .spyOn(HTMLElement.prototype, "focus")
-      .mockImplementation(() => {});
-    try {
-      await user.click(trigger);
-      const options = await screen.findAllByRole("option");
-      inspect?.(options);
-      await user.click(screen.getByRole("option", { name }));
-    } finally {
-      focusSpy.mockRestore();
-    }
-  }
-
   async function openProviderCreate(
     user: ReturnType<typeof userEvent.setup>,
     title: string,
@@ -6635,7 +6617,7 @@ describe("Trading provider credential fields", () => {
     await user.type(dialog.getByLabelText("API secret"), "fixture-secret");
     expect(create).toBeDisabled();
     const site = dialog.getByRole("combobox", { name: "Bybit testnet" });
-    await chooseConnectionSite(user, site, "Bybit EU testnet");
+    await chooseDialogOption(user, site, "Bybit EU testnet");
     await user.click(create);
     expect(api.createTradingConnection).toHaveBeenCalledExactlyOnceWith({
       provider: "bybit",
@@ -6670,7 +6652,7 @@ describe("Trading provider credential fields", () => {
       await user.type(input, `  fixture-${name}  `);
       expect(create).toBeDisabled();
     }
-    await chooseConnectionSite(
+    await chooseDialogOption(
       user,
       site,
       "EEA account (my.okx.com)",
@@ -6810,15 +6792,15 @@ describe("Trading provider credential fields", () => {
       }
       expect(save).toBeDisabled();
       if (field === "site") {
-        await chooseConnectionSite(
+        await chooseDialogOption(
           user,
           site,
           "US or Australian account (app.okx.com)",
         );
         expect(save).toBeEnabled();
-        await chooseConnectionSite(user, site, "EEA account (my.okx.com)");
+        await chooseDialogOption(user, site, "EEA account (my.okx.com)");
         expect(save).toBeDisabled();
-        await chooseConnectionSite(
+        await chooseDialogOption(
           user,
           site,
           "US or Australian account (app.okx.com)",

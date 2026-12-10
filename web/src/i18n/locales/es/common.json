@@ -3,10 +3,11 @@
     "multiple": "¿Desea crear los activos que falten en esta lista y continuar? {{assets}}",
     "confirmMultiple": "Crear activos faltantes",
     "title": "Activo no encontrado",
-    "description": "El activo {{asset}} no existe. ¿Quieres crearlo y continuar?",
+    "description": "El activo {{asset}} no existe. ¿Desea crearlo y continuar?",
     "confirm": "Crear activo"
   },
-  "unknownLinkFilter": "Filtro desconocido en el enlace. Compruebe el parámetro {{name}} y vuelva a abrir el enlace.",
+  "unknownLinkFilter": "Filtro desconocido en este enlace. Compruebe {{name}} o borre todos los filtros.",
+  "repeatedLinkFilter": "El filtro {{name}} aparece varias veces. Seleccione un valor o borre todos los filtros.",
   "videoGuide": {
     "title": "Cómo funciona esta sección",
     "link": "Video: {{name}}",

@@ -19,6 +19,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithApi as render } from "@/test/apiClient";
 import { deferred } from "@/test/deferred";
+import { chooseDialogOption } from "@/test/pageHelpers";
 import { I18nextProvider } from "react-i18next";
 import { MemoryRouter } from "react-router-dom";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -933,12 +934,11 @@ describe("IB feed resolver", () => {
     await user.type(within(dialog).getByLabelText("Multiplier"), "50");
     expect(add).toBeEnabled();
 
-    const focusSpy = vi
-      .spyOn(HTMLElement.prototype, "focus")
-      .mockImplementation(() => {});
-    await user.click(within(dialog).getByLabelText("Security type"));
-    await user.click(screen.getByRole("option", { name: /Option/ }));
-    focusSpy.mockRestore();
+    await chooseDialogOption(
+      user,
+      within(dialog).getByLabelText("Security type"),
+      /Option/,
+    );
     await user.type(within(dialog).getByLabelText("Strike"), ".");
     expect(add).toBeDisabled();
     expect(onUpsertIBInstrument).not.toHaveBeenCalled();

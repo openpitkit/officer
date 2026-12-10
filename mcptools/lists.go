@@ -164,10 +164,10 @@ func (r *countRangeInput) filter() store.CountRangeFilter {
 
 // decimalRangeInput is the JSON form of store.DecimalRangeFilter.
 type decimalRangeInput struct {
-	Min          *string `json:"min,omitempty" jsonschema:"Lower bound, an exact decimal string"`
-	Max          *string `json:"max,omitempty" jsonschema:"Upper bound, an exact decimal string"`
-	Equal        *string `json:"equal,omitempty" jsonschema:"Exact value, an exact decimal string"`
-	NotEqual     *string `json:"notEqual,omitempty" jsonschema:"Value to exclude, an exact decimal string"`
+	Min          *string `json:"min,omitempty" jsonschema:"Lower bound. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335."`
+	Max          *string `json:"max,omitempty" jsonschema:"Upper bound. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335."`
+	Equal        *string `json:"equal,omitempty" jsonschema:"Exact value. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335."`
+	NotEqual     *string `json:"notEqual,omitempty" jsonschema:"Value to exclude. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335."`
 	MinExclusive bool    `json:"minExclusive,omitempty" jsonschema:"Exclude the lower bound itself"`
 	MaxExclusive bool    `json:"maxExclusive,omitempty" jsonschema:"Exclude the upper bound itself"`
 }
