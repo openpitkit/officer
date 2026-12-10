@@ -104,7 +104,7 @@ func TestListOrders_QueryFilters(t *testing.T) {
 		{"account", "?account=acc-1"},
 		{"source", "?source=mcp"},
 		{"limit", "?limit=10"},
-		{"all", "?account=acc-1&source=rest&limit=5"},
+		{"all", "?account=acc-1&source=api&limit=5"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -622,7 +622,7 @@ func TestListTrades_QueryFilters(t *testing.T) {
 		{"account", "?account=acc-1"},
 		{"source", "?source=mcp"},
 		{"limit", "?limit=10"},
-		{"all", "?account=acc-1&source=rest&limit=5"},
+		{"all", "?account=acc-1&source=api&limit=5"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -853,7 +853,7 @@ func TestListAdjustments_QueryFilters(t *testing.T) {
 		{"account", "?account=acc-1"},
 		{"source", "?source=mcp"},
 		{"limit", "?limit=10"},
-		{"all", "?account=acc-1&source=rest&limit=5"},
+		{"all", "?account=acc-1&source=api&limit=5"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1000,7 +1000,7 @@ func TestListAccountAdjustments_QueryFilters(t *testing.T) {
 	}{
 		{"source", "?source=mcp"},
 		{"limit", "?limit=10"},
-		{"both", "?source=rest&limit=5"},
+		{"both", "?source=api&limit=5"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -442,6 +442,10 @@ func orderListFilterFromQuery(q url.Values) (store.OrderListFilter, error) {
 	if err != nil {
 		return store.OrderListFilter{}, err
 	}
+	source, err := sourceFromQuery(q)
+	if err != nil {
+		return store.OrderListFilter{}, err
+	}
 	baseAsset := store.ExactTextMatcher(q.Get("baseAsset"))
 	quoteAsset := store.ExactTextMatcher(q.Get("quoteAsset"))
 	side, err := orderSideFromQuery(q)
@@ -475,7 +479,7 @@ func orderListFilterFromQuery(q url.Values) (store.OrderListFilter, error) {
 	filter := store.OrderListFilter{
 		Venue:      venue,
 		Account:    domain.AccountID(q.Get("account")),
-		Source:     domain.Source(q.Get("source")),
+		Source:     source,
 		Side:       side,
 		Status:     status,
 		BaseAsset:  baseAsset,
@@ -625,7 +629,11 @@ func sourceFromQuery(q url.Values) (domain.Source, error) {
 	case "", "all":
 		return "", nil
 	default:
-		return domain.Source(raw), nil
+		source := domain.Source(raw)
+		if err := domain.ValidateSource(source); err != nil {
+			return "", err
+		}
+		return source, nil
 	}
 }
 

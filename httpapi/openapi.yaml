@@ -7054,10 +7054,10 @@ components:
     SourceFilter:
       name: source
       in: query
-      description: "Filter by originating surface: `panel`, `api`, `mcp`, or `system`."
+      description: "Filter by originating surface. Omit or pass `all` for every source."
       schema:
         type: string
-        enum: [panel, api, mcp, system]
+        enum: [panel, api, mcp, system, all]
 
     VenueFilter:
       name: venue
