@@ -3332,21 +3332,25 @@ function OrderDetailDialog({
             <div className="flex flex-col gap-y-5">
               {/* Order header fields */}
               <div className="grid grid-cols-3 gap-2 rounded-card border border-border bg-surface-2 p-3 text-xs">
-                <div>
+                <div className="min-w-0">
                   <span className="text-muted-lt">{t("table.externalId")}</span>
                   <div className="mt-0.5">
                     <IdCell
                       value={state.order.id}
                       copyTitle={t("common:rowActions.copyId")}
                       copiedTitle={t("common:rowActions.copiedId")}
-                    />
+                    >
+                      <span className="block truncate" title={state.order.id}>
+                        {state.order.id}
+                      </span>
+                    </IdCell>
                     {state.order.dropCopy && (
                       <Badge variant="danger">{t("dropCopy.badge")}</Badge>
                     )}
                   </div>
                 </div>
                 {showsAccounts && (
-                  <div>
+                  <div className="min-w-0">
                     <span className="text-muted-lt">
                       {t("detail.dialog.fieldAccount")}
                     </span>
@@ -3355,7 +3359,14 @@ function OrderDetailDialog({
                         value={state.order.account}
                         copyTitle={t("common:rowActions.copyId")}
                         copiedTitle={t("common:rowActions.copiedId")}
-                      />
+                      >
+                        <span
+                          className="block truncate"
+                          title={state.order.account}
+                        >
+                          {state.order.account}
+                        </span>
+                      </IdCell>
                     </div>
                   </div>
                 )}
