@@ -638,6 +638,50 @@ class ResetServeTests(unittest.TestCase):
 
 
 class ServeRecipeTests(unittest.TestCase):
+    def test_exported_argument_is_expanded_once(self) -> None:
+        source = (helpers.ROOT / "justfile").read_text()
+        constants = "\n".join(
+            line
+            for line in source.splitlines()
+            if line.startswith(("arg_open :=", "arg_close :="))
+        )
+        value = "path with spaces \"quoted\" 'single' $HOME"
+        with tempfile.TemporaryDirectory() as directory:
+            recipe = Path(directory) / "justfile"
+            recipe.write_text(
+                constants
+                + "\nprobe $value:\n"
+                + '    "'
+                + sys.executable
+                + '" -c "import json,sys; print(json.dumps(sys.argv[1:]))" '
+                + "{{ arg_open }}value{{ arg_close }}\n"
+            )
+            if not helpers.is_windows():
+                result = subprocess.run(
+                    ["just", "--justfile", str(recipe), "probe", value],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(json.loads(result.stdout), [value])
+            windows = subprocess.run(
+                [
+                    "just",
+                    "--justfile",
+                    str(recipe),
+                    "--dry-run",
+                    'arg_open="%',
+                    'arg_close=%"',
+                    "probe",
+                    "space %NAME% $value",
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            self.assertIn('"%value%"', windows.stderr)
+            self.assertNotIn("%NAME%", windows.stderr)
+
     def test_every_serve_recipe_forwards_sqlite_path_to_the_launcher(self) -> None:
         just = shutil.which("just")
         if just is None:
@@ -677,7 +721,14 @@ class ServeRecipeTests(unittest.TestCase):
                     if re.search(r"\brun-officer(-dev)?\b", line)
                 ]
                 self.assertEqual(len(launches), 1, dry_run.stderr)
-                self.assertEqual(launches[0][-3:], ["serve", "-sqlite-path", database])
+                self.assertEqual(
+                    launches[0][-3:],
+                    [
+                        "serve",
+                        "-sqlite-path",
+                        "%sqlite_path%" if helpers.is_windows() else "$sqlite_path",
+                    ],
+                )
                 self.assertEqual("--reset-init" in launches[0], "reset" in recipe)
 
 
@@ -983,12 +1034,37 @@ class PythonToolRecipeTests(RecipeTestCase):
                 return paths
             paths.update(derived)
 
+    def test_posix_quoting_is_unreachable_from_cmd(self) -> None:
+        def check(value: object) -> None:
+            if isinstance(value, dict):
+                for child in value.values():
+                    check(child)
+            if not isinstance(value, list):
+                return
+            if value[:2] == ["if", ["==", ["call", "os_family"], "windows"]]:
+                check(value[2])
+                if isinstance(value[3], list) and value[3][:2] == ["call", "quote"]:
+                    self.assertEqual(
+                        value[2],
+                        ["concatenate", '"', ["concatenate", value[3][2], '"']],
+                    )
+                return
+            self.assertNotEqual(value[:2], ["call", "quote"], value)
+            for child in value:
+                check(child)
+
+        dump = self.dump()
+        for section in ("assignments", "recipes"):
+            for name, value in dump[section].items():
+                with self.subTest(section=section, name=name):
+                    check(value)
+
     def test_recipe_path_interpolations_are_quoted(self) -> None:
         dump = self.dump()
         paths = self.path_variables(dump["assignments"])
         path_count = 0
         for name, recipe in dump["recipes"].items():
-            # Recipe parameters still use POSIX quote() on Windows.
+            # A recipe parameter shadows any assignment of the same name.
             recipe_paths = paths - {
                 parameter["name"] for parameter in recipe["parameters"]
             }
@@ -1018,6 +1094,13 @@ class PythonToolRecipeTests(RecipeTestCase):
                             "needs double quotes",
                         )
         self.assertGreater(path_count, 0, "no recipe path interpolations found")
+        recipe = dump["recipes"]["docker-build"]
+        tag = next(p for p in recipe["parameters"] if p["name"] == "tag")
+        self.assertTrue(tag["export"])
+        body = repr(recipe["body"])
+        self.assertIn("arg_open", body)
+        self.assertIn("arg_close", body)
+        self.assertNotIn("['variable', 'tag']", body)
 
     def venv_variables(self, assignments: dict[str, dict[str, object]]) -> set[str]:
         # The venv exists only once install-python-tools has run, so every
@@ -1135,6 +1218,51 @@ class LocalPitRecipeTests(RecipeTestCase):
                         f"{name} must build {library_recipe} with the same checkout",
                     )
         self.assertGreater(subjects, 0, "no recipe runs Go with a fixed local Pit mode")
+
+
+class SignOffTests(unittest.TestCase):
+    @unittest.skipIf(helpers.is_windows(), "Sign-off workflow runs on Ubuntu")
+    def test_merge_and_dependabot_exceptions_are_narrow(self) -> None:
+        workflow = (helpers.ROOT / ".github/workflows/ci.yml").read_text()
+        script = workflow[workflow.index("          set -euo pipefail") :]
+        script = script[
+            : script.index('          exit "$status"') + len('          exit "$status"')
+        ]
+        script = "\n".join(line[10:] for line in script.splitlines())
+        bot = "dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>"
+        for author, trailer, expected in (
+            ("Human <human@example.com>", "Human <human@example.com>", 0),
+            ("Human <human@example.com>", "", 1),
+            (bot, "different sign-off", 0),
+            ("other[bot] <other@example.com>", "", 1),
+            ("dependabot[bot] <other@example.com>", "", 1),
+        ):
+            with self.subTest(author=author, trailer=trailer):
+                env = dict(
+                    os.environ,
+                    BASE="base",
+                    HEAD_SHA="head",
+                    TEST_AUTHOR=author,
+                    TEST_TRAILER=trailer,
+                )
+                stub = r"""git() {
+ if [ "$1" = rev-list ]; then
+  [ "$2" = --no-merges ] || return 2
+  echo contribution
+ elif [ "$3" = "--format=%an <%ae>" ]; then
+  printf '%s\n' "$TEST_AUTHOR"
+ else
+  printf '%s\n' "$TEST_TRAILER"
+ fi
+}
+"""
+                result = subprocess.run(
+                    ["bash", "-c", stub + script],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(result.returncode, expected, result.stderr)
 
 
 class CIRecipeTests(RecipeTestCase):
