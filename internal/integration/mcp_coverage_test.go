@@ -398,6 +398,10 @@ func (s *setMDErrSource) DeleteGroup(ctx context.Context, code string, force boo
 	return domain.ErrNotImplemented
 }
 
+func (s *setMDErrSource) BlockAccount(_ context.Context, id domain.AccountID, reason string) error {
+	return domain.ErrNotImplemented
+}
+
 func (s *setMDErrSource) SetAccountCurrency(ctx context.Context, id domain.AccountID, currency string, missingAsset domain.MissingAssetPolicy) error {
 	return domain.ErrNotImplemented
 }

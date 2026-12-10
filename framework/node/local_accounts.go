@@ -371,6 +371,9 @@ func (n *localNode) SetAccountBlocked(
 			return err
 		}
 	}
+	if blocked && previous.Blocked && caller.TightenOnly() {
+		return nil
+	}
 	if blocked && previous.Blocked && previous.BlockCode != "" {
 		return fmt.Errorf("account %q is already blocked by typed cause %q; unblock it before applying an operator reason: %w", account, previous.BlockCode, domain.ErrConflict)
 	}
@@ -449,6 +452,14 @@ func (n *localNode) SetAccountBlocked(
 			state.err = fmt.Errorf("read account for block: %w", validateErr)
 			return nil, state.err
 		}
+		if blocked && previous.Blocked && caller.TightenOnly() {
+			state.err = domain.ErrNoChange
+			return nil, state.err
+		}
+		if blocked && previous.Blocked && previous.BlockCode != "" {
+			state.err = fmt.Errorf("account %q is already blocked by typed cause %q; unblock it before applying an operator reason: %w", account, previous.BlockCode, domain.ErrConflict)
+			return nil, state.err
+		}
 		state.previous = previous
 		state.failureOperation = "apply account block"
 		return state, nil
@@ -511,6 +522,9 @@ func (n *localNode) SetAccountBlocked(
 	_, chainErr := runner.Run(
 		ctx, eng.AsyncEngine(),
 	).Await(context.Background())
+	if errors.Is(state.err, domain.ErrNoChange) {
+		return nil
+	}
 	runErr := accountChainRunError("account block", state.err, chainErr)
 	if administrativeChainNeedsReconciliation(runErr) {
 		// Reserve restart ownership before releasing the admitted account lane.

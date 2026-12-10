@@ -1035,6 +1035,10 @@ func (s *guardSource) DeleteGroup(ctx context.Context, code string, force bool) 
 	return domain.ErrNotImplemented
 }
 
+func (s *guardSource) BlockAccount(_ context.Context, id domain.AccountID, reason string) error {
+	return domain.ErrNotImplemented
+}
+
 func (s *guardSource) SetAccountCurrency(ctx context.Context, id domain.AccountID, currency string, missingAsset domain.MissingAssetPolicy) error {
 	return domain.ErrNotImplemented
 }

@@ -52,6 +52,10 @@ func (s *accountsSource) DeleteAccount(_ context.Context, id domain.AccountID, f
 	return s.record("delete", id, force)
 }
 
+func (s *accountsSource) BlockAccount(_ context.Context, id domain.AccountID, reason string) error {
+	return s.record("block", id, reason)
+}
+
 func (s *accountsSource) SetAccountCurrency(_ context.Context, id domain.AccountID, currency string, missingAsset domain.MissingAssetPolicy) error {
 	return s.record("currency", id, currency)
 }
@@ -133,6 +137,9 @@ func TestAccountToolsSuccess(t *testing.T) {
 		{"delete_account", map[string]any{"account": "desk-1"},
 			[]string{"delete"}, []any{domain.AccountID("desk-1"), false},
 			"account desk-1 deleted", `{"account":"desk-1"}`},
+		{"arm_killswitch", map[string]any{"account": " desk-1 ", "reason": " stop "},
+			[]string{"block", `read " desk-1 "`}, []any{domain.AccountID(" desk-1 "), " stop "},
+			"account desk-2 blocked", storedAccountBody},
 		{"set_account_currency", map[string]any{"account": " desk-1 ", "currency": " EUR "},
 			[]string{"currency", `read " desk-1 "`}, []any{domain.AccountID(" desk-1 "), " EUR "},
 			"account desk-2 currency set", storedAccountBody},
@@ -211,4 +218,7 @@ func TestAccountToolsDisabled(t *testing.T) {
 	t.Parallel()
 	runToolsDisabled(t, accountsRecorded, accountToolInputs)
 	runToolsDisabled(t, accountsRecorded, accountCurrencyInputs)
+	runToolsDisabled(t, accountsRecorded, map[string]map[string]any{
+		"arm_killswitch": {"account": "desk-1"},
+	})
 }

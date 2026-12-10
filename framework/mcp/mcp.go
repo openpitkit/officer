@@ -93,6 +93,8 @@ type Source interface {
 	// cannot reactivate an account. Any rate limit also prevents that caller
 	// from archiving an active account.
 	SetAccountStatus(ctx context.Context, id domain.AccountID, status domain.AccountStatus) error
+	// BlockAccount blocks an existing account. MCP cannot remove a block.
+	BlockAccount(ctx context.Context, id domain.AccountID, reason string) error
 	// SetAccountCurrency sets the account's own realized P&L currency, or
 	// clears it when currency is empty. A change of the account's effective
 	// currency while the account is not economically empty, or while a
@@ -1099,6 +1101,10 @@ func (s controlPlaneSource) DeleteAccount(
 	ctx context.Context, id domain.AccountID, force bool,
 ) error {
 	return s.cp.DeleteAccount(ctx, id, force)
+}
+
+func (s controlPlaneSource) BlockAccount(ctx context.Context, id domain.AccountID, reason string) error {
+	return s.cp.BlockAccount(ctx, id, reason, domain.MissingAccountReject)
 }
 
 func (s controlPlaneSource) SetAccountCurrency(

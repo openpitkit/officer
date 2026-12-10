@@ -313,6 +313,10 @@ func TestServerToolSnapshot(t *testing.T) {
 				"Mutates Officer control-plane config; protected and disabled by default.",
 		},
 		{
+			name:        "arm_killswitch",
+			description: "Block an existing account immediately, with an optional reason. An account with its own block is unchanged, including its reason and source. An account blocked only by its group receives its own block and an audit row, which remain after the group is unblocked. This does not cancel open orders. Only an operator can unblock the account. Protected and disabled by default.",
+		},
+		{
 			name: "set_account_currency",
 			description: "Set or clear an account's own realized P&L currency; an " +
 				"empty currency clears it, so the account inherits its group's, then " +

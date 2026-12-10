@@ -113,6 +113,10 @@ var tightenOnlyClassification = map[string]tightenOnlyEntry{
 			"DeleteAccount; framework/node/local.go: guardTightenOnlyRebuild).",
 		proof: TestDeleteAccountToolRefusesBlockedAccount,
 	},
+	"arm_killswitch": {
+		reason: "BlockAccount refuses an unknown account and can only set the block. The agent has no unblock operation.",
+		proof:  TestArmKillswitchOnControlPlane,
+	},
 	"set_account_currency": {
 		reason: "The core changes an account's effective realized P&L currency " +
 			"only while the account is economically empty and no Spot Funds P&L " +

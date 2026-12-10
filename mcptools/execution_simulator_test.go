@@ -279,6 +279,7 @@ func TestPolicyRegistrationOutputSchemas(t *testing.T) {
 		"update_account":                 plainPolicyTestSchema(t, updateAccountHandler),
 		"set_account_status":             plainPolicyTestSchema(t, setAccountStatusHandler),
 		"delete_account":                 plainPolicyTestSchema(t, deleteAccountHandler),
+		"arm_killswitch":                 plainPolicyTestSchema(t, armKillswitchHandler),
 		"set_account_currency":           plainPolicyTestSchema(t, setAccountCurrencyHandler),
 		"apply_adjustment":               plainPolicyTestSchema(t, applyAdjustmentHandler),
 		"create_asset":                   plainPolicyTestSchema(t, createAssetHandler),

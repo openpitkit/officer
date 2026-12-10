@@ -20,6 +20,7 @@ package node
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -32,6 +33,103 @@ import (
 	"go.openpit.dev/officer/framework/engine"
 	"go.openpit.dev/officer/framework/store"
 )
+
+type staleBlockReadRealm struct {
+	store.RealmStore
+	reads     int
+	afterRead func()
+}
+
+func (r *staleBlockReadRealm) GetAccount(ctx context.Context, id domain.AccountID) (domain.Account, bool, error) {
+	account, ok, err := r.RealmStore.GetAccount(ctx, id)
+	r.reads++
+	if r.reads == 2 && r.afterRead != nil {
+		after := r.afterRead
+		r.afterRead = nil
+		after()
+	}
+	return account, ok, err
+}
+
+func TestLocalNode_BlockRaceRechecksInsideChain(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		typed    bool
+		caller   domain.Caller
+		conflict bool
+	}{
+		{"agent typed", true, domain.Caller{Source: domain.SourceMCP}, false},
+		{"agent operator", false, domain.Caller{Source: domain.SourceMCP}, false},
+		{"operator typed", true, testCaller, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			eng := newFakeEngine()
+			n, realm := newTestNode(t, eng)
+			const id domain.AccountID = "acc-1"
+			if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount(id), testCaller, domain.MissingAssetCreate); err != nil {
+				t.Fatal(err)
+			}
+			order := testOrder(t, realm, id)
+			var before domain.Account
+			var auditBefore []domain.AuditRow
+			probe := &staleBlockReadRealm{RealmStore: realm}
+			probe.afterRead = func() {
+				if tc.typed {
+					eng.execReportBlocks = []domain.AccountBlock{{Account: id, Policy: "SpotFundsPolicy", Code: domain.RejectCodePnlKillSwitchTriggered, Reason: "kill switch", Details: "pnl below bound"}}
+					if _, err := n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
+						Order: order.ExternalID, BaseAsset: "AAPL", QuoteAsset: "USD", Side: domain.OrderSideBuy,
+						FillQuantity: "2", FillPrice: "400", LeavesQuantity: "0", LockPrice: "400", OrderStatus: domain.OrderStatusFilled,
+					}, testCaller); err != nil {
+						t.Fatal(err)
+					}
+				} else if err := n.SetAccountBlocked(ctx, NewMutationKey(), id, true, "operator block", domain.MissingAccountCreate, testCaller); err != nil {
+					t.Fatal(err)
+				}
+				var err error
+				before, _, err = realm.GetAccount(ctx, id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				auditBefore, err = realm.ListAudit(ctx, 100)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			n.realm = probe
+			err := n.SetAccountBlocked(ctx, NewMutationKey(), id, true, "replacement", domain.MissingAccountCreate, tc.caller)
+			if tc.conflict {
+				if !errors.Is(err, domain.ErrConflict) {
+					t.Fatalf("block = %v, want conflict", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			after, _, err := realm.GetAccount(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(before, after) {
+				t.Fatalf("account changed: before %+v after %+v", before, after)
+			}
+			auditAfter, err := realm.ListAudit(ctx, 100)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(auditBefore, auditAfter) {
+				t.Fatal("audit changed")
+			}
+			if tc.typed {
+				assertFakeOrderBlock(t, eng, id, false, "")
+			} else {
+				assertFakeOrderBlock(t, eng, id, true, "operator block")
+			}
+			if err := n.SetAccountBlocked(ctx, NewMutationKey(), id, false, "", domain.MissingAccountCreate, testCaller); err != nil {
+				t.Fatalf("node unusable after race: %v", err)
+			}
+		})
+	}
+}
 
 type mismatchedGroupIdentityRealm struct {
 	store.RealmStore

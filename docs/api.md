@@ -598,6 +598,16 @@ These tools map to the following REST operations:
 
 - `create_account`, `update_account`, `delete_account`: `POST /accounts`,
   `PUT /accounts/{code}`, `DELETE /accounts/{code}`;
+- `arm_killswitch`: `POST /accounts/{code}/block` with `missingAccount=reject`.
+  An account with its own block is unchanged, including its reason and source;
+  no audit is added. An account blocked only by its group receives its own block
+  and an audit row, which remain after the group is unblocked. An operator can
+  still replace the reason, except on a block the engine set with a typed
+  cause, such as `pnl_kill_switch_triggered`: that answers `409 conflict` until
+  the account is unblocked.
+  It immediately blocks an existing account, accepts an optional `reason` and
+  returns the stored account. Open orders remain active. Only an operator can
+  unblock the account. Read its status with `get_account_state`.
 - `set_account_currency`: `PUT /accounts/{code}/currency`;
 - `set_account_status`: `PUT /accounts/{code}/status`;
 - `get_account_pnl_reset_schedule`: `GET /account-pnl-reset-schedule`;
@@ -621,7 +631,7 @@ These tools map to the following REST operations:
 For keyed barriers, `update_limit` returns `not_found` when the key is absent.
 REST `PUT` creates the barrier in that case.
 
-The fourteen mutating tools are protective and ship disabled. The path code or id
+The mutating control-plane tools are protective and ship disabled. The path code or id
 is the `account`, `asset`, `group` or `order` argument, a delete's `force` query
 parameter is the `force` argument, `missingAccount` keeps its query name, and
 body fields keep their REST names; `apply_adjustment` takes the whole REST body

@@ -1590,7 +1590,15 @@ func (s *captureNSource) DeleteGroup(ctx context.Context, code string, force boo
 	return domain.ErrNotImplemented
 }
 
+func (s *fakeSource) BlockAccount(_ context.Context, id domain.AccountID, reason string) error {
+	return domain.ErrNotImplemented
+}
+
 func (s *fakeSource) SetAccountCurrency(ctx context.Context, id domain.AccountID, currency string, missingAsset domain.MissingAssetPolicy) error {
+	return domain.ErrNotImplemented
+}
+
+func (s *captureNSource) BlockAccount(_ context.Context, id domain.AccountID, reason string) error {
 	return domain.ErrNotImplemented
 }
 

@@ -113,6 +113,7 @@ var textContentCalls = map[string]textContentCall{
 	"update_account":       {textContentAccounts, accountToolInputs["update_account"]},
 	"set_account_status":   {textContentAccounts, accountToolInputs["set_account_status"]},
 	"delete_account":       {textContentAccounts, accountToolInputs["delete_account"]},
+	"arm_killswitch":       {textContentAccounts, map[string]any{"account": "desk-1", "reason": "stop"}},
 	"set_account_currency": {textContentAccounts, accountCurrencyInputs["set_account_currency"]},
 	"apply_adjustment":     {textContentAdjustments, adjustmentInputs["apply_adjustment"]},
 	"create_asset":         {textContentAssets, assetToolInputs["create_asset"]},

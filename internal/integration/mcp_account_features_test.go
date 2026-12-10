@@ -122,6 +122,7 @@ func TestInputSchemasByAccountFeatures(t *testing.T) {
 		{"update_account", []string{"account"}, false, ""},
 		{"delete_account", []string{"account"}, false, ""},
 		{"set_account_status", []string{"account"}, false, ""},
+		{"arm_killswitch", []string{"account"}, false, ""},
 		{"set_account_currency", []string{"account"}, false, ""},
 		{"add_limit", nil, true, ""},
 		{"update_limit", nil, true, ""},
@@ -405,6 +406,16 @@ func TestOmittedAccountReachesSourceWithOneAccount(t *testing.T) {
 			}
 		})
 	}
+	t.Run("arm_killswitch", func(t *testing.T) {
+		src := accountsFixture()
+		src.accountFeatures = oneAccountFeatures
+		res := callTool[map[string]any](t, src, "arm_killswitch", map[string]any{"reason": "stop"})
+		requireNotToolError(t, res.IsError)
+		if !reflect.DeepEqual(src.calls, []string{"block", `read ""`}) ||
+			!reflect.DeepEqual(src.arguments, []any{domain.AccountID(""), "stop"}) {
+			t.Fatalf("delegation mismatch: calls %v args %#v", src.calls, src.arguments)
+		}
+	})
 	t.Run("set_account_currency", func(t *testing.T) {
 		src := accountsFixture()
 		src.accountFeatures = oneAccountFeatures

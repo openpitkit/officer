@@ -158,6 +158,105 @@ func TestAccountToolsOnControlPlane(t *testing.T) {
 	requireGone(t, "account desk-2", err)
 }
 
+func TestArmKillswitchOnControlPlane(t *testing.T) {
+	t.Parallel()
+	ctx := systemCtx()
+	service, src := controlPlaneTools(t)
+	const id = "desk-1"
+	args := map[string]any{"account": id, "reason": "stop trading"}
+	missing := callTool[map[string]any](t, src, "arm_killswitch", args)
+	requireToolError(t, missing.IsError)
+	if _, err := service.CreateAccount(ctx, domain.Account{Code: id}, ""); err != nil {
+		t.Fatalf("create account after refused block: %v", err)
+	}
+	callToolOK(t, src, "arm_killswitch", args)
+	account, _, err := service.GetAccountState(ctx, id)
+	if err != nil || !account.Blocked || account.BlockReason != "stop trading" {
+		t.Fatalf("account after block = %+v, %v", account, err)
+	}
+	beforeAudit, err := service.ListAudit(ctx, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, reason := range []string{"", "replacement"} {
+		callToolOK(t, src, "arm_killswitch", map[string]any{"account": id, "reason": reason})
+		after, _, err := service.GetAccountState(ctx, id)
+		if err != nil || after.BlockReason != account.BlockReason || !after.Blocked {
+			t.Fatalf("repeated block changed account: %+v, %v", after, err)
+		}
+	}
+
+	afterAudit, err := service.ListAudit(ctx, 100)
+	if err != nil || !reflect.DeepEqual(beforeAudit, afterAudit) {
+		t.Fatalf("no-effect block changed audit: %v", err)
+	}
+
+}
+
+func TestArmKillswitchPersistsAccountBlockAfterGroupReopens(t *testing.T) {
+	t.Parallel()
+	ctx := systemCtx()
+	target, _ := newLocalNode(t)
+	service := newOfficerService(t, target, nil, nil)
+	src := enabledControlPlaneSource{frameworkmcp.SourceFor(service)}
+	if _, err := service.CreateGroup(ctx, domain.AccountGroup{Code: "group"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk", GroupCode: "group"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.CreateAsset(ctx, domain.Asset{Code: "BTC"}); err != nil {
+		t.Fatal(err)
+	}
+	depositUSD(t, service, "desk", "1000")
+	if err := service.SetGroupBlocked(ctx, "group", true, "group risk"); err != nil {
+		t.Fatal(err)
+	}
+	before, err := service.ListAudit(ctx, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	callToolOK(t, src, "arm_killswitch", map[string]any{"account": "desk", "reason": "account risk"})
+	after, err := service.ListAudit(ctx, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after) != len(before)+1 {
+		t.Fatalf("audit rows: before=%d after=%d", len(before), len(after))
+	}
+	if err := service.SetGroupBlocked(ctx, "group", false, ""); err != nil {
+		t.Fatal(err)
+	}
+	account, _, err := service.GetAccountState(ctx, "desk")
+	if err != nil || !account.Blocked || account.BlockReason != "account risk" {
+		t.Fatalf("account after group reopened: %+v, %v", account, err)
+	}
+	// The deposit covers the order, so only the account's own block refuses it.
+	order, err := target.SubmitOrder(ctx, node.NewMutationKey(), domain.Order{
+		Account: "desk", BaseAsset: "BTC", QuoteAsset: "USD", Side: domain.OrderSideBuy,
+		AmountKind: domain.OrderAmountKindQuantity, AmountValue: "1", Price: "100",
+	}, domain.MissingAccountReject, auth.SystemCaller(), nil)
+	if err != nil || order.Status != domain.OrderStatusRejected || len(order.Rejects) != 1 ||
+		order.Rejects[0].Code != domain.RejectCodeAccountBlocked ||
+		order.Rejects[0].Reason != "account risk" {
+		t.Fatalf("order after group reopened: %s %+v, %v, want the account's own block",
+			order.Status, order.Rejects, err)
+	}
+	rows, err := service.ListAudit(ctx, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, row := range rows {
+		if row.Action == domain.AuditActionBlock && row.Account == "desk" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("account block audit missing after group reopened")
+	}
+}
+
 // TestSetAccountCurrencyOnControlPlane drives set_account_currency through the
 // control-plane Source into a local service: the result is the account the
 // service reads back, and a change of the currency of an account that holds a

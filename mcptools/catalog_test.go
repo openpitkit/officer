@@ -191,6 +191,15 @@ func TestCatalogParity(t *testing.T) {
 			DefaultEnabled:   false,
 		},
 		{
+			Name:             "arm_killswitch",
+			Title:            "Arm kill switch",
+			AgentDescription: "Block an existing account immediately. MCP cannot unblock it.",
+			Mutating:         true,
+			Protective:       true,
+			Implemented:      true,
+			DefaultEnabled:   false,
+		},
+		{
 			Name:             "set_account_currency",
 			Title:            "Set account currency",
 			AgentDescription: "Set or clear an account's realized P&L currency.",
@@ -379,6 +388,7 @@ func TestImplementedDescriptorOrder(t *testing.T) {
 		"update_account",
 		"set_account_status",
 		"delete_account",
+		"arm_killswitch",
 		"set_account_currency",
 		"apply_adjustment",
 		"create_asset",

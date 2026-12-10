@@ -38,6 +38,7 @@ const (
 	setAccountStatusToolName        = "set_account_status"
 	setAccountStatusToolDescription = "Change an account's administrative status without changing its kill switch. Archival conflicts with unfinished orders, reservations, explicit or implicit fee duties and single-account defaults. Any stored rate limit prevents an agent from changing status. Requesting active always returns loosening_refused to an agent, even when already active. Mutates Officer control-plane config. Protected and disabled by default."
 	setAccountCurrencyToolName      = "set_account_currency"
+	armKillswitchToolName           = "arm_killswitch"
 )
 
 const (
@@ -67,6 +68,7 @@ const (
 		"account's venue-fee adjustments, so fees it received may be booked " +
 		"again to the connection's current fee account on the next restart. " +
 		"Mutates Officer control-plane config; protected and disabled by default."
+	armKillswitchToolDescription      = "Block an existing account immediately, with an optional reason. An account with its own block is unchanged, including its reason and source. An account blocked only by its group receives its own block and an audit row, which remain after the group is unblocked. This does not cancel open orders. Only an operator can unblock the account. Protected and disabled by default."
 	setAccountCurrencyToolDescription = "Set or clear an account's own " +
 		"realized P&L currency; an empty currency clears it, so the account " +
 		"inherits its group's, then the default group's, and tracks no realized " +
@@ -98,6 +100,11 @@ type setAccountStatusInput struct {
 type deleteAccountInput struct {
 	Account string `json:"account" jsonschema:"Account code"`
 	Force   bool   `json:"force,omitempty" jsonschema:"Also delete the account's dependent rows, its venue-fee adjustments included, so fees it received may be booked again to the connection's current fee account on the next restart; without it an account with dependents is refused with has_dependents. A trading connection's fee account is refused even with force, and force deletes no barrier: an account carrying a barrier of its own is refused with loosening_refused even with force"`
+}
+
+type armKillswitchInput struct {
+	Account string `json:"account" jsonschema:"Account code"`
+	Reason  string `json:"reason,omitempty" jsonschema:"Reason for the block"`
 }
 
 type setAccountCurrencyInput struct {
@@ -176,6 +183,26 @@ func deleteAccountHandler(
 			return "", deleteAccountInput{}, toolError(err)
 		}
 		return fmt.Sprintf("account %s deleted", in.Account), in, nil
+	}
+}
+
+func armKillswitchHandler(
+	src frameworkmcp.Source,
+) frameworkmcp.ToolBody[armKillswitchInput, accountOutput] {
+	return func(
+		ctx context.Context,
+		_ *sdkmcp.ServerSession,
+		in armKillswitchInput,
+	) (string, accountOutput, error) {
+		id := domain.AccountID(in.Account)
+		if err := src.BlockAccount(ctx, id, in.Reason); err != nil {
+			return "", accountOutput{}, toolError(err)
+		}
+		account, _, err := src.GetAccountState(ctx, id)
+		if err != nil {
+			return "", accountOutput{}, toolError(err)
+		}
+		return accountResult(ctx, src, account, "blocked")
 	}
 }
 
