@@ -363,46 +363,45 @@ func TestDecimalRangeFilterValidate(t *testing.T) {
 		},
 		{name: "engine_limits", filter: DecimalRangeFilter{
 			Min: ref("-79228162514264337593543950335"), Max: ref("79228162514264337593543950335"),
-			Equal: ref("0.0000000000000000000000000001"), NotEqual: ref("1e28"),
+			Equal: ref("0.0000000000000000000000000001"), NotEqual: ref("10000000000000000000000000000"),
 		}},
 		{
 			name:   "min_outside_engine_range",
 			filter: DecimalRangeFilter{Min: ref("-79228162514264337593543950336")},
-			want:   `amount.min: "-79228162514264337593543950336" is outside the engine decimal range: invalid`,
+			want:   `amount.min: "-79228162514264337593543950336" is not a valid decimal: invalid`,
 		},
 		{
 			name:   "max_outside_engine_range",
 			filter: DecimalRangeFilter{Max: ref("79228162514264337593543950336")},
-			want:   `amount.max: "79228162514264337593543950336" is outside the engine decimal range: invalid`,
+			want:   `amount.max: "79228162514264337593543950336" is not a valid decimal: invalid`,
 		},
 		{
 			name:   "equal_beyond_engine_scale",
 			filter: DecimalRangeFilter{Equal: ref("0.00000000000000000000000000001")},
-			want:   `amount.equal: "0.00000000000000000000000000001" is outside the engine decimal range: invalid`,
+			want:   `amount.equal: "0.00000000000000000000000000001" is not a valid decimal: invalid`,
 		},
 		{
 			name:   "not_equal_beyond_engine_scale",
 			filter: DecimalRangeFilter{NotEqual: ref("1e29")},
-			want:   `amount.notEqual: "1e29" is outside the engine decimal range: invalid`,
+			want:   `amount.notEqual: "1e29" is not a valid decimal: invalid`,
 		},
-		// A zero is held as written to exponents from -(28 + 64) to 28.
-		{name: "zeros_at_written_exponent_window", filter: DecimalRangeFilter{
-			Min: ref("0e-92"), Max: ref("0e28"), Equal: ref("0." + strings.Repeat("0", 29)),
+		{name: "zeros_at_maximum_scale", filter: DecimalRangeFilter{
+			Min: ref("0"), Max: ref("-0"), Equal: ref("0." + strings.Repeat("0", 28)),
 		}},
 		{
 			name:   "zero_below_written_exponent_window",
 			filter: DecimalRangeFilter{Equal: ref("0e-93")},
-			want:   `amount.equal: "0e-93" has written exponent -93, outside [-92, 28]: invalid`,
+			want:   `amount.equal: "0e-93" is not a valid decimal: invalid`,
 		},
 		{
 			name:   "zero_above_written_exponent_window",
 			filter: DecimalRangeFilter{NotEqual: ref("0e29")},
-			want:   `amount.notEqual: "0e29" has written exponent 29, outside [-92, 28]: invalid`,
+			want:   `amount.notEqual: "0e29" is not a valid decimal: invalid`,
 		},
 		{
 			name:   "range_reported_before_order",
 			filter: DecimalRangeFilter{Min: ref("2"), Max: ref("1e29")},
-			want:   `amount.max: "1e29" is outside the engine decimal range: invalid`,
+			want:   `amount.max: "1e29" is not a valid decimal: invalid`,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -426,22 +425,22 @@ func TestDecimalRangeFilterValidateIsBoundedByLength(t *testing.T) {
 		{
 			name:   "largest_exponent",
 			filter: DecimalRangeFilter{Min: ref("1e2147483647")},
-			want:   `amount.min: "1e2147483647" is outside the engine decimal range: invalid`,
+			want:   `amount.min: "1e2147483647" is not a valid decimal: invalid`,
 		},
 		{
 			name:   "smallest_exponent",
 			filter: DecimalRangeFilter{NotEqual: ref("1e-2147483648")},
-			want:   `amount.notEqual: "1e-2147483648" is outside the engine decimal range: invalid`,
+			want:   `amount.notEqual: "1e-2147483648" is not a valid decimal: invalid`,
 		},
 		{
 			name:   "zero_at_smallest_exponent",
 			filter: DecimalRangeFilter{Min: ref("0e-2147483648")},
-			want:   `amount.min: "0e-2147483648" has written exponent -2147483648, outside [-92, 28]: invalid`,
+			want:   `amount.min: "0e-2147483648" is not a valid decimal: invalid`,
 		},
 		{
 			name:   "max_zero_at_largest_exponent",
 			filter: DecimalRangeFilter{Min: ref("1"), Max: ref("0e2147483647")},
-			want:   `amount.max: "0e2147483647" has written exponent 2147483647, outside [-92, 28]: invalid`,
+			want:   `amount.max: "0e2147483647" is not a valid decimal: invalid`,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -724,7 +723,7 @@ func TestAccountListFilterValidate(t *testing.T) {
 			filter: AccountListFilter{Pnl: DenominatedDecimalRangeFilter{
 				Range: DecimalRangeFilter{Max: ref("1e2147483647")}, Currency: "USD",
 			}},
-			want: `pnl.max: "1e2147483647" is outside the engine decimal range: invalid`,
+			want: `pnl.max: "1e2147483647" is not a valid decimal: invalid`,
 		},
 		{
 			name:   "currency_reported_before_text",
@@ -963,12 +962,12 @@ func TestOrderListFilterValidate(t *testing.T) {
 		{
 			name:   "amount_outside_engine_range",
 			filter: OrderListFilter{Amount: DecimalRangeFilter{Min: ref("1e2147483647")}},
-			want:   `amount.min: "1e2147483647" is outside the engine decimal range: invalid`,
+			want:   `amount.min: "1e2147483647" is not a valid decimal: invalid`,
 		},
 		{
 			name:   "price_beyond_engine_scale",
 			filter: OrderListFilter{Price: DecimalRangeFilter{Equal: ref("0.00000000000000000000000000001")}},
-			want:   `price.equal: "0.00000000000000000000000000001" is outside the engine decimal range: invalid`,
+			want:   `price.equal: "0.00000000000000000000000000001" is not a valid decimal: invalid`,
 		},
 		{
 			name:   "page_reported_before_text",
@@ -1077,17 +1076,17 @@ func TestTradeListFilterValidate(t *testing.T) {
 		{
 			name:   "quantity_outside_engine_range",
 			filter: TradeListFilter{Quantity: DecimalRangeFilter{Max: ref("1e2147483647")}},
-			want:   `quantity.max: "1e2147483647" is outside the engine decimal range: invalid`,
+			want:   `quantity.max: "1e2147483647" is not a valid decimal: invalid`,
 		},
 		{
 			name:   "price_outside_engine_range",
 			filter: TradeListFilter{Price: DecimalRangeFilter{Min: ref("-79228162514264337593543950336")}},
-			want:   `price.min: "-79228162514264337593543950336" is outside the engine decimal range: invalid`,
+			want:   `price.min: "-79228162514264337593543950336" is not a valid decimal: invalid`,
 		},
 		{
 			name:   "lock_price_outside_engine_range",
 			filter: TradeListFilter{LockPrice: DecimalRangeFilter{NotEqual: ref("1e-2147483648")}},
-			want:   `lockPrice.notEqual: "1e-2147483648" is outside the engine decimal range: invalid`,
+			want:   `lockPrice.notEqual: "1e-2147483648" is not a valid decimal: invalid`,
 		},
 		{
 			name:   "page_reported_before_text",

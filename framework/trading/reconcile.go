@@ -54,7 +54,7 @@ func parseVenueDecimal(value, field string, positive, signed bool) (decimal.Deci
 			return decimal.Zero, fmt.Errorf("trading: %s must be a plain decimal with an allowed sign", field)
 		}
 	}
-	d, err := decimal.NewFromString(value)
+	d, err := domain.ParseEngineDecimal(value)
 	if err != nil || (positive && !d.IsPositive()) {
 		return decimal.Zero, fmt.Errorf("trading: invalid %s", field)
 	}
@@ -74,7 +74,7 @@ func cumulative(detail domain.OrderDetail) (decimal.Decimal, error) {
 }
 
 func positiveDecimal(value, field string) (decimal.Decimal, error) {
-	d, err := decimal.NewFromString(value)
+	d, err := domain.ParseEngineDecimal(value)
 	if err != nil || !d.IsPositive() {
 		return decimal.Zero, fmt.Errorf("trading: invalid %s", field)
 	}

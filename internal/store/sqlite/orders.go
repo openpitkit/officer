@@ -35,8 +35,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shopspring/decimal"
-
 	"go.openpit.dev/officer/framework/domain"
 	fwstore "go.openpit.dev/officer/framework/store"
 	"go.openpit.dev/officer/internal/store/relational"
@@ -524,6 +522,10 @@ func (r *realmStore) CountOrderAttempts(ctx context.Context, probe domain.OrderP
 func (r *realmStore) ListOrderRows(
 	ctx context.Context, filter fwstore.OrderListFilter,
 ) (value fwstore.OrderListPage, resultErr error) {
+	orderBy, sortErr := orderListOrderBy(filter.Sort)
+	if sortErr != nil {
+		return fwstore.OrderListPage{}, sortErr
+	}
 	dictionaries, err := r.dictionaries()
 	if err != nil {
 		return fwstore.OrderListPage{}, err
@@ -549,7 +551,7 @@ LEFT JOIN principal p ON p.id = o.principal_id` + where
 	}
 
 	queryArgs := append([]any{}, args...)
-	query := orderListSelect + where + orderListOrderBy(filter.Sort)
+	query := orderListSelect + where + orderBy
 	if filter.Page.Limit > 0 {
 		query += ` LIMIT ? OFFSET ?`
 		queryArgs = append(queryArgs, filter.Page.Limit, max(filter.Page.Offset, 0))
@@ -660,7 +662,7 @@ func orderListWhere(
 	return "\nWHERE " + strings.Join(clauses, " AND "), args, nil
 }
 
-func orderListOrderBy(sort fwstore.SortSpec) string {
+func orderListOrderBy(sort fwstore.SortSpec) (string, error) {
 	columns := map[string]string{
 		"account":     "a.code",
 		"at":          "o.at",
@@ -672,9 +674,11 @@ func orderListOrderBy(sort fwstore.SortSpec) string {
 		"status":      "o.status_id",
 		"amountValue": "o.amount_value",
 	}
-	column := columns[sort.Column]
-	if column == "" {
-		column = "o.at"
+	column, err := sortColumnFor(sort, fwstore.OrderSortKeys(), columns, "o.at")
+	if err != nil {
+		return "", err
+	}
+	if sort.Empty() {
 		sort.Descending = true
 	}
 	direction := "ASC"
@@ -683,7 +687,7 @@ func orderListOrderBy(sort fwstore.SortSpec) string {
 		direction = "DESC"
 		tieDirection = "DESC"
 	}
-	return "\nORDER BY " + column + " " + direction + ", o.id " + tieDirection
+	return "\nORDER BY " + column + " " + direction + ", o.id " + tieDirection, nil
 }
 
 // CountOrders returns the total number of orders recorded in the realm within
@@ -1237,6 +1241,10 @@ func (r *realmStore) ListAllTrades(
 func (r *realmStore) ListTradeRows(
 	ctx context.Context, filter fwstore.TradeListFilter,
 ) (value fwstore.TradeListPage, resultErr error) {
+	sortColumn, sortErr := tradeListSortColumn(filter.Sort)
+	if sortErr != nil {
+		return fwstore.TradeListPage{}, sortErr
+	}
 	dictionaries, err := r.dictionaries()
 	if err != nil {
 		return fwstore.TradeListPage{}, err
@@ -1263,7 +1271,6 @@ LEFT JOIN principal p ON p.id = t.principal_id` + whereFromClauses(clauses)
 	}
 
 	queryArgs := append([]any{}, args...)
-	sortColumn := tradeListSortColumn(filter.Sort)
 	query := `
 SELECT t.external_id, o.external_id, a.code, ba.code, qa.code, p.code,
        t.at, t.source_id, t.side_id, t.quantity, t.price, t.lock_price,
@@ -1403,7 +1410,7 @@ func appendVenueFilter(
 	return nil
 }
 
-func tradeListSortColumn(sort fwstore.SortSpec) string {
+func tradeListSortColumn(sort fwstore.SortSpec) (string, error) {
 	columns := map[string]string{
 		"account":    "a.code",
 		"at":         "t.at",
@@ -1415,19 +1422,17 @@ func tradeListSortColumn(sort fwstore.SortSpec) string {
 		"side":       "t.side_id",
 		"source":     "t.source_id",
 	}
-	column := columns[sort.Column]
-	if column == "" {
-		column = "t.at"
+	column, err := sortColumnFor(sort, fwstore.TradeSortKeys(), columns, "t.at")
+	if err != nil {
+		return "", err
 	}
-	return column
+	return column, nil
 }
 
 func tradeListOrderBy(sortColumn string, sort fwstore.SortSpec) string {
 	direction := "ASC"
 	tieDirection := "ASC"
-	if sort.Column == "" ||
-		(sortColumn == "t.at" && sort.Column != "at") ||
-		sort.Descending {
+	if sort.Empty() || sort.Descending {
 		direction = "DESC"
 		tieDirection = "DESC"
 	}
@@ -2409,7 +2414,7 @@ func decimalZeroOrEmpty(value string) bool {
 	if value == "" {
 		return true
 	}
-	parsed, err := decimal.NewFromString(value)
+	parsed, err := domain.ParseEngineDecimal(value)
 	return err == nil && parsed.IsZero()
 }
 

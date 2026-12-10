@@ -183,7 +183,7 @@ func etoroInstrumentID(external string) (json.Number, error) {
 }
 
 func etoroDecimal(raw json.Number, field string) (decimal.Decimal, error) {
-	value, err := decimal.NewFromString(raw.String())
+	value, err := domain.ParseEngineDecimal(raw.String())
 	if err != nil {
 		return decimal.Decimal{}, fmt.Errorf("etoro: missing or invalid %s: %w", field, domain.ErrUpstream)
 	}

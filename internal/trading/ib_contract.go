@@ -20,13 +20,11 @@ package trading
 import (
 	"context"
 	"fmt"
-	"math"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/scmhub/ibapi"
-	"github.com/shopspring/decimal"
 	"go.openpit.dev/officer/framework/domain"
 	fwtrading "go.openpit.dev/officer/framework/trading"
 )
@@ -161,7 +159,7 @@ func ibOrder(order fwtrading.Order, contract *ibapi.Contract) (*ibapi.Order, err
 	if err != nil {
 		return nil, fmt.Errorf("%w: quantity cannot be represented by IB", fwtrading.ErrUnsupported)
 	}
-	roundtrip, err := decimal.NewFromString(ibQty.String())
+	roundtrip, err := domain.ParseEngineDecimal(ibQty.String())
 	if err != nil || !roundtrip.Equal(qty) {
 		return nil, fmt.Errorf("%w: quantity exceeds IB precision", fwtrading.ErrUnsupported)
 	}
@@ -174,8 +172,9 @@ func ibOrder(order fwtrading.Order, contract *ibapi.Contract) (*ibapi.Order, err
 		if err != nil {
 			return nil, err
 		}
-		value, _ := px.Float64()
-		if math.IsInf(value, 0) || !decimal.NewFromFloat(value).Equal(px) {
+		value := px.InexactFloat64()
+		roundtrip, err := domain.ParseEngineDecimal(strconv.FormatFloat(value, 'f', -1, 64))
+		if err != nil || !roundtrip.Equal(px) {
 			return nil, fmt.Errorf("%w: limit price exceeds IB precision", fwtrading.ErrUnsupported)
 		}
 		result.OrderType, result.LmtPrice = "LMT", value

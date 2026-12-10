@@ -21,7 +21,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/shopspring/decimal"
 	"go.openpit.dev/openpit/accountadjustment"
 	"go.openpit.dev/openpit/asyncengine"
 	"go.openpit.dev/openpit/model"
@@ -245,7 +244,7 @@ func (n *localNode) ApplyAdjustment(
 			return nil, state.err
 		}
 		if !ok {
-			state.err = domain.ErrAccountMissing
+			state.err = domain.NewAccountMissingError(account)
 			return nil, state.err
 		}
 		state.accountIdentity = target.EngineAccountID
@@ -634,7 +633,7 @@ func decimalZeroOrEmpty(value string) bool {
 	if value == "" {
 		return true
 	}
-	parsed, err := decimal.NewFromString(value)
+	parsed, err := domain.ParseEngineDecimal(value)
 	return err == nil && parsed.IsZero()
 }
 
@@ -651,7 +650,7 @@ func adjustmentRequiresExistingBalance(req domain.AdjustmentRequest) bool {
 		if amount.Mode != domain.AdjustmentModeAbsolute && amount.Mode != domain.AdjustmentModeDelta {
 			return false
 		}
-		value, err := decimal.NewFromString(amount.Value)
+		value, err := domain.ParseEngineDecimal(amount.Value)
 		if err != nil || !value.IsZero() {
 			return false
 		}

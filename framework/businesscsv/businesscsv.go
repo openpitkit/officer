@@ -29,7 +29,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shopspring/decimal"
 	"go.openpit.dev/officer/framework/domain"
 )
 
@@ -291,7 +290,7 @@ func csvFieldIsFormula(field string) bool {
 	if bare == "" || !strings.ContainsRune(formulaLeaders, rune(bare[0])) {
 		return false
 	}
-	if _, err := decimal.NewFromString(bare); err == nil {
+	if _, err := domain.ParseEngineDecimal(bare); err == nil {
 		return false
 	}
 	return true

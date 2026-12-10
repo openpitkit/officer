@@ -253,7 +253,7 @@ function asSource(v: unknown): Source {
     case "system":
       return v;
     default:
-      return "system";
+      throw new ApiError("Invalid source in the API response", "internal");
   }
 }
 
@@ -611,7 +611,11 @@ function normalizeAdjustmentRejected(
 }
 
 function asAdjustmentStatus(v: unknown): Adjustment["status"] {
-  return v === "rejected" ? "rejected" : "accepted";
+  if (v === "accepted" || v === "rejected") return v;
+  throw new ApiError(
+    "Invalid adjustment status in the API response",
+    "internal",
+  );
 }
 
 function normalizeAdjustment(v: unknown): Adjustment {
@@ -2016,40 +2020,38 @@ function normalizeMarketDataInstrument(v: unknown): MarketDataInstrument {
   return instrument;
 }
 
-function normalizeDiagnosticAction(v: unknown): DiagnosticAction {
-  const o = isObject(v) ? v : {};
-  const action: DiagnosticAction = {
-    type: asString(pick(o, "type", "Type")),
-  };
-  const target = pick(o, "target", "Target");
-  if (typeof target === "string" && target.length > 0) {
-    action.target = target;
+function diagnosticText(obj: Json, key: string): string {
+  const value = requireStringField(obj, "Diagnostic " + key, key);
+  if (!value.trim()) {
+    throw new ApiError("Empty diagnostic " + key, "internal");
   }
+  return value;
+}
+
+function normalizeDiagnosticAction(v: unknown): DiagnosticAction {
+  if (!isObject(v)) {
+    throw new ApiError("Invalid diagnostic action", "internal");
+  }
+  const action: DiagnosticAction = { type: diagnosticText(v, "type") };
+  if ("target" in v) action.target = diagnosticText(v, "target");
   return action;
 }
 
 function normalizeDiagnostic(v: unknown): Diagnostic {
-  const o = isObject(v) ? v : {};
+  if (!isObject(v) || ("actions" in v && !Array.isArray(v.actions))) {
+    throw new ApiError("Invalid diagnostic in the API response", "internal");
+  }
   const diag: Diagnostic = {
-    level: asString(pick(o, "level", "Level")),
-    code: asString(pick(o, "code", "Code")),
-    kind: asString(pick(o, "kind", "Kind")),
-    title: asString(pick(o, "title", "Title")),
-    detail: asString(pick(o, "detail", "Detail")),
-    actions: normalizeArray(
-      pick(o, "actions", "Actions"),
-      normalizeDiagnosticAction,
-    ),
-    at: asString(pick(o, "at", "At")),
+    level: diagnosticText(v, "level"),
+    code: diagnosticText(v, "code"),
+    kind: diagnosticText(v, "kind"),
+    title: diagnosticText(v, "title"),
+    detail: diagnosticText(v, "detail"),
+    actions: normalizeArray(v.actions, normalizeDiagnosticAction),
+    at: diagnosticText(v, "at"),
   };
-  const remediation = pick(o, "remediation", "Remediation");
-  if (typeof remediation === "string" && remediation.length > 0) {
-    diag.remediation = remediation;
-  }
-  const instrument = pick(o, "instrument", "Instrument");
-  if (typeof instrument === "string" && instrument.length > 0) {
-    diag.instrument = instrument;
-  }
+  if ("remediation" in v) diag.remediation = diagnosticText(v, "remediation");
+  if ("instrument" in v) diag.instrument = diagnosticText(v, "instrument");
   return diag;
 }
 

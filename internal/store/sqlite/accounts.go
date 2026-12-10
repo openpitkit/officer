@@ -112,6 +112,10 @@ func (r *realmStore) ListAssets(ctx context.Context) ([]domain.Asset, error) {
 func (r *realmStore) ListAssetRows(
 	ctx context.Context, filter fwstore.AssetListFilter,
 ) (result fwstore.AssetListPage, resultErr error) {
+	orderBy, sortErr := assetListOrderBy(filter.Sort)
+	if sortErr != nil {
+		return fwstore.AssetListPage{}, sortErr
+	}
 	clauses, args := assetListWhere(filter)
 	query := assetSelect
 	if len(clauses) > 0 {
@@ -134,7 +138,7 @@ LEFT JOIN asset_class c ON c.id = a.class_id`
 	}
 
 	queryArgs := append([]any{}, args...)
-	query += assetListOrderBy(filter.Sort)
+	query += orderBy
 	if filter.Page.Limit > 0 {
 		query += "\nLIMIT ? OFFSET ?"
 		queryArgs = append(queryArgs, filter.Page.Limit, max(filter.Page.Offset, 0))
@@ -170,15 +174,15 @@ func assetListWhere(filter fwstore.AssetListFilter) ([]string, []any) {
 	return clauses, args
 }
 
-func assetListOrderBy(sort fwstore.SortSpec) string {
+func assetListOrderBy(sort fwstore.SortSpec) (string, error) {
 	columns := map[string]string{
 		"assetClass": "c.code",
 		"code":       "a.code",
 		"title":      "a.title",
 	}
-	column := columns[sort.Column]
-	if column == "" {
-		column = "a.code"
+	column, err := sortColumnFor(sort, fwstore.AssetSortKeys(), columns, "a.code")
+	if err != nil {
+		return "", err
 	}
 	direction := "ASC"
 	tieDirection := "ASC"
@@ -186,7 +190,7 @@ func assetListOrderBy(sort fwstore.SortSpec) string {
 		direction = "DESC"
 		tieDirection = "DESC"
 	}
-	return "\nORDER BY " + column + " " + direction + ", a.code " + tieDirection
+	return "\nORDER BY " + column + " " + direction + ", a.code " + tieDirection, nil
 }
 
 // UpdateAsset replaces the public code and mutable fields of the identified
@@ -383,6 +387,10 @@ func (r *realmStore) ListAssetClasses(
 func (r *realmStore) ListAssetClassRows(
 	ctx context.Context, filter fwstore.AssetClassListFilter,
 ) (result fwstore.AssetClassListPage, resultErr error) {
+	orderBy, sortErr := assetClassListOrderBy(filter.Sort)
+	if sortErr != nil {
+		return fwstore.AssetClassListPage{}, sortErr
+	}
 	where, args := assetClassListWhere(filter)
 	from := `
 FROM asset_class c
@@ -404,7 +412,7 @@ GROUP BY c.id`
 	queryArgs := append([]any{}, args...)
 	query := `
 SELECT c.code, c.title, c.notes, COUNT(a.id) AS asset_count` +
-		from + assetClassListOrderBy(filter.Sort)
+		from + orderBy
 	if filter.Page.Limit > 0 {
 		query += ` LIMIT ? OFFSET ?`
 		queryArgs = append(queryArgs, filter.Page.Limit, max(filter.Page.Offset, 0))
@@ -541,15 +549,15 @@ func assetClassListWhere(filter fwstore.AssetClassListFilter) (string, []any) {
 	return "\nWHERE " + strings.Join(clauses, " AND "), args
 }
 
-func assetClassListOrderBy(sort fwstore.SortSpec) string {
+func assetClassListOrderBy(sort fwstore.SortSpec) (string, error) {
 	columns := map[string]string{
 		"assetCount": "asset_count",
 		"code":       "c.code",
 		"title":      "c.title",
 	}
-	column := columns[sort.Column]
-	if column == "" {
-		column = "c.code"
+	column, err := sortColumnFor(sort, fwstore.AssetClassSortKeys(), columns, "c.code")
+	if err != nil {
+		return "", err
 	}
 	direction := "ASC"
 	tieDirection := "ASC"
@@ -557,7 +565,7 @@ func assetClassListOrderBy(sort fwstore.SortSpec) string {
 		direction = "DESC"
 		tieDirection = "DESC"
 	}
-	return "\nORDER BY " + column + " " + direction + ", c.code " + tieDirection
+	return "\nORDER BY " + column + " " + direction + ", c.code " + tieDirection, nil
 }
 
 // --- Principals -------------------------------------------------------------
@@ -781,6 +789,10 @@ func (r *realmStore) ListGroups(ctx context.Context) ([]domain.AccountGroup, err
 func (r *realmStore) ListGroupRows(
 	ctx context.Context, filter fwstore.GroupListFilter,
 ) (value fwstore.GroupListPage, resultErr error) {
+	orderBy, sortErr := groupListOrderBy(filter.Sort)
+	if sortErr != nil {
+		return fwstore.GroupListPage{}, sortErr
+	}
 	where, args, err := groupListWhere(filter, "g")
 	if err != nil {
 		return fwstore.GroupListPage{}, err
@@ -825,7 +837,7 @@ SELECT g.id, g.code, g.title, ca.code, g.notes, g.blocked, g.block_reason,
        COUNT(DISTINCT a.id) AS account_count,
        COUNT(b.asset_id) AS position_count,
        ` + groupVenueLinks("g").exists() + ` AS venue_access` + from +
-		groupListOrderBy(filter.Sort)
+		orderBy
 	if filter.Page.Limit > 0 {
 		query += ` LIMIT ? OFFSET ?`
 		queryArgs = append(queryArgs, filter.Page.Limit, max(filter.Page.Offset, 0))
@@ -1270,6 +1282,10 @@ func (r *realmStore) ListAccounts(ctx context.Context) ([]domain.Account, error)
 func (r *realmStore) ListAccountRows(
 	ctx context.Context, filter fwstore.AccountListFilter,
 ) (value fwstore.AccountListPage, resultErr error) {
+	orderBy, sortErr := accountListOrderBy(filter.Sort)
+	if sortErr != nil {
+		return fwstore.AccountListPage{}, sortErr
+	}
 	if err := filter.Validate(); err != nil {
 		return fwstore.AccountListPage{}, err
 	}
@@ -1307,7 +1323,7 @@ SELECT a.id, a.code, a.title, a.pnl, a.pnl_halt_reason, ac.code, g.code, gc.code
        a.notes, a.blocked, a.block_reason, a.block_policy, a.block_code, a.block_details, a.archived,
        COUNT(b.asset_id) AS position_count,
        ` + accountVenueLinks.exists() + ` AS venue_access
-` + from + accountListOrderBy(filter.Sort)
+` + from + orderBy
 	if filter.Page.Limit > 0 {
 		query += ` LIMIT ? OFFSET ?`
 		queryArgs = append(queryArgs, filter.Page.Limit, max(filter.Page.Offset, 0))
@@ -1822,7 +1838,7 @@ func accountListWhere(filter fwstore.AccountListFilter) (string, []any, error) {
 	return "\nWHERE " + strings.Join(clauses, " AND "), args, nil
 }
 
-func accountListOrderBy(sort fwstore.SortSpec) string {
+func accountListOrderBy(sort fwstore.SortSpec) (string, error) {
 	columns := map[string]string{
 		// Both block axes order by the same effective state the filters and the
 		// account DTO report, so a sorted page cannot disagree with its badges.
@@ -1834,9 +1850,9 @@ func accountListOrderBy(sort fwstore.SortSpec) string {
 		"title":         "a.title",
 		"venueAccess":   "(SELECT COUNT(DISTINCT venue_link.connection_id) FROM trading_access venue_link WHERE " + accountVenueLinks.match + ")",
 	}
-	column := columns[sort.Column]
-	if column == "" {
-		column = "a.code"
+	column, err := sortColumnFor(sort, fwstore.AccountSortKeys(), columns, "a.code")
+	if err != nil {
+		return "", err
 	}
 	direction := "ASC"
 	tieDirection := "ASC"
@@ -1844,10 +1860,10 @@ func accountListOrderBy(sort fwstore.SortSpec) string {
 		direction = "DESC"
 		tieDirection = "DESC"
 	}
-	return "\nORDER BY " + column + " " + direction + ", a.code " + tieDirection
+	return "\nORDER BY " + column + " " + direction + ", a.code " + tieDirection, nil
 }
 
-func groupListOrderBy(sort fwstore.SortSpec) string {
+func groupListOrderBy(sort fwstore.SortSpec) (string, error) {
 	columns := map[string]string{
 		"accountCount":  "account_count",
 		"blockReason":   "g.block_reason",
@@ -1858,9 +1874,9 @@ func groupListOrderBy(sort fwstore.SortSpec) string {
 		"title":         "g.title",
 		"venueAccess":   "venue_access",
 	}
-	column := columns[sort.Column]
-	if column == "" {
-		column = "g.code"
+	column, err := sortColumnFor(sort, fwstore.GroupSortKeys(), columns, "g.code")
+	if err != nil {
+		return "", err
 	}
 	direction := "ASC"
 	tieDirection := "ASC"
@@ -1868,7 +1884,7 @@ func groupListOrderBy(sort fwstore.SortSpec) string {
 		direction = "DESC"
 		tieDirection = "DESC"
 	}
-	return "\nORDER BY " + column + " " + direction + ", g.code " + tieDirection
+	return "\nORDER BY " + column + " " + direction + ", g.code " + tieDirection, nil
 }
 
 // groupListWhere builds the WHERE clause of a group list over tableAlias and

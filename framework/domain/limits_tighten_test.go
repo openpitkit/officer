@@ -212,7 +212,7 @@ var orderSizeTighteningCases = []struct {
 	want       string
 }{
 	{"equal", orderSize("100", "1000"), orderSize("100", "1000"), ""},
-	{"equal by value", orderSize("100.0", "1e3"), orderSize("100", "1000"), ""},
+	{"equal by value", orderSize("100.0", "1000.00"), orderSize("100", "1000"), ""},
 	{"stricter caps", orderSize("99.99", "999"), orderSize("100", "1000"), ""},
 	{
 		"a cap the current lacks",
@@ -323,7 +323,7 @@ var pnlBoundsTighteningCases = []struct {
 	},
 	{
 		"equal by value",
-		pnlBounds("USD", "-100.00", "1e2"), pnlBounds("USD", "-100", "100"), "",
+		pnlBounds("USD", "-100.00", "100.000"), pnlBounds("USD", "-100", "100"), "",
 	},
 	{
 		"negative zero",
@@ -455,8 +455,8 @@ var adjustmentTighteningCases = []struct {
 		lowerUSD + "held delta 1 lies above zero: " + loosening,
 	},
 	{
-		"incoming delta above zero", "USD", adjustUSD(nil, nil, delta("1e-28")), storedUSD,
-		lowerUSD + "incoming delta 1e-28 lies above zero: " + loosening,
+		"incoming delta above zero", "USD", adjustUSD(nil, nil, delta("0.0000000000000000000000000001")), storedUSD,
+		lowerUSD + "incoming delta 0.0000000000000000000000000001 lies above zero: " + loosening,
 	},
 	{
 		"absolutes below the current", "USD",
@@ -464,7 +464,7 @@ var adjustmentTighteningCases = []struct {
 	},
 	{
 		"absolutes at the current, spelled otherwise", "USD",
-		adjustUSD(absolute("100.00"), absolute("1e1"), absolute("20.0")), storedUSD, "",
+		adjustUSD(absolute("100.00"), absolute("10.00"), absolute("20.0")), storedUSD, "",
 	},
 	{
 		"balance absolute above the current", "USD",

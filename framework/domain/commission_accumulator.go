@@ -35,7 +35,7 @@ func (a *CommissionAccumulator) Add(commission *Commission) error {
 	if commission == nil || commission.Amount == "" || commission.Currency == "" {
 		return nil
 	}
-	amount, err := decimal.NewFromString(commission.Amount)
+	amount, err := ParseEngineDecimal(commission.Amount)
 	if err != nil {
 		return fmt.Errorf("parse commission amount %q: %w", commission.Amount, err)
 	}

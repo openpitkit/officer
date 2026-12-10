@@ -4072,3 +4072,17 @@ describe("Accounts tabs and catalogue-free filters under split rights", () => {
     );
   });
 });
+
+it.each([
+  "codeMatch",
+  "status",
+  "positionCountMode",
+  "accountCountMode",
+  "sort",
+  "order",
+])("refuses unknown %s in a shared link", async (name) => {
+  renderAccounts("/accounts?" + name + "=unrecognized");
+  expect(
+    await screen.findByText(/Unknown filter in this link/),
+  ).toHaveTextContent(name);
+});

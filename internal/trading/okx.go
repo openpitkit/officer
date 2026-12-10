@@ -466,17 +466,18 @@ func (c *okxConnector) trades(
 	for _, trade := range known {
 		trades = append(trades, trade)
 	}
-	// Check times before sorting, so malformed input never chooses an order.
+	times := make(map[string]time.Time, len(trades))
 	for _, trade := range trades {
-		if _, err := okxFillTime(trade.At); err != nil {
+		at, err := okxFillTime(trade.At)
+		if err != nil {
 			return nil, err
 		}
+		times[trade.At] = at
 	}
 	sort.Slice(trades, func(i, j int) bool {
-		a, _ := strconv.ParseInt(trades[i].At, 10, 64)
-		b, _ := strconv.ParseInt(trades[j].At, 10, 64)
-		if a != b {
-			return a < b
+		a, b := times[trades[i].At], times[trades[j].At]
+		if !a.Equal(b) {
+			return a.Before(b)
 		}
 		return len(trades[i].TradeID) < len(trades[j].TradeID) ||
 			(len(trades[i].TradeID) == len(trades[j].TradeID) &&

@@ -28,15 +28,22 @@ import (
 
 func handleListMarketData(svc backend.ControlPlane) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		status, err := svc.ListMarketData(r.Context())
-		if err != nil {
-			httpx.WriteErr(w, err)
-			return
-		}
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{
-			"marketData": toMarketDataDTO(status),
-		})
+		writeMarketData(w, r, svc)
 	}
+}
+
+func writeMarketData(w http.ResponseWriter, r *http.Request, svc backend.ControlPlane) {
+	status, err := svc.ListMarketData(r.Context())
+	if err != nil {
+		httpx.WriteErr(w, err)
+		return
+	}
+	dto, err := toMarketDataDTO(status)
+	if err != nil {
+		httpx.WriteErr(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"marketData": dto})
 }
 
 // handleRestartMarketData handles POST /api/v1/market-data/restart. It
@@ -49,14 +56,7 @@ func handleRestartMarketData(svc backend.ControlPlane) http.HandlerFunc {
 			httpx.WriteErr(w, err)
 			return
 		}
-		status, err := svc.ListMarketData(r.Context())
-		if err != nil {
-			httpx.WriteErr(w, err)
-			return
-		}
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{
-			"marketData": toMarketDataDTO(status),
-		})
+		writeMarketData(w, r, svc)
 	}
 }
 
@@ -93,11 +93,12 @@ func handleCreateMarketDataInstance(svc backend.ControlPlane) http.HandlerFunc {
 			httpx.WriteErr(w, err)
 			return
 		}
-		httpx.WriteJSON(w, http.StatusCreated, map[string]any{
-			"instance": toMarketDataInstanceDTO(backend.MarketDataInstanceStatus{
-				Instance: created,
-			}),
-		})
+		dto, err := toMarketDataInstanceDTO(backend.MarketDataInstanceStatus{Instance: created})
+		if err != nil {
+			httpx.WriteErr(w, err)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusCreated, map[string]any{"instance": dto})
 	}
 }
 
@@ -118,14 +119,7 @@ func handleUpdateMarketDataInstanceSettings(svc backend.ControlPlane) http.Handl
 			httpx.WriteErr(w, err)
 			return
 		}
-		status, err := svc.ListMarketData(r.Context())
-		if err != nil {
-			httpx.WriteErr(w, err)
-			return
-		}
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{
-			"marketData": toMarketDataDTO(status),
-		})
+		writeMarketData(w, r, svc)
 	}
 }
 
@@ -234,14 +228,7 @@ func handleUpsertMarketDataInstrument(svc backend.ControlPlane) http.HandlerFunc
 			httpx.WriteErr(w, err)
 			return
 		}
-		status, err := svc.ListMarketData(r.Context())
-		if err != nil {
-			httpx.WriteErr(w, err)
-			return
-		}
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{
-			"marketData": toMarketDataDTO(status),
-		})
+		writeMarketData(w, r, svc)
 	}
 }
 

@@ -574,7 +574,7 @@ func TestBybitOrderSnapshot(t *testing.T) {
 	}
 	t.Run("rendered-cumulative", func(t *testing.T) {
 		order := bybitTestVenueOrder()
-		order.Qty = strings.Repeat("9", plainDecimalMaxLength)
+		order.Qty = strings.Repeat("0", plainDecimalMaxLength-27) + strings.Repeat("9", 27)
 		execution := bybitTestExecution()
 		execution.OrderQty, execution.LeavesQty = order.Qty, "0.1"
 		want, err := execution.fill("BTC", "USDT")

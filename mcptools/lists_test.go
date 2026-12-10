@@ -409,9 +409,10 @@ func TestListToolsRejectOwnValues(t *testing.T) {
 		{"list_groups/negative-account-count", groups(listGroupsInput{Account: &countRangeInput{Min: ref(-1)}}), "account.min: -1 is negative"},
 		{"list_groups/inverted-position-count", groups(listGroupsInput{Position: &countRangeInput{Min: ref(3), Max: ref(2)}}), "position: min 3 is greater than max 2"},
 		// The core list-filter bounds reach the tools through the same Validate.
-		{"list_orders/amount-outside-engine-range", orders(listOrdersInput{Amount: &decimalRangeInput{Min: ref("1e2147483647")}}), `amount.min: "1e2147483647" is outside the engine decimal range`},
-		{"list_trades/lock-price-outside-engine-range", trades(listTradesInput{LockPrice: &decimalRangeInput{Max: ref("1e2147483647")}}), `lockPrice.max: "1e2147483647" is outside the engine decimal range`},
-		{"list_accounts/pnl-outside-engine-range", accounts(listAccountsInput{Pnl: &denominatedRangeInput{Currency: "USD", Range: &decimalRangeInput{Equal: ref("1e2147483647")}}}), `pnl.equal: "1e2147483647" is outside the engine decimal range`},
+		{"list_orders/amount-excess-scale", orders(listOrdersInput{Amount: &decimalRangeInput{Min: ref("0.00000000000000000000000000001")}}), `amount.min: "0.00000000000000000000000000001" is not a valid decimal`},
+		{"list_orders/amount-outside-engine-range", orders(listOrdersInput{Amount: &decimalRangeInput{Min: ref("1e2147483647")}}), `amount.min: "1e2147483647" is not a valid decimal`},
+		{"list_trades/lock-price-outside-engine-range", trades(listTradesInput{LockPrice: &decimalRangeInput{Max: ref("1e2147483647")}}), `lockPrice.max: "1e2147483647" is not a valid decimal`},
+		{"list_accounts/pnl-outside-engine-range", accounts(listAccountsInput{Pnl: &denominatedRangeInput{Currency: "USD", Range: &decimalRangeInput{Equal: ref("1e2147483647")}}}), `pnl.equal: "1e2147483647" is not a valid decimal`},
 		{"list_orders/base-asset-fragments", orders(listOrdersInput{BaseAsset: &textMatchInput{Fragments: seventeenFragments}}), "baseAsset: 17 fragments, at most 16"},
 		{"list_accounts/code-fragments", accounts(listAccountsInput{Code: &textMatchInput{Fragments: seventeenFragments}}), "code: 17 fragments, at most 16"},
 		{"list_trades/account-runes", trades(listTradesInput{Account: &textMatchInput{Fragments: []string{tooManyRunes}}}), tooManyRunesErr("account")},

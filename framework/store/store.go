@@ -411,9 +411,8 @@ func (f DecimalRangeFilter) Empty() bool {
 // (domain.ParseEngineDecimal), and Min does not exceed Max numerically when
 // both are set. field names the filter in the returned error. It is the core
 // rule the MCP list tools and REST apply, through their list filter's
-// Validate, before the read. REST also checks the decimal syntax and the order
-// of a between range while it parses the query, so a change to those has to
-// reach both; the engine range and the written length are decided here alone.
+// Validate, before the read. REST checks the same bounds while parsing the
+// query to identify the invalid field.
 func (f DecimalRangeFilter) Validate(field string) error {
 	var minValue, maxValue decimal.Decimal
 	for _, bound := range []struct {
@@ -524,6 +523,54 @@ func (s SortSpec) Validate(keys map[string]struct{}) error {
 		return fmt.Errorf("sort: unknown column %q: %w", s.Column, domain.ErrInvalid)
 	}
 	return nil
+}
+
+// AssetSortKeys returns the supported sort columns for the asset list.
+func AssetSortKeys() map[string]struct{} {
+	return map[string]struct{}{
+		"assetClass": {},
+		"code":       {},
+		"title":      {},
+	}
+}
+
+// AssetClassSortKeys returns the supported sort columns for the assetclass list.
+func AssetClassSortKeys() map[string]struct{} {
+	return map[string]struct{}{
+		"assetCount": {},
+		"code":       {},
+		"title":      {},
+	}
+}
+
+// PolicySortKeys returns the supported sort columns for the policy list.
+func PolicySortKeys() map[string]struct{} {
+	return map[string]struct{}{
+		"account":      {},
+		"accountGroup": {},
+		"asset":        {},
+		"lowerBound":   {},
+		"maxNotional":  {},
+		"maxOrders":    {},
+		"maxPosition":  {},
+		"maxQuantity":  {},
+		"policy":       {},
+		"scope":        {},
+		"upperBound":   {},
+	}
+}
+
+// AdjustmentSortKeys returns the supported sort columns for the adjustment list.
+func AdjustmentSortKeys() map[string]struct{} {
+	return map[string]struct{}{
+		"account":   {},
+		"asset":     {},
+		"at":        {},
+		"principal": {},
+		"source":    {},
+		"status":    {},
+		"type":      {},
+	}
 }
 
 // PageSpec describes a server-side page window.

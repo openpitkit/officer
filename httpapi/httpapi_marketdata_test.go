@@ -177,20 +177,29 @@ func TestMarketDataInstanceDTOSecrets(t *testing.T) {
 		{"empty", domain.MarketDataProviderFinnhub, ``, `null`},
 		{"blank", domain.MarketDataProviderFinnhub, "  ", `null`},
 		{"empty-object", domain.MarketDataProviderFinnhub, `{}`, `null`},
-		{"json-null", domain.MarketDataProviderFinnhub, `null`, `null`},
-		{"json-string", domain.MarketDataProviderFinnhub, `"t"`, `null`},
-		{"json-array", domain.MarketDataProviderFinnhub, `["t"]`, `null`},
-		{"truncated", domain.MarketDataProviderFinnhub, `{"token":`, `null`},
-		{"trailing-value", domain.MarketDataProviderFinnhub, `{"token":"t"} {}`, `null`},
+		{"json-null", domain.MarketDataProviderFinnhub, `null`, ""},
+		{"json-string", domain.MarketDataProviderFinnhub, `"t"`, ""},
+		{"json-array", domain.MarketDataProviderFinnhub, `["t"]`, ""},
+		{"truncated", domain.MarketDataProviderFinnhub, `{"token":`, ""},
+		{"trailing-value", domain.MarketDataProviderFinnhub, `{"token":"t"} {}`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dto := toMarketDataInstanceDTO(backend.MarketDataInstanceStatus{
+			dto, err := toMarketDataInstanceDTO(backend.MarketDataInstanceStatus{
 				Instance: domain.MarketDataInstance{
 					ExternalID:  extID("md-1"),
 					Provider:    tc.provider,
 					Credentials: tc.credentials,
 				},
 			})
+			if tc.want == "" {
+				if err == nil {
+					t.Fatal("invalid stored credentials must fail the response")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
 			got, err := json.Marshal(dto.Secrets)
 			if err != nil {
 				t.Fatal(err)
@@ -1071,7 +1080,10 @@ func TestMarketDataSafeSettings_OpenAlgo(t *testing.T) {
 		settings["wsUrl"] != "ws://localhost:8765" {
 		t.Fatal("OpenAlgo settings must expose only url and wsUrl")
 	}
-	dto := toMarketDataInstanceDTO(backend.MarketDataInstanceStatus{Instance: instance})
+	dto, err := toMarketDataInstanceDTO(backend.MarketDataInstanceStatus{Instance: instance})
+	if err != nil {
+		t.Fatal(err)
+	}
 	encoded, err := json.Marshal(dto)
 	if err != nil {
 		t.Fatal("could not marshal OpenAlgo instance")

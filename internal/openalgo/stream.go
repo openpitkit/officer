@@ -26,7 +26,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/shopspring/decimal"
+	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/internal/vendorhttp"
 )
 
@@ -298,7 +298,7 @@ func ParseMarketData(payload []byte, redactor *strings.Replacer) (MarketData, er
 	if json.Unmarshal(data.LTP, &result.LTP) != nil {
 		return result, errors.New("openalgo: unreadable market data: invalid ltp")
 	}
-	price, err := decimal.NewFromString(string(result.LTP))
+	price, err := domain.ParseEngineDecimal(string(result.LTP))
 	if err != nil {
 		return result, errors.New("openalgo: unreadable market data: invalid ltp")
 	}

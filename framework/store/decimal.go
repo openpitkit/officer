@@ -18,6 +18,7 @@
 package store
 
 import (
+	"cmp"
 	"strings"
 
 	"github.com/shopspring/decimal"
@@ -56,7 +57,7 @@ func CompareDecimalStrings(left, right string) int {
 	rightDec, rightErr := decimal.NewFromString(right)
 	switch {
 	case leftErr == nil && rightErr == nil:
-		return leftDec.Cmp(rightDec)
+		return compareStoredDecimals(leftDec, rightDec)
 	case leftErr != nil && rightErr != nil:
 		return strings.Compare(left, right)
 	case leftErr != nil:
@@ -64,4 +65,21 @@ func CompareDecimalStrings(left, right string) int {
 	default:
 		return -1
 	}
+}
+
+// Stored aggregates can exceed the input precision. Preserve the existing
+// index order while avoiding a rescale by an untrusted exponent: only values
+// with equal leading digit positions need their coefficients aligned.
+func compareStoredDecimals(left, right decimal.Decimal) int {
+	if left.Sign() != right.Sign() || left.Sign() == 0 {
+		return cmp.Compare(left.Sign(), right.Sign())
+	}
+	place := func(value decimal.Decimal) int64 {
+		n := value.Coefficient()
+		return int64(len(n.Abs(n).String())) + int64(value.Exponent())
+	}
+	if order := cmp.Compare(place(left), place(right)); order != 0 {
+		return left.Sign() * order
+	}
+	return left.Cmp(right)
 }

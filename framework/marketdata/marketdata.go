@@ -119,7 +119,7 @@ func invertDecimal(value string) string {
 	if value == "" {
 		return ""
 	}
-	d, err := decimal.NewFromString(value)
+	d, err := domain.ParseEngineDecimal(value)
 	if err != nil || !d.IsPositive() {
 		return ""
 	}

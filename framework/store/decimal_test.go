@@ -140,3 +140,16 @@ func TestCompareDecimalStringsEmptySentinel(t *testing.T) {
 		}
 	}
 }
+
+func TestStoredDecimalOrderDoesNotExpandExponents(t *testing.T) {
+	for _, pair := range [][2]string{
+		{"-1e2147483647", "-10"},
+		{"1e-2147483648", "1"},
+		{"0e2147483647", "0.001"},
+		{"1", "1e2147483647"},
+	} {
+		if got := CompareDecimalStrings(pair[0], pair[1]); got != -1 {
+			t.Fatalf("CompareDecimalStrings(%q, %q) = %d, want -1", pair[0], pair[1], got)
+		}
+	}
+}

@@ -46,10 +46,16 @@ rules:
       - pattern: $LEFT = $RIGHT
       - metavariable-regex:
           metavariable: $LEFT
-          regex: ^_\s*(,\s*_\s*)*$
+          regex: ^(?:[A-Za-z_]\w*\s*,\s*)*_$
       - metavariable-pattern:
           metavariable: $RIGHT
           pattern: $CALL(...)
+      # These calls return a non-error second result.
+      - pattern-not: $X, _ = domain.ResolveCurrencyCascade(...)
+      - pattern-not: $X, _ = domain.SpotFundsPnlAxisOf(...)
+      - pattern-not: $X, _ = $C.orderState(...)
+      - pattern-not: $X, _ = pem.Decode(...)
+      - pattern-not: $X, _, _ = strings.Cut(...)
       - pattern-not: _ = $X.Close(...)
       - pattern-not: var _ $TYPE = $CALL(...)
       - pattern-not: $LEFT = <-$CH

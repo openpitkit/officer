@@ -3770,6 +3770,31 @@ export function AccountsTable({
 // ---------------------------------------------------------------------------
 
 export function Accounts() {
+  const [params] = useSearchParams();
+  const { t } = useTranslation("common");
+  const sortKeys =
+    params.get("tab") === "groups" ? GROUP_SORT_KEYS : ACCOUNT_SORT_KEYS;
+  const filters: Record<string, (value: string) => boolean> = {
+    codeMatch: isTextMatchMode,
+    notesMatch: isTextMatchMode,
+    blockReasonMatch: isTextMatchMode,
+    status: (value) => ["active", "blocked", "all"].includes(value),
+    positionCountMode: (value) =>
+      COUNT_MODES.includes(value as PositionCountFilterMode),
+    accountCountMode: (value) =>
+      COUNT_MODES.includes(value as PositionCountFilterMode),
+    sort: (value) => sortKeys.has(value),
+    order: (value) => value === "asc" || value === "desc",
+  };
+  for (const [name, accepts] of Object.entries(filters)) {
+    if (params.getAll(name).some((value) => !accepts(value))) {
+      return <ErrorBanner message={t("unknownLinkFilter", { name })} />;
+    }
+  }
+  return <AccountsContent />;
+}
+
+function AccountsContent() {
   const features = useReferencePageFeatures();
   const can = useCan();
   const tabAllowed = {

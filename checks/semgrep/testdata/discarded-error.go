@@ -128,8 +128,11 @@ func nonCallDiscardsWithCalls(done func() <-chan int, m map[int]int,
 func partialDiscards(f func() (int, error)) {
 	var n int
 	var err error
-	// ok: discarded-error
+	// ruleid: discarded-error
 	n, _ = f()
+	// ruleid: discarded-error
+	m, _ := f()
+	println(m)
 	// ok: discarded-error
 	_, err = f()
 	_, _ = n, err

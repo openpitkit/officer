@@ -23,8 +23,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/shopspring/decimal"
-
 	"go.openpit.dev/openpit/asyncengine"
 	"go.openpit.dev/openpit/model"
 	"go.openpit.dev/openpit/param"
@@ -438,7 +436,7 @@ func reservationAfterOutcomes(
 		if value == "" {
 			continue
 		}
-		delta, err := decimal.NewFromString(value)
+		delta, err := domain.ParseEngineDecimal(value)
 		if err != nil {
 			return "", fmt.Errorf("order %s reservation delta: %w", order.ExternalID, err)
 		}

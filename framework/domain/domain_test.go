@@ -1891,7 +1891,7 @@ func TestLimitSpotFundsPnlBounds_ValidateRefusesHugeExponent(t *testing.T) {
 
 // TestLimitSpotFundsPnlBounds_ValidateTakesEngineWritingsOnly accepts, as
 // either bound, a decimal written the way the engine's exact parser reads it,
-// and refuses one that parser does not take though ParseEngineDecimal does -
+// and refuses one that parser does not take -
 // in exponent notation, with a sign after its point, with more than 28 digits
 // after its point, or with digits that, read as one integer, do not fit in 96
 // bits, also when trailing zeros alone take it past a limit - as a decimal
@@ -1942,8 +1942,8 @@ func TestLimitSpotFundsPnlBounds_ValidateTakesEngineWritingsOnly(t *testing.T) {
 					}
 					return
 				}
-				if _, parseErr := domain.ParseEngineDecimal(tc.value); parseErr != nil {
-					t.Fatalf("ParseEngineDecimal(%q) = %v, want it accepted", tc.value, parseErr)
+				if _, parseErr := domain.ParseEngineDecimal(tc.value); parseErr == nil {
+					t.Fatalf("ParseEngineDecimal(%q) = %v, want an error", tc.value, parseErr)
 				}
 				if !errors.Is(err, domain.ErrInvalid) ||
 					domain.ValidationPointer(err) != bound.pointer ||
@@ -2073,37 +2073,15 @@ func TestParseEngineDecimal(t *testing.T) {
 
 	const largest = "79228162514264337593543950335" // 2^96 - 1
 	ok := []struct {
-		value    string
-		want     string
-		exponent int32
+		value string
+		want  string
 	}{
-		{"0", "0", 0},
-		{"-0", "0", 0},
-		{"0.000", "0", 0},
-		{"42", "42", 0},
-		{"+42", "42", 0},
-		{"-1.5", "-1.5", -1},
-		{"100.50", "100.5", -1},
-		{largest, largest, 0},
-		{"-" + largest, "-" + largest, 0},
-		{largest + ".000", largest, 0},
-		{"7.9228162514264337593543950335", "7.9228162514264337593543950335", -28},
-		{"0.0000000000000000000000000001", "0.0000000000000000000000000001", -28},
-		{"0.00000000000000000000000000010", "0.0000000000000000000000000001", -28},
-		{"1e28", "10000000000000000000000000000", 0},
-		{"7.9E28", "79000000000000000000000000000", 0},
-		{"100e-30", "0.0000000000000000000000000001", -28},
-		{"1000000000000000000000000000000e-30", "1", 0},
-		{"0.00", "0", 0},
-		// A zero takes the exponents a passing non-zero value can be written
-		// with, from -(28 + 64) to 28: 29 fractional zeros pass as they do
-		// after a 1.
-		{"0." + strings.Repeat("0", 29), "0", 0},
-		{"1." + strings.Repeat("0", 29), "1", 0},
-		{"0e28", "0", 0},
-		{"0e-92", "0", 0},
-		// The value 1 at the length limit, 64 characters.
-		{"1." + strings.Repeat("0", 62), "1", 0},
+		{"0", "0"}, {"-0", "0"}, {"0.000", "0"},
+		{"42", "42"}, {"+42", "42"}, {"-1.5", "-1.5"}, {"100.50", "100.5"},
+		{largest, largest}, {"-" + largest, "-" + largest},
+		{"7.9228162514264337593543950335", "7.9228162514264337593543950335"},
+		{"0.0000000000000000000000000001", "0.0000000000000000000000000001"},
+		{strings.Repeat("0", 63) + "1", "1"},
 	}
 	for _, tc := range ok {
 		t.Run("ok/"+tc.value, func(t *testing.T) {
@@ -2114,9 +2092,6 @@ func TestParseEngineDecimal(t *testing.T) {
 			}
 			// The exponent comes first: printing a decimal at a huge exponent
 			// would itself build the number this function must never build.
-			if got.Exponent() != tc.exponent {
-				t.Fatalf("ParseEngineDecimal(%q) exponent = %d, want %d", tc.value, got.Exponent(), tc.exponent)
-			}
 			if got.String() != tc.want {
 				t.Fatalf("ParseEngineDecimal(%q) = %s, want %s", tc.value, got, tc.want)
 			}
@@ -2139,6 +2114,9 @@ func TestParseEngineDecimal(t *testing.T) {
 	}
 
 	outside := []string{
+		"1e28", "0e28", "-1e-2", "0e-93", "0e2147483647",
+		largest + ".0", "0." + strings.Repeat("0", 29),
+		"0.00000000000000000000000000010",
 		"79228162514264337593543950336",
 		"-79228162514264337593543950336",
 		"7.9228162514264337593543950336",
@@ -2155,33 +2133,9 @@ func TestParseEngineDecimal(t *testing.T) {
 		t.Run("outside/"+value, func(t *testing.T) {
 			t.Parallel()
 			_, err := domain.ParseEngineDecimal(value)
-			want := fmt.Sprintf("%q is outside the engine decimal range: invalid", value)
+			want := fmt.Sprintf("%q is not a valid decimal: invalid", value)
 			if !errors.Is(err, domain.ErrInvalid) || err.Error() != want {
 				t.Fatalf("ParseEngineDecimal(%q) = %v, want %q wrapping ErrInvalid", value, err, want)
-			}
-		})
-	}
-
-	// A zero fits at any exponent, but is held as written to exponents from
-	// -(28 + 64) to 28; its written exponent is the e-part less the fractional
-	// digits.
-	zeroOutside := []struct {
-		value    string
-		exponent int32
-	}{
-		{"0e29", 29},
-		{"0e-93", -93},
-		{"0.0e-92", -93},
-		{"0e2147483647", 2147483647},
-		{"0e-2147483648", -2147483648},
-	}
-	for _, tc := range zeroOutside {
-		t.Run("zero-outside/"+tc.value, func(t *testing.T) {
-			t.Parallel()
-			_, err := domain.ParseEngineDecimal(tc.value)
-			want := fmt.Sprintf("%q has written exponent %d, outside [-92, 28]: invalid", tc.value, tc.exponent)
-			if !errors.Is(err, domain.ErrInvalid) || err.Error() != want {
-				t.Fatalf("ParseEngineDecimal(%q) = %v, want %q wrapping ErrInvalid", tc.value, err, want)
 			}
 		})
 	}

@@ -58,10 +58,12 @@ type ibTradingOrder struct {
 }
 
 type ibTradingExecution struct {
-	execution  ibapi.Execution
-	commission *domain.Commission
-	emitted    bool
-	diagnosed  bool
+	execution     ibapi.Execution
+	cumulative    decimal.Decimal
+	cumulativeErr error
+	commission    *domain.Commission
+	emitted       bool
+	diagnosed     bool
 }
 
 type ibDetailsResult struct {
@@ -377,6 +379,18 @@ func (s *ibTradingSession) OrderStatus(id ibapi.OrderID, status string, filled, 
 	s.signal()
 }
 
+// Invalid quantities sort first so the stream blocks the affected order
+// before emitting any later execution.
+func sortIBExecutions(executions []*ibTradingExecution) {
+	sort.Slice(executions, func(i, j int) bool {
+		left, right := executions[i], executions[j]
+		if left.cumulativeErr != nil || right.cumulativeErr != nil {
+			return left.cumulativeErr != nil && right.cumulativeErr == nil
+		}
+		return left.cumulative.LessThan(right.cumulative)
+	})
+}
+
 func (s *ibTradingSession) ExecDetails(reqID int64, _ *ibapi.Contract, execution *ibapi.Execution) {
 	if execution.ClientID != s.clientID {
 		return
@@ -394,7 +408,11 @@ func (s *ibTradingSession) ExecDetails(reqID int64, _ *ibapi.Contract, execution
 		o.permID = execution.PermID
 	}
 	if s.executions[execution.ExecID] == nil {
-		s.executions[execution.ExecID] = &ibTradingExecution{execution: *execution, commission: s.commissions[execution.ExecID]}
+		cumulative, err := domain.ParseOpenQuantity(execution.CumQty.String())
+		s.executions[execution.ExecID] = &ibTradingExecution{
+			execution: *execution, commission: s.commissions[execution.ExecID],
+			cumulative: cumulative, cumulativeErr: err,
+		}
 		delete(s.commissions, execution.ExecID)
 	}
 	if s.lookup != nil && reqID == s.lookup.reqID {
@@ -427,7 +445,7 @@ func ibExecutionFill(e *ibTradingExecution, o *ibTradingOrder, connectionTime st
 	if err != nil || !qty.IsPositive() {
 		return fwtrading.Fill{}, errors.New("ib: invalid execution shares")
 	}
-	cum, err := domain.ParseOpenQuantity(e.execution.CumQty.String())
+	cum, err := e.cumulative, e.cumulativeErr
 	if err != nil || cum.LessThan(qty) || cum.GreaterThan(o.total) {
 		return fwtrading.Fill{}, errors.New("ib: inconsistent execution cumulative quantity")
 	}
@@ -490,11 +508,7 @@ func (s *ibTradingSession) events() ([]fwtrading.Event, <-chan struct{}) {
 			pending = append(pending, e)
 		}
 	}
-	sort.Slice(pending, func(i, j int) bool {
-		left, _ := decimal.NewFromString(pending[i].execution.CumQty.String())
-		right, _ := decimal.NewFromString(pending[j].execution.CumQty.String())
-		return left.LessThan(right)
-	})
+	sortIBExecutions(pending)
 	blocked := make(map[int64]bool)
 	for _, e := range pending {
 		id := e.execution.OrderID

@@ -259,7 +259,6 @@ func TestWriteErrSentinelCodes(t *testing.T) {
 		{"fee_account_required", domain.ErrFeeAccountRequired, 409},
 		{"venue_order_managed", domain.ErrVenueOrderManaged, 409},
 		{"no_destination", domain.ErrNoDestination, 409},
-		{"destination_ambiguous", domain.ErrDestinationAmbiguous, 409},
 	} {
 		t.Run(tc.code, func(t *testing.T) {
 			generic := domain.ErrConflict
@@ -1304,5 +1303,19 @@ func TestValidationProblemAuthority(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+func TestIncompleteStructuredErrorsAreInternal(t *testing.T) {
+	for _, err := range []error{
+		domain.ErrAccountMissing, domain.ErrHasDependents, domain.ErrDestinationAmbiguous,
+		domain.CurrencyChangeBlockedError{Scope: "unknown", TargetID: "acc", Cause: domain.ErrConflict},
+	} {
+		rec := httptest.NewRecorder()
+		WriteErr(rec, fmt.Errorf("private: %w", err))
+		if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "private") ||
+			!strings.Contains(rec.Body.String(), "\"code\":\"internal\"") {
+			t.Fatalf("incomplete %T: %d %s", err, rec.Code, rec.Body.String())
+		}
 	}
 }

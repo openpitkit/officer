@@ -3432,6 +3432,25 @@ function sortFromParams(
 }
 
 export function Positions() {
+  const [params] = useSearchParams();
+  const { t } = useTranslation("common");
+  const sortKeys =
+    params.get("tab") === "history" ? HISTORY_SORT_KEYS : BALANCE_SORT_KEYS;
+  const filters: Record<string, (value: string) => boolean> = {
+    source: (value) => value === "all" || SOURCES.includes(value as Source),
+    status: (value) => ["accepted", "rejected", "all"].includes(value),
+    sort: (value) => sortKeys.has(value),
+    order: (value) => value === "asc" || value === "desc",
+  };
+  for (const [name, accepts] of Object.entries(filters)) {
+    if (params.getAll(name).some((value) => !accepts(value))) {
+      return <ErrorBanner message={t("unknownLinkFilter", { name })} />;
+    }
+  }
+  return <PositionsContent />;
+}
+
+function PositionsContent() {
   const { t } = useTranslation("positions");
   const { t: tc } = useTranslation("common");
   const { fetchAccounts, fetchAdjustmentsPage, fetchGroups } = useOfficerApi();

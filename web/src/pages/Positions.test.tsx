@@ -3505,3 +3505,13 @@ describe("Positions under split host rights", () => {
     ).toBeVisible();
   });
 });
+
+it.each(["source", "status", "order", "sort"])(
+  "refuses unknown %s in a shared link",
+  async (name) => {
+    renderPositions("/positions?tab=history&" + name + "=unrecognized");
+    expect(
+      await screen.findByText(/Unknown filter in this link/),
+    ).toHaveTextContent(name);
+  },
+);

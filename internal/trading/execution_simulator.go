@@ -321,7 +321,7 @@ func (c *testConnector) Send(ctx context.Context, order fwtrading.Order) (fwtrad
 }
 
 func testSplit(raw string, quantity param.Quantity, n int) ([]fwtrading.Fill, error) {
-	value, err := decimal.NewFromString(raw)
+	value, err := domain.ParseEngineDecimal(raw)
 	if err != nil {
 		return nil, err
 	}

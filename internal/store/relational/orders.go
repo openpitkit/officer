@@ -22,7 +22,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/shopspring/decimal"
 	"go.openpit.dev/officer/framework/domain"
 )
 
@@ -58,7 +57,7 @@ func ValidateCommission(c *domain.Commission) error {
 	if amount == "" {
 		return nil
 	}
-	if _, err := decimal.NewFromString(amount); err != nil {
+	if _, err := domain.ParseEngineDecimal(amount); err != nil {
 		return fmt.Errorf(
 			"store: commission amount %q is not a valid decimal: %w",
 			amount, domain.ErrInvalid,

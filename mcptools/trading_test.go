@@ -45,11 +45,11 @@ func TestToolError(t *testing.T) {
 		{"not-found", fmt.Errorf("order: %w", domain.ErrNotFound), "not_found: order: not found"},
 		{"duplicate-limit", fmt.Errorf("rate broker: %w", domain.ErrLimitExists), "limit_exists: rate broker: limit already exists"},
 		{"candidates", fmt.Errorf("choose: %w", candidates), "destination_ambiguous: several destinations; name one; first (First paper); second (Second paper)"},
-		{"bare-ambiguous", fmt.Errorf("choose: %w", domain.ErrDestinationAmbiguous), "destination_ambiguous: several destinations; name one"},
+		{"bare-ambiguous", fmt.Errorf("choose: %w", domain.ErrDestinationAmbiguous), "internal: internal error"},
 		{"dependents", fmt.Errorf("delete: %w", domain.NewHasDependentsError([]domain.DependentCount{
 			{Kind: "balance", Count: 2}, {Kind: "order_record", Count: 3},
 		})), "has_dependents: has dependents; balance (2); order_record (3)"},
-		{"bare-dependents", fmt.Errorf("delete: %w", domain.ErrHasDependents), "has_dependents: has dependents"},
+		{"bare-dependents", fmt.Errorf("delete: %w", domain.ErrHasDependents), "internal: internal error"},
 		{"dependents-only-when-has-dependents", fmt.Errorf("%w: %w", domain.ErrInvalid, domain.NewHasDependentsError([]domain.DependentCount{
 			{Kind: "balance", Count: 2},
 		})), "validation: invalid: has dependents"},

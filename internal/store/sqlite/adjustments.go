@@ -345,6 +345,10 @@ func (r *realmStore) ListAdjustments(
 func (r *realmStore) ListAdjustmentRows(
 	ctx context.Context, filter fwstore.AdjustmentListFilter,
 ) (value fwstore.AdjustmentListPage, resultErr error) {
+	sortColumn, sortErr := adjustmentListSortColumn(filter.Sort)
+	if sortErr != nil {
+		return fwstore.AdjustmentListPage{}, sortErr
+	}
 	dictionaries, err := r.dictionaries()
 	if err != nil {
 		return fwstore.AdjustmentListPage{}, err
@@ -369,7 +373,6 @@ LEFT JOIN principal p ON p.id = adj.principal_id` + whereFromClauses(clauses)
 	}
 
 	queryArgs := append([]any{}, args...)
-	sortColumn := adjustmentListSortColumn(filter.Sort)
 	query := adjustmentSelect +
 		whereFromClauses(clauses) +
 		adjustmentListOrderBy(sortColumn, filter.Sort)
@@ -450,7 +453,7 @@ func adjustmentListClauses(
 	return clauses, args, nil
 }
 
-func adjustmentListSortColumn(sort fwstore.SortSpec) string {
+func adjustmentListSortColumn(sort fwstore.SortSpec) (string, error) {
 	columns := map[string]string{
 		"account":   "a.code",
 		"asset":     "ast.code",
@@ -460,19 +463,17 @@ func adjustmentListSortColumn(sort fwstore.SortSpec) string {
 		"status":    "adj.status_id",
 		"type":      "adj.type_id",
 	}
-	column := columns[sort.Column]
-	if column == "" {
-		column = "adj.at"
+	column, err := sortColumnFor(sort, fwstore.AdjustmentSortKeys(), columns, "adj.at")
+	if err != nil {
+		return "", err
 	}
-	return column
+	return column, nil
 }
 
 func adjustmentListOrderBy(sortColumn string, sort fwstore.SortSpec) string {
 	direction := "ASC"
 	tieDirection := "ASC"
-	if sort.Column == "" ||
-		(sortColumn == "adj.at" && sort.Column != "at") ||
-		sort.Descending {
+	if sort.Empty() || sort.Descending {
 		direction = "DESC"
 		tieDirection = "DESC"
 	}

@@ -126,6 +126,10 @@ SELECT 'spot_funds_limit_mode' AS kind, 'global' AS scope,
 func (r *realmStore) ListPolicyRows(
 	ctx context.Context, filter fwstore.PolicyListFilter,
 ) (value fwstore.PolicyListPage, resultErr error) {
+	orderBy, sortErr := policyListOrderBy(filter.Sort)
+	if sortErr != nil {
+		return fwstore.PolicyListPage{}, sortErr
+	}
 	where, args, err := policyListWhere(filter)
 	if err != nil {
 		return fwstore.PolicyListPage{}, err
@@ -148,7 +152,7 @@ func (r *realmStore) ListPolicyRows(
 	query := `SELECT kind, scope, account_code, account_group_code,
 		       asset_code, currency_code,
 	       max_orders, window, max_quantity, max_notional, max_position,
-	       lower_bound, upper_bound, mode` + from + policyListOrderBy(filter.Sort)
+	       lower_bound, upper_bound, mode` + from + orderBy
 	if filter.Page.Limit > 0 {
 		query += ` LIMIT ? OFFSET ?`
 		queryArgs = append(queryArgs, filter.Page.Limit, max(filter.Page.Offset, 0))
@@ -233,7 +237,7 @@ func policyListWhere(filter fwstore.PolicyListFilter) (string, []any, error) {
 	return " WHERE " + strings.Join(clauses, " AND "), args, nil
 }
 
-func policyListOrderBy(sort fwstore.SortSpec) string {
+func policyListOrderBy(sort fwstore.SortSpec) (string, error) {
 	columns := map[string]string{
 		"account":      "account_code",
 		"accountGroup": "account_group_code",
@@ -247,9 +251,9 @@ func policyListOrderBy(sort fwstore.SortSpec) string {
 		"scope":        "scope",
 		"upperBound":   "upper_bound COLLATE DECIMAL",
 	}
-	column := columns[sort.Column]
-	if column == "" {
-		column = "kind"
+	column, err := sortColumnFor(sort, fwstore.PolicySortKeys(), columns, "kind")
+	if err != nil {
+		return "", err
 	}
 	direction := "ASC"
 	tieDirection := "ASC"
@@ -267,7 +271,7 @@ func policyListOrderBy(sort fwstore.SortSpec) string {
 		", COALESCE(asset_code, currency_code) " + tieDirection +
 		", mode " + tieDirection +
 		", stable_id " + tieDirection
-	return " ORDER BY " + column + " " + direction + ", " + tie
+	return " ORDER BY " + column + " " + direction + ", " + tie, nil
 }
 
 func scanPolicyRow(rows *sql.Rows) (fwstore.PolicyListRow, error) {

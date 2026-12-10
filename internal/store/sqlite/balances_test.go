@@ -356,7 +356,7 @@ func TestListAccountsBlockingCurrencyChangeIncludesBalanceRowsAndAccountPnl(t *t
 		t.Fatalf("CreateAccount acc-2: %v", err)
 	}
 	if _, err := rs.CreateAccount(ctx, domain.Account{
-		Code: "acc-3", Pnl: "0.000000000000000000000000000000000001",
+		Code: "acc-3", Pnl: "0.0000000000000000000000000001",
 	}); err != nil {
 		t.Fatalf("CreateAccount acc-3: %v", err)
 	}

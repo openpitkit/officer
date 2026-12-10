@@ -283,6 +283,10 @@ ORDER BY account, kind, asset, order_id, scope, group_code, axis, mode`
 func (r *realmStore) ListBalanceRows(
 	ctx context.Context, filter fwstore.BalanceListFilter,
 ) (value fwstore.BalanceListPage, resultErr error) {
+	orderBy, sortErr := balanceListOrderBy(filter.Sort)
+	if sortErr != nil {
+		return fwstore.BalanceListPage{}, sortErr
+	}
 	if err := filter.Validate(); err != nil {
 		return fwstore.BalanceListPage{}, err
 	}
@@ -299,7 +303,7 @@ func (r *realmStore) ListBalanceRows(
 	}
 
 	queryArgs := append([]any{}, args...)
-	query := balanceSelect + where + balanceListOrderBy(filter.Sort)
+	query := balanceSelect + where + orderBy
 	if filter.Page.Limit > 0 {
 		query += ` LIMIT ? OFFSET ?`
 		queryArgs = append(queryArgs, filter.Page.Limit, max(filter.Page.Offset, 0))
@@ -365,7 +369,7 @@ func balanceListWhere(filter fwstore.BalanceListFilter) (string, []any) {
 	return "\nWHERE " + strings.Join(clauses, " AND "), args
 }
 
-func balanceListOrderBy(sort fwstore.SortSpec) string {
+func balanceListOrderBy(sort fwstore.SortSpec) (string, error) {
 	columns := map[string]string{
 		"account":     "a.code",
 		"asset":       "ast.code",
@@ -375,9 +379,9 @@ func balanceListOrderBy(sort fwstore.SortSpec) string {
 		"realizedPnl": "b.realized_pnl COLLATE DECIMAL",
 		"updatedAt":   "b.updated_at",
 	}
-	column := columns[sort.Column]
-	if column == "" {
-		column = "a.code"
+	column, err := sortColumnFor(sort, fwstore.BalanceSortKeys(), columns, "a.code")
+	if err != nil {
+		return "", err
 	}
 	direction := "ASC"
 	tieDirection := "ASC"
@@ -391,7 +395,7 @@ func balanceListOrderBy(sort fwstore.SortSpec) string {
 			"b.realized_pnl = '' THEN 1 ELSE 0 END ASC, "
 	}
 	return "\nORDER BY " + prefix + column + " " + direction +
-		", a.code " + tieDirection + ", ast.code " + tieDirection
+		", a.code " + tieDirection + ", ast.code " + tieDirection, nil
 }
 
 // DeleteBalance removes the balance for (account, asset). Returns

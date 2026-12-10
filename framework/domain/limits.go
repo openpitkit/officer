@@ -19,7 +19,6 @@ package domain
 
 import (
 	"fmt"
-	"math/big"
 	"strings"
 	"time"
 
@@ -383,7 +382,7 @@ func (l LimitPosition) Validate() error {
 	if l.MaxPosition == "" {
 		return invalidField("/maxPosition", "required", fmt.Errorf("max_position is required: %w", ErrInvalid))
 	}
-	value, err := parseEngineExactDecimal(l.MaxPosition)
+	value, err := ParseEngineDecimal(l.MaxPosition)
 	if err != nil {
 		return invalidField("/maxPosition", "decimal", fmt.Errorf("max_position: %w", err))
 	}
@@ -524,14 +523,14 @@ func ValidateLimitScopeAndAxes(
 
 // validatePnlBounds checks that each set bound is a decimal the engine can
 // hold, written as the engine parses it, and that the lower bound is not above
-// the upper one. Both are parsed with parseEngineExactDecimal before they are
+// the upper one. Both are parsed with ParseEngineDecimal before they are
 // compared, so the comparison never rescales by the exponent a bound is
 // written with.
 func validatePnlBounds(lowerBound, upperBound string) error {
 	var lowerD, upperD decimal.Decimal
 	var err error
 	if lowerBound != "" {
-		lowerD, err = parseEngineExactDecimal(lowerBound)
+		lowerD, err = ParseEngineDecimal(lowerBound)
 		if err != nil {
 			return invalidField(
 				"/lowerBound", "decimal", fmt.Errorf("lower_bound: %w", err),
@@ -539,7 +538,7 @@ func validatePnlBounds(lowerBound, upperBound string) error {
 		}
 	}
 	if upperBound != "" {
-		upperD, err = parseEngineExactDecimal(upperBound)
+		upperD, err = ParseEngineDecimal(upperBound)
 		if err != nil {
 			return invalidField(
 				"/upperBound", "decimal", fmt.Errorf("upper_bound: %w", err),
@@ -555,51 +554,6 @@ func validatePnlBounds(lowerBound, upperBound string) error {
 		)
 	}
 	return nil
-}
-
-// parseEngineExactDecimal parses a decimal as ParseEngineDecimal does and also
-// refuses, with an error wrapping ErrInvalid, a spelling the engine does not
-// parse. The engine reads a decimal with rust_decimal's
-// Decimal::from_str_exact (rust_decimal 1.42.1, parse_str_radix_10_exact in
-// src/str.rs): an optional leading sign, then digits with at most one point,
-// every digit kept as written, at most 28 of them after the point, and all of
-// them, read as one integer, below 2^96. ParseEngineDecimal takes more: an
-// exponent, a sign right after a leading point, and trailing fractional zeros
-// past either limit, since it drops them before it checks the scale and the
-// range. A stored value the engine cannot parse fails the policy
-// configuration, and undoing that rebuilds the engine, which resets every
-// rate-limit window.
-func parseEngineExactDecimal(value string) (decimal.Decimal, error) {
-	parsed, err := ParseEngineDecimal(value)
-	if err != nil {
-		return decimal.Decimal{}, err
-	}
-	unsigned := value
-	if strings.HasPrefix(value, "-") || strings.HasPrefix(value, "+") {
-		unsigned = value[1:]
-	}
-	whole, fraction, _ := strings.Cut(unsigned, ".")
-	digits := whole + fraction
-	if strings.ContainsFunc(digits, func(r rune) bool { return r < '0' || r > '9' }) {
-		return decimal.Decimal{}, fmt.Errorf(
-			"%q is not in plain notation, an optional leading sign and digits with at most one point: %w",
-			value, ErrInvalid,
-		)
-	}
-	if len(fraction) > engineDecimalMaxScale {
-		return decimal.Decimal{}, fmt.Errorf(
-			"%q has %d fractional digits as written, at most %d: %w",
-			value, len(fraction), engineDecimalMaxScale, ErrInvalid,
-		)
-	}
-	coefficient, ok := new(big.Int).SetString(digits, 10)
-	if !ok || coefficient.BitLen() > engineDecimalMantissaBits {
-		return decimal.Decimal{}, fmt.Errorf(
-			"%q has digits that, read as one integer as written, exceed %d bits: %w",
-			value, engineDecimalMantissaBits, ErrInvalid,
-		)
-	}
-	return parsed, nil
 }
 
 // NoLooserThan returns nil when the rate barrier is at least as strict as ref,

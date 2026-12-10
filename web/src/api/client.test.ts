@@ -1345,6 +1345,33 @@ describe("trading client", () => {
     });
   });
 
+  it.each([
+    { Level: "error" },
+    { level: "" },
+    { level: "error", actions: [{ Type: "open_docs" }] },
+  ])(
+    "refuses malformed diagnostics without substituting fields",
+    async (fields) => {
+      const diagnostic = {
+        code: "connection_error",
+        kind: "provider",
+        title: "Refused",
+        detail: "No access",
+        at: "2026-10-13T08:00:00Z",
+        ...fields,
+      };
+      vi.mocked(fetch).mockResolvedValue(
+        jsonResponse({
+          trading: {
+            providers: [],
+            connections: [{ ...connection, diagnostics: [diagnostic] }],
+          },
+        }),
+      );
+      await expect(api().fetchTrading()).rejects.toThrow(/diagnostic/i);
+    },
+  );
+
   it("normalizes a degraded connection with its error and diagnostics", async () => {
     const diagnostic = {
       level: "error",
@@ -1378,7 +1405,7 @@ describe("trading client", () => {
       const linkedOrder = { ...venueOrder, sendAttempted };
       vi.mocked(fetch).mockResolvedValue(
         jsonResponse({
-          order: { id: "order/1", leavesQuantity: "2.5" },
+          order: { id: "order/1", source: "api", leavesQuantity: "2.5" },
           events: [],
           trades: [],
           venueOrder: linkedOrder,
@@ -1403,7 +1430,7 @@ describe("trading client", () => {
     async (route) => {
       vi.mocked(fetch).mockResolvedValue(
         jsonResponse({
-          order: { id: "order-1", leavesQuantity: "0" },
+          order: { id: "order-1", source: "api", leavesQuantity: "0" },
           events: [],
           trades: [],
           venueOrder: { ...venueOrder, route },
@@ -1422,7 +1449,7 @@ describe("trading client", () => {
     async (sendAttempted) => {
       vi.mocked(fetch).mockResolvedValue(
         jsonResponse({
-          order: { id: "order-1", leavesQuantity: "0" },
+          order: { id: "order-1", source: "api", leavesQuantity: "0" },
           events: [],
           trades: [],
           venueOrder: { ...venueOrder, sendAttempted },
@@ -1439,7 +1466,7 @@ describe("trading client", () => {
   it("keeps venueOrder absent for an ordinary order detail", async () => {
     vi.mocked(fetch).mockResolvedValue(
       jsonResponse({
-        order: { id: "order-1", leavesQuantity: "0" },
+        order: { id: "order-1", source: "api", leavesQuantity: "0" },
         events: [],
         trades: [],
       }),
@@ -3896,6 +3923,7 @@ describe("append-only list clients", () => {
         jsonResponse({
           [list]: [
             {
+              source: "api",
               id: "row-1",
               leavesQuantity: "0",
               venueConnection: "desk:primary",
@@ -3920,6 +3948,7 @@ describe("append-only list clients", () => {
           jsonResponse({
             [list]: [
               {
+                source: "api",
                 id: "row-1",
                 leavesQuantity: "0",
                 ...(venueConnection === undefined ? {} : { venueConnection }),
@@ -3936,6 +3965,20 @@ describe("append-only list clients", () => {
 
         expect(result.items[0]).not.toHaveProperty("venueConnection");
       },
+    );
+  });
+
+  it.each([
+    { source: "api", status: "" },
+    { source: "api", status: "new_status" },
+    { source: null, status: "rejected" },
+    { source: "unknown", status: "accepted" },
+  ])("rejects unknown adjustment metadata", async (row) => {
+    vi.mocked(fetch).mockResolvedValue(
+      jsonResponse({ adjustments: [row], total: 1 }),
+    );
+    await expect(api().fetchAdjustmentsPage({})).rejects.toThrow(
+      /source|status/i,
     );
   });
 
@@ -3985,6 +4028,7 @@ describe("append-only list clients", () => {
               lockPrice: "99",
             },
             {
+              source: "api",
               id: "trd-legacy-order-alias",
               orderExternalId: "ord-legacy",
             },
@@ -4085,7 +4129,10 @@ describe("append-only list clients", () => {
     });
     expect(trades).toMatchObject({
       total: 4,
-      items: [{ id: "trd-1" }, { id: "trd-legacy-order-alias", order: "" }],
+      items: [
+        { id: "trd-1" },
+        { source: "api", id: "trd-legacy-order-alias", order: "" },
+      ],
     });
     expect(audit).toMatchObject({
       total: 5,
@@ -5515,6 +5562,7 @@ describe("event reproduction client", () => {
   it("decodes a snake_case signed envelope", async () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       jsonResponse({
+        event: { id: "evt-1", source: "api" },
         attestation: {
           signed_envelope: "env-snake-envelope",
           mode: "hold",
@@ -5563,6 +5611,7 @@ describe("event reproduction client", () => {
   it("decodes a snake_case signed approval response", async () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       jsonResponse({
+        event: { id: "evt-1", source: "api" },
         response: {
           submitResponse: {
             signed_approval: "env-snake-response",
@@ -5585,6 +5634,7 @@ describe("event reproduction client", () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       jsonResponse({
         event: {
+          source: "api",
           id: "evt-legacy-order-alias",
           orderExternalId: "ord-legacy",
         },
@@ -5769,7 +5819,7 @@ describe("event reproduction client", () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       jsonResponse({
         requestType: "",
-        event: { id: "evt-bare", signed: false },
+        event: { source: "api", id: "evt-bare", signed: false },
         attestation: null,
         request: null,
         response: null,
@@ -6661,6 +6711,7 @@ describe("Order review client", () => {
   });
 
   const order = {
+    source: "api",
     id: "order/1",
     leavesQuantity: "10",
     status: "awaiting_review",
@@ -6786,7 +6837,7 @@ describe("Order review client", () => {
       };
       vi.mocked(fetch).mockResolvedValueOnce(
         jsonResponse({
-          event: { id: "event-1" },
+          event: { source: "api", id: "event-1" },
           response: { [facet]: facet !== "reviewCancel" ? decision : cancel },
         }),
       );
@@ -6803,7 +6854,7 @@ describe("Order review client", () => {
   it("rejects an invalid reviewForce reproduction verdict", async () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       jsonResponse({
-        event: { id: "event-1" },
+        event: { source: "api", id: "event-1" },
         response: { reviewForce: { verdict: "bogus" } },
       }),
     );

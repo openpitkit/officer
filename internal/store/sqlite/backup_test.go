@@ -2946,32 +2946,36 @@ func TestBackupRestoreRejectsInvalidBalanceAndRollsBack(t *testing.T) {
 	}
 	before := snapshotBackupData(t, ctx, rs)
 	scope := backup.Scope{Sections: []backup.Section{backup.SectionPositions}}
-	archive := backup.NewArchive(
-		time.Now().UTC(),
-		"test",
-		backup.RealmLabel{Code: string(domain.DefaultRealm)},
-		scope,
-		backup.Data{Balances: []backup.Balance{
-			{UpdatedAt: time.Now().UTC(), Account: "acc-1", Asset: "USD", Available: "20"},
-			{UpdatedAt: time.Now().UTC(), Account: "acc-1", Asset: "AAPL", Available: "not-a-decimal"},
-		}},
-		backup.CredentialFormPlaintext,
-	)
+	for _, invalid := range []string{"not-a-decimal", "1e2147483647", "0.00000000000000000000000000001"} {
+		t.Run(invalid, func(t *testing.T) {
+			archive := backup.NewArchive(
+				time.Now().UTC(),
+				"test",
+				backup.RealmLabel{Code: string(domain.DefaultRealm)},
+				scope,
+				backup.Data{Balances: []backup.Balance{
+					{UpdatedAt: time.Now().UTC(), Account: "acc-1", Asset: "USD", Available: "20"},
+					{UpdatedAt: time.Now().UTC(), Account: "acc-1", Asset: "AAPL", Available: invalid},
+				}},
+				backup.CredentialFormPlaintext,
+			)
 
-	_, err := rs.RestoreBackup(ctx, archive, backup.RestoreOptions{
-		Scope: scope, Mode: backup.RestoreModeOverwrite,
-	})
-	if !errors.Is(err, domain.ErrInvalid) {
-		t.Fatalf("RestoreBackup = %v, want ErrInvalid", err)
-	}
-	for _, want := range []string{"restore balance", "acc-1", "AAPL", "available"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Fatalf("RestoreBackup error = %q, want context %q", err, want)
-		}
-	}
-	after := snapshotBackupData(t, ctx, rs)
-	if !reflect.DeepEqual(after, before) {
-		t.Fatalf("database changed after rejected restore:\n before=%+v\n after=%+v", before, after)
+			_, err := rs.RestoreBackup(ctx, archive, backup.RestoreOptions{
+				Scope: scope, Mode: backup.RestoreModeOverwrite,
+			})
+			if !errors.Is(err, domain.ErrInvalid) {
+				t.Fatalf("RestoreBackup = %v, want ErrInvalid", err)
+			}
+			for _, want := range []string{"restore balance", "acc-1", "AAPL", "available"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("RestoreBackup error = %q, want context %q", err, want)
+				}
+			}
+			after := snapshotBackupData(t, ctx, rs)
+			if !reflect.DeepEqual(after, before) {
+				t.Fatalf("database changed after rejected restore:\n before=%+v\n after=%+v", before, after)
+			}
+		})
 	}
 }
 

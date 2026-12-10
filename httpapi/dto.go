@@ -442,7 +442,7 @@ type marketDataQuoteDTO struct {
 	Ask        string `json:"ask"`
 }
 
-func toMarketDataDTO(status backend.MarketDataStatus) marketDataDTO {
+func toMarketDataDTO(status backend.MarketDataStatus) (marketDataDTO, error) {
 	providers := make([]marketDataProviderDTO, 0, len(status.Providers))
 	for _, provider := range status.Providers {
 		providers = append(providers, marketDataProviderDTO{
@@ -452,17 +452,21 @@ func toMarketDataDTO(status backend.MarketDataStatus) marketDataDTO {
 	}
 	instances := make([]marketDataInstanceDTO, 0, len(status.Instances))
 	for _, instance := range status.Instances {
-		instances = append(instances, toMarketDataInstanceDTO(instance))
+		dto, err := toMarketDataInstanceDTO(instance)
+		if err != nil {
+			return marketDataDTO{}, err
+		}
+		instances = append(instances, dto)
 	}
 	return marketDataDTO{
 		Providers:        providers,
 		Instances:        instances,
 		FreshnessSeconds: status.FreshnessSeconds,
 		RestartRequired:  status.RestartRequired,
-	}
+	}, nil
 }
 
-func toMarketDataInstanceDTO(status backend.MarketDataInstanceStatus) marketDataInstanceDTO {
+func toMarketDataInstanceDTO(status backend.MarketDataInstanceStatus) (marketDataInstanceDTO, error) {
 	instruments := make([]marketDataInstrumentDTO, 0, len(status.Instruments))
 	for _, instrument := range status.Instruments {
 		instruments = append(instruments, toMarketDataInstrumentDTO(instrument))
@@ -474,9 +478,10 @@ func toMarketDataInstanceDTO(status backend.MarketDataInstanceStatus) marketData
 			SymbolsURL: r.SymbolsURL,
 		}
 	}
-	// Stored credentials that are not a JSON object deliberately show no
-	// secret markers.
-	secrets, _ := backend.MarketDataSecrets(status.Instance)
+	secrets, err := backend.MarketDataSecrets(status.Instance)
+	if err != nil {
+		return marketDataInstanceDTO{}, fmt.Errorf("market-data source %s: %w", status.Instance.ExternalID, err)
+	}
 	return marketDataInstanceDTO{
 		ID:              status.Instance.ExternalID.String(),
 		Provider:        status.Instance.Provider,
@@ -491,7 +496,7 @@ func toMarketDataInstanceDTO(status backend.MarketDataInstanceStatus) marketData
 		References:      refs,
 		Instruments:     instruments,
 		Diagnostics:     httpx.ToDiagnosticDTOs(status.Diagnostics),
-	}
+	}, nil
 }
 
 func marketDataSafeSettings(instance domain.MarketDataInstance) map[string]any {

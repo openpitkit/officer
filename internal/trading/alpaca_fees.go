@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/shopspring/decimal"
+	"go.openpit.dev/officer/framework/domain"
 	fwtrading "go.openpit.dev/officer/framework/trading"
 )
 
@@ -167,7 +168,7 @@ func parseAlpacaFeeDecimal(raw string) (decimal.Decimal, error) {
 	if raw != strings.TrimSpace(raw) || strings.ContainsAny(raw, "eE") {
 		return decimal.Decimal{}, errors.New("alpaca: fee amount must be a plain decimal")
 	}
-	return decimal.NewFromString(raw)
+	return domain.ParseEngineDecimal(raw)
 }
 
 func (c *alpacaConnector) InstrumentAssets(symbol string) (base, quote string, err error) {

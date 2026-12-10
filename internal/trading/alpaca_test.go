@@ -181,9 +181,12 @@ func TestPreCheck(t *testing.T) {
 		{"bounded limit price too long", func(a *alpaca.Asset, o *fwtrading.Order) {
 			o.LimitPrice = strings.Repeat("1", alpacaDecimalMaxLength+1)
 		}, fwtrading.ErrRejected, "limit price"},
-		{"exact decimal length", func(a *alpaca.Asset, o *fwtrading.Order) {
+		{"overflow within length limit", func(a *alpaca.Asset, o *fwtrading.Order) {
 			o.Quantity = strings.Repeat("1", alpacaDecimalMaxLength)
-			o.LimitPrice = strings.Repeat("1", alpacaDecimalMaxLength)
+		}, fwtrading.ErrRejected, "quantity"},
+		{"exact decimal length", func(a *alpaca.Asset, o *fwtrading.Order) {
+			o.Quantity = strings.Repeat("0", alpacaDecimalMaxLength-1) + "1"
+			o.LimitPrice = strings.Repeat("0", alpacaDecimalMaxLength-1) + "1"
 		}, nil, ""},
 		{"invalid quantity", func(a *alpaca.Asset, o *fwtrading.Order) { o.Quantity = "bad" }, fwtrading.ErrRejected, "quantity"},
 		{"zero quantity", func(a *alpaca.Asset, o *fwtrading.Order) { o.Quantity = "0" }, fwtrading.ErrRejected, "quantity"},
@@ -321,7 +324,7 @@ func TestPreCheckVenueDecimals(t *testing.T) {
 	}
 	t.Run("maximum length accepted", func(t *testing.T) {
 		asset := alpaca.Asset{Symbol: "BTC/USD", Class: "crypto", Status: "active", Tradable: true,
-			MinOrderSize:      "0." + strings.Repeat("0", alpacaDecimalMaxLength-3) + "1",
+			MinOrderSize:      strings.Repeat("0", alpacaDecimalMaxLength-3) + "0.1",
 			MinTradeIncrement: "0.1", PriceIncrement: "0.01"}
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_ = json.NewEncoder(w).Encode(asset)

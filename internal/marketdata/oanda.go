@@ -167,9 +167,12 @@ func streamOANDA(
 	}
 	if resp.StatusCode != http.StatusOK {
 		// Surface OANDA's JSON errorMessage (bad token/accountID/environment).
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, oandaErrorBodyLimit))
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, oandaErrorBodyLimit))
 		if err := resp.Body.Close(); err != nil {
 			slog.Warn("oanda pricing stream: close error response body", "error", err)
+		}
+		if readErr != nil {
+			return nil, fmt.Errorf("oanda pricing stream: read error response: %w", readErr)
 		}
 		msg := strings.TrimSpace(string(raw))
 		if msg == "" {

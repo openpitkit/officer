@@ -202,11 +202,11 @@ func (c *openAlgoConnector) PreCheck(ctx context.Context, order fwtrading.Order)
 		}
 		return err
 	}
-	lot, err := decimal.NewFromString(string(info.LotSize))
+	lot, err := domain.ParseEngineDecimal(string(info.LotSize))
 	if err != nil || !lot.IsPositive() {
 		return errors.New("openalgo: venue lot size must be a positive decimal")
 	}
-	tick, err := decimal.NewFromString(string(info.TickSize))
+	tick, err := domain.ParseEngineDecimal(string(info.TickSize))
 	if err != nil || !tick.IsPositive() {
 		return errors.New("openalgo: venue tick size must be a positive decimal")
 	}

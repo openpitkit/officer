@@ -1080,7 +1080,7 @@ func validateExecutionReportLockPrice(value string) error {
 			fmt.Sprintf("invalid lockPrice: %q is not a plain decimal", value),
 		)
 	}
-	if _, err := decimal.NewFromString(value); err != nil {
+	if _, err := ParseEngineDecimal(value); err != nil {
 		return NewValidationError(
 			"/lockPrice", "format",
 			fmt.Sprintf("invalid lockPrice: %q: %v", value, err),
@@ -1099,9 +1099,9 @@ func ParseOpenQuantity(value string) (decimal.Decimal, error) {
 	if value != strings.TrimSpace(value) || strings.ContainsAny(value, "eE") {
 		return decimal.Decimal{}, fmt.Errorf("%q is not a plain decimal", value)
 	}
-	parsed, err := decimal.NewFromString(value)
+	parsed, err := ParseEngineDecimal(value)
 	if err != nil {
-		return decimal.Decimal{}, fmt.Errorf("%q: %w", value, err)
+		return decimal.Decimal{}, fmt.Errorf("%q is not a plain decimal", value)
 	}
 	if parsed.IsNegative() {
 		return decimal.Decimal{}, fmt.Errorf("%q must not be negative", value)

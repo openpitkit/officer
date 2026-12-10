@@ -529,6 +529,9 @@ type PublicError struct {
 // other error maps to internal with "internal error" and its cause is logged
 // as an error. Callers do not log err again.
 func DescribeErr(err error) PublicError {
+	var missing domain.AccountMissingError
+	var ambiguous *backend.DestinationAmbiguousError
+	var dependents domain.HasDependentsError
 	var currencyBlocked domain.CurrencyChangeBlockedError
 	var pnlCurrencyMismatch domain.PnlBoundCurrencyMismatchError
 	switch {
@@ -567,6 +570,9 @@ func DescribeErr(err error) PublicError {
 	case errors.Is(err, domain.ErrNoDestination):
 		return PublicError{http.StatusConflict, "no_destination", domain.ErrNoDestination.Error()}
 	case errors.Is(err, domain.ErrDestinationAmbiguous):
+		if !errors.As(err, &ambiguous) || ambiguous == nil || len(ambiguous.Candidates) == 0 {
+			break
+		}
 		return PublicError{http.StatusConflict, "destination_ambiguous", domain.ErrDestinationAmbiguous.Error()}
 	// The access refusals are matched before the generic forbidden and conflict
 	// cases, the narrower first, so a refusal that also wraps a broader one
@@ -598,6 +604,9 @@ func DescribeErr(err error) PublicError {
 	// A rejected missing account is matched before the generic not-found case so
 	// it keeps its own code and its structured account field.
 	case errors.Is(err, domain.ErrAccountMissing):
+		if !errors.As(err, &missing) || missing.Account == "" {
+			break
+		}
 		return PublicError{http.StatusNotFound, "account_missing", err.Error()}
 	case errors.As(err, new(domain.AssetMissingError)):
 		return PublicError{http.StatusNotFound, "asset_missing", err.Error()}
@@ -610,6 +619,9 @@ func DescribeErr(err error) PublicError {
 	case errors.Is(err, domain.ErrAlreadyExists):
 		return PublicError{http.StatusConflict, "conflict", err.Error()}
 	case errors.Is(err, domain.ErrHasDependents):
+		if !errors.As(err, &dependents) || len(dependents.Dependents) == 0 {
+			break
+		}
 		return PublicError{http.StatusConflict, "has_dependents", domain.ErrHasDependents.Error()}
 	case errors.Is(err, domain.ErrTerminalOrder):
 		return PublicError{http.StatusConflict, "terminal_order", domain.ErrTerminalOrder.Error()}
@@ -618,13 +630,13 @@ func DescribeErr(err error) PublicError {
 	case errors.Is(err, domain.ErrApprovalRequired):
 		return PublicError{http.StatusConflict, "approval_required", err.Error()}
 	case errors.As(err, &currencyBlocked):
-		// Only these scopes have a structured target on the wire; any other
-		// scope reports a plain conflict.
+		if currencyBlocked.TargetID == "" {
+			break
+		}
 		switch currencyBlocked.Scope {
 		case domain.ScopeAccount, domain.ScopeAccountGroup:
 			return PublicError{http.StatusConflict, "currency_change_blocked", err.Error()}
 		}
-		return PublicError{http.StatusConflict, "conflict", err.Error()}
 	case errors.Is(err, domain.ErrAuditIdentityUnavailable):
 		return PublicError{http.StatusConflict, "audit_identity_unavailable", "audit target identity unavailable"}
 	case errors.Is(err, domain.ErrConflict):
@@ -636,10 +648,9 @@ func DescribeErr(err error) PublicError {
 	case errors.Is(err, domain.ErrUpstream):
 		slog.Warn("upstream provider request failed", "error", err)
 		return PublicError{http.StatusBadGateway, "upstream", "The provider couldn't complete the request."}
-	default:
-		slog.Error("unhandled internal error serving request", "error", err)
-		return PublicError{http.StatusInternalServerError, "internal", "internal error"}
 	}
+	slog.Error("unhandled internal error serving request", "error", err)
+	return PublicError{http.StatusInternalServerError, "internal", "internal error"}
 }
 
 // WriteErr writes the response that DescribeErr maps err to, with every header
@@ -930,15 +941,12 @@ func ToCredentialStorageDTO(storage backend.CredentialStorage) CredentialStorage
 }
 
 func describeDestinationAmbiguousErr(public PublicError, err error) any {
-	var destinations []backend.TradingDestinationStatus
 	var typed *backend.DestinationAmbiguousError
-	if errors.As(err, &typed) {
-		destinations = typed.Candidates
-	}
+	errors.As(err, &typed)
 	return map[string]any{
 		"error": map[string]any{
 			"code": public.Code, "message": public.Message,
-			"candidates": ToTradingDestinationDTOs(destinations),
+			"candidates": ToTradingDestinationDTOs(typed.Candidates),
 		},
 	}
 }
@@ -1006,9 +1014,7 @@ func writeErrorBody(w http.ResponseWriter, status int, body any) {
 
 func describeHasDependentsErr(public PublicError, err error) any {
 	var typed domain.HasDependentsError
-	if !errors.As(err, &typed) {
-		typed = domain.HasDependentsError{}
-	}
+	errors.As(err, &typed)
 	dependents := make([]map[string]any, 0, len(typed.Dependents))
 	for _, dep := range typed.Dependents {
 		dependents = append(dependents, map[string]any{
@@ -1030,9 +1036,7 @@ func describeHasDependentsErr(public PublicError, err error) any {
 // client matches on structure rather than on the human-readable message.
 func describeAccountMissingErr(public PublicError, err error) any {
 	var typed domain.AccountMissingError
-	if !errors.As(err, &typed) {
-		typed = domain.AccountMissingError{}
-	}
+	errors.As(err, &typed)
 	return map[string]any{
 		"error": map[string]any{
 			"code":    public.Code,

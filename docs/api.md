@@ -327,13 +327,14 @@ The trades CSV columns are `id`, `order_id`, `at`, `account_code`, `source`,
 The last column is populated only for Coinbase connections and is empty for
 other connections.
 
-The order, trade, account and group lists bound their filter values, in REST
-and in the MCP list tools alike; a character here is a Unicode code point. A
-decimal bound is written in at most 64 characters and must be representable in
-the engine's decimal: at most 28 fractional digits, trailing zeros aside, and
-its digits, read as one integer, at most 79228162514264337593543950335. A zero
-written with an exponent - its e-part less its fractional digits - outside
--92..28 is refused. A text filter takes at most 16 fragments and 4096
+Officer passes decimal input to the exact OpenPit parser. Use plain decimal
+notation, up to 64 characters and up to 28 fractional digits including
+trailing zeros. The digits as written, read as one integer, must not exceed
+79228162514264337593543950335. Exponent notation is rejected even for zero.
+The same limits apply to order amounts, prices, adjustments, limits and list
+filters in REST and MCP and to restored decimal values.
+
+A text filter takes at most 16 fragments and 4096
 characters across them, the longest text Officer stores; a fragment containing
 NUL is refused, and an order status list names no status twice. REST answers a
 value outside these limits with `422` and code `validation`, the MCP list tools
