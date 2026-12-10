@@ -413,6 +413,9 @@ func TestAlertsPortableBackupModesAndRollback(t *testing.T) {
 			target := targetRealm.(*realmStore)
 			var calls atomic.Int32
 			session := alertTestService(t, target, &calls)
+			if err := target.BindAlertValidator(session.ValidateStored); err != nil {
+				t.Fatal(err)
+			}
 			for _, id := range []string{"portable", "target-only"} {
 				if err := session.Publish(ctx, alertEvent(id)); err != nil {
 					t.Fatal(err)
@@ -439,6 +442,27 @@ func TestAlertsPortableBackupModesAndRollback(t *testing.T) {
 			before, err := session.List(ctx)
 			if err != nil {
 				t.Fatal(err)
+			}
+			for _, invalid := range []struct {
+				typ, payload string
+			}{
+				{"unregistered", "{}"},
+				{"test-decision", `{"unexpected":true}`},
+				{"test-decision", "{"},
+			} {
+				bad := archive
+				bad.Data = backup.FilterData(archive.Data, backup.Scope{All: true})
+				entry := &bad.Data.Alerts[0]
+				entry.ID = "invalid"
+				entry.Type = invalid.typ
+				entry.Payload = json.RawMessage(invalid.payload)
+				_, err := target.RestoreBackup(ctx, bad, backup.RestoreOptions{Scope: backup.Scope{All: true}, Mode: mode})
+				if !errors.Is(err, domain.ErrInvalid) {
+					t.Fatalf("restore %s %s: expected invalid archive, got %v", invalid.typ, invalid.payload, err)
+				}
+				if after, err := session.List(ctx); err != nil || !reflect.DeepEqual(before, after) {
+					t.Fatalf("failed restore changed alerts: %+v, %v", after, err)
+				}
 			}
 			malformed := archive
 			malformed.Data = backup.FilterData(archive.Data, backup.Scope{All: true})

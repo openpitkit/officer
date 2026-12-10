@@ -1205,3 +1205,10 @@ func TestUpgradeAdjustmentProceeds(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateAccountBlocksRejectsPnlWithHalt(t *testing.T) {
+	err := ValidateAccountBlocks([]Account{{Code: "desk", Pnl: "12", PnlHaltReason: domain.PnlHaltReasonMissingAccountCurrency}})
+	if !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "desk") {
+		t.Fatalf("error = %v", err)
+	}
+}

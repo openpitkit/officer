@@ -30,6 +30,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.openpit.dev/officer/framework/alerts"
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/migration"
 	"go.openpit.dev/officer/framework/secret"
@@ -56,6 +57,7 @@ var (
 // one realm and rejects any other realm id. Safe for concurrent use: all
 // mutations go through database/sql which pools a single connection.
 type sqliteStore struct {
+	validateAlert         func(alerts.Event) error
 	executionPolicyLookup domain.ExecutionPolicyProviderLookup
 	db                    atomic.Pointer[sql.DB]
 	enumCodes             atomic.Pointer[enumDictionaries]

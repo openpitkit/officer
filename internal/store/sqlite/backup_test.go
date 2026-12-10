@@ -2913,6 +2913,13 @@ func TestBackupRestoreRejectsInvalidLimitsWithContext(t *testing.T) {
 			want: []string{"order_size_limit", `scope "underlying_asset"`, `asset "AAPL"`},
 		},
 		{
+			name: "unknown-spot-funds-pnl-axis",
+			data: backup.Data{SpotFundsPnlBoundsLimits: []domain.LimitSpotFundsPnlBounds{
+				{Mode: domain.RuleModeReject, Axis: "future", Scope: domain.ScopeGlobal, Currency: "USD", LowerBound: "-1"},
+			}},
+			want: []string{"spot_funds_pnl_bounds_kill_switch", `axis "future"`},
+		},
+		{
 			name: "spot-funds-pnl-bounds",
 			data: backup.Data{SpotFundsPnlBoundsLimits: []domain.LimitSpotFundsPnlBounds{
 				{Mode: domain.RuleModeReject, Axis: domain.SpotFundsPnlAxisRealized, Scope: domain.ScopeGlobal, Currency: "USD", LowerBound: "-1"},
@@ -6442,5 +6449,32 @@ func TestBackupRestoreKeepsActiveSigningKeyForPreparedReports(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRestoreRejectsAccountPnlWithHaltBeforeWriting(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	_, target := seedOrderFixtures(t)
+	before, err := target.ExportBackup(ctx, backup.Scope{All: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []backup.RestoreMode{backup.RestoreModeOverwrite, backup.RestoreModeReplaceAll} {
+		bad := before
+		bad.Data = backup.FilterData(before.Data, backup.Scope{All: true})
+		if len(bad.Data.Accounts) == 0 {
+			t.Fatal("fixture has no accounts")
+		}
+		bad.Data.Accounts[0].Pnl = "12"
+		bad.Data.Accounts[0].PnlHaltReason = domain.PnlHaltReasonMissingAccountCurrency
+		_, err := target.RestoreBackup(ctx, bad, backup.RestoreOptions{Scope: backup.Scope{All: true}, Mode: mode})
+		if !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), bad.Data.Accounts[0].Code) {
+			t.Fatalf("restore error = %v", err)
+		}
+		after, err := target.ExportBackup(ctx, backup.Scope{All: true})
+		if err != nil || !reflect.DeepEqual(before.Data, after.Data) {
+			t.Fatalf("invalid archive changed realm: %v", err)
+		}
 	}
 }

@@ -172,6 +172,16 @@ func personalCaller(ctx context.Context) (domain.Caller, error) {
 	}
 	return c, nil
 }
+
+// ValidateStored checks a persisted or archived event with the active type
+// registry, without publishing it, resolving it or calling a delivery channel.
+func (s *Service) ValidateStored(e Event) error {
+	if _, err := s.typ(e); err != nil {
+		return fmt.Errorf("alert %q: invalid payload: %w", e.ID, errors.Join(domain.ErrInvalid, err))
+	}
+	return nil
+}
+
 func (s *Service) typ(e Event) (Type, error) {
 	t, ok := s.types[e.Type]
 	if !ok {

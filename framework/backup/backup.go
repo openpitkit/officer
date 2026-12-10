@@ -356,6 +356,9 @@ func ValidateAccountBlock(account Account) error {
 // restore starts its transaction.
 func ValidateAccountBlocks(accounts []Account) error {
 	for _, account := range accounts {
+		if account.Pnl != "" && account.PnlHaltReason != "" {
+			return fmt.Errorf("account %q has both P&L and a halt reason: %w", account.Code, domain.ErrInvalid)
+		}
 		if err := ValidateAccountBlock(account); err != nil {
 			return err
 		}
@@ -739,6 +742,23 @@ type Archive struct {
 // previous released shape: barriers of policies identified by
 // domain.LimitPolicyHasMode always reject and have no mode.
 func (a *Archive) Upgrade() error {
+	// Each list supplies the axis. Check it before an upgrade can overwrite
+	// a conflicting or unrecognized value supplied in the archive itself.
+	for _, list := range []struct {
+		axis   domain.SpotFundsPnlAxis
+		limits []domain.LimitSpotFundsPnlBounds
+	}{
+		{domain.SpotFundsPnlAxisRealized, a.Data.SpotFundsPnlBoundsLimits},
+		{domain.SpotFundsPnlAxisUnrealized, a.Data.SpotFundsUnrealizedPnlBoundsLimits},
+		{domain.SpotFundsPnlAxisTotal, a.Data.SpotFundsTotalPnlBoundsLimits},
+	} {
+		for i, limit := range list.limits {
+			if limit.Axis != "" && limit.Axis != list.axis {
+				return fmt.Errorf("backup %s bound %d has conflicting axis %q: %w",
+					list.axis.Policy(), i, limit.Axis, domain.ErrInvalid)
+			}
+		}
+	}
 	switch a.Manifest.FormatVersion {
 	case FormatVersion:
 		return nil

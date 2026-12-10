@@ -1564,6 +1564,14 @@ func configureStoredSpotFundsPnlAxes(
 	res idResolver,
 	limits []domain.LimitSpotFundsPnlBounds,
 ) ([]domain.AccountBlock, error) {
+	for i, limit := range limits {
+		if limit.Axis.Policy() == "" {
+			return nil, fmt.Errorf(
+				"engine: stored Spot Funds P&L bound %d (scope %q, account %q, group %q) has unknown axis %q",
+				i, limit.Scope, limit.Account, limit.AccountGroup, limit.Axis,
+			)
+		}
+	}
 	var blocks []domain.AccountBlock
 	for _, axis := range domain.SpotFundsPnlAxes {
 		if !slices.ContainsFunc(

@@ -127,6 +127,24 @@ func TestConfigurePolicy_RateSDKValidation(t *testing.T) {
 	assertCountingLimitOrder(t, eng, order, domain.VerdictReject, limit.Mode, nameRateLimit, "rate_limit_exceeded")
 }
 
+func TestBuildRefusesUnknownStoredPnlAxis(t *testing.T) {
+	for _, axis := range []domain.SpotFundsPnlAxis{"", "future"} {
+		snap := pnlModeSnapshot("-5")
+		limit := pnlModeLimit(domain.RuleModeReject, domain.ScopeAccount, "-3")
+		limit.Axis = axis
+		snap.SpotFundsPnlBoundsLimits = []domain.LimitSpotFundsPnlBounds{limit}
+		eng, err := newTestOpenPitEngineBuildFunc(t)(snap)
+		if err == nil {
+			eng.Stop()
+			t.Fatalf("built an engine with axis %q", axis)
+		}
+		if !strings.Contains(err.Error(), fmt.Sprintf("unknown axis %q", axis)) ||
+			!strings.Contains(err.Error(), string(limit.Account)) {
+			t.Fatalf("missing barrier identity: %v", err)
+		}
+	}
+}
+
 func TestConfigurePolicy_SpotFundsPnlBoundsSDKValidation(t *testing.T) {
 	t.Parallel()
 	for _, axis := range []domain.SpotFundsPnlAxis{

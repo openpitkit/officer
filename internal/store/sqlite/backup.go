@@ -363,6 +363,9 @@ func (r *realmStore) RestoreBackup(
 	if err != nil {
 		return backup.RestoreSummary{}, err
 	}
+	if err := r.validateArchivedAlerts(plan.Data.Alerts); err != nil {
+		return backup.RestoreSummary{}, err
+	}
 	db, err := r.db()
 	if err != nil {
 		return backup.RestoreSummary{}, err

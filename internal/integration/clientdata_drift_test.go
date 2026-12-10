@@ -40,6 +40,7 @@ import (
 	"go.openpit.dev/openpit/pretrade"
 
 	"go.openpit.dev/officer/engine"
+	"go.openpit.dev/officer/framework/alerts"
 	"go.openpit.dev/officer/framework/backup"
 	"go.openpit.dev/officer/framework/businesscsv"
 	"go.openpit.dev/officer/framework/domain"
@@ -1725,6 +1726,20 @@ func newClientDataDriftRealm(
 	realm, err := st.ForRealm(ctx, domain.DefaultRealm)
 	if err != nil {
 		t.Fatalf("ForRealm: %v", err)
+	}
+	validator, ok := realm.(interface {
+		BindAlertValidator(func(alerts.Event) error) error
+	})
+	if !ok {
+		t.Fatal("SQLite realm must accept the host alert validator")
+	}
+	if err := validator.BindAlertValidator(func(event alerts.Event) error {
+		if event.Type != "archive-sentinel" || string(event.Payload) != `{"reference":"sentinel"}` {
+			return fmt.Errorf("unrecognized archive sentinel: %w", domain.ErrInvalid)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 	return st, realm
 }

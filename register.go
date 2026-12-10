@@ -256,6 +256,13 @@ func Register(b *frameworkapp.Builder, cfg Config) error {
 		if err != nil {
 			return fmt.Errorf("officer: build alert service: %w", err)
 		}
+		if restore, ok := alertState.(interface {
+			BindAlertValidator(func(alerts.Event) error) error
+		}); ok {
+			if err := restore.BindAlertValidator(alertService.ValidateStored); err != nil {
+				return fmt.Errorf("officer: bind archived alert validation: %w", err)
+			}
+		}
 		if host, ok := n.(node.TradingAccessObserverHost); ok {
 			if err := host.InstallTradingAccessObserver(publishTradingAccessAlert(alertService, mixedTradingAccessAlert)); err != nil {
 				return fmt.Errorf("officer: attach trading access alert producer: %w", err)

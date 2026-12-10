@@ -92,6 +92,38 @@ func (r *realmStore) exportAlerts(ctx context.Context) ([]backup.ActionableAlert
 	return out, nil
 }
 
+// BindAlertValidator shares the host's immutable type registry with all
+// handles of this single-realm store.
+func (r *realmStore) BindAlertValidator(validate func(alerts.Event) error) error {
+	r.store.mu.Lock()
+	defer r.store.mu.Unlock()
+	if validate == nil || r.store.validateAlert != nil {
+		return errors.New("store: alert validator is nil or already bound")
+	}
+	r.store.validateAlert = validate
+	return nil
+}
+
+func (r *realmStore) validateArchivedAlerts(entries []backup.ActionableAlert) error {
+	if len(entries) == 0 {
+		return nil
+	}
+	r.store.mu.Lock()
+	validate := r.store.validateAlert
+	r.store.mu.Unlock()
+	if validate == nil {
+		return errors.New("store: cannot restore alerts without an alert validator")
+	}
+	for _, entry := range entries {
+		if err := validate(alerts.Event{
+			ID: entry.ID, Type: entry.Type, At: entry.At, Source: entry.Source, Payload: entry.Payload,
+		}); err != nil {
+			return fmt.Errorf("store: restore alert %q: %w", entry.ID, errors.Join(domain.ErrInvalid, err))
+		}
+	}
+	return nil
+}
+
 // CreateAlert refuses IDs already open or previously resolved.
 func (r *realmStore) CreateAlert(ctx context.Context, e alerts.Event) error {
 	db, err := r.db()
