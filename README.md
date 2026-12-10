@@ -71,17 +71,15 @@ On Windows with PowerShell, set `CGO_ENABLED=1` in your shell, build with
 
 ### Run from source
 
-A locally built binary behaves like `edge`: its first `serve` asks which
-database to use, and it never changes the release database. Make that
-[choice](docs/configuration.md#non-release-builds) before running `mcp`.
+A locally built binary behaves like `edge`. Its first `serve` asks which
+[database to use](docs/configuration.md#non-release-builds) and leaves the release database intact.
 
-Pit Officer is a single binary with four subcommands: `serve`, `mcp`,
-`dashboard`, `healthcheck`. After building it, run from the repository root:
+Pit Officer provides three subcommands. After building it, run these from the
+repository root. Use `healthcheck` to check the running service.
 
 ```bash
 ./pit-officer serve       # serve the dashboard, REST API, and HTTP MCP
 ./pit-officer dashboard   # in another terminal, open the running instance
-./pit-officer mcp         # alternatively, run a local stdio MCP server
 ```
 
 The subcommands, environment variables, flags, and authorization model are
@@ -113,7 +111,6 @@ just frontend-ci-install  # npm ci in web/ from the lockfile, skipped when alrea
 just build                # build the SPA, then the pit-officer binary
 just run-serve            # build and serve
 just dashboard            # open the running instance in the browser
-just run-mcp              # build and run a local stdio MCP server
 just docker-build         # build the pit-officer:local container image
 just check                # format checks, linters, Semgrep, tests, frontend bundles
 ```

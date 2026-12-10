@@ -570,18 +570,6 @@ func (a *App) Close() error {
 	return nil
 }
 
-// RunMCPStdio serves the registered MCP surface over stdio.
-func (a *App) RunMCPStdio(ctx context.Context, caller domain.Caller) error {
-	return frameworkmcp.RunStdio(
-		ctx,
-		a.mcpRegistry,
-		a.source,
-		a.version,
-		a.authorizer,
-		caller,
-	)
-}
-
 // BuildServeHandler builds the HTTP route tree for serve mode. Extra routes
 // are registered before the runtime route manifest and router are built.
 func (a *App) BuildServeHandler(

@@ -787,25 +787,6 @@ func toolDisabled[Out any](command string) *sdkmcp.CallToolResult {
 	))
 }
 
-// RunStdio serves the registered MCP surface over stdio.
-func RunStdio(
-	ctx context.Context,
-	reg *ToolRegistry,
-	src Source,
-	version VersionSource,
-	authorizer httpx.Authorizer,
-	caller domain.Caller,
-) error {
-	server, err := Build(reg, src, version, authorizer, caller)
-	if err != nil {
-		return fmt.Errorf("mcp: build server: %w", err)
-	}
-	if err := server.Run(ctx, &sdkmcp.StdioTransport{}); err != nil {
-		return fmt.Errorf("mcp: run stdio: %w", err)
-	}
-	return nil
-}
-
 // Handler builds the streamable-HTTP MCP handler.
 func Handler(
 	reg *ToolRegistry,

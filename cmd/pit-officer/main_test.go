@@ -40,6 +40,7 @@ import (
 	"time"
 
 	"go.openpit.dev/officer"
+	frameworkapp "go.openpit.dev/officer/framework/app"
 	"go.openpit.dev/officer/framework/auth"
 	fwbackend "go.openpit.dev/officer/framework/backend"
 	"go.openpit.dev/officer/framework/domain"
@@ -196,84 +197,86 @@ func TestDatabaseForBuildRefusesErrors(t *testing.T) {
 	})
 }
 
+func setup(
+	ctx context.Context,
+	cfg config.Config,
+	logger *slog.Logger,
+	fatalHook func(error),
+) (*frameworkapp.App, error) {
+	appConfig, err := resolveAppConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return buildApp(ctx, appConfig, testSPA, logger, fatalHook)
+}
+
 func TestSetupRefusesLinkedDatabase(t *testing.T) {
-	for _, command := range []string{"serve", "mcp"} {
-		for _, link := range []string{"symlink", "hard-link", "hard-link-release-symlink"} {
-			t.Run(command+"/"+link, func(t *testing.T) {
-				cfg := nonReleaseTestConfig(t)
-				dir := filepath.Dir(cfg.SQLitePath)
-				releaseTarget := cfg.SQLitePath
-				if link == "hard-link-release-symlink" {
-					releaseTarget = filepath.Join(dir, "release-target.db")
-				}
-				logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-				fatalHook := func(err error) {
-					t.Errorf("unexpected fatal shutdown: %v", err)
-				}
-				releaseConfig := cfg
-				releaseConfig.SQLitePath = releaseTarget
-				initial, err := setup(context.Background(), releaseConfig, logger, fatalHook)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := initial.Close(); err != nil {
-					t.Fatal(err)
-				}
-				releaseBytes, err := os.ReadFile(releaseTarget)
-				if err != nil {
-					t.Fatal(err)
-				}
-				releaseInfo, err := os.Stat(releaseTarget)
-				if err != nil {
-					t.Fatal(err)
-				}
-				files := map[string]databaseFileSnapshot{
-					releaseTarget: {data: releaseBytes, modTime: releaseInfo.ModTime()},
-				}
-				makeSymlink := func(target, path string) {
-					t.Helper()
-					if err := os.Symlink(target, path); err != nil {
-						if runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(1314)) {
-							t.Skipf("os.Symlink requires Windows privilege: %v", err)
-						}
-						t.Fatal(err)
+	for _, link := range []string{"symlink", "hard-link", "hard-link-release-symlink"} {
+		t.Run(link, func(t *testing.T) {
+			cfg := nonReleaseTestConfig(t)
+			dir := filepath.Dir(cfg.SQLitePath)
+			releaseTarget := cfg.SQLitePath
+			if link == "hard-link-release-symlink" {
+				releaseTarget = filepath.Join(dir, "release-target.db")
+			}
+			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+			fatalHook := func(err error) {
+				t.Errorf("unexpected fatal shutdown: %v", err)
+			}
+			releaseConfig := cfg
+			releaseConfig.SQLitePath = releaseTarget
+			initial, err := setup(context.Background(), releaseConfig, logger, fatalHook)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := initial.Close(); err != nil {
+				t.Fatal(err)
+			}
+			releaseBytes, err := os.ReadFile(releaseTarget)
+			if err != nil {
+				t.Fatal(err)
+			}
+			releaseInfo, err := os.Stat(releaseTarget)
+			if err != nil {
+				t.Fatal(err)
+			}
+			files := map[string]databaseFileSnapshot{
+				releaseTarget: {data: releaseBytes, modTime: releaseInfo.ModTime()},
+			}
+			makeSymlink := func(target, path string) {
+				t.Helper()
+				if err := os.Symlink(target, path); err != nil {
+					if runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(1314)) {
+						t.Skipf("os.Symlink requires Windows privilege: %v", err)
 					}
-				}
-				if releaseTarget != cfg.SQLitePath {
-					makeSymlink(releaseTarget, cfg.SQLitePath)
-				}
-				own := cfg.SQLitePath + ".non-release-" + testBuildCommit
-				reason := "is the release file itself"
-				if link == "symlink" {
-					makeSymlink(releaseTarget, own)
-					reason = "is not a regular file (links and other file types are refused)"
-				} else if err := os.Link(releaseTarget, own); err != nil {
 					t.Fatal(err)
 				}
-				entries := snapshotDirectoryEntries(t, dir)
-				var closeApp func() error
-				if command == "serve" {
-					_, closeApp, err = setupServe(context.Background(), cfg, false, testBuildCommit, testSPA, logger, fatalHook, nil, make(chan lifecycleAction, 1))
-				} else {
-					app, setupErr := setupMCP(context.Background(), cfg, false, testBuildCommit, logger, fatalHook)
-					err = setupErr
-					if app != nil {
-						closeApp = app.Close
-					}
+			}
+			if releaseTarget != cfg.SQLitePath {
+				makeSymlink(releaseTarget, cfg.SQLitePath)
+			}
+			own := cfg.SQLitePath + ".non-release-" + testBuildCommit
+			reason := "is the release file itself"
+			if link == "symlink" {
+				makeSymlink(releaseTarget, own)
+				reason = "is not a regular file (links and other file types are refused)"
+			} else if err := os.Link(releaseTarget, own); err != nil {
+				t.Fatal(err)
+			}
+			entries := snapshotDirectoryEntries(t, dir)
+			_, closeApp, err := setupServe(context.Background(), cfg, false, testBuildCommit, testSPA, logger, fatalHook, nil, make(chan lifecycleAction, 1))
+			assertDirectoryEntriesUnchanged(t, dir, entries)
+			if closeApp != nil {
+				if closeErr := closeApp(); closeErr != nil {
+					t.Errorf("close unexpectedly opened service: %v", closeErr)
 				}
-				assertDirectoryEntriesUnchanged(t, dir, entries)
-				if closeApp != nil {
-					if closeErr := closeApp(); closeErr != nil {
-						t.Errorf("close unexpectedly opened %s: %v", command, closeErr)
-					}
-				}
-				want := fmt.Sprintf("non-release database %q %s: remove that path before starting", own, reason)
-				if err == nil || err.Error() != want {
-					t.Errorf("linked database error = %v, want %q", err, want)
-				}
-				assertDatabaseFilesUnchanged(t, files)
-			})
-		}
+			}
+			want := fmt.Sprintf("non-release database %q %s: remove that path before starting", own, reason)
+			if err == nil || err.Error() != want {
+				t.Errorf("linked database error = %v, want %q", err, want)
+			}
+			assertDatabaseFilesUnchanged(t, files)
+		})
 	}
 }
 
@@ -317,34 +320,6 @@ func TestSetupServeRelease(t *testing.T) {
 			assertDatabaseFilesUnchanged(t, files)
 		})
 	}
-}
-
-func TestSetupMCPPreservesPreparation(t *testing.T) {
-	cfg := nonReleaseTestConfig(t)
-	own := cfg.SQLitePath + ".non-release-" + testBuildCommit
-	ownConfig := cfg
-	ownConfig.SQLitePath = own
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	fatalHook := func(err error) {
-		t.Errorf("unexpected fatal shutdown: %v", err)
-	}
-	initial, err := setup(context.Background(), ownConfig, logger, fatalHook)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := initial.Close(); err != nil {
-		t.Fatal(err)
-	}
-	stale := cfg.SQLitePath + ".non-release-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	files := snapshotDatabaseFiles(t, stale, own+".prepare-1")
-	app, err := setupMCP(context.Background(), cfg, false, testBuildCommit, logger, fatalHook)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := app.Close(); err != nil {
-		t.Fatal(err)
-	}
-	assertDatabaseFilesUnchanged(t, files)
 }
 
 func snapshotDirectoryEntries(t *testing.T, dir string) map[string]os.FileInfo {
@@ -445,15 +420,6 @@ func TestSetupServeNonRelease(t *testing.T) {
 	}
 	assertApplicationSession(t, reused)
 	if err := closeReused(); err != nil {
-		t.Fatal(err)
-	}
-	mcpApp, err := setupMCP(context.Background(), cfg, false, testBuildCommit, logger, func(err error) {
-		t.Errorf("unexpected fatal shutdown: %v", err)
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := mcpApp.Close(); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -559,46 +525,15 @@ func TestRunWithoutBuildCommit(t *testing.T) {
 	if want == nil || !strings.Contains(want.Error(), "just build") {
 		t.Fatalf("test binary BuildCommit error = %v, want missing commit and recipe", want)
 	}
-	for _, command := range []string{"serve", "mcp"} {
-		t.Run(command, func(t *testing.T) {
-			dir := t.TempDir()
-			t.Setenv(config.EnvSQLitePath, filepath.Join(dir, "officer.db"))
-			t.Setenv(config.EnvMasterKeyFile, filepath.Join(dir, "master-key"))
-			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-			var err error
-			if command == "serve" {
-				err = runServe([]string{"-open-browser=false"}, logger, nil)
-			} else {
-				err = runMCP(nil, logger)
-			}
-			if err == nil || err.Error() != want.Error() {
-				t.Fatalf("%s error = %v, want BuildCommit error %v", command, err, want)
-			}
-			assertEmptyDirectory(t, dir)
-		})
-	}
-}
-
-func TestMCPRefusesMissingNonReleaseDatabase(t *testing.T) {
-	cfg := nonReleaseTestConfig(t)
+	dir := t.TempDir()
+	t.Setenv(config.EnvSQLitePath, filepath.Join(dir, "officer.db"))
+	t.Setenv(config.EnvMasterKeyFile, filepath.Join(dir, "master-key"))
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	app, err := setupMCP(context.Background(), cfg, false, testBuildCommit, logger, func(err error) {
-		t.Errorf("unexpected fatal shutdown: %v", err)
-	})
-	if app != nil {
-		if err := app.Close(); err != nil {
-			t.Fatal(err)
-		}
+	err := runServe([]string{"-open-browser=false"}, logger, nil)
+	if err == nil || err.Error() != want.Error() {
+		t.Fatalf("serve error = %v, want BuildCommit error %v", err, want)
 	}
-	if err == nil {
-		t.Fatal("mcp accepted a missing non-release database")
-	}
-	for _, want := range []string{"first screen", "pit-officer serve", fmt.Sprintf("%q", cfg.SQLitePath+".non-release-"+testBuildCommit)} {
-		if !strings.Contains(err.Error(), want) {
-			t.Fatalf("mcp error = %v, want %q", err, want)
-		}
-	}
-	assertEmptyDirectory(t, filepath.Dir(cfg.SQLitePath))
+	assertEmptyDirectory(t, dir)
 }
 
 func TestSetupServeInitialConfig(t *testing.T) {
@@ -613,7 +548,7 @@ func TestSetupServeInitialConfig(t *testing.T) {
 						}
 					}
 					var err error
-					cfg, err = config.Load([]string{"-mode", "serve", "-sqlite-path", cfg.SQLitePath}, os.LookupEnv)
+					cfg, err = config.Load([]string{"-sqlite-path", cfg.SQLitePath}, os.LookupEnv)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -724,7 +659,7 @@ func TestInitialConfigRefusesInvalidBeforeCreatingDatabase(t *testing.T) {
 			if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			cfg, err := config.Load([]string{"-mode", "serve", "-sqlite-path", original.SQLitePath, "-init", path}, os.LookupEnv)
+			cfg, err := config.Load([]string{"-sqlite-path", original.SQLitePath, "-init", path}, os.LookupEnv)
 			if err == nil {
 				_, _, err = setupServe(context.Background(), cfg, false, testBuildCommit, testSPA,
 					slog.New(slog.NewTextHandler(io.Discard, nil)), func(error) {}, nil, make(chan lifecycleAction, 1))
@@ -750,7 +685,7 @@ func nonReleaseTestConfig(t *testing.T) config.Config {
 	t.Setenv(config.EnvMasterKey, encodedKey)
 	t.Setenv(config.EnvMasterKeyFile, keyPath)
 	t.Setenv(config.EnvSQLitePath, filepath.Join(dir, "officer.db"))
-	cfg, err := config.Load([]string{"-mode", "serve"}, os.LookupEnv)
+	cfg, err := config.Load(nil, os.LookupEnv)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -835,7 +770,7 @@ func TestSetupResolvesMasterKey(t *testing.T) {
 	t.Setenv(config.EnvMasterKey, malformedKey)
 	t.Setenv(config.EnvMasterKeyFile, filepath.Join(t.TempDir(), "missing-master-key"))
 
-	cfg, err := config.Load([]string{"-mode", "mcp"}, os.LookupEnv)
+	cfg, err := config.Load(nil, os.LookupEnv)
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -858,7 +793,7 @@ func TestSetupRejectsARuntimeLibraryPathTheProcessDidNotStartWith(t *testing.T) 
 	const configured = "/nonexistent/openpit-runtime-other"
 	sqlitePath := filepath.Join(t.TempDir(), "officer.db")
 	cfg, err := config.Load([]string{
-		"-mode", "serve", "-runtime-library-path", configured, "-sqlite-path", sqlitePath,
+		"-runtime-library-path", configured, "-sqlite-path", sqlitePath,
 	}, os.LookupEnv)
 	if err != nil {
 		t.Fatalf("Load: %v", err)
@@ -887,7 +822,7 @@ func TestSetupRejectsARuntimeLibraryPathTheProcessDidNotStartWith(t *testing.T) 
 
 func TestSetupHandsAllowedHostsToRegister(t *testing.T) {
 	cfg, err := config.Load([]string{
-		"-mode", "serve", "-sqlite-path", filepath.Join(t.TempDir(), "officer.db"),
+		"-sqlite-path", filepath.Join(t.TempDir(), "officer.db"),
 	}, os.LookupEnv)
 	if err != nil {
 		t.Fatalf("Load: %v", err)

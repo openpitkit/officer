@@ -15,10 +15,9 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-// Command pit-officer is the Pit Officer control-plane binary. It has four
+// Command pit-officer is the Pit Officer control-plane binary. It has three
 // subcommands:
 //
-//	pit-officer mcp           local stdio MCP server (no listener)
 //	pit-officer serve         always-on dashboard + MCP-over-HTTP
 //	pit-officer dashboard     discover a serve URL and open the browser
 //	pit-officer healthcheck   probe a serve instance's /healthz
@@ -26,7 +25,7 @@
 // Release builds open the configured store, run migrations, then build the
 // single local node and its engine seeded from that store. Non-release builds
 // use a separate store per commit: serve asks for a database choice before
-// creating it, and mcp requires that choice to have been made already.
+// creating it.
 // An explicit serve -sqlite-path opens that exact file instead.
 // serve binds a loopback
 // OS-assigned free port by default and publishes
@@ -102,14 +101,12 @@ func main() {
 // other modes ignore it.
 func run(args []string, logger *slog.Logger, buf *logtail.Buffer) error {
 	if len(args) == 0 {
-		return fmt.Errorf("missing subcommand: want one of mcp, serve, " +
+		return fmt.Errorf("missing subcommand: want one of serve, " +
 			"dashboard, healthcheck")
 	}
 
 	command, rest := args[0], args[1:]
 	switch command {
-	case "mcp":
-		return runMCP(rest, logger)
 	case "serve":
 		return runServe(rest, logger, buf)
 	case "dashboard":
@@ -117,7 +114,7 @@ func run(args []string, logger *slog.Logger, buf *logtail.Buffer) error {
 	case "healthcheck":
 		return runHealthcheck(rest)
 	default:
-		return fmt.Errorf("unknown subcommand %q: want one of mcp, serve, "+
+		return fmt.Errorf("unknown subcommand %q: want one of serve, "+
 			"dashboard, healthcheck", command)
 	}
 }
@@ -136,20 +133,6 @@ func (f *fatalShutdown) handle(err error) {
 		f.logger.Error("fatal post-engine persistence error; exiting", "err", err)
 		os.Exit(1)
 	})
-}
-
-// setup performs the shared startup through the framework app builder.
-func setup(
-	ctx context.Context,
-	cfg config.Config,
-	logger *slog.Logger,
-	fatalHook func(error),
-) (*frameworkapp.App, error) {
-	appConfig, err := resolveAppConfig(cfg)
-	if err != nil {
-		return nil, err
-	}
-	return buildApp(ctx, appConfig, web.Dist, logger, fatalHook)
 }
 
 func resolveAppConfig(cfg config.Config) (officer.Config, error) {
@@ -215,52 +198,6 @@ func checkRuntimeLibraryPath(configured, loaded string) error {
 	)
 }
 
-// runMCP loads the mcp-mode configuration, assembles the app, and serves the
-// MCP surface over stdio until the process is signalled. No HTTP listener is
-// opened in this mode.
-func runMCP(args []string, logger *slog.Logger) error {
-	release, commit, err := buildIdentity()
-	if err != nil {
-		return err
-	}
-	cfg, err := config.Load(append([]string{"-mode", string(config.RunModeMCP)},
-		args...), os.LookupEnv)
-	if err != nil {
-		return fmt.Errorf("load config: %w", err)
-	}
-
-	ctx, stop := signal.NotifyContext(context.Background(),
-		syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
-	fatal := newFatalShutdown(logger)
-	app, err := setupMCP(ctx, cfg, release, commit, logger, fatal.handle)
-	if err != nil {
-		return err
-	}
-	closeApp := func() error {
-		if app == nil {
-			return nil
-		}
-		defer func() { app = nil }()
-		return app.Close()
-	}
-	defer func() {
-		if err := closeApp(); err != nil {
-			logger.Error("shutdown error", "err", err)
-		}
-	}()
-
-	logger.Info("serving mcp over stdio")
-	if err := app.RunMCPStdio(ctx, domain.Caller{
-		Principal: domain.PrincipalOperator,
-	}); err != nil {
-		return fmt.Errorf("run mcp stdio: %w", err)
-	}
-	logger.Info("mcp server stopped")
-	return nil
-}
-
 // runServe loads the serve-mode configuration, assembles the app, and runs the
 // HTTP dashboard/API/MCP listener until the process is signalled.
 func runServe(args []string, logger *slog.Logger, buf *logtail.Buffer) error {
@@ -268,8 +205,7 @@ func runServe(args []string, logger *slog.Logger, buf *logtail.Buffer) error {
 	if err != nil {
 		return err
 	}
-	cfg, err := config.Load(append([]string{"-mode", string(config.RunModeServe)},
-		args...), os.LookupEnv)
+	cfg, err := config.Load(args, os.LookupEnv)
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
@@ -455,21 +391,6 @@ func databaseForBuild(
 		return "", false, false, err
 	}
 	return path, ownExists, releaseExists, nil
-}
-
-func setupMCP(
-	ctx context.Context, cfg config.Config, release bool, commit string,
-	logger *slog.Logger, fatalHook func(error),
-) (*frameworkapp.App, error) {
-	path, ownExists, _, err := databaseForBuild(cfg.SQLitePath, release, commit)
-	if err != nil {
-		return nil, err
-	}
-	if !release && !ownExists {
-		return nil, fmt.Errorf("non-release database %q is missing: choose the database on the first screen of pit-officer serve", path)
-	}
-	cfg.SQLitePath = path
-	return setup(ctx, cfg, logger, fatalHook)
 }
 
 func setupServe(
@@ -669,8 +590,7 @@ func lifecycleAudit(action lifecycleAction) (domain.AuditAction, domain.AuditDet
 // falling back to the configured address with wildcard hosts normalized to
 // loopback.
 func runHealthcheck(args []string) (resultErr error) {
-	cfg, err := config.Load(append([]string{"-mode", string(config.RunModeServe)},
-		args...), os.LookupEnv)
+	cfg, err := config.Load(args, os.LookupEnv)
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
@@ -719,8 +639,7 @@ func joinURL(base, path string) string {
 func runDashboard(args []string, logger *slog.Logger) error {
 	noOpen, rest := extractNoOpen(args)
 
-	cfg, err := config.Load(append([]string{"-mode", string(config.RunModeServe)},
-		rest...), os.LookupEnv)
+	cfg, err := config.Load(rest, os.LookupEnv)
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}

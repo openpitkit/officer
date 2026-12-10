@@ -369,7 +369,7 @@ with `validation: <message>`.
 
 ## MCP tools
 
-The MCP server answers `initialize`, over stdio and over HTTP, with
+The MCP server answers `initialize`, over HTTP, with
 `serverInfo.name` `pit-officer` and `serverInfo.version` the Officer version: on
 a release build the release tag without its leading `v` (`0.2.1` for
 `v0.2.1`), and `dev` on a non-release build - a local binary or image, `edge`
@@ -1339,9 +1339,7 @@ The mode narrows what clients see, not what they may do: backup export, backup
 restore and `POST /database/reset` act on every account, and any client can
 switch the mode.
 
-The stdio MCP server is a process of its own: it reads the mode when it starts,
-so it sees a change only once its host restarts it. MCP tool input schemas, over
-stdio and over HTTP, follow the mode in effect when the session opens; in
+MCP tool input schemas follow the mode in effect when the session opens. In
 single-account mode `account` and `missingAccount` are optional and
 `accountGroup` is not a property. An HTTP session opened before the mode in
 effect changed - a database reset returns Officer to the first-run setup, which

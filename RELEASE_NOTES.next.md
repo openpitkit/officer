@@ -4,6 +4,11 @@ The new mutating MCP command `notify_operator` starts enabled on upgrade.
 Agents can send labelled plain-text messages to the operator. To disable
 this command, turn it off in MCP access.
 
+Agents now connect to `/mcp` on the running process; `pit-officer mcp` and
+`App.RunMCPStdio` are removed. A custom MCP `Source` must implement
+`BlockAccount`. The reset job result carries counts; per-account evidence is
+in the audit.
+
 ## Short sales
 
 A position limit takes a second ceiling, **Max short position** (`maxShort`):

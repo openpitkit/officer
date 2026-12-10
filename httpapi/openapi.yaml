@@ -4670,8 +4670,7 @@ paths:
         service whose `GET /account-mode` answers `live: true`, the running
         process takes the stored mode at once and the answer carries `live:
         true`. Otherwise the running process keeps the mode it started with:
-        the change takes effect after `POST /service/restart`. A stdio MCP
-        process picks it up at its own next start. `multi` lets clients see
+        the change takes effect after `POST /service/restart`. In `multi` mode, clients see
         and choose every account and group, and takes no account. `single` makes
         every client request act on one default account: the named account,
         which must exist (404 `account_missing`); with none named, the one

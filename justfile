@@ -349,14 +349,6 @@ fmt-js: frontend-ci-install
 fmt-python: install-python-tools
     "{{ venv_python }}" -m ruff format --quiet .
 
-# Run pit-officer in local stdio MCP mode.
-run-mcp: build-release
-    "{{ python }}" {{ just_helper }} run-officer mcp
-
-# Run pit-officer in local stdio MCP mode with debug compiler flags.
-run-mcp-debug: build-debug
-    "{{ python }}" {{ just_helper }} run-officer mcp
-
 # Run pit-officer in serve mode (MCP over HTTP + dashboard).
 run-serve: build-release
     "{{ python }}" {{ just_helper }} run-officer serve {{ sqlite_path_args }}
@@ -470,14 +462,6 @@ test-debug-dev pit_checkout="../pit": (test-all-debug-dev pit_checkout)
 
 # Run optimized tests against a local Pit checkout.
 test-release-dev pit_checkout="../pit": (test-all-release-dev pit_checkout)
-
-# Run pit-officer in stdio MCP mode against a local Pit checkout.
-run-mcp-dev $pit_checkout="../pit": (build-release-dev pit_checkout)
-    "{{ python }}" {{ just_helper }} run-officer-dev release {{ pit_checkout_arg }} mcp
-
-# Run pit-officer in stdio MCP mode against a debug local Pit checkout.
-run-mcp-debug-dev $pit_checkout="../pit": (build-debug-dev pit_checkout)
-    "{{ python }}" {{ just_helper }} run-officer-dev debug {{ pit_checkout_arg }} mcp
 
 # Run pit-officer in serve mode against a local Pit checkout.
 run-serve-dev $pit_checkout="../pit": (build-release-dev pit_checkout)

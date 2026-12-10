@@ -31,31 +31,6 @@ import (
 	httpx "go.openpit.dev/officer/framework/web/httpapi"
 )
 
-// RunMode selects which long-running surface the process exposes.
-type RunMode string
-
-// Recognized run modes.
-const (
-	// RunModeMCP runs a local stdio MCP server. No network listener is opened.
-	RunModeMCP RunMode = "mcp"
-	// RunModeServe runs the always-on service: the MCP surface over streamable
-	// HTTP plus the operator dashboard.
-	RunModeServe RunMode = "serve"
-)
-
-// MCPTransport selects the transport the MCP server is exposed over.
-type MCPTransport string
-
-// Recognized MCP transports.
-const (
-	// MCPTransportStdio serves MCP over standard input/output. It is the
-	// transport used by RunModeMCP.
-	MCPTransportStdio MCPTransport = "stdio"
-	// MCPTransportHTTP serves MCP over streamable HTTP. It is the transport
-	// used by RunModeServe.
-	MCPTransportHTTP MCPTransport = "http"
-)
-
 // DefaultHTTPAddr is the default HTTP listen address: loopback, OS-assigned
 // free port; use 'pit-officer dashboard' to discover the URL. The operator may
 // override this address to pin a port or widen the bind.
@@ -105,13 +80,8 @@ const (
 type Config struct {
 	// InitialSetup holds parsed first-run decisions when -init was requested.
 	InitialSetup *officer.InitialSetup
-	// Mode selects the run surface (mcp or serve).
-	Mode RunMode
-	// MCPTransport selects how the MCP server is exposed. It is derived from
-	// Mode unless overridden: stdio for mcp, http for serve.
-	MCPTransport MCPTransport
 	// HTTPAddr is the HTTP listen address used in serve mode. It defaults to
-	// DefaultHTTPAddr (loopback) and is ignored in mcp mode.
+	// DefaultHTTPAddr (loopback).
 	HTTPAddr string
 	// SQLitePath is the on-disk path of the SQLite database. It defaults to
 	// DefaultSQLitePath.
@@ -126,7 +96,7 @@ type Config struct {
 	// start otherwise.
 	RuntimeLibraryPath string
 	// OpenBrowser, when true, has serve open the dashboard URL in the default
-	// browser on start. It defaults to true and is ignored in mcp mode.
+	// browser on start. It defaults to true.
 	OpenBrowser bool
 	// AllowedHosts are the operator's extra host names from EnvAllowedHosts, in
 	// order, without the loopback names the HTTP surface always answers. It is
@@ -147,16 +117,15 @@ type Config struct {
 // Precedence is flags > environment > defaults. The recognized environment
 // variables are EnvHTTPAddr, EnvSQLitePath, EnvRuntimeLibraryPath,
 // EnvOpenBrowser, EnvMasterKeyFile, and EnvAllowedHosts; the recognized flags
-// are -mode, -http-addr, -sqlite-path, -runtime-library-path, -open-browser,
+// are -http-addr, -sqlite-path, -runtime-library-path, -open-browser,
 // and -master-key-file. The master key itself is intentionally not accepted as
 // a flag because process arguments are visible to other local processes, and
-// EnvAllowedHosts has no flag either. The MCP transport is derived from the run
-// mode (stdio for mcp, http for serve) and is not separately configurable.
+// EnvAllowedHosts has no flag either.
 //
 // Load applies defaults (loopback HTTP bind, default SQLite path), records
 // whether the master key file source is configured, and resolves its path
-// without reading or parsing it. It returns an error for unknown flags, a
-// missing or unknown run mode, a flag parse failure, a configured master key
+// without reading or parsing it. It returns an error for unknown flags,
+// flag parse failures, a configured master key
 // file whose resolved path is empty, or an EnvAllowedHosts list that
 // httpx.AllowedHosts refuses. Commands that build the application call
 // ResolveMasterKey to read and parse the file and environment sources.
@@ -181,7 +150,6 @@ func Load(args []string, lookupEnv func(string) (string, bool)) (Config, error) 
 
 	initConfig := fs.String("init", envOr(lookupEnv, EnvInitConfig, ""),
 		"path to the JSON file used to initialize an unfinished setup")
-	mode := fs.String("mode", "", "run mode: mcp or serve")
 	httpAddr := fs.String("http-addr", httpAddrDefault,
 		"HTTP listen address (serve mode)")
 	sqlitePath := fs.String("sqlite-path", sqlitePathDefault,
@@ -224,10 +192,6 @@ func Load(args []string, lookupEnv func(string) (string, bool)) (Config, error) 
 		return Config{}, err
 	}
 
-	parsedMode, err := parseMode(*mode)
-	if err != nil {
-		return Config{}, err
-	}
 	masterKeyFileConfigured := masterKeyFileFlagConfigured || masterKeyFileEnvironmentConfigured
 	if masterKeyFileConfigured && *masterKeyFile == "" {
 		return Config{}, fmt.Errorf("config: master key file is configured but path is empty")
@@ -247,8 +211,6 @@ func Load(args []string, lookupEnv func(string) (string, bool)) (Config, error) 
 
 	cfg := Config{
 		InitialSetup:            initial,
-		Mode:                    parsedMode,
-		MCPTransport:            transportForMode(parsedMode),
 		HTTPAddr:                *httpAddr,
 		SQLitePath:              *sqlitePath,
 		SQLitePathExplicit:      sqlitePathExplicit,
@@ -336,29 +298,4 @@ func envBool(lookupEnv func(string) (string, bool), key string, fallback bool) b
 	default:
 		return fallback
 	}
-}
-
-// parseMode validates the run-mode string and maps it to a RunMode.
-func parseMode(mode string) (RunMode, error) {
-	switch RunMode(mode) {
-	case RunModeMCP:
-		return RunModeMCP, nil
-	case RunModeServe:
-		return RunModeServe, nil
-	case "":
-		return "", fmt.Errorf("config: missing run mode (want %q or %q)",
-			RunModeMCP, RunModeServe)
-	default:
-		return "", fmt.Errorf("config: unknown run mode %q (want %q or %q)",
-			mode, RunModeMCP, RunModeServe)
-	}
-}
-
-// transportForMode returns the MCP transport implied by a run mode: stdio for
-// mcp, http for serve.
-func transportForMode(mode RunMode) MCPTransport {
-	if mode == RunModeServe {
-		return MCPTransportHTTP
-	}
-	return MCPTransportStdio
 }

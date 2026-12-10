@@ -145,9 +145,9 @@ func serialiseWithSetup(routes *httpx.RouteRegistry, id string, gate accountmode
 // from cfg. The composition serves domain.DefaultRealm through one local node.
 //
 // During setup the caller resolver refuses API, MCP over HTTP and non-setup
-// panel routes, and the installed authorizer repeats the refusal for API and
-// panel routes. An added node hook builds the access Service whatever factories
-// a host replaces. Build fails if the store lacks access.Store or the
+// panel routes, and the installed authorizer repeats the refusal for API, MCP
+// and panel routes. An added node hook builds the access Service whatever
+// factories a host replaces. Build fails if the store lacks access.Store or the
 // seal-report reader; nothing serves without the access Service.
 //
 // The store opens cfg.SQLitePath as given. A non-release host passes its own

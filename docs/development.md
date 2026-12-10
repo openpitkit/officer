@@ -123,7 +123,11 @@ that follows the access mode, and the browser guards - the host check over
 loopback and `Config.AllowedHosts`, the cross-origin check, and the JSON-body
 check. A `Set` call after it replaces that part, `SetBrowserGuards` the guards;
 `AddToolRegistrar`, `RegisterMarketDataProvider`, and `RegisterTradingProvider`
-add to it. `Build` then opens and migrates the store and builds the node:
+add to it. A host realm store that restores archived alerts receives the validator
+through `BindAlertValidator`. A wrapper around SQLite must forward this call;
+otherwise a restore with alerts is refused.
+
+`Build` then opens and migrates the store and builds the node:
 
 ```go
 builder := app.NewBuilder() // go.openpit.dev/officer/framework/app
@@ -153,14 +157,14 @@ The authorizer wrapper above is the one in `examples/customhost`: it refuses
 its chosen REST route ID and MCP tool name and delegates every other decision
 to `builder.Authorizer()`, the authorizer `Register` installed. `Register`'s
 caller resolver refuses REST, MCP over HTTP and non-`DuringSetup` panel routes
-in `setup` before any authorizer runs; it alone closes MCP over HTTP. Replacing
-the authorizer keeps this resolver guard. The installed authorizer repeats the
-refusal for REST and panel routes, including with a host resolver, and passes
-MCP for stdio. A host that calls
-`SetCallerResolver` must refuse REST and MCP over HTTP in `setup` itself and
-keep `builder.Authorizer()` in its authorizer chain; the refusals
-`builder.Authorizer()` returns in `setup` carry `domain.ErrSetupRequired`'s
-message, which names the panel instead of an address.
+in `setup` before any authorizer runs. Replacing the authorizer keeps this
+resolver guard. The installed authorizer independently refuses REST, MCP tool
+calls and non-`DuringSetup` panel routes during setup, including with a host
+resolver. A host that calls `SetCallerResolver` must refuse REST and MCP over
+HTTP in `setup` itself and keep `builder.Authorizer()` in its authorizer chain;
+the refusals `builder.Authorizer()` returns in `setup` carry
+`domain.ErrSetupRequired`'s message, which names the panel instead of an
+address.
 
 For a surface caller (the panel, the REST API, MCP), the authorizer set with
 `SetAuthorizer` is also asked before a forced deletion of an account, group,
@@ -177,11 +181,10 @@ operation is allowed.
 `onFatal` receives an unrecoverable persistence error; `cmd/pit-officer` logs it
 and exits. It is required: `Build` rejects a nil hook.
 
-`officerApp.RunMCPStdio` serves MCP over stdio as a given caller, and
 `officerApp.BuildServeHandler` returns the HTTP handler for the dashboard, REST,
 and MCP over HTTP. Register its `OnShutdown` hook with
 `http.Server.RegisterOnShutdown` to close MCP GET streams while in-flight
-POST calls drain. `cmd/pit-officer` runs both transports. `BuildServeHandler` fails
+POST calls drain. `cmd/pit-officer` serves MCP over HTTP only. `BuildServeHandler` fails
 without all three guards, so a builder that skips `Register` sets them with
 `SetBrowserGuards`; `framework/web/httpapi` builds the default ones with
 `AllowedHosts`, `SameOrigin`, and `JSONBody`.
@@ -301,7 +304,6 @@ path as the recipe argument to override it.
 just build-dev                 # build against ../pit
 just build-dev /path/to/pit    # build against an explicit checkout
 just run-serve-dev             # build against ../pit, then serve
-just run-mcp-dev               # build against ../pit, then stdio MCP
 just check-dev                 # the full gate against ../pit
 just dylib-dev                 # only build the native runtime
 ```
@@ -344,7 +346,7 @@ The release tag also gives the version MCP clients see as
 `serverInfo.version`: the tag without its leading `v`, so `v0.2.1` reports
 `0.2.1`. A non-release build reports `dev`. A non-empty `releaseTag` that is
 not `v<major>.<minor>.<patch>`, optionally with a pre-release or build suffix,
-stops `serve` and `mcp` at startup. The start log names the version in its
+stops `serve` at startup. The start log names the version in its
 `mcp server version` record, with `release_build` saying whether the build is a
 release.
 
@@ -353,7 +355,7 @@ cd web && npm ci && npm run build && cd ..
 CGO_ENABLED=1 go build -ldflags "-X go.openpit.dev/officer/framework/backend.buildCommit=$(git rev-parse HEAD)" -o pit-officer ./cmd/pit-officer
 ```
 
-This is a non-release build. Its `serve` and `mcp` subcommands refuse to start
+This is a non-release build. Its `serve` subcommand refuses to start
 without a valid `buildCommit`: 40 or 64 lowercase hexadecimal characters.
 Plain `go build` without the link-time assignment produces a non-release
 binary that reports `missing or invalid build commit`, with instructions to

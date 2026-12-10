@@ -19,11 +19,11 @@ The run mode is not configured here - it comes from the subcommand.
 | `PIT_OFFICER_HTTP_ADDR` | `-http-addr` | `127.0.0.1:0` | `serve`; also read by `healthcheck` as the fallback address when no runtime-state file is found |
 | `PIT_OFFICER_ALLOWED_HOSTS` | - | _(empty)_ | `serve`; every subcommand refuses to start on an invalid value |
 | `PIT_OFFICER_SQLITE_PATH` | `-sqlite-path` | `pit-officer.db` | all subcommands; a non-release build derives its own database file from it; it alone determines the runtime-state directory |
-| `OPENPIT_RUNTIME_LIBRARY_PATH` | `-runtime-library-path` | _(empty)_ | `mcp`, `serve` |
+| `OPENPIT_RUNTIME_LIBRARY_PATH` | `-runtime-library-path` | _(empty)_ | `serve` |
 | `PIT_OFFICER_OPEN_BROWSER` | `-open-browser` | `true` | `serve` |
-| `PIT_OFFICER_MASTER_KEY` | - | _(empty)_ | `mcp`, `serve` |
-| `PIT_OFFICER_MASTER_KEY_FILE` | `-master-key-file` | _(empty)_ | `mcp`, `serve` |
-| `PIT_OFFICER_INIT_CONFIG` | `-init <path>` | _(empty)_ | `mcp`, `serve`; requires unfinished setup |
+| `PIT_OFFICER_MASTER_KEY` | - | _(empty)_ | `serve` |
+| `PIT_OFFICER_MASTER_KEY_FILE` | `-master-key-file` | _(empty)_ | `serve` |
+| `PIT_OFFICER_INIT_CONFIG` | `-init <path>` | _(empty)_ | `serve`; requires unfinished setup |
 
 ## Unattended first run
 
@@ -57,15 +57,10 @@ keeps its interactive behavior.
 
 ## Subcommands
 
-`pit-officer` carries four:
+`pit-officer` carries three:
 
 - `serve` - the always-on service: dashboard, REST API, and MCP over streamable
   HTTP. It binds `127.0.0.1:0` - loopback, OS-assigned free port.
-- `mcp` - a local stdio
-  [MCP](https://modelcontextprotocol.io/docs/getting-started/intro) server,
-  launched on demand by an MCP client. No network listener is opened. A
-  non-release build requires its own database to have been prepared through
-  `serve` first; it deletes no database copies (see Non-release builds).
 - `dashboard` - print a running instance's URLs and open it in the browser; it
   reads the address `serve` published next to the database, so both need the
   same database path.
@@ -104,8 +99,7 @@ state, so a restore keeps the state, the password, the tokens, and the sessions.
 In `setup`, `/healthz`, `/docs` and its files, `/api/openapi.yaml`, and the
 panel's static files answer. `GET /app/api/v1/session`, the four setup routes,
 and the panel mirror's routes marked `duringSetup` answer; public sign-in and
-recovery routes refuse with `503` `setup_required`. The stdio `mcp` subcommand
-works in `setup` as in the other modes and asks for no credentials.
+recovery routes refuse with `503` `setup_required`.
 
 Completing setup in `token` or switching to it sets the panel password,
 issues both tokens and requires a [valid new password](api.md#panel-access).
@@ -240,8 +234,8 @@ file as described next.
 ## Non-release builds
 
 Only the official image for a version tag is a release build. `edge`, `dev`,
-local builds and local images are non-release builds. Non-release `serve` and
-`mcp` refuse to start without a valid build commit. See the
+local builds and local images are non-release builds. Non-release `serve`
+refuses to start without a valid build commit. See the
 [development notes](development.md#building-without-just) for how builds set it.
 
 A non-release build uses `<sqlite path>.non-release-<commit>` for its own
@@ -257,8 +251,7 @@ Run only one Officer per data directory at a time. At startup, non-release
 `serve` deletes every `<sqlite path>.non-release-*` entry except its own file
 and its SQLite sidecars. These files hold stored secrets. Starting `serve` of
 another commit deletes the copies of other commits, even the copy of a build
-that is still running. Only `serve` deletes old copies, and only at startup;
-`mcp` deletes nothing. A release build opens only the configured path and
+that is still running. A release build opens only the configured path and
 deletes no copies.
 
 When its own file is absent, non-release `serve` shows a database choice before
@@ -290,11 +283,6 @@ trading requires a separate panel confirmation; see [Trading](api.md#trading).
 For what answers before the database choice is ready, see
 [Mount points](api.md#mount-points).
 
-Non-release `mcp` refuses to start without its own file, reporting
-`non-release database "<path>" is missing: choose the database on the first
-screen of pit-officer serve`. Run `serve` of the same build with the same
-configured SQLite path and make the choice first.
-
 For non-release archive restrictions and restore summaries, see
 [Backups](api.md#backups).
 
@@ -305,11 +293,10 @@ The OpenPit SDK loads its native runtime once, at process start: the library
 variable is unset. Nothing later in the process can change it, so set the
 variable in the environment that starts `pit-officer`.
 
-`-runtime-library-path` does not choose the runtime. When it is set, `mcp` and
-`serve` compare it with the library the SDK reports it loaded - the flag's
-surrounding whitespace trimmed and its path cleaned, so `/a/b/` and `/a/b`
-match - and refuse to start, naming both, when they differ. The container image
-leaves both unset.
+`-runtime-library-path` checks the library the SDK loaded. When the flag is
+set, `serve` trims surrounding whitespace and cleans the path before comparing
+it to the loaded library's path. For example, `/a/b/` matches `/a/b`. A mismatch
+prevents startup and reports both paths. The container image leaves both unset.
 
 With `OPENPIT_RUNTIME_LIBRARY_PATH` unset, the SDK extracts its embedded runtime
 into the OS user cache directory, or into `OPENPIT_RUNTIME_CACHE_DIR` when that

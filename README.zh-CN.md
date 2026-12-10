@@ -57,14 +57,13 @@ CGO_ENABLED=1 go build -ldflags "-X go.openpit.dev/officer/framework/backend.bui
 
 ### 从源码运行
 
-本地构建的可执行文件与 `edge` 的行为相同。首次运行 `serve` 时，程序会询问要使用哪个数据库。它不会更改发布版数据库。请在运行 `mcp` 之前[选择数据库](docs/configuration.md#non-release-builds)。
+本地构建的可执行文件与 `edge` 的行为相同。首次运行时会询问要使用哪个数据库，发布版数据库保持不变。
 
-Pit Officer 是一个独立的可执行文件，提供四个子命令：`serve`、`mcp`、`dashboard` 和 `healthcheck`。构建完成后，在仓库根目录下运行：
+Pit Officer 提供三个子命令。构建完成后，在仓库根目录下运行以下命令。使用 `healthcheck` 检查服务状态。
 
 ```bash
 ./pit-officer serve       # serve the dashboard, REST API, and HTTP MCP
 ./pit-officer dashboard   # in another terminal, open the running instance
-./pit-officer mcp         # alternatively, run a local stdio MCP server
 ```
 
 有关子命令、环境变量、命令行标志和授权模型，请参阅[配置参考](docs/configuration.md)。有关 REST 和 MCP 集成，请参阅 [API 说明](docs/api.md)。
@@ -90,7 +89,6 @@ just frontend-ci-install  # npm ci in web/ from the lockfile, skipped when alrea
 just build                # build the SPA, then the pit-officer binary
 just run-serve            # build and serve
 just dashboard            # open the running instance in the browser
-just run-mcp              # build and run a local stdio MCP server
 just docker-build         # build the pit-officer:local container image
 just check                # format checks, linters, Semgrep, tests, frontend bundles
 ```

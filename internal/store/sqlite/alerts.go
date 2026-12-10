@@ -117,8 +117,7 @@ func (r *realmStore) CreateAlert(ctx context.Context, e alerts.Event) error {
 }
 
 func insertAlert(ctx context.Context, db sqlExecer, e alerts.Event) error {
-	// The count and insert share a SQLite write statement, including when a
-	// stdio process and the HTTP server publish against the same realm.
+	// The count and insert share a single SQLite write statement.
 	query := `INSERT INTO actionable_alert(external_id,type,at,source,payload)
 	 SELECT ?,?,?,?,? WHERE NOT EXISTS(` + resolvedAlertAudit + `)`
 	if e.Type == "agent_message" {
