@@ -567,6 +567,28 @@ describe("OrderVerificationPanel - reproduction mode", () => {
     expect(fetchPublicKeyByIdMock).not.toHaveBeenCalled();
   });
 
+  it("shows a decode failure alongside the persisted envelope", async () => {
+    const bundle = submitBundleFrom(await buildSignedEnvelope("key-bad"));
+    const reason = "persisted attestation envelope could not be decoded";
+    fetchEventReproductionMock.mockResolvedValue({
+      ...bundle,
+      attestation: { ...bundle.attestation!, signedEnvelope: "corrupt" },
+      request: null,
+      response: null,
+      canonicalApproval: null,
+      publicKey: null,
+      signature: "",
+      reason,
+    });
+
+    renderPanel("ord-repro-1", "evt-repro-1");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(reason);
+    expect(screen.getByText("Envelope")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Verify" })).toBeNull();
+    expect(fetchPublicKeyByIdMock).not.toHaveBeenCalled();
+  });
+
   it("shows the reason and event body when there is no attestation", async () => {
     fetchEventReproductionMock.mockResolvedValue({
       requestType: "",

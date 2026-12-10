@@ -655,7 +655,13 @@ function ReproductionMode({
         }
         setState({ phase: "ready", bundle });
         const keyId = bundle.attestation?.keyId;
-        if (bundle.eSign.alg === "ed25519" && keyId && canReadKey) {
+        if (
+          bundle.eSign.alg === "ed25519" &&
+          bundle.canonicalApproval &&
+          bundle.signature &&
+          keyId &&
+          canReadKey
+        ) {
           fetchPublicKeyById(keyId, "raw-base64", controller.signal)
             .then((material) => {
               if (!controller.signal.aborted) {
@@ -780,6 +786,15 @@ function ReproductionMode({
         <CopyableSnippet text={attestation.signedEnvelope} rows={3} />
       </LedgerBlock>
 
+      {bundle.reason ? (
+        <p
+          role="alert"
+          className="rounded-card border border-[var(--danger)] bg-[var(--danger-dim)] px-3 py-2 text-xs text-[var(--danger)]"
+        >
+          {bundle.reason}
+        </p>
+      ) : null}
+
       {bundle.request ? (
         <LedgerBlock
           label={t("repro.requestLabel")}
@@ -844,7 +859,8 @@ function ReproductionMode({
         </LedgerBlock>
       ) : null}
 
-      {unsigned || canReadKey ? (
+      {unsigned ||
+      (canReadKey && bundle.canonicalApproval && bundle.signature) ? (
         <LedgerBlock label={t("verify.label")} note={t("verify.note")}>
           <div className="flex flex-wrap items-center gap-3">
             {verifyBadge(t, verifyState)}
