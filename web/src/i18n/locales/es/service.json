@@ -192,9 +192,7 @@
       "new": "Nueva contraseña del panel",
       "repeat": "Repita la nueva contraseña",
       "generate": "Generar",
-      "hint": "Al menos {{min}} caracteres. Guárdela en su gestor de contraseñas.",
-      "tooShort": "Demasiado corta: {{length}} de {{min}} caracteres.",
-      "tooLong": "Demasiado larga: {{length}} caracteres, como máximo {{max}}."
+      "hint": "Al menos {{min}} caracteres, con una letra y un dígito. Sin espacios."
     },
     "facts": {
       "session": "El panel la pide una vez por navegador y mantiene la sesión iniciada hasta 30 días. Una semana sin visitas, o cerrar la sesión, pone fin a la sesión.",

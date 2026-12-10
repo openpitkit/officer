@@ -15,7 +15,16 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-import type { ComponentProps } from "react";
+import { useState, type ComponentProps } from "react";
+import { useTranslation } from "react-i18next";
+
+import { RevealButton } from "@/components/RevealButton";
+import {
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+  passwordLength,
+  passwordIssues,
+} from "@/framework/password";
 
 import { TextField } from "@/components/TextField";
 
@@ -29,20 +38,52 @@ export function PasswordPairFields({
   password,
   repeat,
   disabled,
-  revealed = false,
-  verbatim = false,
+  revealed,
+  check = password.value !== "",
+  identities,
+  verbatim = true,
 }: {
   password: PasswordField;
   repeat: PasswordField;
   disabled: boolean;
   revealed?: boolean;
+  identities?: readonly string[];
+  check?: boolean;
   verbatim?: boolean;
 }) {
-  const type = revealed ? "text" : "password";
+  const { t } = useTranslation("validation");
+  const [shown, setShown] = useState(false);
+  const type = (revealed ?? shown) ? "text" : "password";
+  const [refused, setRefused] = useState<string | null>(null);
+  const issues = check ? passwordIssues(password.value, identities) : [];
+  const reasons = issues
+    .map((issue) =>
+      t(`password.${issue}`, {
+        length: passwordLength(password.value),
+        min: PASSWORD_MIN_LENGTH,
+        max: PASSWORD_MAX_LENGTH,
+      }),
+    )
+    .join(" ");
+  function edit(field: PasswordField, value: string) {
+    if (/\p{White_Space}/u.test(value)) {
+      setRefused(field.id);
+      return;
+    }
+    setRefused(null);
+    field.onChange(value);
+  }
   return (
     <div className="grid gap-3 sm:grid-cols-2">
       <TextField
         {...password}
+        onChange={(value) => edit(password, value)}
+        error={
+          refused === password.id
+            ? t("password.whitespace")
+            : (password.error ?? (reasons || undefined))
+        }
+        trim={false}
         type={type}
         autoComplete="new-password"
         verbatim={verbatim}
@@ -50,11 +91,22 @@ export function PasswordPairFields({
       />
       <TextField
         {...repeat}
+        onChange={(value) => edit(repeat, value)}
+        error={refused === repeat.id ? t("password.whitespace") : repeat.error}
+        trim={false}
         type={type}
         autoComplete="new-password"
         verbatim={verbatim}
         disabled={disabled}
       />
+      {revealed === undefined && (
+        <RevealButton
+          shown={shown}
+          onToggle={() => setShown(!shown)}
+          disabled={disabled}
+          variant="ghost"
+        />
+      )}
     </div>
   );
 }

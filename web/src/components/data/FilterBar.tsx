@@ -119,6 +119,7 @@ export function FilterBar({
 }
 
 export interface OnlineFilterFieldProps {
+  trim: boolean;
   label?: string;
   value?: string;
   onChange?: (value: string) => void;
@@ -179,6 +180,7 @@ function GlobalFilterToggle({
 
 /** As-you-type filter. Server-side; consumer owns the debounce + fetch. */
 export function OnlineFilterField({
+  trim,
   label,
   value = "",
   onChange,
@@ -205,6 +207,7 @@ export function OnlineFilterField({
             />
           )}
           <Input
+            trim={trim}
             value={value}
             placeholder={placeholder}
             spellCheck={false}
@@ -213,7 +216,7 @@ export function OnlineFilterField({
               icon && "pl-8",
               (loading || clearable) && "pr-7",
             )}
-            onChange={(event) => onChange?.(event.target.value)}
+            onValueChange={(next) => onChange?.(next)}
           />
           {loading ? (
             <span
@@ -252,6 +255,7 @@ export interface AutocompleteFilterFieldProps extends Omit<
 
 /** Online filter backed by the shared autocomplete input. */
 export function AutocompleteFilterField({
+  trim,
   label,
   value = "",
   onChange,
@@ -276,6 +280,7 @@ export function AutocompleteFilterField({
       <span className="flex items-center gap-1.5">
         <span className="relative block" style={{ width }}>
           <Autocomplete
+            trim={trim}
             value={value}
             placeholder={placeholder}
             title={title}
@@ -303,6 +308,7 @@ export function AutocompleteFilterField({
 }
 
 export interface ExactIdFieldProps {
+  trim: boolean;
   label?: string;
   value?: string;
   onChange?: (value: string) => void;
@@ -316,6 +322,7 @@ export interface ExactIdFieldProps {
 
 /** Indexed single-row lookup with an Open action. */
 export function ExactIdField({
+  trim,
   label,
   value = "",
   onChange,
@@ -337,11 +344,12 @@ export function ExactIdField({
             aria-hidden="true"
           />
           <Input
+            trim={trim}
             value={value}
             placeholder={placeholder}
             spellCheck={false}
             className="h-8 rounded-r-none pl-8 text-xs"
-            onChange={(event) => onChange?.(event.target.value)}
+            onValueChange={(next) => onChange?.(next)}
             onKeyDown={(event) => {
               if (event.key === "Enter") {
                 submit();

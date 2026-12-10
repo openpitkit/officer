@@ -62,7 +62,7 @@ export function errMessage(err: unknown): string {
 /** Returns the currency code, or "-" when it is blank. */
 // eslint-disable-next-line react-refresh/only-export-components -- Shared helper.
 export function currencyText(currency: string): string {
-  return currency.trim() === "" ? "-" : currency;
+  return currency === "" ? "-" : currency;
 }
 
 /** The account's effective currency and the tier it comes from. */
@@ -96,7 +96,7 @@ export function BlockAccountDialog({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const trimmed = reason.trim();
+  const trimmed = reason;
 
   const submit = async () => {
     if (!account || trimmed.length === 0) return;
@@ -138,11 +138,12 @@ export function BlockAccountDialog({
             {t("blockAccount.reasonLabel")}
           </Label>
           <Textarea
+            trim={true}
             id="block-account-reason"
             value={reason}
             autoFocus
             placeholder={t("blockAccount.reasonPlaceholder")}
-            onChange={(e) => setReason(e.target.value)}
+            onValueChange={(next) => setReason(next)}
           />
         </div>
         {error && (
@@ -276,12 +277,12 @@ export function AccountCurrencyDialog({
     setBusy(true);
     setError(null);
     try {
-      await setAccountCurrency(account.code, currency.trim(), missingAsset);
+      await setAccountCurrency(account.code, currency, missingAsset);
       onDone();
     } catch (err) {
       if (
         missingAsset !== "reject" ||
-        !registration.ask(err, currency.trim(), () => void submit("create"))
+        !registration.ask(err, currency, () => void submit("create"))
       )
         setError(errMessage(err));
       setBusy(false);
@@ -333,6 +334,7 @@ export function AccountCurrencyDialog({
               {t("editCurrency.currencyLabel")}
             </Label>
             <Autocomplete
+              trim={true}
               id="account-currency"
               value={currency}
               onChange={setCurrency}

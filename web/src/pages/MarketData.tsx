@@ -430,8 +430,8 @@ function initialSettingsDraft(
   }
   if (type === OPENALGO_PROVIDER) {
     return {
-      url: settingString(settings, "url"),
-      wsUrl: settingString(settings, "wsUrl"),
+      url: settingString(settings, "url").trim(),
+      wsUrl: settingString(settings, "wsUrl").trim(),
       apiKey: "",
     };
   }
@@ -453,7 +453,7 @@ function providerSettingsReady(
   if (type === IB_PROVIDER) {
     const port = Number(draft.port);
     return (
-      draft.host?.trim() !== "" &&
+      draft.host !== "" &&
       Number.isInteger(port) &&
       port >= 1 &&
       port <= 65535 &&
@@ -462,29 +462,29 @@ function providerSettingsReady(
   }
   if (type === ALPACA_PROVIDER) {
     return (
-      (draft.apiKey?.trim() !== "" || hasSecret(instance, "apiKey")) &&
-      (draft.apiSecret?.trim() !== "" || hasSecret(instance, "apiSecret"))
+      (draft.apiKey !== "" || hasSecret(instance, "apiKey")) &&
+      (draft.apiSecret !== "" || hasSecret(instance, "apiSecret"))
     );
   }
   if (type === OANDA_PROVIDER) {
     return (
-      (draft.token?.trim() !== "" || hasSecret(instance, "token")) &&
-      draft.accountID?.trim() !== ""
+      (draft.token !== "" || hasSecret(instance, "token")) &&
+      draft.accountID !== ""
     );
   }
   if (type === FINNHUB_PROVIDER) {
-    return draft.token?.trim() !== "" || hasSecret(instance, "token");
+    return draft.token !== "" || hasSecret(instance, "token");
   }
   if (type === OPENALGO_PROVIDER) {
     return (
-      Boolean(draft.url?.trim()) &&
-      Boolean(draft.wsUrl?.trim()) &&
-      (Boolean(draft.apiKey?.trim()) ||
+      Boolean(draft.url) &&
+      Boolean(draft.wsUrl) &&
+      (Boolean(draft.apiKey) ||
         (hasSecret(instance, "apiKey") &&
           typeof instance?.settings?.url === "string" &&
           typeof instance.settings.wsUrl === "string" &&
-          draft.url?.trim() === instance.settings.url.trim() &&
-          draft.wsUrl?.trim() === instance.settings.wsUrl.trim()))
+          draft.url === instance.settings.url.trim() &&
+          draft.wsUrl === instance.settings.wsUrl.trim()))
     );
   }
   return true;
@@ -565,8 +565,8 @@ function providerTitle(instance: MarketDataInstance): string {
 }
 
 function instrumentPairKey(baseAsset: string, quoteAsset: string): string {
-  const base = baseAsset.trim().toUpperCase();
-  const quote = quoteAsset.trim().toUpperCase();
+  const base = baseAsset.toUpperCase();
+  const quote = quoteAsset.toUpperCase();
   return base && quote ? `${base}/${quote}` : "";
 }
 
@@ -849,7 +849,7 @@ function IBContractFields({
 }) {
   const { t } = useTranslation("marketData");
   const fields = ibSecTypeFields(contract.secType);
-  const currencyMissing = !contract.currency?.trim();
+  const currencyMissing = !contract.currency;
   const currencyErrorID = `${idPrefix}-currency-error`;
   return (
     <div className="grid gap-3 md:grid-cols-2">
@@ -877,12 +877,13 @@ function IBContractFields({
       <div className="flex flex-col gap-y-2">
         <Label htmlFor={`${idPrefix}-currency`}>{t("settings.currency")}</Label>
         <Input
+          trim={true}
           id={`${idPrefix}-currency`}
           value={contract.currency ?? ""}
           required
           aria-describedby={currencyMissing ? currencyErrorID : undefined}
           aria-invalid={currencyMissing}
-          onChange={(e) => onChange({ currency: e.target.value })}
+          onValueChange={(next) => onChange({ currency: next })}
           disabled={busy}
         />
         {currencyMissing && (
@@ -897,9 +898,10 @@ function IBContractFields({
             {t("settings.exchange")}
           </Label>
           <Input
+            trim={true}
             id={`${idPrefix}-exchange`}
             value={contract.exchange ?? ""}
-            onChange={(e) => onChange({ exchange: e.target.value })}
+            onValueChange={(next) => onChange({ exchange: next })}
             disabled={busy}
           />
         </div>
@@ -910,9 +912,10 @@ function IBContractFields({
             {t("settings.primaryExchange")}
           </Label>
           <Input
+            trim={true}
             id={`${idPrefix}-primary-exchange`}
             value={contract.primaryExchange ?? ""}
-            onChange={(e) => onChange({ primaryExchange: e.target.value })}
+            onValueChange={(next) => onChange({ primaryExchange: next })}
             disabled={busy}
           />
         </div>
@@ -923,10 +926,11 @@ function IBContractFields({
             {t("settings.lastTradeDate")}
           </Label>
           <Input
+            trim={true}
             id={`${idPrefix}-last-trade-date`}
             value={contract.lastTradeDateOrContractMonth ?? ""}
-            onChange={(e) =>
-              onChange({ lastTradeDateOrContractMonth: e.target.value })
+            onValueChange={(next) =>
+              onChange({ lastTradeDateOrContractMonth: next })
             }
             disabled={busy}
           />
@@ -992,9 +996,10 @@ function IBContractIdentityFields({
           {t("settings.contractSymbol")}
         </Label>
         <Input
+          trim={true}
           id={`${idPrefix}-symbol`}
           value={contract.symbol ?? ""}
-          onChange={(e) => onChange({ symbol: e.target.value })}
+          onValueChange={(next) => onChange({ symbol: next })}
           disabled={busy}
         />
       </div>
@@ -1013,9 +1018,10 @@ function IBContractIdentityFields({
           {t("settings.localSymbol")}
         </Label>
         <Input
+          trim={true}
           id={`${idPrefix}-local-symbol`}
           value={contract.localSymbol ?? ""}
-          onChange={(e) => onChange({ localSymbol: e.target.value })}
+          onValueChange={(next) => onChange({ localSymbol: next })}
           disabled={busy}
         />
       </div>
@@ -1024,9 +1030,10 @@ function IBContractIdentityFields({
           {t("settings.tradingClass")}
         </Label>
         <Input
+          trim={true}
           id={`${idPrefix}-trading-class`}
           value={contract.tradingClass ?? ""}
-          onChange={(e) => onChange({ tradingClass: e.target.value })}
+          onValueChange={(next) => onChange({ tradingClass: next })}
           disabled={busy}
         />
       </div>
@@ -1035,9 +1042,10 @@ function IBContractIdentityFields({
           {t("settings.multiplier")}
         </Label>
         <Input
+          trim={true}
           id={`${idPrefix}-multiplier`}
           value={contract.multiplier ?? ""}
-          onChange={(e) => onChange({ multiplier: e.target.value })}
+          onValueChange={(next) => onChange({ multiplier: next })}
           disabled={busy}
         />
       </div>
@@ -1110,9 +1118,10 @@ function ProviderSettingsFields({
           <div className="flex flex-col gap-y-2">
             <Label htmlFor="md-settings-host">{t("settings.host")}</Label>
             <Input
+              trim={true}
               id="md-settings-host"
               value={draft.host ?? ""}
-              onChange={(e) => set("host", e.target.value)}
+              onValueChange={(next) => set("host", next)}
               disabled={busy}
             />
           </div>
@@ -1187,6 +1196,7 @@ function ProviderSettingsFields({
         </Button>
         <div className="grid gap-3 md:grid-cols-2">
           <SecretInput
+            trim={true}
             id="md-settings-api-key"
             label={t("venues:settings.apiKey")}
             value={draft.apiKey ?? ""}
@@ -1195,6 +1205,7 @@ function ProviderSettingsFields({
             onChange={(value) => set("apiKey", value)}
           />
           <SecretInput
+            trim={true}
             id="md-settings-api-secret"
             label={t("venues:settings.apiSecret")}
             value={draft.apiSecret ?? ""}
@@ -1248,6 +1259,7 @@ function ProviderSettingsFields({
         </Button>
         <div className="grid gap-3 md:grid-cols-2">
           <SecretInput
+            trim={true}
             id="md-settings-token"
             label={t("settings.token")}
             value={draft.token ?? ""}
@@ -1260,9 +1272,10 @@ function ProviderSettingsFields({
               {t("settings.accountID")}
             </Label>
             <Input
+              trim={true}
               id="md-settings-account-id"
               value={draft.accountID ?? ""}
-              onChange={(e) => set("accountID", e.target.value)}
+              onValueChange={(next) => set("accountID", next)}
               disabled={busy}
             />
           </div>
@@ -1300,9 +1313,10 @@ function ProviderSettingsFields({
               {t("trading:settings.openalgo.url")}
             </Label>
             <Input
+              trim={true}
               id="md-settings-openalgo-url"
               value={draft.url}
-              onChange={(e) => set("url", e.target.value)}
+              onValueChange={(next) => set("url", next)}
               disabled={busy}
             />
           </div>
@@ -1311,13 +1325,15 @@ function ProviderSettingsFields({
               {t("trading:settings.openalgo.wsUrl")}
             </Label>
             <Input
+              trim={true}
               id="md-settings-openalgo-ws-url"
               value={draft.wsUrl}
-              onChange={(e) => set("wsUrl", e.target.value)}
+              onValueChange={(next) => set("wsUrl", next)}
               disabled={busy}
             />
           </div>
           <SecretInput
+            trim={true}
             id="md-settings-openalgo-api-key"
             label={t("venues:settings.apiKey")}
             value={draft.apiKey}
@@ -1344,6 +1360,7 @@ function ProviderSettingsFields({
           </a>
         </Button>
         <SecretInput
+          trim={true}
           id="md-settings-finnhub-token"
           label={t("settings.token")}
           value={draft.token ?? ""}
@@ -1412,7 +1429,7 @@ export function CreateInstanceDialog({
   const [settingsDraft, setSettingsDraft] = useState<ProviderSettingsDraft>(
     provider ? initialSettingsDraft(provider.type) : {},
   );
-  const normalizedLabel = draft.label.trim();
+  const normalizedLabel = draft.label;
   const labelTaken =
     normalizedLabel !== "" &&
     existingLabels.some(
@@ -1487,11 +1504,12 @@ export function CreateInstanceDialog({
               {t("venues:settings.label")}
             </Label>
             <Input
+              trim={true}
               id="md-create-label"
               value={draft.label}
               autoFocus
-              onChange={(e) =>
-                setDraft((prev) => ({ ...prev, label: e.target.value }))
+              onValueChange={(next) =>
+                setDraft((prev) => ({ ...prev, label: next }))
               }
               disabled={busy}
             />
@@ -1621,7 +1639,7 @@ export function InstanceSettingsDialog({
   const [settingsDraft, setSettingsDraft] = useState<ProviderSettingsDraft>(
     instance ? initialSettingsDraft(instance.provider, instance) : {},
   );
-  const normalizedLabel = draft.label.trim();
+  const normalizedLabel = draft.label;
   const labelTaken =
     normalizedLabel !== "" &&
     existingLabels.some(
@@ -1680,11 +1698,12 @@ export function InstanceSettingsDialog({
                 {t("venues:settings.label")}
               </Label>
               <Input
+                trim={true}
                 id="md-edit-label"
                 value={draft.label}
                 autoFocus
-                onChange={(e) =>
-                  setDraft((prev) => ({ ...prev, label: e.target.value }))
+                onValueChange={(next) =>
+                  setDraft((prev) => ({ ...prev, label: next }))
                 }
                 disabled={busy}
               />
@@ -1867,8 +1886,7 @@ export function InstanceCard({
   );
   const instrumentDraftValid = isInstrumentDraftValid(draft, isManual);
   const ibContractNumericValid = isIBContractNumericValid(contractDraft);
-  const ibContractValid =
-    ibContractNumericValid && !!contractDraft.currency?.trim();
+  const ibContractValid = ibContractNumericValid && !!contractDraft.currency;
 
   const resetDraft = () => {
     setDraft(emptyInstrument);
@@ -1898,7 +1916,7 @@ export function InstanceCard({
     if (!instrumentDraftValid || !ibContractValid) {
       return;
     }
-    const symbol = contractDraft.symbol?.trim() || draft.externalSymbol.trim();
+    const symbol = contractDraft.symbol || draft.externalSymbol;
     const contract: IBContract = { ...contractDraft, symbol };
     if (await onUpsertIBInstrument(instance, draft, contract)) {
       resetDraft();
@@ -2199,10 +2217,11 @@ export function InstanceCard({
                       {t("venues:instrument.externalSymbol")}
                     </Label>
                     <Input
+                      trim={true}
                       id={`md-add-${instance.id}-external`}
                       value={draft.externalSymbol}
-                      onChange={(e) => {
-                        const externalSymbol = e.target.value;
+                      onValueChange={(next) => {
+                        const externalSymbol = next;
                         setDraft((d) => ({ ...d, externalSymbol }));
                         setDraftVerify(null);
                       }}
@@ -2214,10 +2233,11 @@ export function InstanceCard({
                       {t("venues:instrument.baseAsset")}
                     </Label>
                     <Input
+                      trim={true}
                       id={`md-add-${instance.id}-base`}
                       value={draft.baseAsset}
-                      onChange={(e) =>
-                        setDraft((d) => ({ ...d, baseAsset: e.target.value }))
+                      onValueChange={(next) =>
+                        setDraft((d) => ({ ...d, baseAsset: next }))
                       }
                       disabled={busy}
                     />
@@ -2230,10 +2250,11 @@ export function InstanceCard({
                       <PairUsageWarning usages={draftPairUsages} />
                     </div>
                     <Input
+                      trim={true}
                       id={`md-add-${instance.id}-quote`}
                       value={draft.quoteAsset}
-                      onChange={(e) =>
-                        setDraft((d) => ({ ...d, quoteAsset: e.target.value }))
+                      onValueChange={(next) =>
+                        setDraft((d) => ({ ...d, quoteAsset: next }))
                       }
                       disabled={busy}
                     />
@@ -2636,11 +2657,11 @@ export function MarketData() {
     contract: IBContract,
   ) =>
     run(async () => {
-      const externalSymbol = draft.externalSymbol.trim();
+      const externalSymbol = draft.externalSymbol;
       const saved = await saveInstrument(instance.id, {
         externalSymbol,
-        baseAsset: draft.baseAsset.trim(),
-        quoteAsset: draft.quoteAsset.trim(),
+        baseAsset: draft.baseAsset,
+        quoteAsset: draft.quoteAsset,
         manualPrice: "",
         enabled: draft.enabled,
       });

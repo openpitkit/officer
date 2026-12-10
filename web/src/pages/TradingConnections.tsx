@@ -937,6 +937,7 @@ function ConnectionSettingFields({
             <Label htmlFor={fieldId}>{t(field.labelKey)}</Label>
             {field.kind === "text" ? (
               <Input
+                trim={true}
                 id={fieldId}
                 value={draft[field.key]}
                 placeholder={
@@ -944,9 +945,7 @@ function ConnectionSettingFields({
                 }
                 readOnly={existing && field.fixed}
                 aria-describedby={hint ? `${fieldId}-hint` : undefined}
-                onChange={(event) =>
-                  onChange({ [field.key]: event.target.value })
-                }
+                onValueChange={(next) => onChange({ [field.key]: next })}
                 disabled={busy}
               />
             ) : (
@@ -1008,6 +1007,7 @@ function CredentialField({
   if (!multiline) {
     return (
       <SecretInput
+        trim={true}
         id={id}
         label={label}
         value={value}
@@ -1023,9 +1023,10 @@ function CredentialField({
     <div className="flex flex-col gap-y-2">
       <Label htmlFor={id}>{label}</Label>
       <SecretTextarea
+        trim={true}
         id={id}
         value={value}
-        onChange={(event) => onChange(event.target.value)}
+        onValueChange={(next) => onChange(next)}
         disabled={disabled}
         required={required}
         placeholder={placeholder}
@@ -1088,13 +1089,13 @@ function AddTradingConnectionDialog({
   const errorBanner = useRef<HTMLDivElement>(null);
   const guide = TRADING_PROVIDER_GUIDES[provider.type];
   const ready =
-    label.trim() !== "" &&
+    label !== "" &&
     (siteProvider === null || site !== "") &&
     (settingFields !== undefined || fields !== undefined) &&
     (settingFields === undefined ||
       settingsReady(settingFields, settingDraft)) &&
     (fields === undefined ||
-      fields.every(({ key }) => credentialDraft[key].trim() !== ""));
+      fields.every(({ key }) => credentialDraft[key] !== ""));
 
   useEffect(() => {
     if (error !== "") errorBanner.current?.scrollIntoView({ block: "nearest" });
@@ -1111,13 +1112,13 @@ function AddTradingConnectionDialog({
       }
       if (fields) {
         for (const { key } of fields) {
-          credentials[key] = credentialDraft[key].trim();
+          credentials[key] = credentialDraft[key];
         }
       }
       if (siteProvider !== null) credentials.site = site;
       const connection = await createTradingConnection({
         provider: provider.type,
-        label: label.trim(),
+        label,
         mode,
         credentials,
         enabled: false,
@@ -1169,12 +1170,13 @@ function AddTradingConnectionDialog({
           <div className="flex flex-col gap-y-2">
             <Label htmlFor={`${id}-label`}>{tv("settings.label")}</Label>
             <Input
+              trim={true}
               id={`${id}-label`}
               value={label}
               autoFocus
               required
               disabled={busy}
-              onChange={(event) => setLabel(event.target.value)}
+              onValueChange={(next) => setLabel(next)}
             />
           </div>
           {provider.type !== "test" && (
@@ -1342,7 +1344,7 @@ function ConnectionSettingsDialog({
       settingFields
         ? settingFields.map(({ key }) => [
             key,
-            settingString(connection.settings, key),
+            settingString(connection.settings, key).trim(),
           ])
         : [],
     ),
@@ -1350,20 +1352,20 @@ function ConnectionSettingsDialog({
   const [settingDraft, setSettingDraft] = useState(initialSettings);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const labelChanged = label.trim() !== "" && label.trim() !== initialLabel;
+  const labelChanged = label !== "" && label !== initialLabel;
   const changed =
     (settingFields !== undefined || fields !== undefined) &&
     (settingFields === undefined ||
-      (label.trim() !== "" && settingsReady(settingFields, settingDraft))) &&
+      (label !== "" && settingsReady(settingFields, settingDraft))) &&
     (connection.provider !== "openalgo" ||
-      settingDraft.wsUrl.trim() === initialSettings.wsUrl.trim() ||
-      credentialDraft.apiKey.trim() !== "") &&
+      settingDraft.wsUrl === initialSettings.wsUrl ||
+      credentialDraft.apiKey !== "") &&
     (labelChanged ||
       siteChanged ||
       settingFields?.some(
         ({ key }) => settingDraft[key] !== initialSettings[key],
       ) ||
-      fields?.some(({ key }) => credentialDraft[key].trim() !== ""));
+      fields?.some(({ key }) => credentialDraft[key] !== ""));
 
   const submit = async () => {
     if (busy || !changed) return;
@@ -1371,7 +1373,7 @@ function ConnectionSettingsDialog({
       label?: string;
       credentials?: Record<string, string | number>;
     } = {};
-    if (labelChanged) body.label = label.trim();
+    if (labelChanged) body.label = label;
     const credentials: Record<string, string | number> = {};
     for (const field of settingFields ?? []) {
       if (settingDraft[field.key] !== initialSettings[field.key]) {
@@ -1380,7 +1382,7 @@ function ConnectionSettingsDialog({
     }
     if (fields) {
       for (const { key } of fields) {
-        const value = credentialDraft[key].trim();
+        const value = credentialDraft[key];
         if (value !== "") credentials[key] = value;
       }
     }
@@ -1430,10 +1432,11 @@ function ConnectionSettingsDialog({
           <div className="flex flex-col gap-y-2">
             <Label htmlFor={`${id}-label`}>{tv("settings.label")}</Label>
             <Input
+              trim={true}
               id={`${id}-label`}
               value={label}
               autoFocus
-              onChange={(event) => setLabel(event.target.value)}
+              onValueChange={(next) => setLabel(next)}
               disabled={busy}
             />
           </div>
@@ -1574,12 +1577,13 @@ function VenueAccountField({
     <div ref={inputRef} className="flex flex-col gap-y-2">
       <Label htmlFor={`${id}-venue-account`}>{tv("venueAccount")}</Label>
       <ClearableInput
+        trim={true}
         id={`${id}-venue-account`}
         onClear={() => setVenueAccount("")}
         clearLabel={tc("filters.clearField")}
         value={venueAccount}
         disabled={busy}
-        onChange={(event) => setVenueAccount(event.target.value)}
+        onValueChange={(next) => setVenueAccount(next)}
       />
     </div>
   );
@@ -1690,6 +1694,7 @@ function ConnectionAccessSection({
               )}
             </Label>
             <Autocomplete
+              trim={true}
               id={`${id}-subject`}
               value={subjectInput}
               suggestions={suggestions.codes}
@@ -1819,7 +1824,7 @@ function DefaultVenueAccountSection({
               setVenueAccount={setVenueAccount}
               inputRef={venueAccountInput}
             />
-            <Button type="submit" disabled={busy || venueAccount.trim() === ""}>
+            <Button type="submit" disabled={busy || venueAccount === ""}>
               {tc("actions.save")}
             </Button>
           </form>
@@ -1899,6 +1904,7 @@ function ConnectionFeeAccountSection({
             <div className="flex flex-col gap-y-2">
               <Label htmlFor={`${id}-fee-account`}>{t("fee.title")}</Label>
               <Autocomplete
+                trim={true}
                 ref={feeInput}
                 id={`${id}-fee-account`}
                 value={feeCode}
@@ -2033,7 +2039,7 @@ function ConnectionInstrumentsSection({
     api.verifyTradingSymbol(connection.id, symbol),
   );
   const verifySymbol = () => {
-    const symbol = draft.externalSymbol.trim();
+    const symbol = draft.externalSymbol;
     if (verifying || symbol === "") return;
     setVerification(null);
     void callVenue(
@@ -2048,15 +2054,13 @@ function ConnectionInstrumentsSection({
     );
   };
   const verdict =
-    verification?.symbol === draft.externalSymbol.trim()
+    verification?.symbol === draft.externalSymbol
       ? verification.result
-      : verifyError?.symbol === draft.externalSymbol.trim()
+      : verifyError?.symbol === draft.externalSymbol
         ? { failed: true as const }
         : null;
   const currentVerifyError =
-    verifyError?.symbol === draft.externalSymbol.trim()
-      ? verifyError.message
-      : "";
+    verifyError?.symbol === draft.externalSymbol ? verifyError.message : "";
   // As on a market-data feed, an asset code Officer cannot accept keeps the
   // add button disabled.
   const draftComplete = isInstrumentDraftFieldsValid(draft);
@@ -2070,9 +2074,9 @@ function ConnectionInstrumentsSection({
   const saveInstrument = async () => {
     if (busy || !draftComplete) return;
     const ok = await upsert({
-      externalSymbol: draft.externalSymbol.trim(),
-      baseAsset: draft.baseAsset.trim(),
-      quoteAsset: draft.quoteAsset.trim(),
+      externalSymbol: draft.externalSymbol,
+      baseAsset: draft.baseAsset,
+      quoteAsset: draft.quoteAsset,
       enabled: draft.enabled,
     });
     if (ok) {
@@ -2484,9 +2488,9 @@ function ConnectionTestPolicySection({
     if (busy || needsRead) return;
     setInvalidRule(null);
     for (const [index, rule] of rules.entries()) {
-      const field = !rule.mask.baseAsset.trim()
+      const field = !rule.mask.baseAsset
         ? "baseAsset"
-        : !rule.mask.quoteAsset.trim()
+        : !rule.mask.quoteAsset
           ? "quoteAsset"
           : rule.mode === "split" && rule.fills === undefined
             ? "fills"
@@ -2711,6 +2715,7 @@ function ConnectionTestPolicySection({
                         })}
                         <div className="grid gap-3 sm:grid-cols-2">
                           <AssetCodeField
+                            trim={true}
                             id={`${id}-${index}-base`}
                             label={t("testPolicy.baseAsset")}
                             disabled={busy}
@@ -2722,6 +2727,7 @@ function ConnectionTestPolicySection({
                             }
                           />
                           <AssetCodeField
+                            trim={true}
                             id={`${id}-${index}-quote`}
                             label={t("testPolicy.quoteAsset")}
                             disabled={busy}
@@ -3080,10 +3086,7 @@ function ConnectionCard({
   const feeInput = useRef<HTMLInputElement>(null);
   const venueAccountInput = useRef<HTMLDivElement>(null);
   const card = useRef<HTMLDivElement>(null);
-  const feeQuery = useDebouncedValue(
-    feeCode.trim(),
-    DEFAULT_SEARCH_DEBOUNCE_MS,
-  );
+  const feeQuery = useDebouncedValue(feeCode, DEFAULT_SEARCH_DEBOUNCE_MS);
   const { fetchAccounts, fetchAccountState } = api;
 
   useEffect(() => {
@@ -3200,8 +3203,8 @@ function ConnectionCard({
   const { showsAccounts } = accountScope();
   // Hidden accounts leave no fee-account section to send the operator to.
   const showsFeeAccount = showsAccounts && provider.unlinkedFees;
-  const subjectCode = subjectInput.trim();
-  const feeAccountCode = feeCode.trim();
+  const subjectCode = subjectInput;
+  const feeAccountCode = feeCode;
   // A group is refused whatever its code, so its reason shows before typing.
   // Hidden accounts grant nothing from the panel: the server writes the
   // default account's grant, or the venue account field saves it.
@@ -3282,7 +3285,7 @@ function ConnectionCard({
   };
   const grant = async (subject: TradingAccessSubject) => {
     if (busy) return;
-    const venueAccountCode = venueAccount.trim();
+    const venueAccountCode = venueAccount;
     const body =
       provider.venueAccounts && venueAccountCode !== ""
         ? { ...subject, venueAccount: venueAccountCode }

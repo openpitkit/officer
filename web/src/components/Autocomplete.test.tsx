@@ -36,6 +36,7 @@ function Harness({
   const [value, setValue] = useState(initial);
   return (
     <Autocomplete
+      trim={true}
       aria-label="dictionary field"
       value={value}
       onChange={setValue}

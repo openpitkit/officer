@@ -160,6 +160,7 @@ export function Segmented<Value extends string = string>({
 }
 
 export interface TextFilterProps {
+  trim: boolean;
   operator?: string;
   /** Localized operator options forwarded to the inner select. */
   operators?: OperatorOption[];
@@ -182,6 +183,7 @@ export interface TextFilterProps {
 
 /** Operator + value for a text column. */
 export function TextFilter({
+  trim,
   operator = "contains",
   operators,
   value = "",
@@ -213,12 +215,13 @@ export function TextFilter({
         style={fluid ? undefined : { width: inputWidth }}
       >
         <Input
+          trim={trim}
           value={value}
           placeholder={placeholder}
           title={title}
           spellCheck={false}
           className={cn("h-8 text-xs", clearable && "pr-7")}
-          onChange={(event) => onValueChange?.(event.target.value)}
+          onValueChange={(next) => onValueChange?.(next)}
         />
         {clearable && (
           <ClearInlineButton label={clearLabel} onClick={() => onClear?.()} />
@@ -393,6 +396,7 @@ export function DateTimeField({
   return (
     <span className={cn("relative block min-w-0", className)} style={style}>
       <Input
+        trim={false}
         ref={inputRef}
         type="datetime-local"
         id={id}

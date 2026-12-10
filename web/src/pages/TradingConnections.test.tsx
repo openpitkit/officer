@@ -5179,12 +5179,8 @@ describe("OpenAlgo trading connections", () => {
       target: { value: " ws://openalgo.local:8765 " },
     });
     const save = dialog.getByRole("button", { name: "Save" });
-    expect(save).toBeEnabled();
-    await user.click(save);
-    expect(api.updateTradingConnectionSettings).toHaveBeenCalledExactlyOnceWith(
-      "openalgo-1",
-      { credentials: { wsUrl: "ws://openalgo.local:8765" } },
-    );
+    expect(save).toBeDisabled();
+    expect(api.updateTradingConnectionSettings).not.toHaveBeenCalled();
   });
 
   it("updates a non-empty key and label without sending either unchanged address", async () => {
@@ -6489,13 +6485,14 @@ describe("Coinbase trading connections", () => {
     expect(pem).toHaveAttribute("rows", "5");
     expect(pem).toHaveClass("font-mono");
     expect(pem).toBeRequired();
-    // Both secrets start masked; each Show reveals only its own field.
-    expect(pem).toHaveClass("[-webkit-text-security:disc]");
+    fireEvent.change(pem, { target: { value: privateKey } });
+    expect(dialog.getByText("*".repeat(16))).toBeInTheDocument();
     const [showKeyId, showSecret] = dialog.getAllByRole("button", {
       name: "Show",
     });
     await user.click(showSecret);
-    expect(pem).not.toHaveClass("[-webkit-text-security:disc]");
+    expect(dialog.queryByText("*".repeat(16))).not.toBeInTheDocument();
+    expect(pem).toHaveValue(privateKey);
     expect(keyId).toHaveAttribute("type", "password");
     await user.click(showKeyId);
     expect(keyId).toHaveAttribute("type", "text");
@@ -6504,7 +6501,8 @@ describe("Coinbase trading connections", () => {
       await user.click(hide);
     }
     expect(keyId).toHaveAttribute("type", "password");
-    expect(pem).toHaveClass("[-webkit-text-security:disc]");
+    expect(dialog.getByText("*".repeat(16))).toBeInTheDocument();
+    await user.clear(pem);
     const create = dialog.getByRole("button", { name: "Create" });
     expect(create).toBeDisabled();
     await user.type(keyId, "  organizations/org/apiKeys/key  ");

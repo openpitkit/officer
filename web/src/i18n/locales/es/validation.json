@@ -55,6 +55,13 @@
     "ruleModeInvalid": "Seleccione un modo de barrera"
   },
   "password": {
-    "mismatch": "Las contraseñas no coinciden."
+    "mismatch": "Las contraseñas no coinciden.",
+    "min_length": "Demasiado corta: {{length}} de {{min}} caracteres.",
+    "max_length": "Demasiado larga: {{length}} caracteres, como máximo {{max}}.",
+    "letter": "Incluye una letra.",
+    "digit": "Incluye un dígito.",
+    "whitespace": "No se admiten espacios en blanco.",
+    "sequence": "Evita repetir un carácter o usar una secuencia simple.",
+    "identity": "No incluyas tu usuario ni tu correo electrónico."
   }
 }

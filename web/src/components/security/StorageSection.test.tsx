@@ -48,7 +48,7 @@ const AGENT_TOKEN =
 const API_TOKEN = "pit_api_Lm4Ts9Qa2Xc7Vn1Bk6Hd3Wy8Pe5Rz0Gu2Jf7Os4Ni9w";
 const NEW_AGENT_TOKEN =
   "pit_officer_mcp_Hx4Wq7Lc2Tn9Pb1Kd6Rs3Vy8Fm5Gz0Ju2Ne7Oa4Ui9Q";
-const DOTS = "•".repeat(14);
+const DOTS = "*".repeat(16);
 const EXPOSED_TITLE =
   "Secrets stored before the master key was set must be considered exposed";
 const GUIDE_LEAD = "Do this in a terminal on this computer";
@@ -393,9 +393,7 @@ describe("StorageSection", () => {
     );
 
     expect(
-      await within(row("Agent token · MCP")).findByText(
-        `pit_officer_mcp_Hx4W${DOTS}Ui9Q`,
-      ),
+      await within(row("Agent token · MCP")).findByText(DOTS),
     ).toBeInTheDocument();
     expect(
       fetchMock.mock.calls.filter(

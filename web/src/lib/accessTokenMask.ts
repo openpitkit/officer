@@ -22,7 +22,7 @@ import {
 } from "@/api/access";
 
 /**
- * The prefix, the body's first and last four characters, dots between.
+ * A constant mask that reveals no part of the token.
  *
  * @throws Error for a token that carries none of its kind's prefixes, which
  * the token decoder never lets through.
@@ -34,6 +34,5 @@ export function maskAccessToken(kind: AccessTokenKind, token: string): string {
       `${kind} token carries none of ${ACCESS_TOKEN_PREFIXES[kind].join(", ")}`,
     );
   }
-  const body = token.slice(prefix.length);
-  return `${prefix}${body.slice(0, 4)}${"•".repeat(14)}${body.slice(-4)}`;
+  return "*".repeat(16);
 }

@@ -28,9 +28,6 @@ import { useTranslation } from "react-i18next";
 
 import {
   isAccessModeConflict,
-  PASSWORD_MAX_LENGTH,
-  PASSWORD_MIN_LENGTH,
-  passwordLengthAllowed,
   requestRecoveryCode,
   resetPassword,
   type RecoveryCodeState,
@@ -39,6 +36,7 @@ import { errMessage } from "@/components/AccountDialogs";
 import { AuthScreen } from "@/components/AuthScreen";
 import { CopyableSnippet } from "@/components/CopyableSnippet";
 import { ErrorBanner } from "@/components/PageStates";
+import { passwordIssues } from "@/framework/password";
 import { PasswordPairFields } from "@/components/PasswordPairFields";
 import { TextField } from "@/components/TextField";
 import { Button } from "@/components/ui/button";
@@ -190,7 +188,7 @@ function PasswordResetStep({
   const [error, setError] = useState<string | null>(null);
 
   const codeMissing = code === "";
-  const lengthRefused = !passwordLengthAllowed(password);
+  const passwordRefused = passwordIssues(password).length !== 0;
   const mismatched = password !== repeat;
 
   // Commits a refusal, then moves the focus to the refused field, so the
@@ -214,10 +212,10 @@ function PasswordResetStep({
     setCodeError(undefined);
     setPasswordError(undefined);
     setError(null);
-    if (codeMissing || lengthRefused || mismatched) {
+    if (codeMissing || passwordRefused || mismatched) {
       const field = codeMissing
         ? codeField
-        : lengthRefused
+        : passwordRefused
           ? passwordField
           : repeatField;
       refuse(field, () => setChecking(true));
@@ -258,6 +256,7 @@ function PasswordResetStep({
         }}
       >
         <TextField
+          trim={true}
           ref={codeField}
           id="recovery-code"
           type="text"
@@ -273,18 +272,13 @@ function PasswordResetStep({
           onChange={setCode}
         />
         <PasswordPairFields
+          check={checking}
           password={{
             ref: passwordField,
             id: "recovery-password",
             label: t("recovery.reset.password"),
             value: password,
-            error:
-              checking && lengthRefused
-                ? t("recovery.reset.length", {
-                    min: PASSWORD_MIN_LENGTH,
-                    max: PASSWORD_MAX_LENGTH,
-                  })
-                : passwordError,
+            error: passwordError,
             onChange: setPassword,
           }}
           repeat={{

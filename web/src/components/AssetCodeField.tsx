@@ -26,12 +26,14 @@ import { useAssetCodeSuggestions } from "@/lib/useAssetCodeSuggestions";
  * Uses the framework's ApiClientProvider for asset suggestions.
  */
 export function AssetCodeField({
+  trim,
   id,
   label,
   value,
   onChange,
   disabled,
 }: {
+  trim: boolean;
   id: string;
   label: string;
   value: string;
@@ -44,6 +46,7 @@ export function AssetCodeField({
     <div className="flex flex-col gap-y-2">
       <Label htmlFor={id}>{label}</Label>
       <Autocomplete
+        trim={trim}
         id={id}
         value={value}
         onChange={onChange}

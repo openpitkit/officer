@@ -571,12 +571,12 @@ export function Audit() {
 
   const auditFilter = useMemo<AuditFilter>(
     () => ({
-      id: appliedExternalId.trim() || undefined,
-      account: debouncedAccount.trim() || undefined,
-      asset: debouncedAsset.trim() || undefined,
-      group: debouncedGroup.trim() || undefined,
-      actor: debouncedActor.trim() || undefined,
-      actorMatch: debouncedActor.trim() ? "contains" : undefined,
+      id: appliedExternalId || undefined,
+      account: debouncedAccount || undefined,
+      asset: debouncedAsset || undefined,
+      group: debouncedGroup || undefined,
+      actor: debouncedActor || undefined,
+      actorMatch: debouncedActor ? "contains" : undefined,
       source: source || undefined,
       category: actionRequest.category,
       actions: actionRequest.actions,
@@ -620,21 +620,21 @@ export function Audit() {
   // only when the operator has narrowed to a custom subset.
   const shareHref = useMemo(() => {
     const query = new URLSearchParams();
-    const externalIdValue = appliedExternalId.trim();
+    const externalIdValue = appliedExternalId;
     if (externalIdValue !== "") {
       query.set("id", externalIdValue);
     }
-    if (account.trim() !== "") {
-      query.set("account", account.trim());
+    if (account !== "") {
+      query.set("account", account);
     }
-    if (actor.trim() !== "") {
-      query.set("actor", actor.trim());
+    if (actor !== "") {
+      query.set("actor", actor);
     }
-    if (asset.trim() !== "") {
-      query.set("asset", asset.trim());
+    if (asset !== "") {
+      query.set("asset", asset);
     }
-    if (group.trim() !== "") {
-      query.set("group", group.trim());
+    if (group !== "") {
+      query.set("group", group);
     }
     if (source !== "") {
       query.set("source", source);
@@ -724,6 +724,7 @@ export function Audit() {
               <>
                 {showsAccounts && (
                   <OnlineFilterField
+                    trim={true}
                     label={tc("fields.account")}
                     value={account}
                     onChange={(value) => {
@@ -742,7 +743,7 @@ export function Audit() {
                     }}
                     clearLabel={tc("filters.clearField")}
                     placeholder={t("filter.account.placeholder")}
-                    loading={load.state === "loading" && account.trim() !== ""}
+                    loading={load.state === "loading" && account !== ""}
                     searchingLabel={tc("filters.onlineLoading", {
                       field: tc("fields.account"),
                     })}
@@ -750,6 +751,7 @@ export function Audit() {
                   />
                 )}
                 <OnlineFilterField
+                  trim={true}
                   label={tc("fields.asset")}
                   value={asset}
                   onChange={(value) => {
@@ -762,13 +764,14 @@ export function Audit() {
                   }}
                   clearLabel={tc("filters.clearField")}
                   placeholder={t("filter.asset.placeholder")}
-                  loading={load.state === "loading" && asset.trim() !== ""}
+                  loading={load.state === "loading" && asset !== ""}
                   searchingLabel={tc("filters.onlineLoading", {
                     field: tc("fields.asset"),
                   })}
                 />
                 {showsAccounts && (
                   <OnlineFilterField
+                    trim={true}
                     label={tc("fields.group")}
                     value={group}
                     onChange={(value) => {
@@ -781,13 +784,14 @@ export function Audit() {
                     }}
                     clearLabel={tc("filters.clearField")}
                     placeholder={t("filter.group.placeholder")}
-                    loading={load.state === "loading" && group.trim() !== ""}
+                    loading={load.state === "loading" && group !== ""}
                     searchingLabel={tc("filters.onlineLoading", {
                       field: tc("fields.group"),
                     })}
                   />
                 )}
                 <OnlineFilterField
+                  trim={true}
                   label={t("table.actor")}
                   value={actor}
                   onChange={(value) => {
@@ -800,7 +804,7 @@ export function Audit() {
                   }}
                   clearLabel={tc("filters.clearField")}
                   placeholder={t("table.actor")}
-                  loading={load.state === "loading" && actor.trim() !== ""}
+                  loading={load.state === "loading" && actor !== ""}
                   searchingLabel={tc("filters.onlineLoading", {
                     field: t("table.actor"),
                   })}
@@ -861,6 +865,7 @@ export function Audit() {
                   />
                 </div>
                 <ExactIdField
+                  trim={true}
                   label={tc("exactLookup.label")}
                   value={externalId}
                   placeholder={tc("exactLookup.placeholder", {

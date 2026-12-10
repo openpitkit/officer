@@ -192,9 +192,7 @@
       "new": "Nova senha do painel",
       "repeat": "Repita a nova senha",
       "generate": "Gerar",
-      "hint": "No mínimo {{min}} caracteres. Guarde-a no seu gerenciador de senhas.",
-      "tooShort": "Curta demais: {{length}} de {{min}} caracteres.",
-      "tooLong": "Longa demais: {{length}} caracteres, no máximo {{max}}."
+      "hint": "No mínimo {{min}} caracteres, com uma letra e um dígito. Sem espaços."
     },
     "facts": {
       "session": "O painel pede a senha uma vez por navegador e mantém a sessão iniciada por até 30 dias. Uma semana sem acessos, ou sair da sessão, encerra a sessão.",

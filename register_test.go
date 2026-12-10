@@ -2486,7 +2486,7 @@ func TestRegisterFirstRun(t *testing.T) {
 			if mode == "open" {
 				accesstest.CompleteOpen(t, handler, accounts, false)
 			} else {
-				cookie = accesstest.CompleteToken(t, handler, accounts, "first run test password")
+				cookie = accesstest.CompleteToken(t, handler, accounts, "first-run-test-7password")
 				if !cookie.HttpOnly || cookie.SameSite != http.SameSiteStrictMode || cookie.Path != "/" {
 					t.Fatal("setup completion issued a session cookie without the panel protections")
 				}

@@ -192,25 +192,6 @@ export async function resetPassword(
   });
 }
 
-/** The fewest characters a panel password may have. */
-export const PASSWORD_MIN_LENGTH = 8;
-/** The most characters a panel password may have. */
-export const PASSWORD_MAX_LENGTH = 256;
-
-/**
- * The length of a panel password as Officer counts it: in Unicode code
- * points, so a character outside the Basic Multilingual Plane counts once.
- */
-export function passwordLength(password: string): number {
-  return Array.from(password).length;
-}
-
-/** Whether Officer accepts the length of `password` for a panel password. */
-export function passwordLengthAllowed(password: string): boolean {
-  const length = passwordLength(password);
-  return length >= PASSWORD_MIN_LENGTH && length <= PASSWORD_MAX_LENGTH;
-}
-
 /** The answer of `GET /access`. */
 export type AccessState =
   | {

@@ -92,6 +92,15 @@ export {
 } from "../components/DependentsDeleteDialog";
 export { AuthScreen } from "../components/AuthScreen";
 export { StandaloneTopBar } from "../components/StandaloneTopBar";
+export { PasswordPairFields } from "../components/PasswordPairFields";
+export { SecretInput } from "../components/SecretInput";
+export { SecretTextarea } from "../components/SecretTextarea";
+export {
+  passwordIssues,
+  type PasswordIssue,
+  PASSWORD_MIN_LENGTH,
+  PASSWORD_MAX_LENGTH,
+} from "./password";
 export { TextField } from "../components/TextField";
 export { AssetCodeField } from "../components/AssetCodeField";
 export {

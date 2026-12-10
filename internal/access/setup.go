@@ -123,7 +123,7 @@ func (s *Service) CompleteSetup(
 			)
 		}
 	case ModeToken:
-		if err := validatePassword(password); err != nil {
+		if err := domain.ValidateNewPassword(password); err != nil {
 			return "", err
 		}
 	default:

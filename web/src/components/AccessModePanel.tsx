@@ -28,13 +28,8 @@ import {
 import { useId, useState, type Ref } from "react";
 import { Trans, useTranslation } from "react-i18next";
 
-import {
-  PASSWORD_MAX_LENGTH,
-  PASSWORD_MIN_LENGTH,
-  passwordLength,
-  passwordLengthAllowed,
-  type AccessMode,
-} from "@/api/access";
+import type { AccessMode } from "@/api/access";
+import { PASSWORD_MIN_LENGTH, passwordIssues } from "@/framework/password";
 import {
   Acknowledgement,
   type AcknowledgementState,
@@ -56,7 +51,7 @@ const GROUP_LENGTH = 4;
  * A password of 20 random base32 characters in groups of four, such as
  * `7KQ4-MZ2P-X9RD-8VNW-C3TJ`.
  */
-function generatePassword(): string {
+function passwordCandidate(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(GENERATED_LENGTH));
   // 256 is a multiple of the alphabet's 32 characters, so the low five bits
   // of a random byte pick every character with the same chance.
@@ -66,6 +61,13 @@ function generatePassword(): string {
     groups.push(characters.slice(start, start + GROUP_LENGTH).join(""));
   }
   return groups.join("-");
+}
+
+function generatePassword(): string {
+  let candidate = passwordCandidate();
+  while (passwordIssues(candidate).length !== 0)
+    candidate = passwordCandidate();
+  return candidate;
 }
 
 /** Commands named in the boundary sentence, kept out of the catalogs. */
@@ -135,22 +137,16 @@ export function NewPasswordFields({
     setPassword(nextPassword);
     setRepeat(nextRepeat);
     onPasswordChange(
-      passwordLengthAllowed(nextPassword) && nextPassword === nextRepeat
+      passwordIssues(nextPassword).length === 0 && nextPassword === nextRepeat
         ? nextPassword
         : null,
     );
   };
 
-  const length = passwordLength(password);
-  const lengthAllowed = passwordLengthAllowed(password);
-  const lengthReason =
-    password === "" || lengthAllowed
-      ? undefined
-      : length < PASSWORD_MIN_LENGTH
-        ? t("access.password.tooShort", { length, min: PASSWORD_MIN_LENGTH })
-        : t("access.password.tooLong", { length, max: PASSWORD_MAX_LENGTH });
   const mismatch =
-    lengthAllowed && repeat !== "" && repeat !== password
+    passwordIssues(password).length === 0 &&
+    repeat !== "" &&
+    repeat !== password
       ? t("validation:password.mismatch")
       : undefined;
 
@@ -162,7 +158,7 @@ export function NewPasswordFields({
           id: `${id}-password`,
           label: t("access.password.new"),
           value: password,
-          error: password === "" && repeat === "" ? error : lengthReason,
+          error: password === "" && repeat === "" ? error : undefined,
           onChange: (value) => change(value, repeat),
         }}
         repeat={{

@@ -17,6 +17,7 @@
 
 import type { InputHTMLAttributes, ReactNode, Ref } from "react";
 
+import { SecretMask } from "@/components/SecretMask";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
@@ -24,6 +25,7 @@ import { cn } from "@/lib/utils";
 /** A labelled text or password field with an optional error under it. */
 export function TextField({
   ref,
+  trim,
   id,
   label,
   type,
@@ -39,6 +41,7 @@ export function TextField({
 }: {
   /** The input element, for a caller that moves the focus to it. */
   ref?: Ref<HTMLInputElement>;
+  trim: boolean;
   id: string;
   label: string;
   type: "text" | "password";
@@ -61,7 +64,7 @@ export function TextField({
   action?: ReactNode;
 }) {
   const errorId = `${id}-error`;
-  const input = (
+  const field = (
     <Input
       ref={ref}
       id={id}
@@ -78,11 +81,20 @@ export function TextField({
         action !== undefined && "min-w-0 flex-1",
         error !== undefined && "border-[var(--danger)]",
       )}
-      onChange={(e) => onChange(e.target.value)}
+      trim={trim}
+      onValueChange={onChange}
       disabled={disabled}
       required={required}
     />
   );
+  const input =
+    type === "password" || verbatim ? (
+      <SecretMask masked={type === "password" && value !== ""}>
+        {field}
+      </SecretMask>
+    ) : (
+      field
+    );
   return (
     <div className="flex flex-col gap-y-2">
       <Label htmlFor={id}>{label}</Label>

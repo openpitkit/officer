@@ -42,12 +42,12 @@ const AGENT_TOKEN =
   "pit_officer_mcp_Q2x7bWv9R1t4YzK8pN3sJd6HfL0aEu5cXg2iTo7Vr4w";
 const API_TOKEN = "pit_api_Lm4Ts9Qa2Xc7Vn1Bk6Hd3Wy8Pe5Rz0Gu2Jf7Os4Ni9w";
 const NEW_API_TOKEN = "pit_api_Rb3Ny8Kq1Wd6Tm4Hx9Lc2Vp7Gz5Fs0Je3Ua8Ok1Mi6Q";
-const DOTS = "•".repeat(14);
+const DOTS = "*".repeat(16);
 // Letters and hyphens only: a URL never percent-encodes them, so a password
 // that reached the URL would show there as written.
 const CURRENT = "the-panel-password-in-force";
-const NEW_PASSWORD = "a-new-panel-password";
-const REFUSAL = "password must be at least 8 characters";
+const NEW_PASSWORD = "a-new-panel-password-8";
+const REFUSAL = "password must be at least 12 characters";
 
 function tokenRoutes(routes: Record<string, Route> = {}) {
   return {
@@ -298,11 +298,9 @@ describe("AccessSection", () => {
       expect(
         within(sessions).getByRole("button", { name: "Log out everywhere" }),
       ).toBeInTheDocument();
+      expect(within(agent).getByText(DOTS)).toBeInTheDocument();
       expect(
-        within(agent).getByText(`pit_officer_mcp_Q2x7${DOTS}Vr4w`),
-      ).toBeInTheDocument();
-      expect(
-        within(row("API token · REST")).getByText(`pit_api_Lm4T${DOTS}Ni9w`),
+        within(row("API token · REST")).getByText(DOTS),
       ).toBeInTheDocument();
       expect(document.body.innerHTML).not.toContain(AGENT_TOKEN);
       expect(document.body.innerHTML).not.toContain(API_TOKEN);
@@ -368,13 +366,13 @@ describe("AccessSection", () => {
         }),
       );
 
+      expect(await within(apiRow).findByText(DOTS)).toBeInTheDocument();
       expect(
-        await within(apiRow).findByText(`pit_api_Rb3N${DOTS}Mi6Q`),
+        within(row("Agent token · MCP")).getByText(DOTS),
       ).toBeInTheDocument();
+      await user.click(within(apiRow).getByRole("button", { name: "Show" }));
       expect(
-        within(row("Agent token · MCP")).getByText(
-          `pit_officer_mcp_Q2x7${DOTS}Vr4w`,
-        ),
+        await within(apiRow).findByText(NEW_API_TOKEN),
       ).toBeInTheDocument();
       expect(requests(fetchMock)).toContain(
         `POST ${API}/access/tokens/api/regenerate`,

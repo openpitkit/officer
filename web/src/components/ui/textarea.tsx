@@ -19,22 +19,37 @@ import { forwardRef, type TextareaHTMLAttributes } from "react";
 
 import { cn } from "@/lib/utils";
 
+import { useTextDraft } from "./useTextDraft";
+
 const Textarea = forwardRef<
   HTMLTextAreaElement,
-  TextareaHTMLAttributes<HTMLTextAreaElement>
->(({ className, ...props }, ref) => (
-  <textarea
-    ref={ref}
-    className={cn(
-      "flex min-h-[var(--dens-textarea-min-h)] w-full rounded-card border border-border bg-surface-2 px-[var(--dens-field-px)] py-2 text-[length:var(--dens-field-fz)] text-text",
-      "placeholder:text-muted focus-visible:border-border-hover focus-visible:outline-hidden",
-      "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bg",
-      "disabled:cursor-not-allowed disabled:opacity-50",
-      className,
-    )}
-    {...props}
-  />
-));
+  Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "onChange" | "value"> & {
+    trim: boolean;
+    value: string;
+    onValueChange: (value: string) => void;
+  }
+>(({ className, trim, value, onValueChange, onBlur, ...props }, ref) => {
+  const draft = useTextDraft(value, trim, onValueChange);
+  return (
+    <textarea
+      ref={ref}
+      value={draft.value}
+      onChange={(event) => draft.change(event.target.value)}
+      onBlur={(event) => {
+        draft.finish();
+        onBlur?.(event);
+      }}
+      className={cn(
+        "flex min-h-[var(--dens-textarea-min-h)] w-full rounded-card border border-border bg-surface-2 px-[var(--dens-field-px)] py-2 text-[length:var(--dens-field-fz)] text-text",
+        "placeholder:text-muted focus-visible:border-border-hover focus-visible:outline-hidden",
+        "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bg",
+        "disabled:cursor-not-allowed disabled:opacity-50",
+        className,
+      )}
+      {...props}
+    />
+  );
+});
 Textarea.displayName = "Textarea";
 
 export { Textarea };

@@ -147,11 +147,13 @@ function UrlFilterHarness() {
         }
       >
         <OnlineFilterField
+          trim={true}
           label="Account"
           value={account}
           onChange={(value) => update("account", value)}
         />
         <OnlineFilterField
+          trim={true}
           label="Group"
           value={group}
           onChange={(value) => update("group", value)}
@@ -246,6 +248,7 @@ describe("data controls", () => {
 
     const { rerender } = render(
       <OnlineFilterField
+        trim={true}
         label="Account"
         value=""
         globalToggle={{
@@ -265,6 +268,7 @@ describe("data controls", () => {
 
     rerender(
       <AutocompleteFilterField
+        trim={true}
         ariaLabel="Account"
         value="ACC-1"
         globalToggle={{

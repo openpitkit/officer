@@ -132,6 +132,7 @@ export const NumberStepper = forwardRef<HTMLInputElement, NumberStepperProps>(
     return (
       <div className={cn("relative", className)}>
         <Input
+          trim={false}
           ref={(node) => {
             inputRef.current = node;
             assignRef(ref, node);

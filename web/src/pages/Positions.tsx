@@ -248,7 +248,7 @@ function DenominatedAmount({
   if (!value || value.trim() === "") {
     return <span className="text-muted-lt">-</span>;
   }
-  const unit = currency.trim();
+  const unit = currency;
   return (
     <span className="inline-flex items-baseline justify-end gap-1">
       <span>{formatDecimal(value, { signed })}</span>
@@ -592,7 +592,7 @@ function needsCurrency(
   denominated: boolean,
   draft: BalanceRangeDraft,
 ): boolean {
-  return denominated && hasActiveRange(draft) && draft.currency.trim() === "";
+  return denominated && hasActiveRange(draft) && draft.currency === "";
 }
 
 /** Seed the balance range drafts from URL params so a shared link restores the
@@ -664,8 +664,8 @@ function appendBalanceRanges(
     if (draft.max.trim() !== "") {
       query.set(`${key}Max`, draft.max.trim());
     }
-    if (isDenominatedRangeKey(key) && draft.currency.trim() !== "") {
-      query.set(`${key}Currency`, draft.currency.trim());
+    if (isDenominatedRangeKey(key) && draft.currency !== "") {
+      query.set(`${key}Currency`, draft.currency);
     }
   }
   const updated = ranges.updatedAt;
@@ -708,7 +708,7 @@ function addBalanceRange(
   const target = filter as Record<string, string | undefined>;
   const min = rangeValue(draft.min);
   const max = rangeValue(draft.max);
-  const currency = draft.currency.trim();
+  const currency = draft.currency;
   if (draft.mode === "all") {
     return;
   }
@@ -776,7 +776,7 @@ function rangeChipValue(
 ): string {
   const from = min.trim();
   const to = max.trim();
-  const unit = currency.trim();
+  const unit = currency;
   const parts =
     mode === "between"
       ? [operator, from, to]
@@ -912,6 +912,7 @@ function PositionRangeFilter({
             </Label>
             <div className="min-w-0 flex-1">
               <Autocomplete
+                trim={true}
                 id={currencyFieldId}
                 value={draft.currency}
                 spellCheck={false}
@@ -1457,8 +1458,8 @@ function AdjustmentPanel({
     [assetSuggestions, localAssetSuggestionResult.codes],
   );
 
-  const trimAccount = account.trim();
-  const trimAsset = asset.trim();
+  const trimAccount = account;
+  const trimAsset = asset;
   const amountFields = [
     { current: balance?.available, field: available },
     { current: balance?.held, field: held },
@@ -1715,6 +1716,7 @@ function AdjustmentPanel({
                 {t("dialog.fields.account")}
               </Label>
               <Autocomplete
+                trim={true}
                 id="adjust-panel-account"
                 value={account}
                 spellCheck={false}
@@ -1732,6 +1734,7 @@ function AdjustmentPanel({
               {t("dialog.fields.asset")}
             </Label>
             <Autocomplete
+              trim={true}
               id="adjust-panel-asset"
               value={asset}
               spellCheck={false}
@@ -2904,8 +2907,8 @@ function AdjustDialog({
     missingAccount: MissingAccountPolicy = "reject",
     missingAsset: MissingAssetPolicy = "reject",
   ) => {
-    const trimAccount = account.trim();
-    const trimAsset = asset.trim();
+    const trimAccount = account;
+    const trimAsset = asset;
     if (!trimAccount) {
       setError(t("dialog.error.accountRequired"));
       return;
@@ -3008,6 +3011,7 @@ function AdjustDialog({
                     {t("dialog.fields.account")}
                   </Label>
                   <Autocomplete
+                    trim={true}
                     id="adj-account"
                     value={account}
                     spellCheck={false}
@@ -3023,6 +3027,7 @@ function AdjustDialog({
               <div className="flex flex-col gap-y-1.5">
                 <Label htmlFor="adj-asset">{t("dialog.fields.asset")}</Label>
                 <Autocomplete
+                  trim={true}
                   id="adj-asset"
                   value={asset}
                   spellCheck={false}
@@ -3608,11 +3613,11 @@ export function Positions() {
   >(undefined);
 
   const deferredAccountDraft = useDebouncedValue(
-    accountDraft.trim(),
+    accountDraft,
     DEFAULT_SEARCH_DEBOUNCE_MS,
   );
   const deferredGroupDraft = useDebouncedValue(
-    groupDraft.trim(),
+    groupDraft,
     DEFAULT_SEARCH_DEBOUNCE_MS,
   );
   const deferredAccount = accountFilter;
@@ -3690,7 +3695,7 @@ export function Positions() {
           ? { atMode: historyAtMode, atMin: historyAtFrom }
           : {};
   const historyFilters: GlobalAdjustmentsFilter = {
-    id: appliedHistoryExternalId.trim() || undefined,
+    id: appliedHistoryExternalId || undefined,
     account: deferredAccount || undefined,
     asset: deferredAsset || undefined,
     source: deferredSource,
@@ -3718,12 +3723,12 @@ export function Positions() {
   const accountCurrencySuggestions =
     useAccountCurrencySuggestions(moreFiltersOpen);
   const visibleAccountSuggestions =
-    deferredAccountDraft.trim() === "" ? [] : accountSuggestions;
+    deferredAccountDraft === "" ? [] : accountSuggestions;
   const visibleGroupSuggestions =
-    deferredGroupDraft.trim() === "" ? [] : groupSuggestions;
+    deferredGroupDraft === "" ? [] : groupSuggestions;
 
   useEffect(() => {
-    const query = deferredAccountDraft.trim();
+    const query = deferredAccountDraft;
     if (query === "" || !canListAccounts) {
       return;
     }
@@ -3753,7 +3758,7 @@ export function Positions() {
   }, [canListAccounts, deferredAccountDraft, fetchAccounts]);
 
   useEffect(() => {
-    const query = deferredGroupDraft.trim();
+    const query = deferredGroupDraft;
     if (query === "" || !canListGroups) {
       return;
     }
@@ -3883,12 +3888,12 @@ export function Positions() {
     );
   });
   const filterDraftChanged =
-    accountDraft.trim() !== accountFilter ||
-    groupDraft.trim() !== groupFilter ||
-    assetDraft.trim() !== assetFilter;
+    accountDraft !== accountFilter ||
+    groupDraft !== groupFilter ||
+    assetDraft !== assetFilter;
   const accountGlobalLocked =
     globalAccountFilter.account !== "" &&
-    accountFilter.trim() === globalAccountFilter.account;
+    accountFilter === globalAccountFilter.account;
   const accountGlobalToggle = useGlobalAccountToggle(
     accountDraft,
     visibleAccountSuggestions,
@@ -3900,9 +3905,9 @@ export function Positions() {
     },
   );
   const applyIdentityFilters = () => {
-    const nextAccount = accountDraft.trim();
-    const nextGroup = groupDraft.trim();
-    const nextAsset = assetDraft.trim();
+    const nextAccount = accountDraft;
+    const nextGroup = groupDraft;
+    const nextAsset = assetDraft;
     setAccountFilter(nextAccount);
     setGroupFilter(nextGroup);
     setAssetFilter(nextAsset);
@@ -3978,9 +3983,9 @@ export function Positions() {
     }
   };
   const positionCsvFilters = {
-    account: accountFilter.trim() || undefined,
-    asset: assetFilter.trim() || undefined,
-    groupCode: groupFilter.trim() || undefined,
+    account: accountFilter || undefined,
+    asset: assetFilter || undefined,
+    groupCode: groupFilter || undefined,
   };
 
   // Encode the active filter set (both tabs) as a shareable deep link. Only
@@ -3990,17 +3995,17 @@ export function Positions() {
     if (tab === "history") {
       query.set("tab", "history");
     }
-    if (appliedHistoryExternalId.trim() !== "") {
-      query.set("id", appliedHistoryExternalId.trim());
+    if (appliedHistoryExternalId !== "") {
+      query.set("id", appliedHistoryExternalId);
     }
-    if (accountFilter.trim() !== "") {
-      query.set("account", accountFilter.trim());
+    if (accountFilter !== "") {
+      query.set("account", accountFilter);
     }
-    if (groupFilter.trim() !== "") {
-      query.set("group", groupFilter.trim());
+    if (groupFilter !== "") {
+      query.set("group", groupFilter);
     }
-    if (assetFilter.trim() !== "") {
-      query.set("asset", assetFilter.trim());
+    if (assetFilter !== "") {
+      query.set("asset", assetFilter);
     }
     appendBalanceRanges(query, balanceRanges);
     if (sourceFilter !== "__all__") {
@@ -4107,11 +4112,11 @@ export function Positions() {
     return tc(`operators.number.${mode}`);
   };
   const activeFilterChips = [
-    tab === "history" && appliedHistoryExternalId.trim() !== ""
+    tab === "history" && appliedHistoryExternalId !== ""
       ? {
           key: "externalId",
           label: t("history.columns.externalId"),
-          value: appliedHistoryExternalId.trim(),
+          value: appliedHistoryExternalId,
           clear: () => {
             setHistoryExternalId("");
             setAppliedHistoryExternalId("");
@@ -4119,11 +4124,11 @@ export function Positions() {
           },
         }
       : null,
-    tab === "positions" && groupFilter.trim() !== ""
+    tab === "positions" && groupFilter !== ""
       ? {
           key: "group",
           label: t("filters.byGroup"),
-          value: groupFilter.trim(),
+          value: groupFilter,
           clear: () => {
             setGroupDraft("");
             setGroupFilter("");
@@ -4131,11 +4136,11 @@ export function Positions() {
           },
         }
       : null,
-    accountFilter.trim() !== ""
+    accountFilter !== ""
       ? {
           key: "account",
           label: t("filters.byAccount"),
-          value: accountFilter.trim(),
+          value: accountFilter,
           clear: () => {
             setAccountDraft("");
             setAccountFilter("");
@@ -4144,11 +4149,11 @@ export function Positions() {
           },
         }
       : null,
-    assetFilter.trim() !== ""
+    assetFilter !== ""
       ? {
           key: "asset",
           label: t("filters.byAsset"),
-          value: assetFilter.trim(),
+          value: assetFilter,
           clear: () => {
             setAssetDraft("");
             setAssetFilter("");
@@ -4390,6 +4395,7 @@ export function Positions() {
         bottom={
           tab === "history" ? (
             <ExactIdField
+              trim={true}
               label={t("common:exactLookup.label")}
               value={historyExternalId}
               placeholder={t("common:exactLookup.placeholder", {
@@ -4409,6 +4415,7 @@ export function Positions() {
       >
         {tab === "positions" && showsAccounts && (
           <AutocompleteFilterField
+            trim={true}
             label={t("filters.byGroup")}
             value={groupDraft}
             placeholder={t("accounts:createGroup.codeLabel")}
@@ -4426,6 +4433,7 @@ export function Positions() {
         )}
         {showsAccounts && (
           <AutocompleteFilterField
+            trim={true}
             label={t("filters.byAccount")}
             value={accountDraft}
             placeholder={t("accounts:createAccount.codeLabel")}
@@ -4452,6 +4460,7 @@ export function Positions() {
           />
         )}
         <AutocompleteFilterField
+          trim={true}
           label={t("filters.byAsset")}
           value={assetDraft}
           placeholder={t("assets:createAsset.codeLabel")}
@@ -4719,8 +4728,8 @@ export function Positions() {
                 }
                 activeSort={balanceSort.sort}
                 activeOrder={balanceSort.order}
-                defaultDraftAccount={accountFilter.trim()}
-                defaultDraftAsset={assetFilter.trim()}
+                defaultDraftAccount={accountFilter}
+                defaultDraftAsset={assetFilter}
                 draftOpenRequest={draftOpenRequest}
                 accountSuggestions={accountSuggestions}
                 assetSuggestions={assetSuggestions.codes}

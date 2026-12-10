@@ -74,7 +74,7 @@ export function SymbolSearchPanel<Match>({
   getSearchText,
 }: SymbolSearchPanelProps<Match>) {
   const { t } = useTranslation("venues");
-  const normalizedFilter = filterQuery.trim().toLowerCase();
+  const normalizedFilter = filterQuery.toLowerCase();
   const filteredResults =
     normalizedFilter === ""
       ? results
@@ -88,12 +88,13 @@ export function SymbolSearchPanel<Match>({
       <div className="flex gap-2">
         <div className="min-w-0 flex-1">
           <ClearableInput
+            trim={true}
             id={id}
             value={query}
             onClear={() => onQueryChange("")}
             clearLabel={t("common:filters.clearField")}
             placeholder={placeholder}
-            onChange={(e) => onQueryChange(e.target.value)}
+            onValueChange={(next) => onQueryChange(next)}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 e.preventDefault();
@@ -123,12 +124,13 @@ export function SymbolSearchPanel<Match>({
       {results.length > 0 && (
         <div className="flex flex-col gap-y-2">
           <ClearableInput
+            trim={true}
             value={filterQuery}
             onClear={() => onFilterChange("")}
             clearLabel={t("common:filters.clearField")}
             placeholder={t("resolve.filterPlaceholder")}
             aria-label={t("resolve.filterLabel")}
-            onChange={(e) => onFilterChange(e.target.value)}
+            onValueChange={(next) => onFilterChange(next)}
             disabled={busy || searching}
           />
           {filteredResults.length === 0 ? (

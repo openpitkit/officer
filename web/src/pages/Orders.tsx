@@ -784,7 +784,7 @@ function SubmitOrderDialog({
   const [error, setError] = useState<string | null>(null);
   const [checkState, setCheckState] = useState<CheckState>({ phase: "idle" });
   const debouncedAccount = useDebouncedValue(
-    account.trim(),
+    account,
     DEFAULT_SEARCH_DEBOUNCE_MS,
   );
   const baseAssetSuggestions = useAssetCodeSuggestions(baseAsset, open);
@@ -800,8 +800,8 @@ function SubmitOrderDialog({
   const firstTabRef = useRef<HTMLButtonElement | null>(null);
 
   const currentDestinationsKey =
-    account.trim() !== "" && venueMode !== ""
-      ? JSON.stringify([account.trim(), venueMode])
+    account !== "" && venueMode !== ""
+      ? JSON.stringify([account, venueMode])
       : "";
   const destinationsAreCurrent =
     currentDestinationsKey !== "" && destinationsKey === currentDestinationsKey;
@@ -954,9 +954,9 @@ function SubmitOrderDialog({
       setCheckState({ phase: "idle" });
       return;
     }
-    const accountT = account.trim();
-    const baseT = baseAsset.trim();
-    const quoteT = quoteAsset.trim();
+    const accountT = account;
+    const baseT = baseAsset;
+    const quoteT = quoteAsset;
     const amountT = amountValue.trim();
     // Skip when required fields are absent.
     if (
@@ -1141,9 +1141,9 @@ function SubmitOrderDialog({
 
   async function sendToSelectedVenue() {
     if (
-      !account.trim() ||
-      !baseAsset.trim() ||
-      !quoteAsset.trim() ||
+      !account ||
+      !baseAsset ||
+      !quoteAsset ||
       !amountValue.trim() ||
       !isDecimalString(amountValue) ||
       !isDecimalString(price) ||
@@ -1163,14 +1163,14 @@ function SubmitOrderDialog({
     const controller = new AbortController();
     submitAbortRef.current = controller;
     try {
-      const submissionID = externalId.trim();
+      const submissionID = externalId;
       const send = venueMode === "live" ? sendLiveOrder : sendPaperOrder;
       const result = await send(
         {
           ...(submissionID ? { id: submissionID } : {}),
-          account: account.trim(),
-          baseAsset: baseAsset.trim(),
-          quoteAsset: quoteAsset.trim(),
+          account,
+          baseAsset,
+          quoteAsset,
           side: side as OrderSide,
           amountKind: "quantity",
           amountValue: amountValue.trim(),
@@ -1245,9 +1245,9 @@ function SubmitOrderDialog({
 
   async function submit(missingAccount: MissingAccountPolicy = "reject") {
     if (
-      !account.trim() ||
-      !baseAsset.trim() ||
-      !quoteAsset.trim() ||
+      !account ||
+      !baseAsset ||
+      !quoteAsset ||
       !amountValue.trim() ||
       !isDecimalString(amountValue)
     ) {
@@ -1287,11 +1287,11 @@ function SubmitOrderDialog({
     const controller = new AbortController();
     submitAbortRef.current = controller;
     try {
-      const submissionID = externalId.trim();
+      const submissionID = externalId;
       const commonBody = {
-        account: account.trim(),
-        baseAsset: baseAsset.trim(),
-        quoteAsset: quoteAsset.trim(),
+        account,
+        baseAsset,
+        quoteAsset,
         side: side as OrderSide,
         amountKind,
         amountValue: amountValue.trim(),
@@ -1397,9 +1397,9 @@ function SubmitOrderDialog({
   // price because the engine cannot value a market order that already executed.
   const priceRequired = tab === "drop_copy" || tab === "immediate";
   const commonFieldsValid =
-    account.trim() !== "" &&
-    baseAsset.trim() !== "" &&
-    quoteAsset.trim() !== "" &&
+    account !== "" &&
+    baseAsset !== "" &&
+    quoteAsset !== "" &&
     amountValue.trim() !== "" &&
     isDecimalString(amountValue) &&
     isDecimalString(price) &&
@@ -1441,11 +1441,12 @@ function SubmitOrderDialog({
           {t("addOrder.dialog.externalId")}
         </Label>
         <ClearableInput
+          trim={true}
           id="so-external-id"
           value={externalId}
           spellCheck={false}
           placeholder={t("addOrder.dialog.externalIdPlaceholder")}
-          onChange={(e) => setExternalId(e.target.value)}
+          onValueChange={(next) => setExternalId(next)}
           disabled={busy}
           onClear={() => setExternalId("")}
           clearLabel={tc("filters.clearField")}
@@ -1458,6 +1459,7 @@ function SubmitOrderDialog({
         <div className="flex flex-col gap-y-1.5">
           <Label htmlFor="so-account">{t("addOrder.dialog.account")}</Label>
           <Autocomplete
+            trim={true}
             ref={accountFieldRef}
             id="so-account"
             value={account}
@@ -1493,7 +1495,7 @@ function SubmitOrderDialog({
           </div>
 
           {debouncedAccount !== "" &&
-            debouncedAccount === account.trim() &&
+            debouncedAccount === account &&
             venueMode !== "" && (
               <div className="flex flex-col gap-y-2">
                 <Label htmlFor="so-target">
@@ -1589,7 +1591,7 @@ function SubmitOrderDialog({
                             mode: t(
                               `addOrder.dialog.venue.modeValues.${venueMode}`,
                             ),
-                            account: account.trim(),
+                            account,
                           },
                         )}
                       </p>
@@ -1671,6 +1673,7 @@ function SubmitOrderDialog({
         <div className="flex flex-col gap-y-1.5">
           <Label htmlFor="so-base">{t("addOrder.dialog.baseAsset")}</Label>
           <Autocomplete
+            trim={true}
             ref={baseAssetFieldRef}
             id="so-base"
             value={baseAsset}
@@ -1685,6 +1688,7 @@ function SubmitOrderDialog({
         <div className="flex flex-col gap-y-1.5">
           <Label htmlFor="so-quote">{t("addOrder.dialog.quoteAsset")}</Label>
           <Autocomplete
+            trim={true}
             id="so-quote"
             value={quoteAsset}
             onChange={setQuoteAsset}
@@ -1934,7 +1938,7 @@ function SubmitOrderDialog({
             </AlertDialogTitle>
             <AlertDialogDescription>
               {t("addOrder.dialog.missingAccountConfirmDescription", {
-                account: account.trim(),
+                account,
               })}
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -2272,7 +2276,7 @@ function ExecReportDialog({
     commissionMode === "none" ||
     (commissionAmount.trim() !== "" &&
       isNonNegativeDecimalString(commissionAmount) &&
-      commissionCurrency.trim() !== "");
+      commissionCurrency !== "");
   const canSubmit =
     orderExternalId !== null &&
     fillFieldsValid &&
@@ -2289,7 +2293,7 @@ function ExecReportDialog({
 
   async function submit() {
     const commissionAmountValue = commissionAmount.trim();
-    const commissionCurrencyValue = commissionCurrency.trim();
+    const commissionCurrencyValue = commissionCurrency;
     if (orderExternalId === null) {
       return;
     }
@@ -2585,6 +2589,7 @@ function ExecReportDialog({
                         {t("execReport.dialog.commissionCurrency")}
                       </Label>
                       <Autocomplete
+                        trim={true}
                         id="er-commission-currency"
                         value={commissionCurrency}
                         onChange={setCommissionCurrency}
@@ -5333,11 +5338,11 @@ export function Orders() {
       lockPriceMax: tradeLockPriceMax,
     });
   const debouncedOrderAccountDraft = useDebouncedValue(
-    orderAccountDraft.trim(),
+    orderAccountDraft,
     DEFAULT_SEARCH_DEBOUNCE_MS,
   );
   const debouncedTradeAccountDraft = useDebouncedValue(
-    tradeAccountDraft.trim(),
+    tradeAccountDraft,
     DEFAULT_SEARCH_DEBOUNCE_MS,
   );
   const debouncedTradeAtMin = useDebouncedValue(
@@ -5551,25 +5556,25 @@ export function Orders() {
   }
 
   const orderIdentityDraftChanged =
-    orderAccountDraft.trim() !== orderAccount ||
-    orderBaseAssetDraft.trim() !== orderBaseAsset ||
-    orderQuoteAssetDraft.trim() !== orderQuoteAsset;
+    orderAccountDraft !== orderAccount ||
+    orderBaseAssetDraft !== orderBaseAsset ||
+    orderQuoteAssetDraft !== orderQuoteAsset;
   const tradeIdentityDraftChanged =
-    tradeAccountDraft.trim() !== tradeAccount ||
-    tradeBaseAssetDraft.trim() !== tradeBaseAsset ||
-    tradeQuoteAssetDraft.trim() !== tradeQuoteAsset;
+    tradeAccountDraft !== tradeAccount ||
+    tradeBaseAssetDraft !== tradeBaseAsset ||
+    tradeQuoteAssetDraft !== tradeQuoteAsset;
 
   function applyOrderIdentityFilters() {
-    setOrderAccount(orderAccountDraft.trim());
-    setOrderBaseAsset(orderBaseAssetDraft.trim());
-    setOrderQuoteAsset(orderQuoteAssetDraft.trim());
+    setOrderAccount(orderAccountDraft);
+    setOrderBaseAsset(orderBaseAssetDraft);
+    setOrderQuoteAsset(orderQuoteAssetDraft);
     setOrderPage(0);
   }
 
   function applyTradeIdentityFilters() {
-    setTradeAccount(tradeAccountDraft.trim());
-    setTradeBaseAsset(tradeBaseAssetDraft.trim());
-    setTradeQuoteAsset(tradeQuoteAssetDraft.trim());
+    setTradeAccount(tradeAccountDraft);
+    setTradeBaseAsset(tradeBaseAssetDraft);
+    setTradeQuoteAsset(tradeQuoteAssetDraft);
     resetTradePage();
   }
 
@@ -5628,7 +5633,7 @@ export function Orders() {
   // Data
   const orderListFilters = useMemo<OrderListFilters>(() => {
     const filter: OrderListFilters = {
-      account: orderAccount.trim() || undefined,
+      account: orderAccount || undefined,
       source: normalizedOrderSource,
       limit: orderSize,
       offset: orderPage * orderSize,
@@ -5696,8 +5701,8 @@ export function Orders() {
   const ordersResult = useOrdersPage(orderListFilters, tabAllowed.orders);
   const tradeListFilters = useMemo<TradesFilter>(() => {
     const filter: TradesFilter = {
-      id: appliedTradeExternalId.trim() || undefined,
-      account: tradeAccount.trim() || undefined,
+      id: appliedTradeExternalId || undefined,
+      account: tradeAccount || undefined,
       source: normalizedTradeSource,
       limit: tradeSize,
       offset: tradePage * tradeSize,
@@ -5974,7 +5979,7 @@ export function Orders() {
   );
   // Deep-link: open the trade's order detail when the applied trade id changes.
   useEffect(() => {
-    const externalId = appliedTradeExternalId.trim();
+    const externalId = appliedTradeExternalId;
     if (externalId === "") {
       openedTradeExternalIdRef.current = null;
       return;
@@ -6044,8 +6049,8 @@ export function Orders() {
   const activeExportFilters = {
     ...(activeAccountFilter ? { account: activeAccountFilter } : {}),
     ...(activeSourceFilter ? { source: activeSourceFilter } : {}),
-    ...(tab === "trades" && appliedTradeExternalId.trim()
-      ? { id: appliedTradeExternalId.trim() }
+    ...(tab === "trades" && appliedTradeExternalId
+      ? { id: appliedTradeExternalId }
       : {}),
   };
 
@@ -6053,13 +6058,13 @@ export function Orders() {
     const query = new URLSearchParams();
     if (tab === "trades") {
       query.set("tab", "trades");
-      appendShareParam(query, "id", appliedTradeExternalId.trim());
-      appendShareParam(query, "account", tradeAccount.trim());
+      appendShareParam(query, "id", appliedTradeExternalId);
+      appendShareParam(query, "account", tradeAccount);
       appendShareParam(query, "source", normalizedTradeSource);
       appendShareParam(query, "venue", tradeVenue);
       appendShareParam(query, "side", tradeSide, "all");
-      appendShareParam(query, "baseAsset", tradeBaseAsset.trim());
-      appendShareParam(query, "quoteAsset", tradeQuoteAsset.trim());
+      appendShareParam(query, "baseAsset", tradeBaseAsset);
+      appendShareParam(query, "quoteAsset", tradeQuoteAsset);
       appendShareParam(query, "atMode", tradeAtMode, "after");
       appendShareParam(query, "atMin", tradeAtMin.trim());
       appendShareParam(query, "atMax", tradeAtMax.trim());
@@ -6073,13 +6078,13 @@ export function Orders() {
       appendShareParam(query, "lockPriceMin", tradeLockPriceMin.trim());
       appendShareParam(query, "lockPriceMax", tradeLockPriceMax.trim());
     } else {
-      appendShareParam(query, "account", orderAccount.trim());
+      appendShareParam(query, "account", orderAccount);
       appendShareParam(query, "source", normalizedOrderSource);
       appendShareParam(query, "venue", orderVenue);
       appendShareParam(query, "side", orderSide, "all");
       appendShareParam(query, "status", orderStatuses.join(","));
-      appendShareParam(query, "baseAsset", orderBaseAsset.trim());
-      appendShareParam(query, "quoteAsset", orderQuoteAsset.trim());
+      appendShareParam(query, "baseAsset", orderBaseAsset);
+      appendShareParam(query, "quoteAsset", orderQuoteAsset);
       appendShareParam(query, "amountMode", orderAmountMode, "all");
       appendShareParam(query, "amountMin", orderAmountMin.trim());
       appendShareParam(query, "amountMax", orderAmountMax.trim());
@@ -6200,9 +6205,9 @@ export function Orders() {
       });
     }
     if (tab === "orders") {
-      if (orderAccount.trim() !== "") {
-        add("account", `${t("table.account")}: ${orderAccount.trim()}`, () => {
-          if (orderAccount.trim() === globalAccountFilter.account) {
+      if (orderAccount !== "") {
+        add("account", `${t("table.account")}: ${orderAccount}`, () => {
+          if (orderAccount === globalAccountFilter.account) {
             globalAccountFilter.clear();
           }
           setOrderAccountDraft("");
@@ -6242,10 +6247,10 @@ export function Orders() {
           setOrderPage(0);
         });
       }
-      if (orderBaseAsset.trim() !== "") {
+      if (orderBaseAsset !== "") {
         add(
           "baseAsset",
-          `${t("filter.baseAssetLabel")}: ${orderBaseAsset.trim()}`,
+          `${t("filter.baseAssetLabel")}: ${orderBaseAsset}`,
           () => {
             setOrderBaseAssetDraft("");
             setOrderBaseAsset("");
@@ -6253,10 +6258,10 @@ export function Orders() {
           },
         );
       }
-      if (orderQuoteAsset.trim() !== "") {
+      if (orderQuoteAsset !== "") {
         add(
           "quoteAsset",
-          `${t("filter.quoteAssetLabel")}: ${orderQuoteAsset.trim()}`,
+          `${t("filter.quoteAssetLabel")}: ${orderQuoteAsset}`,
           () => {
             setOrderQuoteAssetDraft("");
             setOrderQuoteAsset("");
@@ -6302,10 +6307,10 @@ export function Orders() {
       }
       return entries;
     }
-    if (appliedTradeExternalId.trim() !== "") {
+    if (appliedTradeExternalId !== "") {
       add(
         "externalId",
-        `${t("table.externalId")}: ${appliedTradeExternalId.trim()}`,
+        `${t("table.externalId")}: ${appliedTradeExternalId}`,
         () => {
           setTradeExternalId("");
           setAppliedTradeExternalId("");
@@ -6313,9 +6318,9 @@ export function Orders() {
         },
       );
     }
-    if (tradeAccount.trim() !== "") {
-      add("account", `${t("table.account")}: ${tradeAccount.trim()}`, () => {
-        if (tradeAccount.trim() === globalAccountFilter.account) {
+    if (tradeAccount !== "") {
+      add("account", `${t("table.account")}: ${tradeAccount}`, () => {
+        if (tradeAccount === globalAccountFilter.account) {
           globalAccountFilter.clear();
         }
         setTradeAccountDraft("");
@@ -6343,10 +6348,10 @@ export function Orders() {
         },
       );
     }
-    if (tradeBaseAsset.trim() !== "") {
+    if (tradeBaseAsset !== "") {
       add(
         "baseAsset",
-        `${t("filter.baseAssetLabel")}: ${tradeBaseAsset.trim()}`,
+        `${t("filter.baseAssetLabel")}: ${tradeBaseAsset}`,
         () => {
           setTradeBaseAssetDraft("");
           setTradeBaseAsset("");
@@ -6354,10 +6359,10 @@ export function Orders() {
         },
       );
     }
-    if (tradeQuoteAsset.trim() !== "") {
+    if (tradeQuoteAsset !== "") {
       add(
         "quoteAsset",
-        `${t("filter.quoteAssetLabel")}: ${tradeQuoteAsset.trim()}`,
+        `${t("filter.quoteAssetLabel")}: ${tradeQuoteAsset}`,
         () => {
           setTradeQuoteAssetDraft("");
           setTradeQuoteAsset("");
@@ -6749,6 +6754,7 @@ export function Orders() {
                 tab === "orders" ? (
                   canGetOrder ? (
                     <ExactIdField
+                      trim={true}
                       label={tc("exactLookup.label")}
                       value={lookupId}
                       placeholder={t("lookup.placeholder")}
@@ -6765,6 +6771,7 @@ export function Orders() {
                   ) : undefined
                 ) : (
                   <ExactIdField
+                    trim={true}
                     label={tc("exactLookup.label")}
                     value={tradeExternalId}
                     placeholder={tc("exactLookup.placeholder", {
@@ -6786,13 +6793,14 @@ export function Orders() {
                 <>
                   {showsAccounts && (
                     <AutocompleteFilterField
+                      trim={true}
                       label={t("table.account")}
                       value={orderAccountDraft}
                       placeholder={t("filter.accountPlaceholder")}
                       suggestions={visibleAccountSuggestions}
                       onChange={(value) => {
                         if (
-                          orderAccount.trim() === globalAccountFilter.account &&
+                          orderAccount === globalAccountFilter.account &&
                           value.trim() === ""
                         ) {
                           globalAccountFilter.clear();
@@ -6804,9 +6812,7 @@ export function Orders() {
                       }
                       onKeyDown={applyOrderIdentityFiltersOnEnter}
                       onClear={() => {
-                        if (
-                          orderAccount.trim() === globalAccountFilter.account
-                        ) {
+                        if (orderAccount === globalAccountFilter.account) {
                           globalAccountFilter.clear();
                         }
                         setOrderAccountDraft("");
@@ -6818,6 +6824,7 @@ export function Orders() {
                     />
                   )}
                   <AutocompleteFilterField
+                    trim={true}
                     label={t("filter.baseAssetLabel")}
                     value={orderBaseAssetDraft}
                     placeholder={t("filter.baseAssetPlaceholder")}
@@ -6835,6 +6842,7 @@ export function Orders() {
                     clearLabel={tc("filters.clearField")}
                   />
                   <AutocompleteFilterField
+                    trim={true}
                     label={t("filter.quoteAssetLabel")}
                     value={orderQuoteAssetDraft}
                     placeholder={t("filter.quoteAssetPlaceholder")}
@@ -6931,13 +6939,14 @@ export function Orders() {
                 <>
                   {showsAccounts && (
                     <AutocompleteFilterField
+                      trim={true}
                       label={t("table.account")}
                       value={tradeAccountDraft}
                       placeholder={t("filter.accountPlaceholder")}
                       suggestions={visibleAccountSuggestions}
                       onChange={(value) => {
                         if (
-                          tradeAccount.trim() === globalAccountFilter.account &&
+                          tradeAccount === globalAccountFilter.account &&
                           value.trim() === ""
                         ) {
                           globalAccountFilter.clear();
@@ -6949,9 +6958,7 @@ export function Orders() {
                       }
                       onKeyDown={applyTradeIdentityFiltersOnEnter}
                       onClear={() => {
-                        if (
-                          tradeAccount.trim() === globalAccountFilter.account
-                        ) {
+                        if (tradeAccount === globalAccountFilter.account) {
                           globalAccountFilter.clear();
                         }
                         setTradeAccountDraft("");
@@ -6963,6 +6970,7 @@ export function Orders() {
                     />
                   )}
                   <AutocompleteFilterField
+                    trim={true}
                     label={t("filter.baseAssetLabel")}
                     value={tradeBaseAssetDraft}
                     placeholder={t("filter.baseAssetPlaceholder")}
@@ -6980,6 +6988,7 @@ export function Orders() {
                     clearLabel={tc("filters.clearField")}
                   />
                   <AutocompleteFilterField
+                    trim={true}
                     label={t("filter.quoteAssetLabel")}
                     value={tradeQuoteAssetDraft}
                     placeholder={t("filter.quoteAssetPlaceholder")}
@@ -7555,7 +7564,7 @@ export function Orders() {
             <DialogTitle>{t("lookup.notFound.title")}</DialogTitle>
             <DialogDescription>
               {t("lookup.notFound.description", {
-                externalId: lookupId.trim(),
+                externalId: lookupId,
               })}
             </DialogDescription>
           </DialogHeader>

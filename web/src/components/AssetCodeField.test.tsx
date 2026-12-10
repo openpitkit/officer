@@ -29,6 +29,7 @@ function Field({ disabled = false }: { disabled?: boolean }) {
   const [value, setValue] = useState("");
   return (
     <AssetCodeField
+      trim={true}
       id="asset-mask"
       label="Asset mask"
       value={value}

@@ -987,10 +987,11 @@ function VerifyEnvelopeMode(): ReactElement {
     <div className="flex flex-col gap-y-3">
       <LedgerBlock label={t("paste.label")} note={t("paste.note")}>
         <Textarea
+          trim={false}
           value={envelope}
           spellCheck={false}
           rows={4}
-          onChange={(e) => setEnvelope(e.target.value)}
+          onValueChange={(next) => setEnvelope(next)}
           placeholder={t("paste.placeholder")}
           aria-label={t("paste.label")}
           className="resize-none font-mono text-[0.6875rem]"

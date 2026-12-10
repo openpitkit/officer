@@ -387,6 +387,7 @@ export function AccountModeChoice({
               <div className="flex flex-col gap-y-2">
                 <Label htmlFor={pickerId}>{tc("fields.account")}</Label>
                 <Autocomplete
+                  trim={true}
                   id={pickerId}
                   value={picked}
                   suggestions={suggestions.codes}

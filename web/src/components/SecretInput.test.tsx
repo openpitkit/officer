@@ -27,6 +27,7 @@ function renderSecretInput(
   const onChange = vi.fn();
   render(
     <SecretInput
+      trim={false}
       id="api-key"
       label="API key"
       value=""
@@ -39,6 +40,18 @@ function renderSecretInput(
 }
 
 describe("SecretInput", () => {
+  it.each(["x", "a-very-long-test-credential"])(
+    "hides the length of %s",
+    async (value) => {
+      renderSecretInput({ value });
+      expect(screen.getByText("*".repeat(16))).toBeInTheDocument();
+      await userEvent
+        .setup()
+        .click(screen.getByRole("button", { name: "Show" }));
+      expect(screen.queryByText("*".repeat(16))).not.toBeInTheDocument();
+      expect(screen.getByLabelText("API key")).toHaveValue(value);
+    },
+  );
   it("labels the input by its id", () => {
     renderSecretInput();
     const input = screen.getByLabelText("API key");

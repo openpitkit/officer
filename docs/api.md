@@ -214,7 +214,7 @@ The four setup routes take no credentials in `setup`:
   them. `token` sets the panel password, issues both tokens and sets the session
   cookie. The response carries no token values; the session can read them
   through `GET /access/tokens/{kind}`. Another access value, a false
-  acknowledgement in `open`, or a password outside 8 to 256 characters in
+  acknowledgement in `open`, or an invalid new password in
   `token` answers `422` `validation`. A non-null `password` in `open` or
   `acknowledged` in `token` answers `422` `validation`; `null` counts as absent.
 
@@ -234,9 +234,12 @@ route on the mirror answers `503` `setup_required`.
 
 A new password - `password` in `POST /setup/complete` to `token`, in
 `PUT /access/mode` to `token`, in `PUT /access/password`, and in
-`POST /session/recovery/reset` - is 8 to 256 characters, and one outside that
-range answers `422` `validation`; a sign-in
-password and `currentPassword` are only compared with the stored one. The
+`POST /session/recovery/reset` - must contain 12 to 256 Unicode code points,
+including a letter and a decimal digit. Whitespace, a single repeated
+character and simple ascending or descending sequences are rejected.
+A refusal returns `422` `validation` on `/password` with the constraint
+`min_length`, `max_length`, `whitespace`, `letter`, `digit` or `sequence`.
+A sign-in password and `currentPassword` are compared with the stored one. The
 session cookie is `pit_officer_session`, set with
 `Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000`. A session ends 30 days
 after sign-in or 7 days after its last request, and survives a restart.

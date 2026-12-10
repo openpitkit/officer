@@ -192,9 +192,7 @@
       "new": "New panel password",
       "repeat": "Repeat the new password",
       "generate": "Generate",
-      "hint": "At least {{min}} characters. Keep it in your password manager.",
-      "tooShort": "Too short: {{length}} of {{min}} characters.",
-      "tooLong": "Too long: {{length}} characters, at most {{max}}."
+      "hint": "At least {{min}} characters, including a letter and a digit. No spaces."
     },
     "facts": {
       "session": "The panel asks for it once per browser and keeps you logged in for up to 30 days. A week without visits, or logging out, ends the session.",

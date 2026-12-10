@@ -231,15 +231,14 @@ function ManageKeyCard({ onDone }: { onDone: () => void }) {
   }
 
   async function handleImport() {
-    const key = importKey.trim();
-    if (!key) {
+    if (!importKey) {
       setImportError(t("manageKey.errors.importEmpty"));
       return;
     }
     setImportBusy(true);
     setImportError(null);
     try {
-      await importSigningKey(key, importFormat);
+      await importSigningKey(importKey, importFormat);
       setImportKey("");
       onDone();
     } catch (err) {
@@ -334,8 +333,9 @@ function ManageKeyCard({ onDone }: { onDone: () => void }) {
             <div className="flex flex-col gap-y-1.5">
               <Label className="text-xs">{t("manageKey.importKeyLabel")}</Label>
               <SecretTextarea
+                trim={true}
                 value={importKey}
-                onChange={(e) => setImportKey(e.target.value)}
+                onValueChange={(next) => setImportKey(next)}
                 placeholder={t("manageKey.importKeyPlaceholder")}
                 disabled={importBusy}
               />

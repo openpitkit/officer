@@ -15,6 +15,7 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import { useState } from "react";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
@@ -28,12 +29,18 @@ describe("SecretTextarea", () => {
     render(
       <>
         <label htmlFor="key">Private key</label>
-        <SecretTextarea id="key" value={pem} onChange={() => {}} />
+        <SecretTextarea
+          trim={false}
+          id="key"
+          value={pem}
+          onValueChange={() => {}}
+        />
       </>,
     );
     const input = screen.getByLabelText("Private key");
     expect(input.tagName).toBe("TEXTAREA");
     expect(input).toHaveValue(pem);
+    expect(screen.getByText("*".repeat(16))).toBeInTheDocument();
     expect(input).toHaveAttribute("rows", "5");
     expect(input).toHaveClass("resize-none", "font-mono", "text-xs");
     expect(input).toHaveAttribute("autocomplete", "off");
@@ -43,13 +50,22 @@ describe("SecretTextarea", () => {
 
   it("forwards input changes and field attributes", async () => {
     const onChange = vi.fn();
-    render(
-      <SecretTextarea
-        placeholder="Keep stored key"
-        required
-        onChange={(event) => onChange(event.target.value)}
-      />,
-    );
+    function Form() {
+      const [value, setValue] = useState("");
+      return (
+        <SecretTextarea
+          trim={false}
+          placeholder="Keep stored key"
+          required
+          value={value}
+          onValueChange={(next) => {
+            setValue(next);
+            onChange(next);
+          }}
+        />
+      );
+    }
+    render(<Form />);
     const input = screen.getByPlaceholderText("Keep stored key");
     expect(input).toBeRequired();
     await userEvent.setup().type(input, "first{Enter}second");
@@ -58,7 +74,14 @@ describe("SecretTextarea", () => {
 
   it("prevents editing while disabled", async () => {
     const onChange = vi.fn();
-    render(<SecretTextarea disabled value="stored" onChange={onChange} />);
+    render(
+      <SecretTextarea
+        trim={false}
+        disabled
+        value="stored"
+        onValueChange={onChange}
+      />,
+    );
     const input = screen.getByRole("textbox");
     expect(input).toBeDisabled();
     await userEvent.setup().type(input, "new");

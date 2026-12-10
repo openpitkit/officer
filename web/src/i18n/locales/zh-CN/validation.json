@@ -55,6 +55,13 @@
     "ruleModeInvalid": "请选择屏障模式"
   },
   "password": {
-    "mismatch": "两次输入的密码不一致。"
+    "mismatch": "两次输入的密码不一致。",
+    "min_length": "过短：{{length}}/{{min}} 个字符。",
+    "max_length": "过长：{{length}} 个字符，最多 {{max}} 个。",
+    "letter": "请包含至少一个字母。",
+    "digit": "请包含至少一个数字。",
+    "whitespace": "不能包含空白字符。",
+    "sequence": "请勿使用重复的同一字符或简单序列。",
+    "identity": "请勿包含登录名或电子邮箱地址。"
   }
 }

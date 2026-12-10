@@ -15,6 +15,7 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import { passwordLength, passwordLengthAllowed } from "@/framework/password";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -25,8 +26,6 @@ import {
   isAccessModeConflict,
   logIn,
   logOut,
-  passwordLength,
-  passwordLengthAllowed,
   putAccessMode,
   putAccessPassword,
   regenerateAccessToken,
@@ -286,7 +285,8 @@ describe("passwordLength", () => {
 describe("passwordLengthAllowed", () => {
   it.each([
     [7, false],
-    [8, true],
+    [11, false],
+    [12, true],
     [256, true],
     [257, false],
   ])("answers %i characters with %s", (length, allowed) => {
@@ -440,7 +440,7 @@ describe("putAccessPassword", () => {
           type: "about:blank",
           title: "Unprocessable Entity",
           status: 422,
-          detail: "password must be at least 8 characters",
+          detail: "password must be at least 12 characters",
           errors: [{ pointer: "/password", detail: "too short" }],
         }),
         {
@@ -458,7 +458,7 @@ describe("putAccessPassword", () => {
     expect(err).toBeInstanceOf(ApiError);
     expect(err).toMatchObject({
       code: "precondition",
-      message: "password must be at least 8 characters",
+      message: "password must be at least 12 characters",
     });
   });
 });

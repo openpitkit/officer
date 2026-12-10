@@ -269,9 +269,7 @@ export function LimitDialog({
   const isSpotFundsPnl = isSpotFundsPnlPolicy(form.policy);
   const isAccountPnl = isSpotFundsPnl && form.scope === "account";
   const pnlAccount = isAccountPnl
-    ? dialogAccountSuggestions.find(
-        (account) => account.code === form.account.trim(),
-      )
+    ? dialogAccountSuggestions.find((account) => account.code === form.account)
     : undefined;
   const isSpotFundsMode = form.policy === "spot_funds_limit_mode";
   const currencySuggestionResult = useAssetCodeSuggestions(
@@ -284,11 +282,11 @@ export function LimitDialog({
   );
   const hasAccountGroupAxis = isSpotFundsPnl && form.scope === "account_group";
   const accountSearch = useDebouncedValue(
-    form.account.trim(),
+    form.account,
     DEFAULT_SEARCH_DEBOUNCE_MS,
   );
   const accountGroupSearch = useDebouncedValue(
-    form.accountGroup.trim(),
+    form.accountGroup,
     DEFAULT_SEARCH_DEBOUNCE_MS,
   );
 
@@ -432,10 +430,9 @@ export function LimitDialog({
       policy: form.policy,
       mode: form.mode,
       scope: form.scope,
-      account: scopeHasAccount(form.scope) ? form.account.trim() : "",
-      accountGroup: hasAccountGroupAxis ? form.accountGroup.trim() : "",
-      asset:
-        !isSpotFundsPnl && scopeHasAsset(form.scope) ? form.asset.trim() : "",
+      account: scopeHasAccount(form.scope) ? form.account : "",
+      accountGroup: hasAccountGroupAxis ? form.accountGroup : "",
+      asset: !isSpotFundsPnl && scopeHasAsset(form.scope) ? form.asset : "",
       values,
     };
   }, [form, hasAccountGroupAxis, isSpotFundsPnl, pnlAccount, visibleKinds]);
@@ -631,6 +628,7 @@ export function LimitDialog({
                           {t("dialog.account")}
                         </Label>
                         <Autocomplete
+                          trim={true}
                           id="limit-account"
                           value={form.account}
                           spellCheck={false}
@@ -656,6 +654,7 @@ export function LimitDialog({
                           {t("dialog.accountGroup")}
                         </Label>
                         <Autocomplete
+                          trim={true}
                           id="limit-account-group"
                           value={form.accountGroup}
                           spellCheck={false}
@@ -676,6 +675,7 @@ export function LimitDialog({
                       <div className="flex flex-col gap-y-1.5">
                         <Label htmlFor="limit-asset">{t("dialog.asset")}</Label>
                         <Autocomplete
+                          trim={true}
                           id="limit-asset"
                           value={form.asset}
                           spellCheck={false}
@@ -780,6 +780,7 @@ export function LimitDialog({
                         ) : isCurrency ? (
                           <>
                             <Autocomplete
+                              trim={true}
                               id={`kind-${kind}`}
                               value={
                                 pnlAccount

@@ -313,13 +313,24 @@ func TestPasswordLengthIsCountedInCodePoints(t *testing.T) {
 		password   string
 		constraint string
 	}{
-		"7 characters":            {strings.Repeat("a", 7), "min_length"},
-		"8 characters":            {strings.Repeat("a", 8), ""},
-		"256 characters":          {strings.Repeat("a", 256), ""},
-		"257 characters":          {strings.Repeat("a", 257), "max_length"},
-		"7 two-byte characters":   {strings.Repeat(twoByte, 7), "min_length"},
-		"8 two-byte characters":   {strings.Repeat(twoByte, 8), ""},
-		"256 two-byte characters": {strings.Repeat(twoByte, 256), ""},
+		"11 characters":               {strings.Repeat("a", 10) + "1", "min_length"},
+		"12 characters":               {strings.Repeat("a", 11) + "1", ""},
+		"256 characters":              {strings.Repeat("a", 255) + "1", ""},
+		"257 characters":              {strings.Repeat("a", 256) + "1", "max_length"},
+		"11 characters with accents":  {strings.Repeat(twoByte, 10) + "1", "min_length"},
+		"12 characters with accents":  {strings.Repeat(twoByte, 11) + "1", ""},
+		"256 characters with accents": {strings.Repeat(twoByte, 255) + "1", ""},
+		"leading space":               {" " + firstPassword, "whitespace"},
+		"trailing space":              {firstPassword + " ", "whitespace"},
+		"embedded space":              {"ab12345 cd67890", "whitespace"},
+		"unicode whitespace":          {"ab12345\u2003cd67890", "whitespace"},
+		"identical":                   {"aaaaaaaaaaaa", "sequence"},
+		"letters in order":            {"abcdefghijkl", "sequence"},
+		"digits in order":             {"123456789012", "sequence"},
+		"descending":                  {"987654321098", "sequence"},
+		"no letters":                  {"776655443322", "letter"},
+		"no digits":                   {"CorrectHorseBattery", "digit"},
+		"Unicode letters and digits":  {"Πρόσβαση-Γη٣", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

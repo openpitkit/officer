@@ -196,6 +196,7 @@ export function TablePagination({
             <ChevronsRight className="h-3.5 w-3.5" />
           </Button>
           <Input
+            trim={false}
             type="text"
             inputMode="numeric"
             value={pageDraft}

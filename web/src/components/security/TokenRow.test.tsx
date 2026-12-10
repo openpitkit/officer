@@ -27,7 +27,7 @@ import { renderWithApi } from "@/test/apiClient";
 const AGENT_TOKEN =
   "pit_officer_mcp_Q2x7bWv9R1t4YzK8pN3sJd6HfL0aEu5cXg2iTo7Vr4w";
 const API_TOKEN = "pit_api_Lm4Ts9Qa2Xc7Vn1Bk6Hd3Wy8Pe5Rz0Gu2Jf7Os4Ni9w";
-const DOTS = "•".repeat(14);
+const DOTS = "*".repeat(16);
 
 function renderRow(
   kind: AccessTokenKind,
@@ -50,18 +50,18 @@ describe("TokenRow", () => {
       "agent",
       AGENT_TOKEN,
       "Agent token · MCP",
-      `pit_officer_mcp_Q2x7${DOTS}Vr4w`,
+      DOTS,
       "The same token as in Connect your agent on MCP access. Regenerating stops the old one at once.",
     ],
     [
       "api",
       API_TOKEN,
       "API token · REST",
-      `pit_api_Lm4T${DOTS}Ni9w`,
+      DOTS,
       "Full control over REST - the same access the panel holds through its session. Never give it to an agent.",
     ],
   ] as const)(
-    "masks the %s token as its prefix and its first and last four characters",
+    "uses the same fixed mask for every %s token",
     (kind, token, label, shown, note) => {
       renderRow(kind, token);
 
@@ -72,12 +72,12 @@ describe("TokenRow", () => {
     },
   );
 
-  it("masks an agent token issued by 0.1 and 0.2 behind its pit_mcp_ prefix", () => {
+  it("masks an agent token issued by 0.1 and 0.2", () => {
     const released = AGENT_TOKEN.replace("pit_officer_mcp_", "pit_mcp_");
     renderRow("agent", released);
 
     expect(
-      within(row("Agent token · MCP")).getByText(`pit_mcp_Q2x7${DOTS}Vr4w`),
+      within(row("Agent token · MCP")).getByText(DOTS),
     ).toBeInTheDocument();
     expect(document.body.innerHTML).not.toContain(released);
   });
@@ -91,9 +91,7 @@ describe("TokenRow", () => {
 
     await user.click(screen.getByRole("button", { name: "Hide" }));
     expect(screen.queryByText(AGENT_TOKEN)).not.toBeInTheDocument();
-    expect(
-      screen.getByText(`pit_officer_mcp_Q2x7${DOTS}Vr4w`),
-    ).toBeInTheDocument();
+    expect(screen.getByText(DOTS)).toBeInTheDocument();
   });
 
   it("copies the whole token while it is masked", async () => {

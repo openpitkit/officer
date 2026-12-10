@@ -44,8 +44,8 @@ var start = time.Date(2026, time.October, 16, 12, 0, 0, 0, time.UTC)
 // The panel passwords the tests use. They are fixtures, but the assertions
 // still never print them.
 const (
-	firstPassword  = "correct horse battery staple"
-	secondPassword = "tr0ub4dor and three more words"
+	firstPassword  = "Correct7-Horse-Battery-Staple"
+	secondPassword = "tr0ub4dor-and-three-more-words"
 	wrongPassword  = "not the panel password at all"
 )
 

@@ -619,10 +619,10 @@ export function Limits() {
     "pit-officer-policies-page-size",
   );
 
-  const deferredAccountDraft = useDeferredValue(accountDraft.trim());
+  const deferredAccountDraft = useDeferredValue(accountDraft);
   const accountGlobalLocked =
     globalAccountFilter.account !== "" &&
-    accountFilter.trim() === globalAccountFilter.account;
+    accountFilter === globalAccountFilter.account;
   const hasActiveFilters =
     accountFilter !== "" ||
     accountGroupFilter !== "" ||
@@ -768,7 +768,7 @@ export function Limits() {
     string[]
   >([]);
   const visibleAccountSuggestions =
-    deferredAccountDraft.trim() === ""
+    deferredAccountDraft === ""
       ? []
       : accountSuggestions.map((account) => account.code);
   const accountGlobalToggle = useGlobalAccountToggle(
@@ -783,7 +783,7 @@ export function Limits() {
   const assetSuggestions = useAssetCodeSuggestions(assetDraft, true);
 
   useEffect(() => {
-    const query = deferredAccountDraft.trim();
+    const query = deferredAccountDraft;
     if (query === "" || !canListAccounts) {
       return;
     }
@@ -859,10 +859,10 @@ export function Limits() {
   };
 
   const identityDraftChanged =
-    accountDraft.trim() !== accountFilter || assetDraft.trim() !== assetFilter;
+    accountDraft !== accountFilter || assetDraft !== assetFilter;
   const applyIdentityFilters = () => {
-    setAccountFilter(accountDraft.trim());
-    setAssetFilter(assetDraft.trim());
+    setAccountFilter(accountDraft);
+    setAssetFilter(assetDraft);
     setPage(0);
   };
   const applyIdentityField = (field: "account" | "asset", value: string) => {
@@ -895,9 +895,9 @@ export function Limits() {
   };
   const shareHref = useMemo(() => {
     const query = new URLSearchParams();
-    const account = accountFilter.trim();
-    const accountGroup = accountGroupFilter.trim();
-    const asset = assetFilter.trim();
+    const account = accountFilter;
+    const accountGroup = accountGroupFilter;
+    const asset = assetFilter;
     if (account !== "") {
       query.set("account", account);
     }
@@ -977,6 +977,7 @@ export function Limits() {
       >
         {showsAccounts && (
           <AutocompleteFilterField
+            trim={true}
             label={t("filter.account")}
             value={accountDraft}
             placeholder={t("accounts:createAccount.codeLabel")}
@@ -1002,6 +1003,7 @@ export function Limits() {
           />
         )}
         <AutocompleteFilterField
+          trim={true}
           label={t("filter.asset")}
           value={assetDraft}
           placeholder={t("assets:createAsset.codeLabel")}

@@ -362,6 +362,7 @@ function ScheduleEditor({
             <div className="flex max-w-xl flex-col gap-y-4">
               <label className="flex items-center gap-2 text-sm">
                 <Input
+                  trim={false}
                   type="checkbox"
                   checked={enabled}
                   disabled={
@@ -397,6 +398,7 @@ function ScheduleEditor({
                 <div className="flex flex-col gap-y-2">
                   <Label htmlFor="pnl-reset-time">{t("pnlReset.time")}</Label>
                   <Input
+                    trim={false}
                     id="pnl-reset-time"
                     type="time"
                     value={time}

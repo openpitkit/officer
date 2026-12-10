@@ -23,6 +23,32 @@ import { describe, expect, it, vi } from "vitest";
 import { PasswordPairFields } from "@/components/PasswordPairFields";
 
 describe("PasswordPairFields", () => {
+  it.each([
+    " abcdef11ghij",
+    "abcdef 11ghij",
+    "abcdef11ghij ",
+    "abcdef\u200311ghij",
+  ])("refuses whitespace in %j without trimming", async (value) => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(
+      <PasswordPairFields
+        password={{ id: "password", label: "Password", value: "", onChange }}
+        repeat={{ id: "repeat", label: "Repeat", value: "", onChange }}
+        disabled={false}
+      />,
+    );
+    for (const label of ["Password", "Repeat"]) {
+      const input = screen.getByLabelText(label);
+      await user.click(input);
+      await user.paste(value);
+      expect(input).toHaveValue("");
+      expect(input).toHaveAccessibleDescription(
+        "Spaces and other whitespace are not allowed.",
+      );
+    }
+    expect(onChange).not.toHaveBeenCalled();
+  });
   it("keeps each field's focus, refusal and edits separate", async () => {
     const user = userEvent.setup();
     const passwordRef = createRef<HTMLInputElement>();
@@ -116,7 +142,7 @@ describe("PasswordPairFields", () => {
       expect(field).toBeDisabled();
       expect(field).toHaveAttribute("type", "password");
       expect(field).toHaveAttribute("autocomplete", "new-password");
-      expect(field).not.toHaveAttribute("spellcheck");
+      expect(field).toHaveAttribute("spellcheck", "false");
     }
   });
 });

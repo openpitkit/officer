@@ -168,6 +168,7 @@ export function VenueAccessList({
         }
       >
         <AutocompleteFilterField
+          trim={true}
           label={t("access.codeFilter")}
           value={code}
           placeholder={t("access.codePlaceholder")}

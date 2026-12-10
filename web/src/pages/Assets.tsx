@@ -160,8 +160,6 @@ function CreateAssetDialog({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const codeTrimmed = code.trim();
-
   const reset = () => {
     setCode("");
     setTitle("");
@@ -171,11 +169,11 @@ function CreateAssetDialog({
   };
 
   const submit = async () => {
-    if (codeTrimmed.length === 0) return;
+    if (code.length === 0) return;
     setBusy(true);
     setError(null);
     try {
-      await createAsset(codeTrimmed, title.trim(), assetClass.trim());
+      await createAsset(code, title, assetClass);
       setOpen(false);
       reset();
       onCreated();
@@ -206,15 +204,16 @@ function CreateAssetDialog({
           <div className="flex flex-col gap-y-2">
             <Label htmlFor="asset-code">{t("createAsset.codeLabel")}</Label>
             <ClearableInput
+              trim={true}
               id="asset-code"
               value={code}
               autoFocus
               spellCheck={false}
-              onChange={(e) => setCode(e.target.value)}
+              onValueChange={(next) => setCode(next)}
               onClear={() => setCode("")}
               clearLabel={t("filters.clearField")}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && codeTrimmed.length > 0) {
+                if (e.key === "Enter" && code.length > 0) {
                   void submit();
                 }
               }}
@@ -227,10 +226,11 @@ function CreateAssetDialog({
           <div className="flex flex-col gap-y-2">
             <Label htmlFor="asset-title">{t("createAsset.titleLabel")}</Label>
             <ClearableInput
+              trim={true}
               id="asset-title"
               value={title}
               spellCheck={false}
-              onChange={(e) => setTitle(e.target.value)}
+              onValueChange={(next) => setTitle(next)}
               onClear={() => setTitle("")}
               clearLabel={t("filters.clearField")}
               disabled={busy}
@@ -240,6 +240,7 @@ function CreateAssetDialog({
             <div className="flex flex-col gap-y-2">
               <Label htmlFor="asset-class">{t("createAsset.classLabel")}</Label>
               <Autocomplete
+                trim={true}
                 id="asset-class"
                 value={assetClass}
                 onChange={setAssetClass}
@@ -271,7 +272,7 @@ function CreateAssetDialog({
           <Button
             size="sm"
             onClick={() => void submit()}
-            disabled={busy || codeTrimmed.length === 0}
+            disabled={busy || code.length === 0}
           >
             {t("createAsset.submit")}
           </Button>
@@ -295,8 +296,6 @@ function CreateClassDialog({ onCreated }: { onCreated: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const codeTrimmed = code.trim();
-
   const reset = () => {
     setCode("");
     setTitle("");
@@ -306,11 +305,11 @@ function CreateClassDialog({ onCreated }: { onCreated: () => void }) {
   };
 
   const submit = async () => {
-    if (codeTrimmed.length === 0) return;
+    if (code.length === 0) return;
     setBusy(true);
     setError(null);
     try {
-      await createAssetClass(codeTrimmed, title.trim(), notes.trim());
+      await createAssetClass(code, title, notes);
       setOpen(false);
       reset();
       onCreated();
@@ -341,15 +340,16 @@ function CreateClassDialog({ onCreated }: { onCreated: () => void }) {
           <div className="flex flex-col gap-y-2">
             <Label htmlFor="class-code">{t("createClass.codeLabel")}</Label>
             <ClearableInput
+              trim={true}
               id="class-code"
               value={code}
               autoFocus
               spellCheck={false}
-              onChange={(e) => setCode(e.target.value)}
+              onValueChange={(next) => setCode(next)}
               onClear={() => setCode("")}
               clearLabel={t("filters.clearField")}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && codeTrimmed.length > 0) {
+                if (e.key === "Enter" && code.length > 0) {
                   void submit();
                 }
               }}
@@ -359,11 +359,12 @@ function CreateClassDialog({ onCreated }: { onCreated: () => void }) {
           <div className="flex flex-col gap-y-2">
             <Label htmlFor="class-title">{t("createClass.titleLabel")}</Label>
             <ClearableInput
+              trim={true}
               id="class-title"
               value={title}
               spellCheck={false}
               placeholder={t("createClass.titlePlaceholder")}
-              onChange={(e) => setTitle(e.target.value)}
+              onValueChange={(next) => setTitle(next)}
               onClear={() => setTitle("")}
               clearLabel={t("filters.clearField")}
               disabled={busy}
@@ -372,10 +373,11 @@ function CreateClassDialog({ onCreated }: { onCreated: () => void }) {
           <div className="flex flex-col gap-y-2">
             <Label htmlFor="class-notes">{t("createClass.notesLabel")}</Label>
             <Textarea
+              trim={true}
               id="class-notes"
               value={notes}
               placeholder={t("createClass.notesPlaceholder")}
-              onChange={(e) => setNotes(e.target.value)}
+              onValueChange={(next) => setNotes(next)}
               disabled={busy}
             />
             <p className="text-[0.6875rem] text-muted">
@@ -398,7 +400,7 @@ function CreateClassDialog({ onCreated }: { onCreated: () => void }) {
           <Button
             size="sm"
             onClick={() => void submit()}
-            disabled={busy || codeTrimmed.length === 0}
+            disabled={busy || code.length === 0}
           >
             {t("createClass.submit")}
           </Button>
@@ -444,8 +446,6 @@ function EditAssetDialog({
     }
   }, [open, asset]);
 
-  const codeTrimmed = code.trim();
-
   const handleOpenChange = (next: boolean) => {
     if (!next) {
       setCode("");
@@ -457,16 +457,11 @@ function EditAssetDialog({
   };
 
   const submit = async () => {
-    if (!asset || codeTrimmed.length === 0) return;
+    if (!asset || code.length === 0) return;
     setBusy(true);
     setError(null);
     try {
-      const updated = await updateAsset(
-        asset.code,
-        codeTrimmed,
-        title.trim(),
-        assetClass.trim(),
-      );
+      const updated = await updateAsset(asset.code, code, title, assetClass);
       onOpenChange(false);
       onDone(updated);
     } catch (err) {
@@ -490,11 +485,12 @@ function EditAssetDialog({
           <div className="flex flex-col gap-y-2">
             <Label htmlFor="asset-edit-code">{t("editAsset.codeLabel")}</Label>
             <ClearableInput
+              trim={true}
               id="asset-edit-code"
               value={code}
               autoFocus
               spellCheck={false}
-              onChange={(e) => setCode(e.target.value)}
+              onValueChange={(next) => setCode(next)}
               onClear={() => setCode("")}
               clearLabel={t("filters.clearField")}
               disabled={busy}
@@ -505,10 +501,11 @@ function EditAssetDialog({
               {t("editAsset.titleLabel")}
             </Label>
             <ClearableInput
+              trim={true}
               id="asset-edit-title"
               value={title}
               spellCheck={false}
-              onChange={(e) => setTitle(e.target.value)}
+              onValueChange={(next) => setTitle(next)}
               onClear={() => setTitle("")}
               clearLabel={t("filters.clearField")}
               disabled={busy}
@@ -520,6 +517,7 @@ function EditAssetDialog({
                 {t("editAsset.classLabel")}
               </Label>
               <Autocomplete
+                trim={true}
                 id="asset-edit-class"
                 value={assetClass}
                 onChange={setAssetClass}
@@ -548,7 +546,7 @@ function EditAssetDialog({
           <Button
             size="sm"
             onClick={() => void submit()}
-            disabled={busy || codeTrimmed.length === 0}
+            disabled={busy || code.length === 0}
           >
             {t("editAsset.submit")}
           </Button>
@@ -591,8 +589,6 @@ function EditClassDialog({
     }
   }, [open, assetClass]);
 
-  const codeTrimmed = code.trim();
-
   const handleOpenChange = (next: boolean) => {
     if (!next) {
       setCode("");
@@ -604,15 +600,15 @@ function EditClassDialog({
   };
 
   const submit = async () => {
-    if (!assetClass || codeTrimmed.length === 0) return;
+    if (!assetClass || code.length === 0) return;
     setBusy(true);
     setError(null);
     try {
       const updated = await updateAssetClass(
         assetClass.code,
-        codeTrimmed,
-        title.trim(),
-        notes.trim(),
+        code,
+        title,
+        notes,
       );
       onOpenChange(false);
       onDone(updated);
@@ -637,11 +633,12 @@ function EditClassDialog({
           <div className="flex flex-col gap-y-2">
             <Label htmlFor="class-edit-code">{t("editClass.codeLabel")}</Label>
             <ClearableInput
+              trim={true}
               id="class-edit-code"
               value={code}
               autoFocus
               spellCheck={false}
-              onChange={(e) => setCode(e.target.value)}
+              onValueChange={(next) => setCode(next)}
               onClear={() => setCode("")}
               clearLabel={t("filters.clearField")}
               disabled={busy}
@@ -652,10 +649,11 @@ function EditClassDialog({
               {t("editClass.titleLabel")}
             </Label>
             <ClearableInput
+              trim={true}
               id="class-edit-title"
               value={title}
               spellCheck={false}
-              onChange={(e) => setTitle(e.target.value)}
+              onValueChange={(next) => setTitle(next)}
               onClear={() => setTitle("")}
               clearLabel={t("filters.clearField")}
               disabled={busy}
@@ -667,10 +665,11 @@ function EditClassDialog({
             </Label>
             <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_2rem]">
               <Textarea
+                trim={true}
                 id="class-edit-notes"
                 value={notes}
                 rows={4}
-                onChange={(e) => setNotes(e.target.value)}
+                onValueChange={(next) => setNotes(next)}
                 disabled={busy}
               />
               <ClearFieldButton
@@ -696,7 +695,7 @@ function EditClassDialog({
           <Button
             size="sm"
             onClick={() => void submit()}
-            disabled={busy || codeTrimmed.length === 0}
+            disabled={busy || code.length === 0}
           >
             {t("editClass.submit")}
           </Button>
@@ -1385,9 +1384,8 @@ export function Assets() {
       limit: assetSize,
       offset: assetPage * assetSize,
     };
-    const code = selectedAsset ?? debouncedSearch.trim();
-    const assetClass =
-      (selectedClass ?? debouncedClassSearch.trim()) || undefined;
+    const code = selectedAsset ?? debouncedSearch;
+    const assetClass = (selectedClass ?? debouncedClassSearch) || undefined;
     if (code !== "") {
       return {
         ...filters,
@@ -1414,8 +1412,8 @@ export function Assets() {
   ]);
   const assetClassListFilters = useMemo<AssetClassListFilters>(
     () => ({
-      code: debouncedClassSearch.trim() || undefined,
-      codeMatch: debouncedClassSearch.trim() === "" ? undefined : "contains",
+      code: debouncedClassSearch || undefined,
+      codeMatch: debouncedClassSearch === "" ? undefined : "contains",
       sort: classSort.sort,
       order: classSort.order,
       limit: classSize,
@@ -1444,7 +1442,7 @@ export function Assets() {
 
   const [classSuggestions, setClassSuggestions] = useState<string[]>([]);
   const visibleClassSuggestions =
-    debouncedClassSearch.trim() === "" && selectedClass === null
+    debouncedClassSearch === "" && selectedClass === null
       ? []
       : classSuggestions;
   const assetSuggestions = useAssetCodeSuggestions(assetFilterValue, true);
@@ -1485,11 +1483,11 @@ export function Assets() {
   const loadError = load.state === "error" ? load.error : null;
   const classesError = classesLoad.state === "error" ? classesLoad.error : null;
   const isFiltered =
-    debouncedSearch.trim() !== "" ||
+    debouncedSearch !== "" ||
     selectedAsset !== null ||
     selectedClass !== null ||
-    debouncedClassSearch.trim() !== "";
-  const isClassFiltered = debouncedClassSearch.trim() !== "";
+    debouncedClassSearch !== "";
+  const isClassFiltered = debouncedClassSearch !== "";
 
   const reloadAll = () => {
     reload();
@@ -1514,8 +1512,8 @@ export function Assets() {
     const query = new URLSearchParams();
     if (tab === "classes") {
       query.set("tab", "classes");
-      if (classSearch.trim() !== "") {
-        query.set("code", classSearch.trim());
+      if (classSearch !== "") {
+        query.set("code", classSearch);
       }
       if (classSort.sort !== undefined) {
         query.set("sort", classSort.sort);
@@ -1527,13 +1525,13 @@ export function Assets() {
     }
     if (selectedClass !== null) {
       query.set("class", selectedClass);
-    } else if (classSearch.trim() !== "") {
-      query.set("classSearch", classSearch.trim());
+    } else if (classSearch !== "") {
+      query.set("classSearch", classSearch);
     }
     if (selectedAsset !== null) {
       query.set("asset", selectedAsset);
-    } else if (search.trim() !== "") {
-      query.set("code", search.trim());
+    } else if (search !== "") {
+      query.set("code", search);
     }
     if (assetSort.sort !== undefined) {
       query.set("sort", assetSort.sort);
@@ -1679,6 +1677,7 @@ export function Assets() {
           >
             {tabAllowed.classes && (
               <AutocompleteFilterField
+                trim={true}
                 label={t("filters.classLabel")}
                 value={classFilterValue}
                 placeholder={t("filters.classPlaceholder")}
@@ -1702,6 +1701,7 @@ export function Assets() {
               />
             )}
             <AutocompleteFilterField
+              trim={true}
               label={t("filters.searchLabel")}
               value={assetFilterValue}
               placeholder={t("filters.searchPlaceholder")}
@@ -1811,6 +1811,7 @@ export function Assets() {
             }
           >
             <AutocompleteFilterField
+              trim={true}
               label={t("classes.filters.searchLabel")}
               value={classSearch}
               placeholder={t("classes.filters.searchPlaceholder")}

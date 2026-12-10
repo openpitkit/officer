@@ -76,6 +76,7 @@ import { StatRow } from "@/components/StatRow";
 import { StatusDot } from "@/components/StatusDot";
 import { VideoGuideButton } from "@/components/video/VideoGuideButton";
 import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import {
   AlertDialog,
@@ -897,17 +898,19 @@ function SelectorBox(props: {
         />
         {props.allLabel}
       </label>
-      <input
+      <Input
+        trim={true}
         className="h-8 w-full rounded-card border border-border bg-surface-2 px-2 text-xs"
         value={props.accounts}
-        onChange={(event) => props.setAccounts(event.target.value)}
+        onValueChange={(next) => props.setAccounts(next)}
         placeholder={props.accountsPlaceholder}
         disabled={props.all}
       />
-      <input
+      <Input
+        trim={true}
         className="h-8 w-full rounded-card border border-border bg-surface-2 px-2 text-xs"
         value={props.groups}
-        onChange={(event) => props.setGroups(event.target.value)}
+        onValueChange={(next) => props.setGroups(next)}
         placeholder={props.groupsPlaceholder}
         disabled={props.all}
       />

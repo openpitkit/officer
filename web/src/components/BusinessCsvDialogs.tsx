@@ -178,6 +178,7 @@ export function BusinessCsvExportDialog({
 
         <label className="flex items-center gap-2 text-xs text-text">
           <Input
+            trim={false}
             type="checkbox"
             className="h-4 w-4"
             checked={zip}

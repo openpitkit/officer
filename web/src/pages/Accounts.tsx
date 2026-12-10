@@ -776,7 +776,7 @@ function ListFilters({
     groupSearch !== undefined &&
     onGroupSearch !== undefined;
   const active =
-    code.trim() !== "" ||
+    code !== "" ||
     (groupActive ?? (groupSearch?.trim() ?? "") !== "") ||
     status !== "all" ||
     advancedSummary.length > 0;
@@ -846,6 +846,7 @@ function ListFilters({
     >
       {accountGroupFilter && (
         <AutocompleteFilterField
+          trim={true}
           label={t("accounts.filters.groupLabel")}
           value={groupSearch}
           placeholder={t("accounts.filters.groupPlaceholder")}
@@ -864,6 +865,7 @@ function ListFilters({
         <FieldLabel>{t(`${entity}.filters.codeLabel`)}</FieldLabel>
         <div className="flex items-center gap-2">
           <AutocompleteFilterField
+            trim={true}
             value={code}
             placeholder={t(`${entity}.filters.codePlaceholder`)}
             title={maskHelp}
@@ -1062,6 +1064,7 @@ function AdvancedFilterDialog({
                 <span>{t("filters.advanced.notesLabel")}</span>
               </Label>
               <TextFilter
+                trim={true}
                 fluid
                 value={draft.notes}
                 operator={draft.notesMatch}
@@ -1084,6 +1087,7 @@ function AdvancedFilterDialog({
               <span>{t("filters.advanced.blockReasonLabel")}</span>
             </Label>
             <TextFilter
+              trim={true}
               fluid
               value={draft.blockReason}
               operator={draft.blockReasonMatch}
@@ -1161,10 +1165,10 @@ export function CreateAccountDialog({
     setBusy(true);
     setError(null);
     try {
-      await createAccount(code, "", currency.trim(), missingAsset);
-      if (group.trim().length > 0) {
+      await createAccount(code, "", currency, missingAsset);
+      if (group.length > 0) {
         // The account was just created above, so it is guaranteed to exist.
-        await setAccountGroup(code, group.trim(), "reject");
+        await setAccountGroup(code, group, "reject");
       }
       setOpen(false);
       reset();
@@ -1172,7 +1176,7 @@ export function CreateAccountDialog({
     } catch (err) {
       if (
         missingAsset !== "reject" ||
-        !registration.ask(err, currency.trim(), () => void submit("create"))
+        !registration.ask(err, currency, () => void submit("create"))
       )
         setError(errMessage(err));
       setBusy(false);
@@ -1205,11 +1209,12 @@ export function CreateAccountDialog({
               {ta("createAccount.codeLabel")}
             </Label>
             <ClearableInput
+              trim={true}
               id="account-code"
               value={code}
               autoFocus
               spellCheck={false}
-              onChange={(e) => setCode(e.target.value)}
+              onValueChange={(next) => setCode(next)}
               onClear={() => setCode("")}
               clearLabel={ta("filters.clearField")}
               onKeyDown={(e) => {
@@ -1235,6 +1240,7 @@ export function CreateAccountDialog({
               <div className="flex items-center gap-2">
                 <div className="min-w-0 flex-1">
                   <Autocomplete
+                    trim={true}
                     id="create-account-group"
                     value={group}
                     onChange={setGroup}
@@ -1257,6 +1263,7 @@ export function CreateAccountDialog({
               {ta("createAccount.currencyLabel")}
             </Label>
             <Autocomplete
+              trim={true}
               id="create-account-currency"
               value={currency}
               onChange={setCurrency}
@@ -1322,9 +1329,8 @@ function CreateGroupDialog({ onCreated }: { onCreated: () => void }) {
   const [busy, setBusy] = useState(false);
   const assetSuggestionResult = useAssetCodeSuggestions(currency, open);
 
-  const codeTrimmed = code.trim();
-  const titleTrimmed = title.trim();
-  const codeReserved = codeTrimmed === RESERVED_GROUP_CODE;
+  const titleTrimmed = title;
+  const codeReserved = code === RESERVED_GROUP_CODE;
 
   const reset = () => {
     setCode("");
@@ -1337,24 +1343,18 @@ function CreateGroupDialog({ onCreated }: { onCreated: () => void }) {
 
   const registration = useAssetConfirmation();
   const submit = async (missingAsset: MissingAssetPolicy = "reject") => {
-    if (codeTrimmed.length === 0 || codeReserved) return;
+    if (code.length === 0 || codeReserved) return;
     setBusy(true);
     setError(null);
     try {
-      await createGroup(
-        codeTrimmed,
-        titleTrimmed,
-        notes.trim(),
-        currency.trim(),
-        missingAsset,
-      );
+      await createGroup(code, titleTrimmed, notes, currency, missingAsset);
       setOpen(false);
       reset();
       onCreated();
     } catch (err) {
       if (
         missingAsset !== "reject" ||
-        !registration.ask(err, currency.trim(), () => void submit("create"))
+        !registration.ask(err, currency, () => void submit("create"))
       )
         setError(errMessage(err));
       setBusy(false);
@@ -1382,13 +1382,14 @@ function CreateGroupDialog({ onCreated }: { onCreated: () => void }) {
           <div className="flex flex-col gap-y-2">
             <Label htmlFor="group-code">{t("createGroup.codeLabel")}</Label>
             <Input
+              trim={true}
               id="group-code"
               value={code}
               autoFocus
               spellCheck={false}
-              onChange={(e) => setCode(e.target.value)}
+              onValueChange={(next) => setCode(next)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && codeTrimmed.length > 0) {
+                if (e.key === "Enter" && code.length > 0) {
                   void submit();
                 }
               }}
@@ -1402,13 +1403,14 @@ function CreateGroupDialog({ onCreated }: { onCreated: () => void }) {
           <div className="flex flex-col gap-y-2">
             <Label htmlFor="group-title">{t("createGroup.titleLabel")}</Label>
             <Input
+              trim={true}
               id="group-title"
               value={title}
               spellCheck={false}
               placeholder={t("createGroup.titlePlaceholder")}
-              onChange={(e) => setTitle(e.target.value)}
+              onValueChange={(next) => setTitle(next)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && codeTrimmed.length > 0) {
+                if (e.key === "Enter" && code.length > 0) {
                   void submit();
                 }
               }}
@@ -1419,6 +1421,7 @@ function CreateGroupDialog({ onCreated }: { onCreated: () => void }) {
               {t("createGroup.currencyLabel")}
             </Label>
             <Autocomplete
+              trim={true}
               id="create-group-currency"
               value={currency}
               onChange={setCurrency}
@@ -1440,10 +1443,11 @@ function CreateGroupDialog({ onCreated }: { onCreated: () => void }) {
           <div className="flex flex-col gap-y-2">
             <Label htmlFor="group-notes">{t("createGroup.notesLabel")}</Label>
             <Textarea
+              trim={true}
               id="group-notes"
               value={notes}
               placeholder={t("createGroup.notesPlaceholder")}
-              onChange={(e) => setNotes(e.target.value)}
+              onValueChange={(next) => setNotes(next)}
             />
             <p className="text-[0.6875rem] text-muted">
               {t("createGroup.notesHint")}
@@ -1466,7 +1470,7 @@ function CreateGroupDialog({ onCreated }: { onCreated: () => void }) {
           <Button
             size="sm"
             onClick={() => void submit()}
-            disabled={busy || codeTrimmed.length === 0 || codeReserved}
+            disabled={busy || code.length === 0 || codeReserved}
           >
             {t("createGroup.submit")}
           </Button>
@@ -1497,7 +1501,7 @@ function BlockGroupDialog({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const trimmed = reason.trim();
+  const trimmed = reason;
 
   const submit = async () => {
     if (!group || trimmed.length === 0) return;
@@ -1539,11 +1543,12 @@ function BlockGroupDialog({
             {t("blockGroup.reasonLabel")}
           </Label>
           <Textarea
+            trim={true}
             id="block-group-reason"
             value={reason}
             autoFocus
             placeholder={t("blockGroup.reasonPlaceholder")}
-            onChange={(e) => setReason(e.target.value)}
+            onValueChange={(next) => setReason(next)}
           />
         </div>
         {error && (
@@ -1840,10 +1845,8 @@ export function EditAccountMetadataDialog({
     }
   }, [open, account]);
 
-  const codeTrimmed = code.trim();
-  const titleTrimmed = title.trim();
-  const validation =
-    codeTrimmed.length > 0 ? validateAccountID(codeTrimmed) : null;
+  const titleTrimmed = title;
+  const validation = code.length > 0 ? validateAccountID(code) : null;
 
   const handleOpenChange = (next: boolean) => {
     if (!next) {
@@ -1855,15 +1858,11 @@ export function EditAccountMetadataDialog({
   };
 
   const submit = async () => {
-    if (!account || codeTrimmed.length === 0 || validation !== null) return;
+    if (!account || code.length === 0 || validation !== null) return;
     setBusy(true);
     setError(null);
     try {
-      const updated = await updateAccount(
-        account.code,
-        codeTrimmed,
-        titleTrimmed,
-      );
+      const updated = await updateAccount(account.code, code, titleTrimmed);
       onOpenChange(false);
       onDone(updated);
     } catch (err) {
@@ -1889,11 +1888,12 @@ export function EditAccountMetadataDialog({
               {t("editAccount.codeLabel")}
             </Label>
             <ClearableInput
+              trim={true}
               id="account-edit-code"
               value={code}
               autoFocus
               spellCheck={false}
-              onChange={(e) => setCode(e.target.value)}
+              onValueChange={(next) => setCode(next)}
               onClear={() => setCode("")}
               clearLabel={t("filters.clearField")}
               disabled={busy}
@@ -1909,10 +1909,11 @@ export function EditAccountMetadataDialog({
               {t("editAccount.titleLabel")}
             </Label>
             <ClearableInput
+              trim={true}
               id="account-edit-title"
               value={title}
               spellCheck={false}
-              onChange={(e) => setTitle(e.target.value)}
+              onValueChange={(next) => setTitle(next)}
               onClear={() => setTitle("")}
               clearLabel={t("filters.clearField")}
               disabled={busy}
@@ -1934,7 +1935,7 @@ export function EditAccountMetadataDialog({
           <Button
             size="sm"
             onClick={() => void submit()}
-            disabled={busy || codeTrimmed.length === 0 || validation !== null}
+            disabled={busy || code.length === 0 || validation !== null}
           >
             {t("editAccount.submit")}
           </Button>
@@ -1975,8 +1976,7 @@ function EditGroupMetadataDialog({
     }
   }, [open, group]);
 
-  const codeTrimmed = code.trim();
-  const titleTrimmed = title.trim();
+  const titleTrimmed = title;
 
   const handleOpenChange = (next: boolean) => {
     if (!next) {
@@ -1988,11 +1988,11 @@ function EditGroupMetadataDialog({
   };
 
   const submit = async () => {
-    if (!group || codeTrimmed.length === 0) return;
+    if (!group || code.length === 0) return;
     setBusy(true);
     setError(null);
     try {
-      const updated = await updateGroup(group.code, codeTrimmed, titleTrimmed);
+      const updated = await updateGroup(group.code, code, titleTrimmed);
       onOpenChange(false);
       onDone(updated);
     } catch (err) {
@@ -2016,11 +2016,12 @@ function EditGroupMetadataDialog({
           <div className="flex flex-col gap-y-2">
             <Label htmlFor="group-edit-code">{t("editGroup.codeLabel")}</Label>
             <ClearableInput
+              trim={true}
               id="group-edit-code"
               value={code}
               autoFocus
               spellCheck={false}
-              onChange={(e) => setCode(e.target.value)}
+              onValueChange={(next) => setCode(next)}
               onClear={() => setCode("")}
               clearLabel={t("filters.clearField")}
               disabled={busy}
@@ -2031,10 +2032,11 @@ function EditGroupMetadataDialog({
               {t("editGroup.titleLabel")}
             </Label>
             <ClearableInput
+              trim={true}
               id="group-edit-title"
               value={title}
               spellCheck={false}
-              onChange={(e) => setTitle(e.target.value)}
+              onValueChange={(next) => setTitle(next)}
               onClear={() => setTitle("")}
               clearLabel={t("filters.clearField")}
               disabled={busy}
@@ -2056,7 +2058,7 @@ function EditGroupMetadataDialog({
           <Button
             size="sm"
             onClick={() => void submit()}
-            disabled={busy || codeTrimmed.length === 0}
+            disabled={busy || code.length === 0}
           >
             {t("editGroup.submit")}
           </Button>
@@ -2135,11 +2137,12 @@ function EditGroupNotesDialog({
           </Label>
           <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_2rem]">
             <Textarea
+              trim={true}
               id="group-notes-edit"
               value={notes}
               autoFocus
               rows={4}
-              onChange={(e) => setNotes(e.target.value)}
+              onValueChange={(next) => setNotes(next)}
             />
             <ClearFieldButton
               label={t("filters.clearField")}
@@ -2210,7 +2213,7 @@ export function AssignGroupDialog({
 
   const submit = async () => {
     if (!account) return;
-    const trimmed = group.trim();
+    const trimmed = group;
     if (trimmed === RESERVED_GROUP_CODE) {
       setError(t("reservedGroupCode"));
       return;
@@ -2264,6 +2267,7 @@ export function AssignGroupDialog({
           <div className="flex items-center gap-2">
             <div className="min-w-0 flex-1">
               <Autocomplete
+                trim={true}
                 id="assign-group"
                 value={group}
                 onChange={setGroup}
@@ -2293,7 +2297,7 @@ export function AssignGroupDialog({
           </Button>
           <Button size="sm" onClick={() => void submit()} disabled={busy}>
             <Folder className="h-3.5 w-3.5" />
-            {group.trim().length > 0
+            {group.length > 0
               ? t("assignGroup.assign")
               : t("assignGroup.clear")}
           </Button>
@@ -2328,15 +2332,15 @@ function GroupCurrencyDialog({
     setError(null);
     try {
       if (group.code === DEFAULT_GROUP_CODE) {
-        await setDefaultGroupCurrency(currency.trim(), missingAsset);
+        await setDefaultGroupCurrency(currency, missingAsset);
       } else {
-        await setGroupCurrency(group.code, currency.trim(), missingAsset);
+        await setGroupCurrency(group.code, currency, missingAsset);
       }
       onDone();
     } catch (err) {
       if (
         missingAsset !== "reject" ||
-        !registration.ask(err, currency.trim(), () => void submit("create"))
+        !registration.ask(err, currency, () => void submit("create"))
       )
         setError(errMessage(err));
       setBusy(false);
@@ -2366,6 +2370,7 @@ function GroupCurrencyDialog({
               {t("editGroupCurrency.currencyLabel")}
             </Label>
             <Autocomplete
+              trim={true}
               id="group-currency"
               value={currency}
               onChange={setCurrency}
@@ -2472,11 +2477,12 @@ export function EditAccountNotesDialog({
           </Label>
           <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_2rem]">
             <Textarea
+              trim={true}
               id="account-notes"
               value={notes}
               autoFocus
               rows={4}
-              onChange={(e) => setNotes(e.target.value)}
+              onValueChange={(next) => setNotes(next)}
             />
             <ClearFieldButton
               label={t("filters.clearField")}
@@ -3879,14 +3885,14 @@ export function Accounts() {
     [],
   );
   const visibleAccountCodeSuggestions =
-    debouncedAccountCode.trim() === "" ? [] : accountCodeSuggestions;
+    debouncedAccountCode === "" ? [] : accountCodeSuggestions;
   const visibleAccountGroupSuggestions =
-    debouncedAccountGroupSearch.trim() === "" ? [] : accountGroupSuggestions;
+    debouncedAccountGroupSearch === "" ? [] : accountGroupSuggestions;
   const visibleGroupCodeSuggestions =
-    debouncedGroupCode.trim() === "" ? [] : groupCodeSuggestions;
+    debouncedGroupCode === "" ? [] : groupCodeSuggestions;
 
   useEffect(() => {
-    const query = debouncedAccountCode.trim();
+    const query = debouncedAccountCode;
     if (!tabAllowed.accounts || query === "") {
       return;
     }
@@ -3913,7 +3919,7 @@ export function Accounts() {
   }, [tabAllowed.accounts, debouncedAccountCode, fetchAccounts]);
 
   useEffect(() => {
-    const query = debouncedAccountGroupSearch.trim();
+    const query = debouncedAccountGroupSearch;
     if (!tabAllowed.groups || query === "") {
       return;
     }
@@ -3932,7 +3938,7 @@ export function Accounts() {
           .map((group) => group.code)
           .filter((code) => code !== DEFAULT_GROUP_CODE);
         setAccountGroupSuggestions(suggestions);
-        const exact = accountGroupSearchRef.current.trim();
+        const exact = accountGroupSearchRef.current;
         if (exact !== "" && suggestions.includes(exact)) {
           setSelectedGroupCode(exact);
         }
@@ -3947,7 +3953,7 @@ export function Accounts() {
   }, [tabAllowed.groups, debouncedAccountGroupSearch, fetchGroups]);
 
   useEffect(() => {
-    const query = debouncedGroupCode.trim();
+    const query = debouncedGroupCode;
     if (!tabAllowed.groups || query === "") {
       return;
     }
@@ -4504,9 +4510,7 @@ export function Accounts() {
             code={groupCode}
             codeMatch={groupCodeMatch}
             codeSuggestions={visibleGroupCodeSuggestions}
-            codeLoading={
-              groupsLoad.state === "loading" && groupCode.trim() !== ""
-            }
+            codeLoading={groupsLoad.state === "loading" && groupCode !== ""}
             status={groupStatus}
             advancedSummary={groupAdvancedSummary}
             shareHref={groupShareHref}
@@ -4589,9 +4593,7 @@ export function Accounts() {
             code={accountCode}
             codeMatch={accountCodeMatch}
             codeSuggestions={visibleAccountCodeSuggestions}
-            codeLoading={
-              accountsLoad.state === "loading" && accountCode.trim() !== ""
-            }
+            codeLoading={accountsLoad.state === "loading" && accountCode !== ""}
             groupSearch={
               !tabAllowed.groups
                 ? undefined
@@ -4601,7 +4603,7 @@ export function Accounts() {
             }
             groupSuggestions={visibleAccountGroupSuggestions}
             groupLoading={
-              groupsLoad.state === "loading" && accountGroupSearch.trim() !== ""
+              groupsLoad.state === "loading" && accountGroupSearch !== ""
             }
             groupActive={selectedGroupCode !== null}
             status={accountStatus}

@@ -27,7 +27,7 @@ import {
 } from "@/components/AccessModePanel";
 import type { AcknowledgementState } from "@/components/Acknowledgement";
 
-const PASSWORD = "correct-horse-battery-staple";
+const PASSWORD = "correct-horse-battery-7staple";
 const WARNING_TITLE =
   "Without a token, Officer is open to everything on this computer";
 const ACKNOWLEDGEMENT =
@@ -148,7 +148,7 @@ describe("AccessModePanel", () => {
     expect(repeatField()).toHaveAttribute("autocomplete", "new-password");
     expect(
       screen.getByText(
-        "At least 8 characters. Keep it in your password manager.",
+        "At least 12 characters, including a letter and a digit. No spaces.",
       ),
     ).toBeInTheDocument();
     for (const fact of [
@@ -224,11 +224,11 @@ describe("AccessModePanel", () => {
 
     await user.type(passwordField(), "short");
     expect(passwordField()).toHaveAccessibleDescription(
-      "Too short: 5 of 8 characters.",
+      "Too short: 5 of 12 characters.",
     );
     expect(passwordField()).toHaveAttribute("aria-invalid", "true");
 
-    await user.type(passwordField(), "-but-long-now");
+    await user.type(passwordField(), "-but-long-now7");
     expect(passwordField()).not.toHaveAttribute("aria-invalid");
 
     await user.type(repeatField(), "short");
@@ -237,9 +237,9 @@ describe("AccessModePanel", () => {
     );
     expect(onPasswordChange).toHaveBeenLastCalledWith(null);
 
-    await user.type(repeatField(), "-but-long-now");
+    await user.type(repeatField(), "-but-long-now7");
     expect(repeatField()).not.toHaveAttribute("aria-invalid");
-    expect(onPasswordChange).toHaveBeenLastCalledWith("short-but-long-now");
+    expect(onPasswordChange).toHaveBeenLastCalledWith("short-but-long-now7");
 
     await user.type(passwordField(), "!");
     expect(repeatField()).toHaveAccessibleDescription(
@@ -284,10 +284,10 @@ describe("AccessModePanel", () => {
     );
 
     // The top three bits of a byte are dropped: 236 picks the 13th character.
-    randomBytes(Array.from({ length: 20 }, (_, i) => 236 + i));
+    randomBytes(Array.from({ length: 20 }, (_, i) => (i === 19 ? 8 : 236 + i)));
     await user.click(screen.getByRole("button", { name: "Generate" }));
 
-    expect(passwordField()).toHaveValue("CDEF-GHJK-MNPQ-RSTV-WXYZ");
+    expect(passwordField()).toHaveValue("CDEF-GHJK-MNPQ-RSTV-WXY8");
   });
 
   it("generates a new random password on every click", async () => {
@@ -339,16 +339,16 @@ describe("AccessModePanel", () => {
 
   it("shows the server's refusal on the empty password until it is typed in", async () => {
     const user = userEvent.setup();
-    renderPanel({ passwordError: "password must be at least 8 characters" });
+    renderPanel({ passwordError: "password must be at least 12 characters" });
 
     expect(passwordField()).toHaveAccessibleDescription(
-      "password must be at least 8 characters",
+      "password must be at least 12 characters",
     );
 
     await user.type(passwordField(), "a");
 
     expect(passwordField()).toHaveAccessibleDescription(
-      "Too short: 1 of 8 characters.",
+      "Too short: 1 of 12 characters.",
     );
   });
 

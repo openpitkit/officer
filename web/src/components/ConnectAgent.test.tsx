@@ -43,7 +43,7 @@ import {
 const API = "/app/api/v1";
 const AGENT_TOKEN =
   "pit_officer_mcp_Q2x7bWv9R1t4YzK8pN3sJd6HfL0aEu5cXg2iTo7Vr4w";
-const MASKED = `pit_officer_mcp_Q2x7${"•".repeat(14)}Vr4w`;
+const MASKED = "*".repeat(16);
 const TOKEN_REQUEST = `GET ${API}/access/tokens/agent`;
 
 const CLI = "Add the connector with the Claude CLI";
