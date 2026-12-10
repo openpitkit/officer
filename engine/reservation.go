@@ -19,9 +19,9 @@ package engine
 
 import (
 	"fmt"
-	"log/slog"
 
 	"go.openpit.dev/openpit/asyncengine"
+	"go.openpit.dev/openpit/model"
 	"go.openpit.dev/openpit/param"
 	"go.openpit.dev/openpit/pretrade"
 	"go.openpit.dev/openpit/reject"
@@ -30,10 +30,8 @@ import (
 	fwengine "go.openpit.dev/officer/framework/engine"
 )
 
-const spotFundsGroup = 0
-
 func reservationPrice(lock pretrade.Lock) (param.Price, error) {
-	prices, err := lock.PricesOf(spotFundsGroup)
+	prices, err := lock.PricesOf(model.DefaultPolicyGroupID)
 	if err != nil {
 		return param.Price{}, fmt.Errorf("read Spot Funds lock price: %w", err)
 	}
@@ -191,11 +189,6 @@ func (e *openPitEngine) prepareImmediate(
 	fillQuantity, err := immediateFillQuantity(o, outcomes)
 	if err != nil {
 		return fwengine.ImmediatePreparation{}, err
-	}
-	if o.AmountKind == domain.OrderAmountKindVolume {
-		if _, err := reservationPrice(lock); err != nil {
-			return fwengine.ImmediatePreparation{}, domain.Internal(fmt.Errorf("order %s: %w", o.ExternalID, err))
-		}
 	}
 	before, err := tradeAmountFrom(o.AmountKind, o.AmountValue)
 	if err != nil {
@@ -393,35 +386,13 @@ func orderExternalIDForError(id domain.ExternalID) string {
 func capturePreTradeOutput(
 	lock pretrade.Lock, o domain.Order,
 ) ([]byte, string, error) {
-	prices, err := decodedLockPrices(lock)
+	settlement, err := orderSettlementPrice(lock, o)
 	if err != nil {
 		return nil, "", err
 	}
-	lockBytes, err := serializePreTradeLock(lock)
+	lockBytes, err := marshalLock(lock)
 	if err != nil {
 		return nil, "", err
 	}
-	settlement := settlementPrice(
-		prices,
-		orderExternalIDForError(o.ExternalID),
-	)
 	return lockBytes, settlement, nil
-}
-
-// settlementPrice returns the lock's single settlement price.
-// The current Spot Funds engine contract emits exactly one lock price. Any other
-// cardinality is an engine/adapter bug, but a non-empty result still degrades to
-// the documented settlement leg at the end of the list.
-func settlementPrice(lockPrices []string, orderIdentifier string) string {
-	if len(lockPrices) > 1 {
-		slog.Warn(
-			"pre-trade lock carries unexpected price count",
-			"count", len(lockPrices),
-			"order", orderIdentifier,
-		)
-	}
-	if len(lockPrices) > 0 {
-		return lockPrices[len(lockPrices)-1]
-	}
-	return ""
 }

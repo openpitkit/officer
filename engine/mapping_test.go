@@ -264,33 +264,6 @@ func TestSpotFundsAccountPnlFromList_NoOutcomeDoesNotWarn(t *testing.T) {
 	}
 }
 
-func TestSettlementPrice_MultiplePricesWarnAndEmptyIsSilent(t *testing.T) {
-	var logs bytes.Buffer
-	logtest.SetDefault(t, slog.NewTextHandler(&logs, nil))
-
-	price := settlementPrice([]string{"99", "100"}, "order-1")
-	if price != "100" {
-		t.Fatalf("settlementPrice = %q, want 100", price)
-	}
-	logLine := logs.String()
-	for _, want := range []string{
-		"pre-trade lock carries unexpected price count", "count=2", "order=order-1",
-	} {
-		if !strings.Contains(logLine, want) {
-			t.Fatalf("warning = %q, want %q", logLine, want)
-		}
-	}
-
-	logs.Reset()
-	price = settlementPrice(nil, "order-2")
-	if price != "" {
-		t.Fatalf("empty settlementPrice = %q, want empty", price)
-	}
-	if got := logs.String(); got != "" {
-		t.Fatalf("warning = %q, want none", got)
-	}
-}
-
 // testAdjustmentOutcome builds a binding account-adjustment outcome tagged with
 // asset and carrying no adjusted field; the mapping tests only need the tag.
 func testAdjustmentOutcome(t *testing.T, asset string) accountadjustment.Outcome {
@@ -2999,32 +2972,18 @@ func TestEngine_MarketOrderRejectsStaleSourceQuoteAtBoundary(t *testing.T) {
 	}
 }
 
-func TestEngine_CheckOrderMultiplePricesUsesDryRunIdentifier(t *testing.T) {
-	price, err := param.NewPriceFromString("100")
+func TestEngine_CheckOrderUsesOnlySpotFundsPrice(t *testing.T) {
+	price, err := param.NewPriceFromString("900")
 	if err != nil {
-		t.Fatalf("lock spy price: %v", err)
+		t.Fatal(err)
 	}
 	e := newLockSpyTestEngine(t, &executionLockSpy{price: price})
-
-	var logs bytes.Buffer
-	logtest.SetDefault(t, slog.NewTextHandler(&logs, nil))
-
 	out, err := materializeCheckedOrder(
 		e,
 		checkProbe(testAccount, domain.OrderSideBuy, "1", "100"),
 	)
-	if err != nil {
-		t.Fatalf("CheckOrder: %v", err)
-	}
-	if !out.Passed || out.WouldLockPrice != "100" {
-		t.Fatalf("CheckOrder result = %+v, want passing lock price 100", out)
-	}
-	logLine := logs.String()
-	if !strings.Contains(logLine, "order=dry-run:"+testAccount) {
-		t.Fatalf("warning = %q, want dry-run account identifier", logLine)
-	}
-	if strings.Contains(logLine, "<unassigned>") {
-		t.Fatalf("warning = %q, must not invent an unassigned order", logLine)
+	if err != nil || !out.Passed || out.WouldLockPrice != "100" {
+		t.Fatalf("CheckOrder = %+v, %v, want Spot Funds price 100", out, err)
 	}
 }
 

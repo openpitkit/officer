@@ -1098,11 +1098,11 @@ func heldSettlementPrice(
 	if err != nil {
 		return pretrade.Lock{}, "", err
 	}
-	prices, err := decodedLockPrices(lock)
+	price, err := orderSettlementPrice(lock, o)
 	if err != nil {
 		return pretrade.Lock{}, "", err
 	}
-	return lock, settlementPrice(prices, orderExternalIDForError(o.ExternalID)), nil
+	return lock, price, nil
 }
 
 // ValidateHeldRerun rejects new effects on a confirmed first-run hold.
@@ -1220,24 +1220,20 @@ func (e *openPitEngine) CheckedOrder(
 			WouldBlock: wouldBlock,
 		}, nil
 	}
-	lock, err := result.Lock()
-	if err != nil {
-		return domain.CheckResult{}, fmt.Errorf(
-			"engine: read dry-run lock: %w", err,
-		)
-	}
-	prices, err := lock.Prices()
-	if err != nil {
-		return domain.CheckResult{}, fmt.Errorf(
-			"engine: read dry-run lock prices: %w", err,
-		)
-	}
-	lockPrice := settlementPrice(
-		pricesToStrings(prices), "dry-run:"+string(probe.Account),
-	)
 	held, err := domain.ReviewMarksHeld(reviews)
 	if err != nil {
 		return domain.CheckResult{}, err
+	}
+	var lockPrice string
+	if len(reviews) == 0 || held {
+		lock, err := result.Lock()
+		if err != nil {
+			return domain.CheckResult{}, fmt.Errorf("engine: read dry-run lock: %w", err)
+		}
+		lockPrice, err = settlementPrice(lock)
+		if err != nil {
+			return domain.CheckResult{}, fmt.Errorf("engine: dry-run for account %s: %w", probe.Account, err)
+		}
 	}
 	verdict := domain.VerdictAccept
 	if len(reviews) > 0 {
@@ -1480,7 +1476,7 @@ func buildEngine(
 		Builtin(policies.BuildOrderValidation()).
 		Builtin(policies.BuildSpotFunds().
 			WithMarketOrders(service, defaultMarketOrderSlippageBps).
-			PolicyGroupID(spotFundsGroup))
+			PolicyGroupID(model.DefaultPolicyGroupID))
 
 	// SpotFunds is always registered by the build path above.
 	registered := map[string]struct{}{nameSpotFunds: {}}

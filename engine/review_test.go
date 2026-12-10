@@ -425,6 +425,28 @@ func (r reviewOperationResult) AccountAdjustments() ([]accountadjustment.Outcome
 	return nil, nil
 }
 
+func TestReservationsRequireOneSpotFundsPrice(t *testing.T) {
+	e := newTestEngine(t)
+	order := testOrder()
+	for _, lock := range []pretrade.Lock{pretrade.NewLock(), lockFromPrices(t, "1", "2")} {
+		op := heldOperationResult{lock: lock}
+		if result, err := e.ReservedOrder(order, op); err == nil || result.Verdict != "" {
+			t.Fatalf("ReservedOrder = %+v, %v", result, err)
+		}
+		if result, err := e.PrepareImmediateReservation(order, op); err == nil || result.Verdict != "" {
+			t.Fatalf("PrepareImmediateReservation = %+v, %v", result, err)
+		}
+		blob, err := lock.MarshalMsgpack()
+		if err != nil {
+			t.Fatal(err)
+		}
+		held := fwengine.HeldReservation{Lock: blob, Quantity: testQty}
+		if result, err := e.PrepareHeldImmediate(order, held); err == nil || result.Verdict != "" {
+			t.Fatalf("PrepareHeldImmediate = %+v, %v", result, err)
+		}
+	}
+}
+
 func TestReservedOrderReview(t *testing.T) {
 	e := newTestEngine(t)
 	mark := reject.Reject{
@@ -464,7 +486,7 @@ func TestReservedOrderReview(t *testing.T) {
 			}
 			operation := reviewOperationResult{t: t, marks: marks}
 			if tc.held {
-				operation.output = &heldOperationResult{lock: pretrade.NewLock()}
+				operation.output = &heldOperationResult{lock: lockFromPrices(t, "123.45")}
 			}
 			result, err := e.ReservedOrder(testOrder(), operation)
 			if tc.err != "" {
@@ -481,7 +503,8 @@ func TestReservedOrderReview(t *testing.T) {
 				expected.Held = true
 				expected.Outcomes = []fwengine.BalanceOutcome{}
 				expected.Blocks = []domain.AccountBlock{}
-				expected.Lock, _, err = capturePreTradeOutput(operation.output.lock, testOrder())
+				expected.SettlementLockPrice = "123.45"
+				expected.Lock, err = operation.output.lock.MarshalMsgpack()
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -541,6 +564,9 @@ func TestCheckedOrderVerdict(t *testing.T) {
 			got, err := materializeCheckedOrder(e, probe)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if wantPrice := tc.verdict == domain.VerdictAccept || tc.held; (got.WouldLockPrice != "") != wantPrice {
+				t.Fatalf("WouldLockPrice = %q, want price present: %t", got.WouldLockPrice, wantPrice)
 			}
 			if got.Verdict != tc.verdict || got.Held != tc.held || got.Passed != (tc.verdict != domain.VerdictReject) {
 				t.Fatalf("CheckedOrder = %+v, want %s, held %t", got, tc.verdict, tc.held)

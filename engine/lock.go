@@ -26,7 +26,6 @@ import (
 	"fmt"
 
 	"go.openpit.dev/officer/framework/domain"
-	"go.openpit.dev/openpit/param"
 	"go.openpit.dev/openpit/pretrade"
 )
 
@@ -65,51 +64,32 @@ func unmarshalLock(payload []byte) (pretrade.Lock, error) {
 	return lock, nil
 }
 
-// lockDisplayPrices deserializes a stored lock BLOB and returns its prices as
-// exact decimal strings, in the lock's iteration order: default-group records
-// first, then each non-default group in insertion order. An empty BLOB means
-// no lock was captured, as on a rejected order, and yields an empty slice;
-// settlementPrice owns the cardinality check.
-func lockDisplayPrices(lock []byte) ([]string, error) {
+// LockSettlementPrice reads the Spot Funds price from a stored reservation.
+// Orders with no reservation have no display price. A captured reservation
+// must contain exactly one price for the group Officer gives Spot Funds.
+func LockSettlementPrice(lock []byte, order domain.Order) (string, error) {
 	if len(lock) == 0 {
-		return []string{}, nil
+		return "", nil
 	}
 	decoded, err := unmarshalLock(lock)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	return decodedLockPrices(decoded)
+	return orderSettlementPrice(decoded, order)
 }
 
-func decodedLockPrices(lock pretrade.Lock) ([]string, error) {
-	prices, err := lock.Prices()
+func orderSettlementPrice(lock pretrade.Lock, order domain.Order) (string, error) {
+	price, err := settlementPrice(lock)
 	if err != nil {
-		return nil, fmt.Errorf("engine: read lock prices: %w", err)
+		return "", fmt.Errorf("engine: order %s: %w", orderExternalIDForError(order.ExternalID), err)
 	}
-	return pricesToStrings(prices), nil
+	return price, nil
 }
 
-// LockSettlementPrice restores the SDK lock and returns its single settlement
-// price using the same rule as live reservations.
-func LockSettlementPrice(lock []byte, order domain.Order) (string, error) {
-	prices, err := lockDisplayPrices(lock)
+func settlementPrice(lock pretrade.Lock) (string, error) {
+	price, err := reservationPrice(lock)
 	if err != nil {
 		return "", err
 	}
-	return settlementPrice(prices, orderExternalIDForError(order.ExternalID)), nil
-}
-
-// pricesToStrings renders a binding price slice as exact decimal strings.
-func pricesToStrings(prices []param.Price) []string {
-	out := make([]string, 0, len(prices))
-	for _, price := range prices {
-		out = append(out, price.String())
-	}
-	return out
-}
-
-// serializePreTradeLock serializes a pre-trade output's lock into the BLOB
-// bytes the store persists, via the lock seam (marshalLock).
-func serializePreTradeLock(lock pretrade.Lock) ([]byte, error) {
-	return marshalLock(lock)
+	return price.String(), nil
 }

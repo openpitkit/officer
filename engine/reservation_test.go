@@ -3050,29 +3050,12 @@ func TestSubmitOrder_AcceptCapturesSettlement(t *testing.T) {
 	if len(res.Lock) == 0 {
 		t.Fatal("SubmitOrder: empty serialized lock on accept")
 	}
-	prices, err := lockDisplayPrices(res.Lock)
+	price, err := LockSettlementPrice(res.Lock, testOrder())
 	if err != nil {
-		t.Fatalf("lockDisplayPrices: %v", err)
+		t.Fatal(err)
 	}
-	if len(prices) == 0 {
-		t.Fatal("serialized lock carries no prices")
-	}
-	if res.SettlementLockPrice == "" {
-		t.Fatal("SubmitOrder: empty settlement lock price")
-	}
-	gotSettlement, err := param.NewPriceFromString(res.SettlementLockPrice)
-	if err != nil {
-		t.Fatalf("parse settlement lock price: %v", err)
-	}
-	wantSettlement, err := param.NewPriceFromString(prices[len(prices)-1])
-	if err != nil {
-		t.Fatalf("parse serialized settlement lock price: %v", err)
-	}
-	if gotSettlement.Compare(wantSettlement) != 0 {
-		t.Fatalf(
-			"settlement lock price = %s, want serialized lock price %s",
-			gotSettlement.String(), wantSettlement.String(),
-		)
+	if price == "" || res.SettlementLockPrice != price {
+		t.Fatalf("settlement lock price = %q, stored price = %q", res.SettlementLockPrice, price)
 	}
 }
 
@@ -3265,7 +3248,7 @@ func TestSubmitOrder_DropCopyVolumeAtZeroPriceLeavesBaseInflowEmpty(t *testing.T
 	}
 }
 
-func TestSubmitOrder_UnpricedVolumeDoesNotInventReject(t *testing.T) {
+func TestSubmitOrder_MissingSpotFundsPriceIsAnAdapterError(t *testing.T) {
 	e := newUnpricedTestEngine(t)
 	order := testOrder()
 	order.AmountKind = domain.OrderAmountKindVolume
@@ -3273,11 +3256,8 @@ func TestSubmitOrder_UnpricedVolumeDoesNotInventReject(t *testing.T) {
 	order.Price = ""
 
 	res, err := materializeOrderResult(e, order)
-	if err != nil {
-		t.Fatalf("SubmitOrder: %v", err)
-	}
-	if res.Verdict != domain.VerdictAccept || len(res.Rejects) != 0 {
-		t.Fatalf("SubmitOrder volume result = %+v, want accepted", res)
+	if !internalFailureAnswer(err) || res.Verdict != "" || len(res.Rejects) != 0 {
+		t.Fatalf("SubmitOrder volume = %+v, %v, want internal error without a verdict", res, err)
 	}
 }
 
