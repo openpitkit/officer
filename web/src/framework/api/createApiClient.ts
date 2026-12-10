@@ -28,6 +28,7 @@ export type ApiErrorCode =
   | "fee_account_required"
   | "non_release_archive"
   | "non_release_confirmation_required"
+  | "trading_mapping_pending"
   | "trading_mode_mismatch"
   | "trading_access_notification_failed"
   | "trading_access_completion_failed"
@@ -198,6 +199,7 @@ function asCode(v: unknown): ApiErrorCode {
     case "fee_account_required":
     case "non_release_archive":
     case "non_release_confirmation_required":
+    case "trading_mapping_pending":
     case "trading_mode_mismatch":
     case "trading_access_notification_failed":
     case "trading_access_completion_failed":
@@ -251,6 +253,8 @@ function defaultTranslate(
       "This archive was made by a non-release build whose data is disposable. A release build cannot restore it.",
     non_release_confirmation_required:
       "Enabling trading in a non-release build requires your confirmation in the panel.",
+    trading_mapping_pending:
+      "The instrument mapping cannot change until the venue order outcome is known.",
     trading_mode_mismatch: "The connection uses a different trading mode.",
     destination_ambiguous: "Multiple trading destinations match the request.",
     no_destination: "No trading destination is available.",
@@ -323,6 +327,7 @@ function clientOwnedMessage(code: ApiErrorCode): boolean {
   return (
     code === "limit_exists" ||
     code === "currency_change_blocked" ||
+    code === "trading_mapping_pending" ||
     code === "terminal_order" ||
     code === "approval_required" ||
     code === "execution_report_required" ||

@@ -1404,7 +1404,8 @@ type TradingJournal interface {
 
 	// GetOrderWithSubmitMode reads the same state and the mode of the first
 	// submit attestation in journal order, in one snapshot. An empty mode
-	// means the order has no submit attestation. Do not infer it from status
+	// means the order has no submit attestation. Drop copies skip the lookup.
+	// Do not infer it from status
 	// or a later report. A missing order returns domain.ErrNotFound.
 	GetOrderWithSubmitMode(ctx context.Context, id domain.ExternalID) (domain.Order, string, error)
 
@@ -2078,6 +2079,12 @@ type RealmStore interface {
 		ctx context.Context, connection domain.ExternalID, account domain.AccountID,
 	) error
 
+	// RequireTradingInstrumentChange checks that a change preserves pending mappings.
+	// The write transaction repeats this check before changing the mapping.
+	RequireTradingInstrumentChange(
+		ctx context.Context, connection domain.ExternalID, symbol string, replacement *domain.TradingInstrument,
+	) error
+
 	// UpsertTradingInstrument inserts or replaces a connection instrument keyed
 	// by (connection, external symbol). An unknown connection returns
 	// domain.ErrNotFound; an unknown base or quote asset returns
@@ -2149,11 +2156,13 @@ type RealmStore interface {
 	) (time.Time, bool, error)
 
 	// CreateVenueOrder creates a pre-send venue-order link and stamps CreatedAt.
+	// A non-nil expected mapping must still exist, be enabled and match in the
+	// same transaction, or creation returns domain.ErrConflict.
 	// A send-attempted or acknowledged link is an internal error. Unknown
 	// orders or connections return domain.ErrNotFound; a duplicate order link or
 	// client order id returns domain.ErrAlreadyExists.
 	CreateVenueOrder(
-		ctx context.Context, order domain.VenueOrder,
+		ctx context.Context, order domain.VenueOrder, expected *domain.TradingInstrument,
 	) (domain.VenueOrder, error)
 
 	// SetVenueOrderID records the venue acknowledgement once. An empty or padded

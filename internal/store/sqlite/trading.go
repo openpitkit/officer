@@ -314,17 +314,58 @@ func (r *realmStore) UpdateTradingConnectionSettings(
 func (r *realmStore) DeleteTradingInstrument(
 	ctx context.Context, connection domain.ExternalID, externalSymbol string,
 ) error {
+	return r.changeTradingInstrument(ctx, connection, externalSymbol, nil)
+}
+
+func (r *realmStore) RequireTradingInstrumentChange(
+	ctx context.Context, connection domain.ExternalID, symbol string, replacement *domain.TradingInstrument,
+) error {
 	db, err := r.db()
 	if err != nil {
 		return err
 	}
-	res, err := db.ExecContext(
-		ctx,
-		`DELETE FROM trading_instrument
-		 WHERE connection_id = (
-		   SELECT id FROM trading_connection WHERE external_id = ?
-		 ) AND external_symbol = ?`,
-		connection.Bytes(), externalSymbol,
+	connectionID, err := relational.ResolveTradingConnectionID(ctx, db, connection)
+	if err != nil {
+		return err
+	}
+	return relational.RequireTradingInstrumentChange(ctx, db, connectionID, symbol, replacement)
+}
+
+// A venue may require the original symbol to find an unacknowledged
+// order. Keep the check and the write in the same database transaction.
+func (r *realmStore) changeTradingInstrument(
+	ctx context.Context, connection domain.ExternalID, symbol string, replacement *domain.TradingInstrument,
+) (err error) {
+	db, err := r.db()
+	if err != nil {
+		return err
+	}
+	tx, err := beginTx(ctx, db, nil)
+	if err != nil {
+		return fmt.Errorf("store: begin trading instrument change: %w", err)
+	}
+	defer rollbackTransaction(ctx, &err, tx)
+	connectionID, err := relational.ResolveTradingConnectionID(ctx, tx, connection)
+	if err != nil {
+		return err
+	}
+	if err := relational.RequireTradingInstrumentChange(ctx, tx, connectionID, symbol, replacement); err != nil {
+		return err
+	}
+	if replacement != nil {
+		if err := upsertTradingInstrument(ctx, tx, connectionID, *replacement); err != nil {
+			return err
+		}
+	} else if err := deleteTradingInstrument(ctx, tx, connectionID, symbol); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func deleteTradingInstrument(ctx context.Context, tx *sql.Tx, connectionID int64, externalSymbol string) error {
+	res, err := tx.ExecContext(
+		ctx, `DELETE FROM trading_instrument WHERE connection_id = ? AND external_symbol = ?`,
+		connectionID, externalSymbol,
 	)
 	if err != nil {
 		return fmt.Errorf("store: delete trading instrument: %w", err)
@@ -422,25 +463,19 @@ func (r *realmStore) UpsertTradingInstrument(
 	if err := domain.ValidateTradingInstrument(instrument); err != nil {
 		return err
 	}
-	db, err := r.db()
+	return r.changeTradingInstrument(ctx, instrument.Connection, instrument.ExternalSymbol, &instrument)
+}
+
+func upsertTradingInstrument(ctx context.Context, tx *sql.Tx, connectionID int64, instrument domain.TradingInstrument) error {
+	baseID, err := resolveTradingAssetID(ctx, tx, instrument.BaseAsset)
 	if err != nil {
 		return err
 	}
-	connectionID, err := relational.ResolveTradingConnectionID(
-		ctx, db, instrument.Connection,
-	)
+	quoteID, err := resolveTradingAssetID(ctx, tx, instrument.QuoteAsset)
 	if err != nil {
 		return err
 	}
-	baseID, err := resolveTradingAssetID(ctx, db, instrument.BaseAsset)
-	if err != nil {
-		return err
-	}
-	quoteID, err := resolveTradingAssetID(ctx, db, instrument.QuoteAsset)
-	if err != nil {
-		return err
-	}
-	_, err = db.ExecContext(
+	_, err = tx.ExecContext(
 		ctx,
 		`INSERT INTO trading_instrument
 		 (connection_id, external_symbol, base_asset_id, quote_asset_id, enabled)
@@ -754,8 +789,8 @@ func (r *realmStore) EarliestVenueOrderTime(
 }
 
 func (r *realmStore) CreateVenueOrder(
-	ctx context.Context, order domain.VenueOrder,
-) (domain.VenueOrder, error) {
+	ctx context.Context, order domain.VenueOrder, expected *domain.TradingInstrument,
+) (_ domain.VenueOrder, err error) {
 	if err := domain.ValidateVenueOrder(order); err != nil {
 		return order, domain.Internal(err)
 	}
@@ -768,16 +803,32 @@ func (r *realmStore) CreateVenueOrder(
 	if err != nil {
 		return order, err
 	}
-	orderID, err := relational.LookupOrderID(ctx, db, order.Order)
+	tx, err := beginTx(ctx, db, nil)
+	if err != nil {
+		return order, fmt.Errorf("store: begin venue order: %w", err)
+	}
+	defer rollbackTransaction(ctx, &err, tx)
+	if expected != nil {
+		current, readErr := scanTradingInstrument(tx.QueryRowContext(ctx,
+			tradingInstrumentSelect+` WHERE c.external_id = ? AND base.code = ? AND quote.code = ?`,
+			order.Connection.Bytes(), expected.BaseAsset, expected.QuoteAsset))
+		if errors.Is(readErr, sql.ErrNoRows) || (readErr == nil && (!current.Enabled || current != *expected)) {
+			return order, fmt.Errorf("instrument mapping changed before send: %w", domain.ErrConflict)
+		}
+		if readErr != nil {
+			return order, fmt.Errorf("store: check venue order mapping: %w", readErr)
+		}
+	}
+	orderID, err := relational.LookupOrderID(ctx, tx, order.Order)
 	if err != nil {
 		return order, err
 	}
-	connectionID, err := relational.ResolveTradingConnectionID(ctx, db, order.Connection)
+	connectionID, err := relational.ResolveTradingConnectionID(ctx, tx, order.Connection)
 	if err != nil {
 		return order, err
 	}
 	createdAt, createdAtText := nowStored()
-	_, err = db.ExecContext(
+	_, err = tx.ExecContext(
 		ctx,
 		`INSERT INTO venue_order (
 		   order_id, connection_id, venue_account, route,
@@ -791,6 +842,9 @@ func (r *realmStore) CreateVenueOrder(
 			return order, fmt.Errorf("venue order link: %w", domain.ErrAlreadyExists)
 		}
 		return order, fmt.Errorf("store: create venue order: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return order, fmt.Errorf("store: finish venue order: %w", err)
 	}
 	order.CreatedAt = createdAt
 	return order, nil

@@ -379,7 +379,7 @@ func seedTradingBackupState(
 		VenueAccount:  "venue-subaccount-1",
 		Route:         `{"type":"smart"}`,
 		ClientOrderID: "client-order-1",
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatalf("CreateVenueOrder: %v", err)
 	}
 	if err := rs.MarkVenueOrderSendAttempted(ctx, order); err != nil {
@@ -3368,6 +3368,12 @@ func TestBackupRestoreRejectsInvalidSettingAndRollsBack(t *testing.T) {
 		invalid                []string
 	}{
 		{
+			key:      domain.SettingKeyNoESign,
+			baseline: "0",
+			context:  `restore setting "no_esign"`,
+			invalid:  []string{"", "true", "2", " 1", "1 "},
+		},
+		{
 			key:      domain.SettingKeySpotFundsLimitMode,
 			baseline: "track_only",
 			context:  `restore setting "spot_funds_limit_mode"`,
@@ -3443,6 +3449,7 @@ func TestBackupRestoreValidSpotFundsLimitModeAndOtherSettings(t *testing.T) {
 				{Key: domain.SettingKeySpotFundsLimitMode, Value: value},
 				{Key: "unrelated-setting", Value: "garbage"},
 				{Key: "empty-setting", Value: ""},
+				{Key: domain.SettingKeyNoESign, Value: "1"},
 			}
 			archive := backup.NewArchive(
 				time.Now().UTC(), "test",
@@ -4242,6 +4249,51 @@ func TestBackupCompleteness(t *testing.T) {
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatalf("iterate table names: %v", err)
+	}
+}
+
+func TestBackupTradingPendingMapping(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"move", "same pair", "skip", "replace"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx, rs, connection := seedTradingFixtures(t)
+			order := createTradingOrder(t, ctx, rs)
+			instrument := domain.TradingInstrument{Connection: connection.ExternalID, ExternalSymbol: "AAPL", BaseAsset: order.BaseAsset, QuoteAsset: order.QuoteAsset, Enabled: true}
+			if err := rs.UpsertTradingInstrument(ctx, instrument); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := rs.CreateVenueOrder(ctx, domain.VenueOrder{Order: order.ExternalID, Connection: connection.ExternalID, Route: "{}", ClientOrderID: "pending"}, nil); err != nil {
+				t.Fatal(err)
+			}
+			archive, err := rs.ExportBackup(ctx, backup.Scope{All: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := snapshotBackupData(t, ctx, rs)
+			archive.Data.TradingConnections[0].Label = "changed"
+			archive.Data.TradingInstruments[0].Enabled = false
+			mode := backup.RestoreModeOverwrite
+			if scenario != "same pair" {
+				archive.Data.TradingInstruments[0].BaseAsset = "MSFT"
+			}
+			if scenario == "skip" {
+				mode = backup.RestoreModeInsertMissing
+			}
+			if scenario == "replace" {
+				mode = backup.RestoreModeReplaceAll
+			}
+			_, err = rs.RestoreBackup(ctx, archive, backup.RestoreOptions{Scope: backup.Scope{All: true}, Mode: mode, CheckBalanceSeed: engine.CheckBalanceSeed})
+			if scenario == "move" {
+				if !errors.Is(err, domain.ErrTradingMappingPending) {
+					t.Fatalf("restore = %v", err)
+				}
+				if after := snapshotBackupData(t, ctx, rs); !reflect.DeepEqual(before, after) {
+					t.Fatal("refused restore changed database")
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 

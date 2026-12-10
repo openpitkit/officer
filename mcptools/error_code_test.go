@@ -68,6 +68,7 @@ func TestToolErrorMatchesREST(t *testing.T) {
 		{"ErrReservedGroup", wrapped(domain.ErrReservedGroup), "forbidden", ""},
 		{"ErrTerminalOrder", wrapped(domain.ErrTerminalOrder), "terminal_order", ""},
 		{"ErrTooLarge", wrapped(domain.ErrTooLarge), "too_large", ""},
+		{"ErrTradingMappingPending", wrapped(domain.ErrTradingMappingPending), "trading_mapping_pending", ""},
 		{"ErrTradingModeMismatch", wrapped(domain.ErrTradingModeMismatch), "trading_mode_mismatch", ""},
 		{"ErrUpstream", wrapped(domain.ErrUpstream), "upstream", ""},
 		{"ErrVenueOrderManaged", wrapped(domain.ErrVenueOrderManaged), "venue_order_managed", ""},

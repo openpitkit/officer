@@ -879,6 +879,12 @@ or market-data sources hold keys in plain text. `GET /credential-storage` also
 reports `sealedAt`, when the database was sealed, and `resealedSecrets`, how
 many stored secret values that sealing re-sealed - `null` and `0` for a
 database never sealed; the MCP tool reports neither.
+
+Officer refuses to move a symbol mapping to another asset pair or remove it
+while an active order on that connection and asset pair awaits acknowledgement.
+The original symbol is needed for reconciliation. The response is HTTP 409 with
+`trading_mapping_pending`. Enabling or disabling the same pair is allowed.
+
 Trading and market-data instrument writes require `missingAsset` for the
 base and quote together. Both codes are checked before either is registered.
 With `reject`, an unknown code returns `asset_missing`. With `create`, each

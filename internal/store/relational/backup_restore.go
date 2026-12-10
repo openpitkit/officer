@@ -1117,6 +1117,9 @@ func (rt *restoreTx) restoreTradingInstruments(
 		if rt.skip(backup.SectionTrading, exists) {
 			continue
 		}
+		if err := RequireTradingInstrumentChange(ctx, rt.tx, connectionID, instrument.ExternalSymbol, &instrument); err != nil {
+			return err
+		}
 		if _, err := rt.tx.ExecContext(
 			ctx,
 			`INSERT INTO trading_instrument
@@ -1475,6 +1478,11 @@ func (rt *restoreTx) restoreGeneralSettings(ctx context.Context, data backup.Dat
 		return err
 	}
 	for _, entry := range data.Settings {
+		if entry.Key == domain.SettingKeyNoESign {
+			if _, err := domain.ParseNoESign(entry.Value); err != nil {
+				return fmt.Errorf("store: restore setting %q: %w", entry.Key, err)
+			}
+		}
 		if entry.Key == domain.SettingKeyDuplicateOrders {
 			if _, err := domain.StoredDuplicateOrderLimit(entry.Value, true); err != nil {
 				return fmt.Errorf("store: restore setting %q: %w", entry.Key, domain.ErrInvalid)

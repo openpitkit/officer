@@ -279,6 +279,35 @@ func (m *memoryRealm) SetTradingConnectionEnabled(_ context.Context, id domain.E
 	return nil
 }
 
+func (m *memoryRealm) RequireTradingInstrumentChange(
+	ctx context.Context, connection domain.ExternalID, symbol string, replacement *domain.TradingInstrument,
+) error {
+	if _, ok := m.tradingConnections[connection]; !ok {
+		return domain.ErrNotFound
+	}
+	mapping, ok := m.tradingInstruments[fmt.Sprintf("%s/%s", connection, symbol)]
+	if !ok || (replacement != nil && mapping.BaseAsset == replacement.BaseAsset && mapping.QuoteAsset == replacement.QuoteAsset) {
+		return nil
+	}
+	orders, err := m.ListOpenVenueOrders(ctx, connection)
+	if err != nil {
+		return err
+	}
+	for _, link := range orders {
+		if link.VenueOrderID != "" {
+			continue
+		}
+		order, err := m.GetOrderState(ctx, link.Order)
+		if err != nil {
+			return err
+		}
+		if order.BaseAsset == mapping.BaseAsset && order.QuoteAsset == mapping.QuoteAsset {
+			return domain.ErrTradingMappingPending
+		}
+	}
+	return nil
+}
+
 func (m *memoryRealm) UpsertTradingInstrument(_ context.Context, instrument domain.TradingInstrument) error {
 	if err := domain.ValidateTradingInstrument(instrument); err != nil {
 		return err
@@ -392,7 +421,7 @@ func (m *memoryRealm) ListTradingAccess(_ context.Context, account domain.Accoun
 }
 
 func (m *memoryRealm) CreateVenueOrder(
-	context.Context, domain.VenueOrder,
+	context.Context, domain.VenueOrder, *domain.TradingInstrument,
 ) (domain.VenueOrder, error) {
 	return domain.VenueOrder{}, fmt.Errorf(
 		"memory store: CreateVenueOrder: %w", domain.ErrNotImplemented,
@@ -441,7 +470,17 @@ func (m *memoryRealm) FindVenueOrderByClientID(
 func (m *memoryRealm) ListOpenVenueOrders(
 	context.Context, domain.ExternalID,
 ) ([]domain.VenueOrder, error) {
-	return nil, fmt.Errorf(
-		"memory store: ListOpenVenueOrders: %w", domain.ErrNotImplemented,
-	)
+	// Venue order creation is unsupported, so no links can exist.
+	return []domain.VenueOrder{}, nil
+}
+
+func TestMemoryTradingInstrumentReplacementPreflight(t *testing.T) {
+	r := newMemoryStore("node.db").realm
+	connection := domain.ExternalID("connection")
+	r.tradingConnections[connection] = domain.TradingConnection{ExternalID: connection}
+	r.tradingInstruments["connection/symbol"] = domain.TradingInstrument{Connection: connection, ExternalSymbol: "symbol", BaseAsset: "AAPL", QuoteAsset: "USD"}
+	replacement := domain.TradingInstrument{Connection: connection, ExternalSymbol: "symbol", BaseAsset: "MSFT", QuoteAsset: "USD"}
+	if err := r.RequireTradingInstrumentChange(context.Background(), connection, "symbol", &replacement); err != nil {
+		t.Fatal(err)
+	}
 }

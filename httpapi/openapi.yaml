@@ -7668,6 +7668,9 @@ components:
         required unlinked-fee target returns fee_account_required. A venue-linked
         order refuses manual execution reports, confirm and cancel with
         venue_order_managed.
+        Moving a symbol mapping to another asset pair or removing it while an active
+        venue order awaits acknowledgement returns trading_mapping_pending.
+        Enabling or disabling the same pair is allowed.
         Execution policy operations refuse providers without this capability
         with execution_policy_unsupported and an unavailable registered provider
         with trading_provider_unavailable.
@@ -7937,6 +7940,7 @@ components:
                 `unsupported_media_type`, `reserved_group`, `loosening_refused`,
                 `non_release_archive`,
                 `non_release_confirmation_required`, `trading_mode_mismatch`,
+                `trading_mapping_pending`,
                 `fee_account_required`, `venue_order_managed`, `no_destination`,
                 `destination_ambiguous`, `accounts_not_managed`,
                 `setup_required`, `engine_restarting`, `signing`, `upstream`,

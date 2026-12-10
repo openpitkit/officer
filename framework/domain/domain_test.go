@@ -2394,6 +2394,7 @@ func TestEveryDomainSentinelIsRegistered(t *testing.T) {
 		"ErrTerminalOrder":              domain.ErrTerminalOrder,
 		"ErrTooLarge":                   domain.ErrTooLarge,
 		"ErrTooManyAttempts":            domain.ErrTooManyAttempts,
+		"ErrTradingMappingPending":      domain.ErrTradingMappingPending,
 		"ErrTradingModeMismatch":        domain.ErrTradingModeMismatch,
 		"ErrTradingProviderUnavailable": domain.ErrTradingProviderUnavailable,
 		"ErrTradingAccessNotification":  domain.ErrTradingAccessNotification,

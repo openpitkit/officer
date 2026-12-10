@@ -34,6 +34,7 @@
     "conflict": "请求与当前状态冲突。",
     "limit_exists": "该策略已存在。请编辑现有策略。",
     "fee_account_required": "需要指定手续费账户。",
+    "trading_mapping_pending": "在交易场所确认订单结果之前，无法更改工具映射。",
     "trading_mode_mismatch": "连接使用不同的交易模式。",
     "destination_ambiguous": "有多个交易目标符合请求。",
     "no_destination": "没有可用的交易目标。",

@@ -66,7 +66,7 @@ type Store interface {
 	ListTradingAccess(context.Context, domain.AccountID) ([]domain.TradingAccess, error)
 	ListTradingInstruments(context.Context, domain.ExternalID) ([]domain.TradingInstrument, error)
 	EarliestVenueOrderTime(context.Context, domain.ExternalID) (time.Time, bool, error)
-	CreateVenueOrder(context.Context, domain.VenueOrder) (domain.VenueOrder, error)
+	CreateVenueOrder(context.Context, domain.VenueOrder, *domain.TradingInstrument) (domain.VenueOrder, error)
 	MarkVenueOrderSendAttempted(context.Context, domain.ExternalID) error
 	SetVenueOrderID(context.Context, domain.ExternalID, string) error
 	DeleteVenueOrder(context.Context, domain.ExternalID) error
@@ -710,10 +710,17 @@ func (w *worker) send(id domain.ExternalID, dest domain.TradingDestination) (lin
 		return domain.VenueOrder{}, err
 	}
 	mapped.ClientOrderID = string(coid)
+	var expected *domain.TradingInstrument
+	if mapped.Symbol != "" {
+		expected = &domain.TradingInstrument{
+			Connection: dest.Connection, ExternalSymbol: mapped.Symbol,
+			BaseAsset: mapped.BaseAsset, QuoteAsset: mapped.QuoteAsset, Enabled: true,
+		}
+	}
 	link, err = w.r.store.CreateVenueOrder(ctx, domain.VenueOrder{
 		Order: id, Connection: dest.Connection, VenueAccount: dest.VenueAccount,
 		Route: dest.Route, ClientOrderID: string(coid),
-	})
+	}, expected)
 	if err != nil {
 		return domain.VenueOrder{}, fmt.Errorf("trading: create venue link: %w", err)
 	}
@@ -735,7 +742,8 @@ func (w *worker) send(id domain.ExternalID, dest domain.TradingDestination) (lin
 		w.pending[link.ClientOrderID] = struct{}{}
 		return link, err
 	}
-	if err := eligible(detail, reportID(link.ClientOrderID, "claim")); err != nil {
+	err = eligible(detail, reportID(link.ClientOrderID, "claim"))
+	if err != nil {
 		if deleteErr := w.r.store.DeleteVenueOrder(ctx, id); deleteErr != nil {
 			w.pending[link.ClientOrderID] = struct{}{}
 			w.log(slog.LevelError, link.ClientOrderID, "remove ineligible claim link", deleteErr)

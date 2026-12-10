@@ -22,6 +22,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
+
 	"go.openpit.dev/officer/framework/domain"
 	fwstore "go.openpit.dev/officer/framework/store"
 )
@@ -86,4 +88,42 @@ func ListTradingAccessForConnection(
 		return nil, fmt.Errorf("store: iterate trading access for connection: %w", err)
 	}
 	return grants, nil
+}
+
+// RequireTradingInstrumentChange preserves the pair used by unacknowledged orders.
+func RequireTradingInstrumentChange(
+	ctx context.Context, q sqlQueryer, connectionID int64, symbol string, replacement *domain.TradingInstrument,
+) error {
+	statuses := domain.OrderStatusesActive()
+	if len(statuses) == 0 {
+		return errors.New("store: active order status set is empty")
+	}
+	base, quote := "", ""
+	if replacement != nil {
+		base, quote = replacement.BaseAsset, replacement.QuoteAsset
+	}
+	args := []any{connectionID, symbol, base, quote}
+	for _, status := range statuses {
+		args = append(args, string(status))
+	}
+	var pending bool
+	err := q.QueryRowContext(ctx, `SELECT EXISTS(
+		SELECT 1 FROM trading_instrument i
+		JOIN asset b ON b.id = i.base_asset_id
+		JOIN asset q ON q.id = i.quote_asset_id
+		JOIN venue_order vo ON vo.connection_id = i.connection_id
+		JOIN order_record o ON o.id = vo.order_id
+		  AND o.base_asset_id = i.base_asset_id AND o.quote_asset_id = i.quote_asset_id
+		JOIN order_status s ON s.id = o.status_id
+		WHERE i.connection_id = ? AND i.external_symbol = ?
+		  AND (b.code <> ? OR q.code <> ?)
+		  AND vo.venue_order_id IS NULL AND s.code IN (`+
+		strings.TrimRight(strings.Repeat("?,", len(statuses)), ",")+`))`, args...).Scan(&pending)
+	if err != nil {
+		return fmt.Errorf("store: check trading instrument orders: %w", err)
+	}
+	if pending {
+		return fmt.Errorf("trading instrument %q: %w", symbol, domain.ErrTradingMappingPending)
+	}
+	return nil
 }

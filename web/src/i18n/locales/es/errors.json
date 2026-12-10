@@ -34,6 +34,7 @@
     "conflict": "La solicitud entra en conflicto con el estado actual.",
     "limit_exists": "Esta política ya existe. Edite la política existente.",
     "fee_account_required": "Se requiere una cuenta de comisiones.",
+    "trading_mapping_pending": "No se puede cambiar la asignación del instrumento hasta conocer el resultado de la orden en el mercado.",
     "trading_mode_mismatch": "La conexión usa un modo de negociación distinto.",
     "destination_ambiguous": "Varios destinos de negociación coinciden con la solicitud.",
     "no_destination": "No hay ningún destino de negociación disponible.",

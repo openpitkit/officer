@@ -1755,6 +1755,11 @@ describe("trading client", () => {
   });
 
   it.each([
+    [
+      "trading_mapping_pending",
+      409,
+      "The instrument mapping cannot change until the venue order outcome is known.",
+    ],
     ["fee_account_required", 409, "A fee account is required."],
     [
       "trading_mode_mismatch",

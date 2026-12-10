@@ -34,6 +34,7 @@
     "conflict": "The request conflicts with the current state.",
     "limit_exists": "This policy already exists. Edit the existing policy instead.",
     "fee_account_required": "A fee account is required.",
+    "trading_mapping_pending": "The instrument mapping cannot change until the venue order outcome is known.",
     "trading_mode_mismatch": "The connection uses a different trading mode.",
     "destination_ambiguous": "Multiple trading destinations match the request.",
     "no_destination": "No trading destination is available.",

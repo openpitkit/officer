@@ -583,6 +583,8 @@ func DescribeErr(err error) PublicError {
 		return PublicError{http.StatusUnprocessableEntity, "non_release_archive", domain.ErrNonReleaseArchive.Error()}
 	case errors.Is(err, domain.ErrNonReleaseConfirmation):
 		return PublicError{http.StatusForbidden, "non_release_confirmation_required", domain.ErrNonReleaseConfirmation.Error()}
+	case errors.Is(err, domain.ErrTradingMappingPending):
+		return PublicError{http.StatusConflict, "trading_mapping_pending", domain.ErrTradingMappingPending.Error()}
 	case errors.Is(err, domain.ErrTradingModeMismatch):
 		return PublicError{http.StatusConflict, "trading_mode_mismatch", domain.ErrTradingModeMismatch.Error()}
 	case errors.Is(err, domain.ErrTradingProviderUnavailable):

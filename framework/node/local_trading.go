@@ -142,12 +142,11 @@ func (n *localNode) UpsertTradingInstrument(
 	if err := domain.ValidateTradingInstrument(instrument); err != nil {
 		return err
 	}
-	// An unknown connection is refused before its assets are created, so a
-	// refused upsert leaves no asset behind.
-	if _, ok, err := n.realm.GetTradingConnection(ctx, instrument.Connection); err != nil {
-		return fmt.Errorf("read trading connection: %w", err)
-	} else if !ok {
-		return fmt.Errorf("trading connection %s: %w", instrument.Connection, domain.ErrNotFound)
+	// Preflight avoids registering assets for an already pending mapping change.
+	// A send can create a link before the write transaction checks again,
+	// leaving a registered asset without a mapping when that write is refused.
+	if err := n.realm.RequireTradingInstrumentChange(ctx, instrument.Connection, instrument.ExternalSymbol, &instrument); err != nil {
+		return fmt.Errorf("check trading instrument change: %w", err)
 	}
 	if err := n.registerRequestedAssetsExclusive(
 		ctx, missingAsset, "trading instrument upsert", caller,

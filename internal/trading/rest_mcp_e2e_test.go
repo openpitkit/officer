@@ -2428,7 +2428,7 @@ func TestTradingFeeAccountEndToEnd(t *testing.T) {
 				AmountValue: "1", Price: "2", Leaves: "0", ReservedQuantity: "0", Status: domain.OrderStatusCancelled})
 			tradingE2EMust(t, err)
 			_, err = f.realm.CreateVenueOrder(f.ctx, domain.VenueOrder{Order: order.ExternalID, Connection: domain.ExternalID(id),
-				Route: `{"timeInForce":"day"}`, ClientOrderID: "historical-order"})
+				Route: `{"timeInForce":"day"}`, ClientOrderID: "historical-order"}, nil)
 			tradingE2EMust(t, err)
 			tradingE2EMust(t, f.realm.MarkVenueOrderSendAttempted(f.ctx, order.ExternalID))
 			tradingE2EMust(t, f.realm.SetVenueOrderID(f.ctx, order.ExternalID, "historical-venue-order"))

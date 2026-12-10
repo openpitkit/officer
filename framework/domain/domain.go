@@ -48,6 +48,18 @@ const (
 	SettingKeySpotFundsLimitMode = "spot_funds_limit_mode"
 )
 
+// ParseNoESign parses the stored eSign-off flag.
+func ParseNoESign(value string) (bool, error) {
+	switch value {
+	case "0":
+		return false, nil
+	case "1":
+		return true, nil
+	default:
+		return false, fmt.Errorf("invalid no_esign setting: %w", ErrInvalid)
+	}
+}
+
 // ValidateSettingKey returns an error wrapping ErrInvalid when key cannot name
 // a realm-wide setting: the key is required.
 func ValidateSettingKey(key string) error {
@@ -211,6 +223,11 @@ var (
 			"it in the panel, because its data is disposable and the build " +
 			"may corrupt it",
 	))
+	// ErrTradingMappingPending protects the symbol used for reconciliation.
+	ErrTradingMappingPending = registerSentinel(errors.New(
+		"cannot change the instrument mapping until the venue order outcome is known",
+	))
+
 	// ErrTradingModeMismatch marks a send whose mode differs from its connection.
 	ErrTradingModeMismatch = registerSentinel(errors.New("trading mode mismatch"))
 	// ErrDestinationAmbiguous requires an explicit connection for the send.
