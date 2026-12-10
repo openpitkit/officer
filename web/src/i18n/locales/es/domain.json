@@ -41,7 +41,8 @@
       "max_notional": "Valor nocional por orden en unidades del activo de liquidación, mayor que 0"
     },
     "position_limit": {
-      "max_position": "Posición máxima larga o corta, incluidas las órdenes abiertas, en unidades del activo, igual o superior a 0"
+      "max_position": "Posición máxima larga o corta, incluidas las órdenes abiertas, en unidades del activo, igual o superior a 0. Por sí sola no suprime la comprobación de la tenencia del activo en una venta.",
+      "max_short": "Hasta dónde por debajo de cero puede llevar una venta la posición, incluidas las órdenes abiertas, en unidades del activo, igual o superior a 0. En cualquier modo de la barrera, suprime solo la comprobación de la tenencia del activo; el lado de liquidación de la venta sigue tratándose según el modo de límite de fondos. Cada modo de la barrera actúa de forma independiente. Los ingresos por ventas en corto no financian otras compras. La recompra de la parte de una posición corta que la cantidad entrante positiva del activo, normalmente de compras abiertas, aún no cubre no pasa por la comprobación de fondos; solo el resto necesita fondos. Una orden de recompra abierta retiene su coste completo, y los ingresos por ventas en corto se liberan solo cuando se ejecuta, por lo que los fondos disponibles pueden quedar en negativo entretanto, incluso con una recompra rentable, y seguir en negativo tras una recompra con pérdidas; mientras lo estén, una venta que abra o amplíe una posición corta en esa moneda se trata según el modo de límite de fondos."
     },
     "spot_funds_pnl_bounds_kill_switch": {
       "currency": "Código del activo de la moneda en la que se mide el P&L (por ejemplo, USD)",
@@ -70,7 +71,7 @@
     },
     "position_limit": {
       "label": "Límite de posición",
-      "description": "Limita la posición máxima posible de una cuenta en un activo, tanto larga como corta, incluidas las órdenes abiertas. Se permite una posición igual al límite."
+      "description": "Limita la posición máxima posible de una cuenta en un activo, incluidas las órdenes abiertas. «Posición máx.» limita tanto la posición larga como la corta; «Posición corta máx.» permite ventas que superen la tenencia hasta esa profundidad por debajo de cero. Dentro de un mismo modo de la barrera, a esa venta se le aplica el menor de los dos valores, y cada modo actúa de forma independiente. Una posición igual al límite no lo supera. Una orden que supera el límite se rechaza en el modo «Rechazo» y pasa a revisión en los modos de revisión."
     },
     "spot_funds_pnl_bounds_kill_switch": {
       "label": "Interruptor de emergencia por pérdidas y ganancias realizadas",
@@ -113,7 +114,11 @@
     "position_limit": {
       "max_position": {
         "label": "Posición máx.",
-        "hint": "Posición máxima larga o corta, incluidas las órdenes abiertas, en unidades del activo, igual o superior a 0"
+        "hint": "Posición máxima larga o corta, incluidas las órdenes abiertas, en unidades del activo, igual o superior a 0. Por sí sola no suprime la comprobación de la tenencia del activo en una venta."
+      },
+      "max_short": {
+        "label": "Posición corta máx.",
+        "hint": "Hasta dónde por debajo de cero puede llevar una venta la posición, incluidas las órdenes abiertas, en unidades del activo, igual o superior a 0. En cualquier modo de la barrera, suprime solo la comprobación de la tenencia del activo; el lado de liquidación de la venta sigue tratándose según el modo de límite de fondos. Cada modo de la barrera actúa de forma independiente. Los ingresos por ventas en corto no financian otras compras. La recompra de la parte de una posición corta que la cantidad entrante positiva del activo, normalmente de compras abiertas, aún no cubre no pasa por la comprobación de fondos; solo el resto necesita fondos. Una orden de recompra abierta retiene su coste completo, y los ingresos por ventas en corto se liberan solo cuando se ejecuta, por lo que los fondos disponibles pueden quedar en negativo entretanto, incluso con una recompra rentable, y seguir en negativo tras una recompra con pérdidas; mientras lo estén, una venta que abra o amplíe una posición corta en esa moneda se trata según el modo de límite de fondos."
       }
     },
     "spot_funds_pnl_bounds_kill_switch": {

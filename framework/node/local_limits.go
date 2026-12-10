@@ -348,7 +348,10 @@ func (n *localNode) PutPositionLimit(
 	if err := checkLimitWrite(write, key, hadPrev); err != nil {
 		return nil, err
 	}
-	if caller.TightenOnly() && hadPrev {
+	if caller.TightenOnly() {
+		// A new barrier is compared with the empty one: any short ceiling
+		// replaces the availability check of a sale beyond the holding, so
+		// adding it loosens too.
 		if err := limit.NoLooserThan(prev); err != nil {
 			return nil, fmt.Errorf("put position limit: %w", err)
 		}
@@ -685,8 +688,8 @@ func (n *localNode) resolvedSpotFundsPnlBounds(
 // reconfigures the named policy from the persisted full barrier set, reverts the
 // store on engine-apply failure, and audits the action. It returns a replacement
 // market-data sink only when the policy change had to rebuild the engine. A
-// tighten-only caller is refused outright, since removing a barrier only
-// loosens. The permanent Spot Funds limit-mode policy cannot be deleted.
+// tighten-only caller is refused outright: it may not remove any barrier.
+// The permanent Spot Funds limit-mode policy cannot be deleted.
 // An archived account's barrier is removed and audited only in the store.
 func (n *localNode) DeleteLimit(
 	ctx context.Context, _ MutationKey, target LimitTarget, caller domain.Caller,
@@ -696,7 +699,7 @@ func (n *localNode) DeleteLimit(
 	}
 	if caller.TightenOnly() {
 		return nil, fmt.Errorf(
-			"delete limit: removing a barrier only loosens: %w", domain.ErrLoosening,
+			"delete limit: a tighten-only caller may not remove a barrier: %w", domain.ErrLoosening,
 		)
 	}
 	key, err := target.Key()

@@ -18,14 +18,16 @@
 package node
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
+	"math"
 	"slices"
 	"sort"
 	"testing"
 	"time"
 
-	"go.openpit.dev/officer/framework/backup"
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/store"
 )
@@ -33,9 +35,32 @@ import (
 func (r *memoryRealm) UpsertBalance(_ context.Context, balance domain.Balance) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if err := prepareShortProceeds(&balance, r.assets); err != nil {
+		return err
+	}
 	balance.AccountCurrency = ""
 	r.balances[balanceKey(balance.Account, balance.Asset)] = balance
 	return nil
+}
+
+func prepareShortProceeds(balance *domain.Balance, assets map[string]domain.Asset) error {
+	if err := domain.ValidateShortProceeds(balance.ShortProceeds); err != nil {
+		return err
+	}
+	for _, entry := range balance.ShortProceeds {
+		if _, ok := assets[entry.Currency]; !ok {
+			return fmt.Errorf("unknown proceeds currency %q: %w", entry.Currency, domain.ErrInvalid)
+		}
+	}
+	balance.ShortProceeds = slices.Clone(balance.ShortProceeds)
+	sortShortProceeds(balance.ShortProceeds)
+	return nil
+}
+
+func sortShortProceeds(entries []domain.ShortProceeds) {
+	slices.SortFunc(entries, func(a, b domain.ShortProceeds) int {
+		return compareStrings(a.Currency, b.Currency)
+	})
 }
 
 func (r *memoryRealm) GetBalance(
@@ -51,10 +76,16 @@ func (r *memoryRealm) GetBalance(
 }
 
 func (r *memoryRealm) ListBalances(
-	_ context.Context, account domain.AccountID, asset string,
+	ctx context.Context, account domain.AccountID, asset string,
 ) ([]domain.Balance, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
+	return r.listBalancesLocked(ctx, account, asset)
+}
+
+func (r *memoryRealm) listBalancesLocked(
+	_ context.Context, account domain.AccountID, asset string,
+) ([]domain.Balance, error) {
 	var out []domain.Balance
 	for _, balance := range r.balances {
 		if account != "" && balance.Account != account {
@@ -77,6 +108,7 @@ func (r *memoryRealm) ListBalances(
 func (r *memoryRealm) balanceWithAccountCurrency(
 	balance domain.Balance,
 ) domain.Balance {
+	balance.ShortProceeds = slices.Clone(balance.ShortProceeds)
 	account, ok := r.accounts[balance.Account]
 	if ok {
 		balance.AccountCurrency =
@@ -132,6 +164,9 @@ func (r *memoryRealm) ListAccountsBlockingCurrencyChange(
 		}
 	}
 	for _, balance := range r.balances {
+		for _, entry := range balance.ShortProceeds {
+			mark(balance.Account, domain.CurrencyChangeReason{Kind: "short_proceeds", Asset: balance.Asset, Currency: entry.Currency, Value: entry.Amount})
+		}
 		for _, field := range []struct{ kind, value string }{
 			{"available", balance.Available}, {"held", balance.Held},
 			{"incoming", balance.Incoming}, {"average_entry_price", balance.AverageEntryPrice},
@@ -184,6 +219,11 @@ func (r *memoryRealm) ListAccountsBlockingCurrencyChange(
 	}
 	out := make([]store.CurrencyChangeBlocker, 0, len(seen))
 	for _, blocker := range seen {
+		slices.SortFunc(blocker.Reasons, func(a, b domain.CurrencyChangeReason) int {
+			return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Asset, b.Asset), cmp.Compare(a.Order, b.Order),
+				cmp.Compare(a.Scope, b.Scope), cmp.Compare(a.Group, b.Group), cmp.Compare(a.Axis, b.Axis),
+				cmp.Compare(a.Mode, b.Mode), cmp.Compare(a.Currency, b.Currency))
+		})
 		out = append(out, blocker)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Account < out[j].Account })
@@ -361,13 +401,15 @@ func TestMemoryRealmListBalanceRowsValidatesAndDerivesCurrency(t *testing.T) {
 func (r *memoryRealm) ListBalanceRows(
 	ctx context.Context, filter store.BalanceListFilter,
 ) (store.BalanceListPage, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	if err := memoryRestrictionSupported(filter.Restriction); err != nil {
 		return store.BalanceListPage{}, err
 	}
 	if err := filter.Validate(); err != nil {
 		return store.BalanceListPage{}, err
 	}
-	balances, err := r.ListBalances(ctx, "", "")
+	balances, err := r.listBalancesLocked(ctx, "", "")
 	if err != nil {
 		return store.BalanceListPage{}, err
 	}
@@ -447,7 +489,15 @@ func sortBalanceRows(rows []store.BalanceListRow, spec store.SortSpec) {
 }
 
 func (r *memoryRealm) AppendAdjustment(
-	_ context.Context, rec domain.AccountAdjustmentRecord,
+	ctx context.Context, rec domain.AccountAdjustmentRecord,
+) (domain.AccountAdjustmentRecord, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.appendAdjustmentLocked(rec)
+}
+
+func (r *memoryRealm) appendAdjustmentLocked(
+	rec domain.AccountAdjustmentRecord,
 ) (domain.AccountAdjustmentRecord, error) {
 	// Mirror the SQLite store: a record without a known type is never written.
 	if err := domain.ValidateAdjustmentType(rec.Request.Type); err != nil {
@@ -472,31 +522,35 @@ func (r *memoryRealm) AppendAdjustment(
 func (r *memoryRealm) RecordAccountAdjustment(
 	ctx context.Context, in store.AccountAdjustmentPersistence,
 ) (domain.AccountAdjustmentRecord, error) {
-	snapshot := r.exportData(ctx)
-	if in.UpsertBalance != nil {
-		if err := r.UpsertBalance(ctx, *in.UpsertBalance); err != nil {
-			return domain.AccountAdjustmentRecord{}, errors.Join(err, r.restoreData(snapshot, backup.RestoreModeOverwrite))
-		}
-	}
-	if in.DeleteBalance != nil {
-		if err := r.DeleteBalance(ctx, in.DeleteBalance.Account, in.DeleteBalance.Asset); err != nil &&
-			!errors.Is(err, domain.ErrNotFound) {
-			return domain.AccountAdjustmentRecord{}, errors.Join(err, r.restoreData(snapshot, backup.RestoreModeOverwrite))
-		}
-	}
-	stored, err := r.AppendAdjustment(ctx, in.Adjustment)
+	changes, err := in.Adjustment.BalanceChanges()
 	if err != nil {
-		return domain.AccountAdjustmentRecord{}, errors.Join(err, r.restoreData(snapshot, backup.RestoreModeOverwrite))
+		return domain.AccountAdjustmentRecord{}, err
 	}
-	if err := r.AppendAudit(ctx, in.Audit); err != nil {
-		return domain.AccountAdjustmentRecord{}, errors.Join(err, r.restoreData(snapshot, backup.RestoreModeOverwrite))
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	rollback := r.operationRollback()
+	if err := r.settleBalances(in.Adjustment.Account, changes, false); err != nil {
+		rollback()
+		return domain.AccountAdjustmentRecord{}, err
 	}
+	stored, err := r.appendAdjustmentLocked(in.Adjustment)
+	if err != nil {
+		rollback()
+		return domain.AccountAdjustmentRecord{}, err
+	}
+	if err := validateMemoryAudit(in.Audit); err != nil {
+		rollback()
+		return domain.AccountAdjustmentRecord{}, err
+	}
+	r.audit = append(r.audit, r.auditRow(in.Audit))
 	return stored, nil
 }
 
 func (r *memoryRealm) ListAdjustments(
 	_ context.Context, account domain.AccountID, source domain.Source, n int,
 ) ([]domain.AccountAdjustmentRecord, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	if n <= 0 {
 		return []domain.AccountAdjustmentRecord{}, nil
 	}
@@ -525,7 +579,7 @@ func (r *memoryRealm) ListAdjustmentRows(
 			return store.AdjustmentListPage{}, err
 		}
 	}
-	records, err := r.ListAdjustments(ctx, "", "", len(r.adjustments))
+	records, err := r.ListAdjustments(ctx, "", "", math.MaxInt)
 	if err != nil {
 		return store.AdjustmentListPage{}, err
 	}

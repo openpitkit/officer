@@ -464,6 +464,8 @@ func ValidateTitle(title string) error {
 // Seam: when margin support is added a parallel "Position" type will carry
 // instrument+collateral+average-entry-price; Balance is spot-only.
 type Balance struct {
+	// ShortProceeds holds the engine's positive amounts by currency.
+	ShortProceeds []ShortProceeds
 	// UpdatedAt is the wall-clock time this snapshot was last written.
 	UpdatedAt time.Time
 	// Available is the portion freely available for new orders.
@@ -617,8 +619,7 @@ const (
 	AdjustmentModeDelta AdjustmentAmountMode = "delta"
 )
 
-// AdjustmentAmount carries one amount field (balance/held/incoming) in an
-// adjustment request.
+// AdjustmentAmount carries an absolute or delta in an adjustment request.
 type AdjustmentAmount struct {
 	// Mode is how the value is applied.
 	Mode AdjustmentAmountMode `json:"mode"`
@@ -675,8 +676,26 @@ func ValidateAdjustmentType(t AdjustmentType) error {
 	}
 }
 
+// ShortProceeds is a positive amount held in one currency of a short.
+type ShortProceeds struct {
+	// Currency identifies the proceeds currency.
+	Currency string `json:"currency"`
+	// Amount is the stored absolute amount, strictly greater than zero.
+	Amount string `json:"amount"`
+}
+
+// ShortProceedsAdjustment sets or changes one currency of an open short.
+type ShortProceedsAdjustment struct {
+	// Currency identifies the proceeds currency.
+	Currency string `json:"currency"`
+	// Amount carries the signed input, including a rejected absolute.
+	Amount AdjustmentAmount `json:"amount"`
+}
+
 // AdjustmentRequest is the payload of one spot-funds adjustment operation.
 type AdjustmentRequest struct {
+	// ShortProceeds changes one registered currency of this short.
+	ShortProceeds *ShortProceedsAdjustment `json:"short_proceeds,omitempty"`
 	// Type is the reason the producer states for the adjustment. Every
 	// adjustment that becomes a record carries one; engine-only requests
 	// (balance seeding, online-restore snapshots) never become records and leave
@@ -708,9 +727,61 @@ type AdjustmentRequest struct {
 	IncomingBounds *AdjustmentBounds `json:"incoming_bounds,omitempty"`
 }
 
+// ValidateProceeds checks the original codes, even after an asset rename.
+// The engine decides whether the amount is admissible for this position.
+func (r AdjustmentRequest) ValidateProceeds() error {
+	p := r.ShortProceeds
+	if p == nil {
+		return nil
+	}
+	if err := ValidateAsset(p.Currency); err != nil {
+		constraint := "format"
+		if p.Currency == "" {
+			constraint = "required"
+		}
+		return invalidField("/shortProceeds/currency", constraint, err)
+	}
+	if p.Currency == r.Asset {
+		return SameProceedsAssetError()
+	}
+	if p.Amount.Mode != AdjustmentModeAbsolute && p.Amount.Mode != AdjustmentModeDelta {
+		return NewValidationError("/shortProceeds/amount/mode", "unsupported_value", "expected absolute or delta")
+	}
+	if err := ValidateDecimal(p.Amount.Value); err != nil {
+		return invalidField("/shortProceeds/amount/value", "decimal", err)
+	}
+	return nil
+}
+
+// SameProceedsAssetError refuses matching codes or resolved identities.
+func SameProceedsAssetError() error {
+	return NewValidationError("/shortProceeds/currency", "unsupported_value",
+		"short proceeds currency must differ from the adjusted asset")
+}
+
+// HasValue reports whether the operation consumes an SDK outcome.
+// Empty requests and bounds alone produce no entry.
+func (r AdjustmentRequest) HasValue() bool {
+	return r.Balance != nil || r.Held != nil || r.Incoming != nil || r.ShortProceeds != nil ||
+		r.RealizedPnl != "" || r.RealizedPnlHaltReason != "" || r.AverageEntryPrice != ""
+}
+
+// ShortProceedsOutcome reports a signed change and the resulting amount
+// held in one currency for the enclosing asset.
+type ShortProceedsOutcome struct {
+	// Currency identifies the proceeds currency.
+	Currency string `json:"currency"`
+	// Delta is the signed change, including zero.
+	Delta string `json:"delta"`
+	// Absolute is the nonnegative amount after the change.
+	Absolute string `json:"result"`
+}
+
 // AdjustmentOutcomeAccepted carries the per-asset result of a successful
 // adjustment.
 type AdjustmentOutcomeAccepted struct {
+	// ShortProceeds lists movements in the order reported by the SDK.
+	ShortProceeds []ShortProceedsOutcome `json:"short_proceeds,omitempty"`
 	// BalanceDelta is the signed change applied to available (exact decimal).
 	BalanceDelta string `json:"balance_delta"`
 	// BalanceResult is the resulting absolute available value.
@@ -775,6 +846,11 @@ type AccountAdjustmentRecord struct {
 	Account AccountID
 	// Source is the channel that originated the adjustment.
 	Source Source
+}
+
+// HasProceedsFields counts an explicit empty result array, but not null.
+func (a AccountAdjustmentRecord) HasProceedsFields() bool {
+	return a.Request.ShortProceeds != nil || (a.Accepted != nil && a.Accepted.ShortProceeds != nil)
 }
 
 // AdjustmentStatus summarises the outcome of an adjustment for indexed queries.
@@ -1835,6 +1911,11 @@ func (r AdjustmentRequest) ValidateDecimals(check func(string) error) error {
 			}
 		}
 	}
+	if r.ShortProceeds != nil {
+		if err := check(r.ShortProceeds.Amount.Value); err != nil {
+			return fmt.Errorf("short proceeds: %w", err)
+		}
+	}
 	if r.AverageEntryPrice != "" {
 		if err := check(r.AverageEntryPrice); err != nil {
 			return fmt.Errorf("average entry price: %w", err)
@@ -1873,4 +1954,57 @@ func (in ExecutionReportInput) ValidateDecimalTexts() error {
 		}
 	}
 	return nil
+}
+
+// ValidateShortProceeds checks a full stored or supplied snapshot.
+func ValidateShortProceeds(entries []ShortProceeds) error {
+	seen := make(map[string]bool)
+	for _, entry := range entries {
+		if entry.Currency == "" || seen[entry.Currency] {
+			return fmt.Errorf("empty or duplicate proceeds currency %q: %w", entry.Currency, ErrInvalid)
+		}
+		seen[entry.Currency] = true
+		if err := validatePositiveDecimal(entry.Amount); err != nil {
+			return fmt.Errorf("short proceeds amount for %q: %w", entry.Currency, err)
+		}
+	}
+	return nil
+}
+
+// ValidateProceedsChanges checks all results of one account operation before
+// any balance is written. Ordinary results may repeat the asset.
+func ValidateProceedsChanges(balances []BalanceSettlement) error {
+	seen := make(map[[2]string]bool)
+	for _, bal := range balances {
+		for _, change := range bal.Outcome.ShortProceeds {
+			key := [2]string{bal.Asset, change.Currency}
+			if change.Currency == "" || seen[key] {
+				return fmt.Errorf("empty or duplicate proceeds currency for %q: %w", key, ErrInvalid)
+			}
+			seen[key] = true
+			if _, err := ParseEngineDecimal(change.Delta); err != nil {
+				return fmt.Errorf("short proceeds delta for %q: %w", key, err)
+			}
+			amount, err := ParseEngineDecimal(change.Absolute)
+			if err != nil {
+				return fmt.Errorf("short proceeds absolute for %q: %w", key, err)
+			}
+			if amount.IsNegative() {
+				return fmt.Errorf("negative short proceeds absolute for %q: %w", key, ErrInvalid)
+			}
+		}
+	}
+	return nil
+}
+
+// BalanceChanges returns the sole accepted adjustment result, or none for
+// a rejected adjustment. A missing or contradictory decision is invalid.
+func (a AccountAdjustmentRecord) BalanceChanges() ([]BalanceSettlement, error) {
+	if (a.Accepted == nil) == (a.Rejected == nil) {
+		return nil, fmt.Errorf("expected exactly one accepted or rejected outcome: %w", ErrInvalid)
+	}
+	if a.Accepted == nil {
+		return nil, nil
+	}
+	return []BalanceSettlement{{Asset: a.Asset, Outcome: *a.Accepted}}, nil
 }

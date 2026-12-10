@@ -909,8 +909,8 @@ func TestKeyedLimitRESTWrites(t *testing.T) {
 			asset: "AAPL", query: "?missingAccount=create&missingAsset=create",
 			first:         `{"scope":"account_asset","account":"acc-1","asset":"AAPL","maxPosition":"10"}`,
 			changed:       `{"scope":"account_asset","account":"acc-1","asset":"AAPL","maxPosition":"20"}`,
-			firstValues:   map[string]any{"maxPosition": "10"},
-			changedValues: map[string]any{"maxPosition": "20"},
+			firstValues:   map[string]any{"maxPosition": "10", "maxShort": ""},
+			changedValues: map[string]any{"maxPosition": "20", "maxShort": ""},
 		},
 		{
 			path: "spot-funds-pnl-bounds", policy: "spot_funds_pnl_bounds", scope: "global",
@@ -1253,7 +1253,7 @@ func TestPutPositionLimit(t *testing.T) {
 			}
 			m := bodyMap(t, rec.Result())
 			position, ok := m["positionLimit"].(map[string]any)
-			if !ok || len(m) != 1 || len(position) != 5 || position["mode"] != "reject" || position["scope"] != "account_asset" || position["account"] != "acc-1" || position["asset"] != "BTC" || position["maxPosition"] != stored.MaxPosition {
+			if !ok || len(m) != 1 || len(position) != 6 || position["mode"] != "reject" || position["scope"] != "account_asset" || position["account"] != "acc-1" || position["asset"] != "BTC" || position["maxPosition"] != stored.MaxPosition || position["maxShort"] != "" {
 				t.Fatalf("unexpected persisted positionLimit: %v", m)
 			}
 		})
@@ -1287,6 +1287,99 @@ func TestPutPositionLimit_ValidationError(t *testing.T) {
 				t.Fatalf("invalid put = %+v, read-back calls = %d", svc.positionLimitPut, svc.listLimitsCalls)
 			}
 		})
+	}
+}
+
+// Each expectation is the JSON of the contract, written out rather than built
+// from the converter.
+func TestPositionLimitForms(t *testing.T) {
+	const write = "/limits/position?missingAccount=create&missingAsset=create"
+	const remove = "/limits?policy=position_limit&scope=account_asset&account=acc-1&asset=AAPL"
+	body := func(ceilings string) string {
+		return `{"scope":"account_asset","account":"acc-1","asset":"AAPL"` + ceilings + `}`
+	}
+	router, err := newRouter(newTestPolicyService(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(method, path, body string) *httptest.ResponseRecorder {
+		return callTestPolicy(t, router, "/api/v1", method, path, body)
+	}
+	requireStored := func(ceilings string) {
+		t.Helper()
+		requireTestPolicyJSON(t, call(http.MethodGet, "/limits?policy=position", ""), http.StatusOK,
+			`{"total":1,"policies":[{"kind":"position_limit","mode":"reject","scope":"account_asset","account":"acc-1",
+			"accountGroup":"","asset":"AAPL","values":{"position":{`+ceilings+`}}}]}`)
+		rec := call(http.MethodGet, "/accounts/acc-1", "")
+		limits, _ := bodyMap(t, rec.Result())["limits"].(map[string]any)
+		got, err := json.Marshal(limits["positionLimits"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		var want any
+		if err := json.Unmarshal([]byte(`[{"mode":"reject","scope":"account_asset","account":"acc-1","asset":"AAPL",`+ceilings+`}]`), &want); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(limits["positionLimits"], want) {
+			t.Fatalf("account position limits %s, want %v", got, want)
+		}
+	}
+	for _, tc := range []struct{ sent, stored string }{
+		{`,"maxShort":"4.50"`, `"maxPosition":"","maxShort":"4.50"`},
+		{`,"maxPosition":"","maxShort":"0"`, `"maxPosition":"","maxShort":"0"`},
+		{`,"maxPosition":"010.0","maxShort":"4"`, `"maxPosition":"010.0","maxShort":"4"`},
+		{`,"maxPosition":"0"`, `"maxPosition":"0","maxShort":""`},
+		{`,"maxPosition":"7","maxShort":""`, `"maxPosition":"7","maxShort":""`},
+	} {
+		for _, create := range []struct {
+			method string
+			status int
+		}{{http.MethodPost, http.StatusCreated}, {http.MethodPut, http.StatusOK}} {
+			t.Run(create.method+tc.sent, func(t *testing.T) {
+				answer := `{"positionLimit":{"mode":"reject","scope":"account_asset","account":"acc-1","asset":"AAPL",` + tc.stored + `}}`
+				requireTestPolicyJSON(t, call(create.method, write, body(tc.sent)), create.status, answer)
+				requireStored(tc.stored)
+				// A replacement naming one ceiling removes the other.
+				requireTestPolicyJSON(t, call(http.MethodPut, write, body(`,"maxPosition":"9","maxShort":"8"`)), http.StatusOK,
+					`{"positionLimit":{"mode":"reject","scope":"account_asset","account":"acc-1","asset":"AAPL","maxPosition":"9","maxShort":"8"}}`)
+				requireTestPolicyJSON(t, call(http.MethodPut, write, body(tc.sent)), http.StatusOK, answer)
+				requireStored(tc.stored)
+				if rec := call(http.MethodDelete, remove, ""); rec.Code != http.StatusNoContent {
+					t.Fatalf("delete = %d: %s", rec.Code, rec.Body)
+				}
+				requireTestPolicyJSON(t, call(http.MethodGet, "/limits?policy=position", ""), http.StatusOK, `{"total":0,"policies":[]}`)
+			})
+		}
+	}
+
+	requireTestPolicyJSON(t, call(http.MethodPut, write, body(`,"maxPosition":"9","maxShort":"8"`)), http.StatusOK,
+		`{"positionLimit":{"mode":"reject","scope":"account_asset","account":"acc-1","asset":"AAPL","maxPosition":"9","maxShort":"8"}}`)
+	const neither = `{"type":"about:blank","title":"Unprocessable Content","status":422,
+		"detail":"position_limit requires at least max_position or max_short: invalid",
+		"errors":[{"code":"validation","pointer":""}]}`
+	const empty = `{"type":"about:blank","title":"Bad Request","status":400,"detail":"invalid JSON",
+		"errors":[{"code":"bad_request","constraint":"malformed_json","pointer":""}]}`
+	field := func(name, constraint, detail string) string {
+		return fmt.Sprintf(`{"type":"about:blank","title":"Unprocessable Content","status":422,"detail":%q,
+			"errors":[{"code":"validation","pointer":"/%s","constraint":%q}]}`, detail, name, constraint)
+	}
+	for _, method := range []string{http.MethodPost, http.MethodPut} {
+		for _, tc := range []struct {
+			body   string
+			status int
+			want   string
+		}{
+			{body(""), http.StatusUnprocessableEntity, neither},
+			{body(`,"maxPosition":"","maxShort":""`), http.StatusUnprocessableEntity, neither},
+			{body(`,"maxShort":"-1"`), http.StatusUnprocessableEntity, field("maxShort", "range", "max_short must be non-negative: invalid")},
+			{body(`,"maxPosition":"9","maxShort":"ten"`), http.StatusUnprocessableEntity, field("maxShort", "decimal", `max_short: "ten" is not a valid decimal: param: invalid format: invalid`)},
+			{"", http.StatusBadRequest, empty},
+		} {
+			t.Run(method+tc.body, func(t *testing.T) {
+				requireTestPolicyJSON(t, call(method, write, tc.body), tc.status, tc.want)
+				requireStored(`"maxPosition":"9","maxShort":"8"`)
+			})
+		}
 	}
 }
 
@@ -1853,7 +1946,7 @@ func TestLimitDTO_JSONShape(t *testing.T) {
 		t.Fatalf("want 1 position limit, got %v", m["positionLimits"])
 	}
 	position := positions[0].(map[string]any)
-	if len(position) != 5 || position["mode"] != "reject" || position["scope"] != "account_asset" || position["account"] != "acc-1" || position["asset"] != "BTC" || position["maxPosition"] != "1.000000000000000001" {
+	if len(position) != 6 || position["mode"] != "reject" || position["scope"] != "account_asset" || position["account"] != "acc-1" || position["asset"] != "BTC" || position["maxPosition"] != "1.000000000000000001" || position["maxShort"] != "" {
 		t.Fatalf("unexpected position limit: %v", position)
 	}
 	spotFundsPnls, _ := m["spotFundsPnlBoundsLimits"].([]any)

@@ -82,6 +82,21 @@ func PrepareRestore(archive Archive, opts RestoreOptions) (RestorePlan, error) {
 	// Re-narrow the archive to the restore scope so a caller may restore a subset
 	// of a full archive; the archive already filtered to its own scope at export.
 	data := FilterData(archive.Data, scope)
+	for _, b := range data.Balances {
+		if err := domain.ValidateShortProceeds(b.ShortProceeds); err != nil {
+			return RestorePlan{}, fmt.Errorf("backup balance %q/%q: %w", b.Account, b.Asset, err)
+		}
+		for _, item := range b.ShortProceeds {
+			if item.Currency == b.Asset {
+				return RestorePlan{}, fmt.Errorf("backup balance %q/%q: %w", b.Account, b.Asset,
+					domain.WithValidationPointer("", domain.SameProceedsAssetError()))
+			}
+			if err := domain.ValidateAsset(item.Currency); err != nil {
+				return RestorePlan{}, fmt.Errorf("backup balance %q/%q proceeds currency %q: %w",
+					b.Account, b.Asset, item.Currency, err)
+			}
+		}
+	}
 	archiveAccounts := make(map[domain.AccountID]bool, len(data.Accounts))
 	for _, account := range data.Accounts {
 		code := domain.AccountID(account.Code)

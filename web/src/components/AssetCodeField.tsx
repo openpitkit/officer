@@ -15,6 +15,7 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Autocomplete } from "@/components/Autocomplete";
 import { CodeSuggestionFailure } from "@/components/CodeSuggestionFailure";
@@ -32,6 +33,9 @@ export function AssetCodeField({
   value,
   onChange,
   disabled,
+  explicitSelection,
+  exclude,
+  placeholderLabel,
 }: {
   trim: boolean;
   id: string;
@@ -39,23 +43,39 @@ export function AssetCodeField({
   value: string;
   onChange: (value: string) => void;
   disabled: boolean;
+  explicitSelection?: boolean;
+  exclude?: string;
+  placeholderLabel?: boolean;
 }) {
   const { t } = useTranslation();
   const { codes, failed } = useAssetCodeSuggestions(value, !disabled);
-  return (
-    <div className="flex flex-col gap-y-2">
-      <Label htmlFor={id}>{label}</Label>
+  const suggestions = useMemo(
+    () => (exclude ? codes.filter((code) => code !== exclude) : codes),
+    [codes, exclude],
+  );
+  const field = (
+    <>
       <Autocomplete
         trim={trim}
+        explicitSelection={explicitSelection}
+        aria-label={placeholderLabel ? label : undefined}
+        placeholder={placeholderLabel ? label : undefined}
         id={id}
         value={value}
         onChange={onChange}
         disabled={disabled}
-        suggestions={codes}
+        suggestions={suggestions}
         onClear={() => onChange("")}
         clearLabel={t("filters.clearField")}
       />
       <CodeSuggestionFailure kind="asset" failed={failed} />
+    </>
+  );
+  if (placeholderLabel) return field;
+  return (
+    <div className="flex flex-col gap-y-2">
+      <Label htmlFor={id}>{label}</Label>
+      {field}
     </div>
   );
 }

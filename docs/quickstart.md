@@ -121,8 +121,30 @@ the available balance goes negative. The hold stays in place after confirmation.
 confirmation, Officer deducts the amount needed for the order from the
 available balance, which can go negative.
 **Accounting without blocking** lets the order pass the funds check and keeps
-track of the balance, which can go negative. The setup does not finish until
-you choose a mode. You can change it later on the Policies page.
+track of the balance, which can go negative.
+
+A sale of more of an asset than the account holds counts as lacking funds too.
+To allow such sales, add a position limit for the asset on the Policies page
+and set its **Max short position**: how far below zero sales may take the
+position, open orders included. In any barrier mode this value replaces only
+the check of the asset's holdings. The money side of the sale still follows the
+funds check mode: a sale at a negative price needs money. Barriers in different
+modes act on their own. Within one mode the smaller of **Max position** and
+**Max short position** bounds the sale. A deeper sale is refused or waits for
+review, depending on the barrier mode.
+
+The money from a sale below zero is kept apart as short proceeds and does not
+pay for other buys. Buying back the part of the short that the asset's positive
+incoming amount, usually from open buys, does not cover yet is not refused for
+lack of funds; only the rest needs money, under the funds check mode. An open
+buy-back holds its whole cost, and the proceeds are released only when it fills,
+so free money can go negative meanwhile, even for a profitable one, and stay
+negative after a losing one. While free money in a currency is negative, the
+funds check mode also decides a sale that opens or extends a short in that
+currency.
+
+The setup does not finish until you choose a mode. You can change it later on
+the Policies page.
 [Watch a 36-second example of an operator confirming a BTC order](https://www.youtube.com/shorts/Up16qA4Ytn8)
 or [follow the full order review walkthrough](https://youtu.be/qE-WXp3Sz78).
 

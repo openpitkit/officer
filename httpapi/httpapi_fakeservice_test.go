@@ -484,10 +484,10 @@ func (f *fakeService) DeleteAssetClass(_ context.Context, code string, force boo
 	return domain.ErrNotFound
 }
 func (f *fakeService) DeleteAsset(_ context.Context, code string, force bool) error {
+	f.deleteAssetForce = force
 	if f.deleteAssetErr != nil {
 		return f.deleteAssetErr
 	}
-	f.deleteAssetForce = force
 	for i, a := range f.assets {
 		if a.Code == code {
 			f.assets = append(f.assets[:i], f.assets[i+1:]...)

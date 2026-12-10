@@ -19,6 +19,8 @@ package node
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"sort"
 	"testing"
 
@@ -29,6 +31,8 @@ import (
 func (r *memoryRealm) CreateAsset(
 	_ context.Context, asset domain.Asset,
 ) (domain.Asset, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if _, ok := r.assets[asset.Code]; ok {
 		return domain.Asset{}, domain.ErrAlreadyExists
 	}
@@ -62,6 +66,8 @@ func TestMemoryRealmCreateAssetAssignsEngineID(t *testing.T) {
 }
 
 func (r *memoryRealm) GetAsset(_ context.Context, code string) (domain.Asset, bool, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	asset, ok := r.assets[code]
 	return asset, ok, nil
 }
@@ -77,6 +83,8 @@ func (r *memoryRealm) ListAssets(context.Context) ([]domain.Asset, error) {
 func (r *memoryRealm) ListAssetRows(
 	_ context.Context, filter store.AssetListFilter,
 ) (store.AssetListPage, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	out := make([]domain.Asset, 0, len(r.assets))
 	for _, asset := range r.assets {
 		codeMatches := textMatches(filter.Code, asset.Code) ||
@@ -126,6 +134,8 @@ func (r *memoryRealm) ListAssetRows(
 func (r *memoryRealm) UpdateAsset(
 	_ context.Context, oldCode string, asset domain.Asset,
 ) (domain.Asset, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	existing, ok := r.assets[oldCode]
 	if !ok {
 		return domain.Asset{}, domain.ErrNotFound
@@ -149,6 +159,13 @@ func (r *memoryRealm) UpdateAsset(
 			}
 		}
 		for key, balance := range r.balances {
+			for i, entry := range balance.ShortProceeds {
+				if entry.Currency == oldCode {
+					balance.ShortProceeds[i].Currency = asset.Code
+					sortShortProceeds(balance.ShortProceeds)
+					break
+				}
+			}
 			if balance.Asset != oldCode {
 				continue
 			}
@@ -263,6 +280,7 @@ func (r *memoryRealm) assetCurrencyDependents(code string) []domain.DependentCou
 		[]memoryDependentCount{
 			{kind: "account_currency", count: accounts},
 			{kind: "account_group_currency", count: groups},
+			{kind: "balance_short_proceeds", count: proceedsCurrencyCount(slices.Collect(maps.Values(r.balances)), code)},
 		},
 	)
 }

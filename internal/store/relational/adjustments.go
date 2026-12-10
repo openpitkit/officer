@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/internal/adjustoutcome"
 )
 
 // AdjustmentStatus returns the status string for a record whose outcome is
@@ -52,9 +53,33 @@ type AdjustmentOutcomeEnvelope struct {
 	Rejected *domain.AdjustmentOutcomeRejected `json:"rejected,omitempty"`
 }
 
+func validateAdjustmentProceeds(rec domain.AccountAdjustmentRecord) error {
+	if rec.HasProceedsFields() {
+		if err := rec.Request.ValidateProceeds(); err != nil {
+			return err
+		}
+		changes, err := rec.BalanceChanges()
+		if err != nil {
+			return err
+		}
+		if err := domain.ValidateProceedsChanges(changes); err != nil {
+			return err
+		}
+		if rec.Accepted != nil {
+			if err := adjustoutcome.ValidateProceeds(rec.Request, *rec.Accepted); err != nil {
+				return fmt.Errorf("adjustment history: %w: %w", err, domain.ErrInvalid)
+			}
+		}
+	}
+	return nil
+}
+
 // MarshalAdjustmentOutcome marshals the outcome fields into the opaque JSON
 // envelope that is stored in the outcome column.
 func MarshalAdjustmentOutcome(rec domain.AccountAdjustmentRecord) ([]byte, error) {
+	if err := validateAdjustmentProceeds(rec); err != nil {
+		return nil, err
+	}
 	env := AdjustmentOutcomeEnvelope{
 		Accepted: rec.Accepted,
 		Rejected: rec.Rejected,

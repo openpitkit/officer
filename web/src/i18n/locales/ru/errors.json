@@ -1,5 +1,6 @@
 {
   "currencyChange": {
+    "short_proceeds": "Счёт {{account}}: выручка от коротких продаж {{asset}} = {{value}} {{currency}}.",
     "halt_missing_fx": "необходимая валютная котировка недоступна",
     "halt_missing_account_currency": "не задана валюта счёта",
     "halt_missing_initial_pnl": "исходное подтверждённое значение P&L недоступно",

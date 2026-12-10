@@ -27,6 +27,7 @@ import (
 // restoreTx carries the in-flight restore transaction, the mode and the running
 // per-section summary so the per-table insert helpers stay small.
 type restoreTx struct {
+	writtenBalances                   map[[2]string]bool
 	statusChanges                     []domain.Account
 	restoredOrders                    map[domain.ExternalID]bool
 	connector                         Connector

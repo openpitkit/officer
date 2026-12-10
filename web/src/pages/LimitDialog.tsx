@@ -27,7 +27,7 @@ import {
 } from "@/api/spotFundsPnlPolicies";
 import type { Account, Limit, RuleMode } from "@/api/types";
 import { barrierCount } from "@/api/useLimits";
-import { validateLimit } from "@/api/validate";
+import { validateKindValue, validateLimit } from "@/api/validate";
 import {
   getAllowedScopes,
   getPolicies,
@@ -413,10 +413,18 @@ export function LimitDialog({
 
   const candidate = useMemo<Limit>(() => {
     const values: Record<string, string> = {};
+    // The write replaces the whole barrier, so a stored value whose field the
+    // registration hides goes back exactly as stored.
+    for (const [kind, value] of Object.entries(editing?.values ?? {})) {
+      if (value !== "" && !kinds.some((spec) => spec.kind === kind)) {
+        values[kind] = value;
+      }
+    }
     for (const { kind } of visibleKinds) {
       const v = form.values[kind];
-      if (v !== undefined && v.trim().length > 0) {
-        values[kind] = v.trim();
+      // Whitespace is refused text, not an emptied ceiling.
+      if (v !== undefined && v !== "") {
+        values[kind] = v;
       }
     }
     if (pnlAccount) {
@@ -435,9 +443,17 @@ export function LimitDialog({
       asset: !isSpotFundsPnl && scopeHasAsset(form.scope) ? form.asset : "",
       values,
     };
-  }, [form, hasAccountGroupAxis, isSpotFundsPnl, pnlAccount, visibleKinds]);
+  }, [
+    editing,
+    form,
+    hasAccountGroupAxis,
+    isSpotFundsPnl,
+    kinds,
+    pnlAccount,
+    visibleKinds,
+  ]);
 
-  const validation = validateLimit(candidate);
+  const validation = validateLimit(candidate, editing);
   const policyCount = barrierCount(form, policyCounts, orderSizeCounts);
   const requiresEngineRebuild =
     !isEdit &&
@@ -741,6 +757,12 @@ export function LimitDialog({
                     const isCurrency = kind === "currency";
                     const isMode = kind === "mode";
                     const chosenMode = form.values[kind];
+                    const value = form.values[kind] ?? "";
+                    // An empty optional ceiling is unset, not refused.
+                    const refusal =
+                      kind !== "max_orders" && value !== ""
+                        ? validateKindValue(form.policy, kind, value)
+                        : null;
                     const currencyValidationError =
                       isCurrency &&
                       (validation?.key === "limit.pnlCurrencyRequired" ||
@@ -832,14 +854,24 @@ export function LimitDialog({
                           <>
                             <NumberStepper
                               id={`kind-${kind}`}
-                              value={form.values[kind] ?? ""}
+                              value={value}
                               spellCheck={false}
                               min={
-                                kind === "max_orders" || kind === "max_position"
+                                kind === "max_orders" ||
+                                kind === "max_position" ||
+                                kind === "max_short"
                                   ? "0"
                                   : null
                               }
                               integerOnly={kind === "max_orders"}
+                              // An optional ceiling left empty is removed by the
+                              // save, so a refused edit must not look like that.
+                              keepInvalidText={kind !== "max_orders"}
+                              customValidity={
+                                refusal
+                                  ? tv(refusal.key, refusal.values)
+                                  : undefined
+                              }
                               valueType={
                                 kind === "max_quantity" ? "quantity" : undefined
                               }

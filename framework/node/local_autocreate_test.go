@@ -100,7 +100,7 @@ func TestAdjustmentRechecksAssetBeforeCreatingAccount(t *testing.T) {
 		t.Run(string(policy), func(t *testing.T) {
 			ctx := context.Background()
 			eng := newFakeEngine()
-			eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{BalanceResult: "10"}
+			eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{BalanceDelta: "10", BalanceResult: "10"}
 			n, realm := newTestNode(t, eng)
 			vanishAfterFirstRead(t, n, "XAU")
 			_, err := n.ApplyAdjustment(ctx, NewMutationKey(), "fresh", "", domain.AdjustmentRequest{
@@ -315,7 +315,7 @@ func TestAutoCreateInheritsDefaultCurrencyWithoutAccountOverride(t *testing.T) {
 	t.Cleanup(func() { _ = st.Close() })
 	base := newFakeEngine()
 	base.enforceResolver = true
-	base.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{BalanceResult: "10"}
+	base.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{BalanceDelta: "10", BalanceResult: "10"}
 	eng := &autoCreateOrderingEngine{fakeEngine: base}
 	var captured engine.Snapshot
 	inner := fakeBuild(base, &captured)
@@ -411,7 +411,7 @@ func TestAutoCreatePublishesAccountWithoutRebuild(t *testing.T) {
 	const assetCode = "AUTOUSD"
 	eng := newFakeEngine()
 	eng.enforceResolver = true
-	eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{BalanceResult: "10"}
+	eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{BalanceDelta: "10", BalanceResult: "10"}
 	sink := &autoCreateOnlineSink{}
 	eng.sink = sink
 	n, probe := newRebuildProbeNode(t, eng)

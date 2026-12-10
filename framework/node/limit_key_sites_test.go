@@ -292,19 +292,19 @@ func keySiteSnapshot(t *testing.T, limits ...domain.KeyedLimit) (restoreRuntimeS
 	if err := data.SetSpotFundsPnlBounds(pnl); err != nil {
 		t.Fatal(err)
 	}
-	rate, err := limitMap(data.RateLimits)
+	rate, err := domain.LimitMap(data.RateLimits)
 	if err != nil {
 		t.Fatal(err)
 	}
-	orderSize, err := limitMap(data.OrderSizeLimits)
+	orderSize, err := domain.LimitMap(data.OrderSizeLimits)
 	if err != nil {
 		t.Fatal(err)
 	}
-	spotFunds, err := limitMap(data.SpotFundsPnlBounds())
+	spotFunds, err := domain.LimitMap(data.SpotFundsPnlBounds())
 	if err != nil {
 		t.Fatal(err)
 	}
-	position, err := limitMap(data.PositionLimits)
+	position, err := domain.LimitMap(data.PositionLimits)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -419,7 +419,7 @@ func TestStoredLimitKeyCorruption(t *testing.T) {
 		requireStoredKeyCorruption(t, err)
 	})
 	t.Run("map", func(t *testing.T) {
-		rates, err := limitMap([]domain.LimitRate{badRate})
+		rates, err := domain.LimitMap([]domain.LimitRate{badRate})
 		if rates != nil {
 			t.Fatalf("corrupt map = %+v, want nil", rates)
 		}

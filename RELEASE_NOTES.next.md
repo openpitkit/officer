@@ -3,3 +3,91 @@
 The new mutating MCP command `notify_operator` starts enabled on upgrade.
 Agents can send labelled plain-text messages to the operator. To disable
 this command, turn it off in MCP access.
+
+## Short sales
+
+A position limit takes a second ceiling, **Max short position** (`maxShort`):
+how far below zero sales may take the position, open orders included. A limit
+carries either ceiling or both. In any barrier mode it lifts only the check of
+the asset's holdings, while the settlement side of the sale still follows the
+funds limit mode. Within one barrier mode the smaller ceiling bounds the sale,
+and each mode acts on its own: with `maxPosition` 20 in `reject` and `maxShort`
+10 in `review_with_hold`, a sale of 10 from flat passes, 11 waits for review
+and 21 is refused. An asset without `maxShort` keeps its holdings check.
+
+Filled shorts are accounted for differently in every funds limit mode,
+Accounting without blocking included:
+
+- The money from the part of a sale below zero no longer joins free money.
+  Positions shows it as short proceeds, and it does not pay for other buys.
+- Buying back the part of an open short that the asset's positive incoming
+  amount, usually from open buys, does not cover yet is not refused for funds;
+  only the rest needs money, under the funds limit mode.
+- An open buy-back holds its whole cost, and proceeds are released only when it
+  fills. Free money can go negative meanwhile, even for a profitable buy-back,
+  and after a losing one. While it is negative in a currency, a sale that opens
+  or extends a short settled in that currency triggers
+  `short_sale_restriction` under the funds limit mode.
+
+Officer does not reconstruct proceeds for shorts opened by an earlier version,
+including those restored from an earlier version's archive, and changes no
+balance on its own: the money of those sales stays in free money. Reconcile
+such shorts with adjustments: set the short proceeds and lower the currency's
+free balance by the same amount.
+
+A `PUT` of a position limit replaces the whole limit, so a body with only
+`maxPosition` removes a stored `maxShort`. A body with neither ceiling is
+refused with `422` `validation` and the detail
+`position_limit requires at least max_position or max_short: invalid`.
+Responses always carry both ceilings, an unset one as `""`.
+
+An agent, and a tighten-only online restore, cannot add, raise or remove
+`maxShort`; both can keep or lower it. Such a restore now also cannot raise or
+remove `maxPosition`, even when no limit has a `maxShort`.
+
+An adjustment can set or change short proceeds in the request field
+`shortProceeds`, one currency per request, as an absolute amount or a delta;
+the engine decides whether it is valid. Agents are refused, and `null` counts
+as absent. The answer and the history list the engine's movements as
+`{currency, delta, result}`. In both Positions editors, any adjustment that ends
+in a server error, a network error or an unreadable answer is now shown as an
+unknown outcome, and Positions and the history are read again. An accepted
+result stays on the page when that read removes the row it was made from.
+
+A restore seeds the balances it wrote, and those of accounts it reactivated,
+into an isolated engine before it commits, and is refused if the engine does
+not take them. An online restore that changes active short proceeds checks
+every active balance of the resulting state, then rebuilds the engine. Under
+tighten-only rights it is refused if any rate limit was stored before. See
+[Backups](docs/api.md#backups).
+
+## Custom hosts and web clients
+
+- Panel library: `PositionLimit` and `PolicyPositionValues` gain `maxShort`,
+  always present beside `maxPosition`. `NumberStepper` gains `keepInvalidText`,
+  off by default, which keeps a refused edit in the field, marked invalid,
+  instead of reverting it. The scalar form of `realizedPnlResult` is gone. The
+  library needs an Officer of the same version.
+- `domain.LimitPosition`: `MaxPosition` is optional and `MaxShort` is new.
+  `RealmStore.PutPositionLimit` and `ListPositionLimits` store an unset ceiling
+  as `NULL` and keep at least one. Position rows of a format 7 archive omit an
+  unset ceiling.
+- Store connectors: `store.AccountAdjustmentPersistence` loses `UpsertBalance`
+  and `DeleteBalance`, and `store.BalanceKey` is gone. The store applies the
+  accepted outcome of the adjustment itself.
+- `domain.Balance`, `backup.Balance` and `domain.AdjustmentOutcomeAccepted`
+  carry a slice of proceeds and no longer compare with `==`, nor do structs
+  holding them by value, such as `store.BalanceListRow`,
+  `httpapi.BalanceDTO` and `httpapi.AdjustmentAcceptedDTO`. Compare their
+  contents.
+- Installing a balance seed check is mandatory for a host that restores
+  backups: `RestoreOptions.CheckBalanceSeed`, or the new option
+  `node.WithBalanceSeedCheck` of a local node. A restore that needs the check
+  is refused without it: one that writes balances or changes an account status
+  and, online, one that changes active short proceeds while any active balance
+  remains. The check gets the balances the restore wrote, those of
+  accounts it reactivated and, for such an online restore, every active balance
+  of the resulting state. It is not called for an empty set.
+  `backuprestore.FirstPartyOptions` installs a check that builds an isolated
+  OpenPit instance for a non-empty set. See
+  [Development](docs/development.md).

@@ -202,7 +202,7 @@ func TestCatalogParity(t *testing.T) {
 		{
 			Name:             "apply_adjustment",
 			Title:            "Apply adjustment",
-			AgentDescription: "Apply a withdrawal, venue fee or correction that lowers the balances of an account's own currency; any other asset, a raise, or a change of the average entry price or realized P&L is refused for an agent.",
+			AgentDescription: "Apply a withdrawal, venue fee or correction that lowers the balances of an account's own currency; any other asset, a raise, any shortProceeds object, or a change of the average entry price or realized P&L is refused for an agent.",
 			Mutating:         true,
 			Protective:       true,
 			Implemented:      true,

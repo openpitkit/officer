@@ -63,6 +63,8 @@ import {
 } from "@/framework";
 import i18n from "@/i18n";
 import { setAccountScope } from "@/lib/accountScope";
+import { registerAppVocabulary } from "@/appDefaults";
+import { getPolicyKinds } from "@/framework/registries/vocabulary";
 import { LimitDialog } from "@/pages/LimitDialog";
 import { Limits } from "@/pages/Limits";
 import { DisplayPreferencesProvider } from "@/theme/DisplayPreferencesProvider";
@@ -310,7 +312,10 @@ it("keeps an unlisted policy account local", async () => {
   ).toBeDisabled();
 });
 
-function renderLimitDialog(editing: Limit | null) {
+function renderLimitDialog(
+  editing: Limit | null,
+  api: Partial<Pick<OfficerApi, "addLimit" | "putLimit">> = {},
+) {
   const onOpenChange = vi.fn();
   const onSaved = vi.fn();
   render(
@@ -333,10 +338,31 @@ function renderLimitDialog(editing: Limit | null) {
         fetchAssets: fetchAssetsMock,
         addLimit: addLimitMock,
         putLimit: putLimitMock,
+        ...api,
       },
     },
   );
   return { onOpenChange, onSaved };
+}
+
+/** The dialog over the real client; `fetchMock` answers every limit write. */
+function renderLimitDialogOverFetch(
+  editing: Limit | null,
+  answer: () => Response,
+) {
+  const fetchMock = vi.fn<typeof fetch>(async () => answer());
+  const { addLimit, putLimit } = makeApi(fetchMock);
+  renderLimitDialog(editing, { addLimit, putLimit });
+  return {
+    dialog: screen.getByRole("dialog"),
+    fetchMock,
+    /** Method and body of the only write sent. */
+    write: () => {
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [, init] = fetchMock.mock.calls[0];
+      return [init?.method, JSON.parse(String(init?.body))];
+    },
+  };
 }
 
 beforeEach(async () => {
@@ -1075,7 +1101,7 @@ describe("LimitDialog framework controls", () => {
       "+10.000000010",
     );
     expect(within(dialog).getByLabelText("Max position")).toHaveValue(
-      "10.000000010",
+      "+10.000000010",
     );
     await user.click(
       within(dialog).getByRole("button", { name: "Add policy" }),
@@ -1096,7 +1122,7 @@ describe("LimitDialog framework controls", () => {
           account: "acc-1",
           accountGroup: "",
           asset: "AAPL",
-          values: { max_position: "10.000000010" },
+          values: { max_position: "+10.000000010" },
         },
         "reject",
         "reject",
@@ -1135,49 +1161,7 @@ describe("LimitDialog framework controls", () => {
     expect(onSaved).not.toHaveBeenCalled();
   });
 
-  it.each(["+", "-"])(
-    "refuses a typed %s sign in the position ceiling",
-    async (sign) => {
-      const user = userEvent.setup();
-      renderLimitDialog(null);
-      const dialog = screen.getByRole("dialog");
-      await chooseInDialog(user, dialog, 0, "Position limit");
-      const ceiling = within(dialog).getByLabelText("Max position");
-      await user.type(ceiling, sign);
-      expect(ceiling).toHaveValue("");
-      await user.type(ceiling, "10.000000010");
-      expect(ceiling).toHaveValue("10.000000010");
-      expect(addLimitMock).not.toHaveBeenCalled();
-      expect(putLimitMock).not.toHaveBeenCalled();
-    },
-  );
-
-  it.each([
-    ["abc", "Enter Max position for position_limit"],
-    ["", "Enter Max position for position_limit"],
-  ])(
-    "blocks invalid position ceiling %j without a request",
-    async (value, message) => {
-      const user = userEvent.setup();
-      renderLimitDialog(null);
-      const dialog = screen.getByRole("dialog");
-      await chooseInDialog(user, dialog, 0, "Position limit");
-      await user.type(within(dialog).getByLabelText("Account"), "acc-1");
-      await user.type(within(dialog).getByLabelText("Asset"), "AAPL");
-      if (value !== "") {
-        await user.type(within(dialog).getByLabelText("Max position"), value);
-      }
-      expect(within(dialog).getByLabelText("Max position")).toHaveValue("");
-      expect(within(dialog).getByRole("alert")).toHaveTextContent(message);
-      expect(
-        within(dialog).getByRole("button", { name: "Add policy" }),
-      ).toBeDisabled();
-      expect(addLimitMock).not.toHaveBeenCalled();
-      expect(putLimitMock).not.toHaveBeenCalled();
-    },
-  );
-
-  it("shows the position ceiling and selects its policy filter", async () => {
+  it("shows both position ceilings and selects their policy filter", async () => {
     const user = userEvent.setup();
     useLimitsMock.mockReturnValue(
       readyPage([
@@ -1188,14 +1172,18 @@ describe("LimitDialog framework controls", () => {
           account: "acc-1",
           accountGroup: "",
           asset: "AAPL",
-          values: { max_position: "10.00000001" },
+          values: { max_position: "10.00000001", max_short: "0.5" },
         },
       ]),
     );
     renderLimits();
     const row = within(policyRow("Position limit"));
-    expect(row.getByText("max_position")).toBeInTheDocument();
-    expect(row.getByText("10.00000001")).toBeInTheDocument();
+    expect(row.getByText("max_position").parentElement).toHaveTextContent(
+      "max_position=10.00000001",
+    );
+    expect(row.getByText("max_short").parentElement).toHaveTextContent(
+      "max_short=0.5",
+    );
     const field = screen.getByText("Filter by policy").parentElement;
     if (!field) {
       throw new Error("policy filter field not found");
@@ -2920,6 +2908,465 @@ it.each([
   "asset=BTC&policy=position",
 ])("reopens the Limits share link for %s", (query) => {
   reopenFilterLink(renderLimits, "/policies?" + query);
+});
+
+describe("LimitDialog position ceilings", () => {
+  const row = (values: Record<string, string>): Limit => ({
+    policy: "position_limit",
+    mode: "reject",
+    scope: "account_asset",
+    account: "acc-1",
+    accountGroup: "",
+    asset: "AAPL",
+    values,
+  });
+  const stored = (maxPosition: string, maxShort: string) => ({
+    scope: "account_asset",
+    account: "acc-1",
+    asset: "AAPL",
+    maxPosition,
+    maxShort,
+    mode: "reject",
+  });
+  const accepted = () => jsonResponse({ positionLimit: stored("1", "1") });
+  const openRow = (values: Record<string, string>) =>
+    renderLimitDialogOverFetch(row(values), accepted);
+  const ceilings = [
+    ["Max position", "max_position"],
+    ["Max short position", "max_short"],
+  ] as const;
+
+  it.each([
+    ["", "10.50"],
+    ["7", "0"],
+  ])("creates a limit with %j and %j", async (maxPosition, maxShort) => {
+    const user = userEvent.setup();
+    const { dialog, write } = renderLimitDialogOverFetch(null, accepted);
+    await chooseInDialog(user, dialog, 0, "Position limit");
+    await user.type(within(dialog).getByLabelText("Account"), "acc-1");
+    await user.type(within(dialog).getByLabelText("Asset"), "AAPL");
+    const add = within(dialog).getByRole("button", { name: "Add policy" });
+    expect(add).toBeDisabled();
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(
+      "Enter Max position, Max short position, or both for the position limit",
+    );
+    if (maxPosition !== "") {
+      await user.type(
+        within(dialog).getByLabelText("Max position"),
+        maxPosition,
+      );
+    }
+    await user.type(
+      within(dialog).getByLabelText("Max short position"),
+      maxShort,
+    );
+    await user.click(add);
+    await waitFor(() =>
+      expect(write()).toEqual(["POST", stored(maxPosition, maxShort)]),
+    );
+  });
+
+  it("edits both ceilings", async () => {
+    const user = userEvent.setup();
+    const { dialog, write } = openRow({ max_position: "7", max_short: "3" });
+    for (const [label, value] of [
+      ["Max position", "8"],
+      ["Max short position", "4"],
+    ]) {
+      const field = within(dialog).getByLabelText(label);
+      await user.clear(field);
+      await user.type(field, value);
+    }
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(write()).toEqual(["PUT", stored("8", "4")]));
+  });
+
+  describe.each(ceilings)("%s", (label, kind) => {
+    const other = kind === "max_position" ? "max_short" : "max_position";
+    const otherLabel = ceilings.find(([, id]) => id === other)![0];
+    // The body with `value` in this ceiling and "7" in the other one.
+    const body = (value: string, rest = "7") =>
+      kind === "max_position" ? stored(value, rest) : stored(rest, value);
+
+    it.each(["0010.50", ".5", "5.", "+4"])(
+      "sends the untouched stored %s as written beside an edited ceiling",
+      async (value) => {
+        const user = userEvent.setup();
+        const { dialog, write } = openRow({ [kind]: value, [other]: "3" });
+        expect(within(dialog).getByLabelText(label)).toHaveValue(value);
+        const edited = within(dialog).getByLabelText(otherLabel);
+        await user.clear(edited);
+        await user.type(edited, "7");
+        await user.click(within(dialog).getByRole("button", { name: "Save" }));
+        await waitFor(() => expect(write()).toEqual(["PUT", body(value)]));
+      },
+    );
+
+    it("steps a stored value in its exact decimal form down to zero", async () => {
+      const user = userEvent.setup();
+      const { dialog, write } = openRow({ [kind]: "0010.50", [other]: "7" });
+      const field = within(dialog).getByLabelText(label);
+      await user.click(field);
+      await user.keyboard("{ArrowUp}");
+      expect(field).toHaveValue("15.5");
+      await user.clear(field);
+      await user.type(field, "0");
+      await user.keyboard("{ArrowDown}");
+      expect(field).toHaveValue("0");
+      await user.click(within(dialog).getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(write()).toEqual(["PUT", body("0")]));
+    });
+
+    it("clears on purpose and leaves the other ceiling", async () => {
+      const user = userEvent.setup();
+      const { dialog, write } = openRow({ [kind]: "5", [other]: "7" });
+      await user.clear(within(dialog).getByLabelText(label));
+      await user.click(within(dialog).getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(write()).toEqual(["PUT", body("")]));
+    });
+
+    it("refuses to clear the only ceiling", async () => {
+      const user = userEvent.setup();
+      const { dialog, fetchMock } = openRow({ [kind]: "5", [other]: "" });
+      await user.clear(within(dialog).getByLabelText(label));
+      expect(within(dialog).getByRole("alert")).toHaveTextContent(
+        "Enter Max position, Max short position, or both",
+      );
+      expect(
+        within(dialog).getByRole("button", { name: "Save" }),
+      ).toBeDisabled();
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["typed", "1e3"],
+      ["typed", "1,000.5"],
+      ["typed", "10,000"],
+      ["typed", "-0"],
+      ["typed", "-5"],
+      ["typed", "1._2"],
+      ["pasted", "12 shares"],
+      ["pasted", " "],
+      ["pasted", "\u202f"],
+      ["pasted", " 20"],
+      ["pasted", "20 "],
+    ])("blocks Save on %s %j until corrected", async (how, text) => {
+      const user = userEvent.setup();
+      const { dialog, fetchMock, write } = openRow({
+        [kind]: "5",
+        [other]: "7",
+      });
+      const field = within(dialog).getByLabelText(label);
+      const save = within(dialog).getByRole("button", { name: "Save" });
+      await user.clear(field);
+      if (how === "typed") {
+        await user.type(field, text);
+      } else {
+        await user.click(field);
+        await user.paste(text);
+      }
+      expect(field).toHaveValue(text);
+      expect(field).toHaveAttribute("aria-invalid", "true");
+      expect(field).toHaveProperty(
+        "validationMessage",
+        "Enter a valid number.",
+      );
+      expect(within(dialog).getByRole("alert")).toHaveTextContent(
+        `Enter a number of 0 or greater for ${kind}`,
+      );
+      expect(save).toBeDisabled();
+      await user.type(field, "{Enter}");
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      await user.clear(field);
+      await user.type(field, "12.50");
+      expect(field).not.toHaveAttribute("aria-invalid");
+      expect(save).toBeEnabled();
+      await user.click(save);
+      await waitFor(() => expect(write()).toEqual(["PUT", body("12.50")]));
+    });
+
+    it("blocks a stored spelling the field cannot hold until retyped", async () => {
+      const user = userEvent.setup();
+      const { dialog, write } = openRow({ [kind]: "1_000", [other]: "7" });
+      const field = within(dialog).getByLabelText(label);
+      expect(field).toHaveValue("1_000");
+      expect(field).toHaveAttribute("aria-invalid", "true");
+      const save = within(dialog).getByRole("button", { name: "Save" });
+      expect(save).toBeDisabled();
+      await user.clear(field);
+      await user.type(field, "1000");
+      await user.click(save);
+      await waitFor(() => expect(write()).toEqual(["PUT", body("1000")]));
+    });
+
+    it("shows the server's refusal of an overflowing value", async () => {
+      const user = userEvent.setup();
+      const huge = "9".repeat(40);
+      const { dialog, write } = renderLimitDialogOverFetch(
+        row({ [kind]: "5", [other]: "7" }),
+        () =>
+          jsonResponse(
+            {
+              type: "about:blank",
+              title: "Unprocessable Content",
+              status: 422,
+              detail: `${kind} is out of range`,
+              errors: [
+                {
+                  code: "validation",
+                  pointer: kind === "max_short" ? "/maxShort" : "/maxPosition",
+                  constraint: "decimal",
+                },
+              ],
+            },
+            422,
+          ),
+      );
+      const field = within(dialog).getByLabelText(label);
+      await user.clear(field);
+      await user.type(field, huge);
+      await user.click(within(dialog).getByRole("button", { name: "Save" }));
+      expect(
+        await within(dialog).findByText(new RegExp(`${kind} is out of range`)),
+      ).toBeVisible();
+      expect(write()).toEqual(["PUT", body(huge)]);
+      expect(field).toHaveValue(huge);
+    });
+  });
+
+  it("reports an answer without the short ceiling instead of a saved row", async () => {
+    const user = userEvent.setup();
+    const { maxPosition, mode, scope, account, asset } = stored("7", "");
+    const { dialog } = renderLimitDialogOverFetch(
+      row({ max_position: "7" }),
+      () =>
+        jsonResponse({
+          positionLimit: { maxPosition, mode, scope, account, asset },
+        }),
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(
+      await within(dialog).findByText(/Short position ceiling is missing/),
+    ).toBeVisible();
+    expect(dialog).toBeInTheDocument();
+  });
+});
+
+describe("LimitDialog hidden ceilings", () => {
+  const pnl = (policy: string): [string, string, Partial<Limit>] => [
+    policy,
+    policy === "spot_funds_pnl_bounds_kill_switch"
+      ? "spotFundsPnlBoundsLimit"
+      : policy === "spot_funds_total_pnl_bounds_kill_switch"
+        ? "spotFundsTotalPnlBoundsLimit"
+        : "spotFundsUnrealizedPnlBoundsLimit",
+    { scope: "global", account: "", asset: "" },
+  ];
+  // Each policy with optional ceilings: its response key, key fields, and both
+  // ceilings with their labels and wire names.
+  const policies: [
+    [string, string, Partial<Limit>],
+    [kind: string, label: string, wire: string][],
+  ][] = [
+    [
+      ["order_size_limit", "orderSizeLimit", { scope: "broker", account: "" }],
+      [
+        ["max_quantity", "Max quantity", "maxQuantity"],
+        ["max_notional", "Max notional", "maxNotional"],
+      ],
+    ],
+    [
+      ["position_limit", "positionLimit", {}],
+      [
+        ["max_position", "Max position", "maxPosition"],
+        ["max_short", "Max short position", "maxShort"],
+      ],
+    ],
+    ...[
+      "spot_funds_pnl_bounds_kill_switch",
+      "spot_funds_unrealized_pnl_bounds_kill_switch",
+      "spot_funds_total_pnl_bounds_kill_switch",
+    ].map((policy): (typeof policies)[number] => [
+      pnl(policy),
+      [
+        ["lower_bound", "Lower bound", "lowerBound"],
+        ["upper_bound", "Upper bound", "upperBound"],
+      ],
+    ]),
+  ];
+  const cases = policies.flatMap(([[policy, key, fields], ceilings]) =>
+    ceilings.flatMap((hidden, i) =>
+      [
+        // The hidden lower bound stays below the upper bound the form shows.
+        hidden[0] === "lower_bound" ? "-1_000" : "1_000",
+        ...(policy === "position_limit" ? ["0"] : []),
+      ].map(
+        (value) =>
+          [
+            policy,
+            hidden[0],
+            value,
+            { key, fields, hidden, shown: ceilings[1 - i] },
+          ] as const,
+      ),
+    ),
+  );
+
+  it.each(cases)(
+    "carries the stored %s %s %s the registration hides",
+    async (policy, kind, value, { key, fields, hidden, shown }) => {
+      const user = userEvent.setup();
+      const isPnl = policy.includes("pnl");
+      registerPolicy({
+        id: policy,
+        allowedScopes: [fields.scope ?? "account_asset"],
+        kinds: getPolicyKinds(policy).filter((spec) => spec.kind !== kind),
+        catalog: {
+          group: isPnl ? "pnl" : "orders",
+          wikiUrl: "https://openpit.dev",
+          fields: [],
+        },
+      });
+      try {
+        const editing: Limit = {
+          policy,
+          mode: "reject",
+          scope: "account_asset",
+          account: "acc-1",
+          accountGroup: "",
+          asset: fields.scope === undefined ? "AAPL" : "",
+          values: {
+            ...(isPnl ? { currency: "USD" } : {}),
+            [kind]: value,
+            [shown[0]]: "5",
+          },
+          ...fields,
+        };
+        const { dialog, write } = renderLimitDialogOverFetch(editing, () =>
+          jsonResponse({
+            [key]: {
+              ...editing,
+              currency: "USD",
+              [hidden[2]]: value,
+              [shown[2]]: "6",
+            },
+          }),
+        );
+        expect(within(dialog).queryByLabelText(hidden[1])).toBeNull();
+        const field = within(dialog).getByLabelText(shown[1]);
+        await user.clear(field);
+        await user.type(field, "6");
+        const save = within(dialog).getByRole("button", { name: "Save" });
+        expect(save).toBeEnabled();
+        await user.click(save);
+        await waitFor(() =>
+          expect(write()).toEqual([
+            "PUT",
+            {
+              scope: editing.scope,
+              account: editing.account,
+              mode: "reject",
+              ...(isPnl
+                ? { accountGroup: "", currency: "USD" }
+                : { asset: editing.asset }),
+              [hidden[2]]: value,
+              [shown[2]]: "6",
+            },
+          ]),
+        );
+      } finally {
+        registerAppVocabulary();
+      }
+    },
+  );
+
+  it("still compares a hidden P&L bound with the edited one", async () => {
+    const user = userEvent.setup();
+    const policy = "spot_funds_pnl_bounds_kill_switch";
+    registerPolicy({
+      id: policy,
+      allowedScopes: ["global"],
+      kinds: [{ kind: "currency" }, { kind: "upper_bound" }],
+      catalog: { group: "pnl", wikiUrl: "https://openpit.dev", fields: [] },
+    });
+    try {
+      const { dialog, fetchMock } = renderLimitDialogOverFetch(
+        {
+          policy,
+          mode: "reject",
+          scope: "global",
+          account: "",
+          accountGroup: "",
+          asset: "",
+          values: { currency: "USD", lower_bound: "10", upper_bound: "20" },
+        },
+        () => jsonResponse({}),
+      );
+      const upper = within(dialog).getByLabelText("Upper bound");
+      await user.clear(upper);
+      await user.type(upper, "9");
+      expect(
+        within(dialog).getByRole("button", { name: "Save" }),
+      ).toBeDisabled();
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      registerAppVocabulary();
+    }
+  });
+
+  const optionalCeilings = policies.flatMap(([[policy, , fields], ceilings]) =>
+    ceilings.flatMap(([, label]) =>
+      [
+        "10,000",
+        " ",
+        " 7",
+        // A P&L bound takes any number, a position ceiling takes zero.
+        ...(policy === "order_size_limit" ? ["-5", "0"] : []),
+        ...(policy === "position_limit" ? ["-5"] : []),
+      ].map((text) => [policy, label, text, { fields, ceilings }] as const),
+    ),
+  );
+
+  it.each(optionalCeilings)(
+    "keeps a refused %s %s %j in its field",
+    async (policy, label, text, { fields, ceilings }) => {
+      const user = userEvent.setup();
+      const { dialog, fetchMock } = renderLimitDialogOverFetch(
+        {
+          policy,
+          mode: "reject",
+          scope: "account_asset",
+          account: "acc-1",
+          accountGroup: "",
+          asset: fields.scope === undefined ? "AAPL" : "",
+          values: {
+            ...(policy.includes("pnl") ? { currency: "USD" } : {}),
+            [ceilings[0][0]]: "5",
+            [ceilings[1][0]]: "10",
+          },
+          ...fields,
+        },
+        () => jsonResponse({}),
+      );
+      const save = within(dialog).getByRole("button", { name: "Save" });
+      expect(save).toBeEnabled();
+      const field = within(dialog).getByLabelText(label);
+      await user.clear(field);
+      await user.click(field);
+      await user.paste(text);
+      expect(field).toHaveValue(text);
+      expect(field).toHaveAttribute("aria-invalid", "true");
+      expect(save).toBeDisabled();
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      await user.clear(field);
+      expect(field).toBeValid();
+      await user.type(field, "7");
+      expect(field).toBeValid();
+      expect(save).toBeEnabled();
+    },
+  );
 });
 
 it.each<[string, Limit]>([

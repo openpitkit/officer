@@ -72,19 +72,30 @@ func newOrderReviewTestNode(t *testing.T, mode string, held ...bool) (*localNode
 	base := newFakeEngine()
 	n, _ := newTestNode(t, base)
 	t.Cleanup(func() { _ = n.Close() })
+	withHold := len(held) > 0 && held[0]
+	if withHold {
+		// Synthetic review snapshots include unchanged fields without deltas
+		// to exercise routing independently of the initial balances.
+		syntheticHold := []engine.BalanceOutcome{
+			{Asset: "AAPL", Outcome: domain.AdjustmentOutcomeAccepted{IncomingDelta: "1", IncomingResult: "1", BalanceResult: "0", HeldResult: "0"}},
+			{Asset: "USD", Outcome: domain.AdjustmentOutcomeAccepted{HeldDelta: "100", HeldResult: "100", BalanceResult: "900", IncomingResult: "0"}},
+		}
+		base.submitOutcomes = syntheticHold
+	}
+	return submitReviewFixture(t, n, base, mode, withHold)
+}
+
+func submitReviewFixture(t *testing.T, n *localNode, base *fakeEngine, mode string, held bool) (*localNode, *verdictAfterReservationEngine, domain.Order) {
+	t.Helper()
 	eng := &verdictAfterReservationEngine{
 		fakeEngine: base, verdict: domain.VerdictReview, confirmedVerdict: domain.VerdictAccept,
 		reviews: []domain.ReviewMark{{OrderReject: domain.OrderReject{Code: "order_size_limit"}, Mode: domain.RuleModeReviewWithoutHold}},
 	}
-	if len(held) > 0 && held[0] {
+	if held {
 		eng.held = true
 		eng.reviews[0].Mode = domain.RuleModeReviewWithHold
 		base.submitLock = fakeStoredLock(t)
 		base.submitSettlementLockPrice = "100"
-		base.submitOutcomes = []engine.BalanceOutcome{
-			{Asset: "AAPL", Outcome: domain.AdjustmentOutcomeAccepted{IncomingDelta: "1", IncomingResult: "1", BalanceResult: "0", HeldResult: "0"}},
-			{Asset: "USD", Outcome: domain.AdjustmentOutcomeAccepted{HeldDelta: "100", HeldResult: "100", BalanceResult: "900", IncomingResult: "0"}},
-		}
 	}
 	n.engine = eng
 	order := domain.Order{
@@ -1006,6 +1017,14 @@ func TestLocalNode_OrderReviewAccept(t *testing.T) {
 			baselineBalances, err := baseline.ListBalances(context.Background(), waiting.Account, "")
 			if err != nil {
 				t.Fatal(err)
+			}
+			for _, rows := range [][]domain.Balance{balances, baselineBalances} {
+				for i := range rows {
+					if rows[i].UpdatedAt.IsZero() {
+						t.Fatal("missing settlement timestamp")
+					}
+					rows[i].UpdatedAt = time.Time{}
+				}
 			}
 			if !reflect.DeepEqual(balances, baselineBalances) {
 				t.Fatalf("accepted balances = %+v, baseline %+v", balances, baselineBalances)

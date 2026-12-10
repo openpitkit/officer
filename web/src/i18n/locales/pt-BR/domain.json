@@ -41,7 +41,8 @@
       "max_notional": "Valor nocional por ordem em unidades do ativo de liquidação, maior que 0"
     },
     "position_limit": {
-      "max_position": "Posição máxima comprada ou vendida, incluindo ordens abertas, em unidades do ativo, maior ou igual a 0"
+      "max_position": "Posição máxima comprada ou vendida, incluindo ordens abertas, em unidades do ativo, maior ou igual a 0. Sozinha, não suspende a verificação da quantidade detida do ativo em uma venda.",
+      "max_short": "Até quanto abaixo de zero uma venda pode levar a posição, incluindo ordens abertas, em unidades do ativo, maior ou igual a 0. Em qualquer modo da barreira, suspende apenas a verificação da quantidade detida do ativo; o lado de liquidação da venda continua a ser tratado conforme o modo de limite de fundos. Cada modo da barreira atua de forma independente. A receita de vendas a descoberto não financia outras compras. A recompra da parte de uma posição vendida que o saldo a receber positivo do ativo, geralmente de compras abertas, ainda não cobre não passa pela verificação de fundos; apenas o restante exige fundos. Uma ordem de recompra aberta retém seu custo integral, e a receita de vendas a descoberto só é liberada quando ela é executada, de modo que os recursos disponíveis podem ficar negativos nesse intervalo, mesmo com uma recompra lucrativa, e continuar negativos após uma recompra com prejuízo; enquanto estiverem, uma venda que abra ou aumente uma posição vendida nessa moeda é tratada conforme o modo de limite de fundos."
     },
     "spot_funds_pnl_bounds_kill_switch": {
       "currency": "Código do ativo da moeda usada para medir o P&L (por exemplo, USD)",
@@ -70,7 +71,7 @@
     },
     "position_limit": {
       "label": "Limite de posição",
-      "description": "Limita a maior posição possível de uma conta em um ativo, tanto comprada quanto vendida, incluindo ordens abertas. Uma posição igual ao limite é permitida."
+      "description": "Limita a maior posição possível de uma conta em um ativo, incluindo ordens abertas. “Posição máx.” limita tanto a posição comprada quanto a vendida; “Posição vendida máx.” permite vendas além da quantidade detida até essa profundidade abaixo de zero. No mesmo modo da barreira, vale para essa venda o menor dos dois valores, e cada modo atua de forma independente. Uma posição igual ao limite não o excede. Uma ordem que excede o limite é recusada no modo “Rejeição” e segue para revisão nos modos de revisão."
     },
     "spot_funds_pnl_bounds_kill_switch": {
       "label": "Interruptor de emergência por lucros e prejuízos realizados",
@@ -113,7 +114,11 @@
     "position_limit": {
       "max_position": {
         "label": "Posição máx.",
-        "hint": "Posição máxima comprada ou vendida, incluindo ordens abertas, em unidades do ativo, maior ou igual a 0"
+        "hint": "Posição máxima comprada ou vendida, incluindo ordens abertas, em unidades do ativo, maior ou igual a 0. Sozinha, não suspende a verificação da quantidade detida do ativo em uma venda."
+      },
+      "max_short": {
+        "label": "Posição vendida máx.",
+        "hint": "Até quanto abaixo de zero uma venda pode levar a posição, incluindo ordens abertas, em unidades do ativo, maior ou igual a 0. Em qualquer modo da barreira, suspende apenas a verificação da quantidade detida do ativo; o lado de liquidação da venda continua a ser tratado conforme o modo de limite de fundos. Cada modo da barreira atua de forma independente. A receita de vendas a descoberto não financia outras compras. A recompra da parte de uma posição vendida que o saldo a receber positivo do ativo, geralmente de compras abertas, ainda não cobre não passa pela verificação de fundos; apenas o restante exige fundos. Uma ordem de recompra aberta retém seu custo integral, e a receita de vendas a descoberto só é liberada quando ela é executada, de modo que os recursos disponíveis podem ficar negativos nesse intervalo, mesmo com uma recompra lucrativa, e continuar negativos após uma recompra com prejuízo; enquanto estiverem, uma venda que abra ou aumente uma posição vendida nessa moeda é tratada conforme o modo de limite de fundos."
       }
     },
     "spot_funds_pnl_bounds_kill_switch": {

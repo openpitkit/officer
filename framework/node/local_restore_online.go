@@ -34,6 +34,7 @@ import (
 	"go.openpit.dev/officer/framework/engine"
 	"go.openpit.dev/officer/framework/marketdata"
 	"go.openpit.dev/officer/framework/store"
+	"go.openpit.dev/officer/internal/restoreproceeds"
 )
 
 type restoreBalanceChainState struct {
@@ -227,38 +228,38 @@ func classifyRestoreRuntimeDelta(
 	plan.assetsChanged = len(
 		sortedNewAssetCodes(before.data.Assets, after.data.Assets),
 	) > 0
-	beforeRate, err := limitMap(before.data.RateLimits)
+	beforeRate, err := domain.LimitMap(before.data.RateLimits)
 	if err != nil {
 		return restoreRuntimePlan{}, err
 	}
-	afterRate, err := limitMap(after.data.RateLimits)
+	afterRate, err := domain.LimitMap(after.data.RateLimits)
 	if err != nil {
 		return restoreRuntimePlan{}, err
 	}
 	plan.rateChanged = !reflect.DeepEqual(beforeRate, afterRate)
-	beforeOrderSize, err := limitMap(before.data.OrderSizeLimits)
+	beforeOrderSize, err := domain.LimitMap(before.data.OrderSizeLimits)
 	if err != nil {
 		return restoreRuntimePlan{}, err
 	}
-	afterOrderSize, err := limitMap(after.data.OrderSizeLimits)
+	afterOrderSize, err := domain.LimitMap(after.data.OrderSizeLimits)
 	if err != nil {
 		return restoreRuntimePlan{}, err
 	}
 	plan.orderSizeChanged = !reflect.DeepEqual(beforeOrderSize, afterOrderSize)
-	beforePosition, err := limitMap(before.data.PositionLimits)
+	beforePosition, err := domain.LimitMap(before.data.PositionLimits)
 	if err != nil {
 		return restoreRuntimePlan{}, err
 	}
-	afterPosition, err := limitMap(after.data.PositionLimits)
+	afterPosition, err := domain.LimitMap(after.data.PositionLimits)
 	if err != nil {
 		return restoreRuntimePlan{}, err
 	}
 	plan.positionChanged = !reflect.DeepEqual(beforePosition, afterPosition)
-	beforeSpotFunds, err := limitMap(before.data.SpotFundsPnlBounds())
+	beforeSpotFunds, err := domain.LimitMap(before.data.SpotFundsPnlBounds())
 	if err != nil {
 		return restoreRuntimePlan{}, err
 	}
-	afterSpotFunds, err := limitMap(after.data.SpotFundsPnlBounds())
+	afterSpotFunds, err := domain.LimitMap(after.data.SpotFundsPnlBounds())
 	if err != nil {
 		return restoreRuntimePlan{}, err
 	}
@@ -275,6 +276,15 @@ func classifyRestoreRuntimeDelta(
 		plan.reason = "restore changes the order-size mode set"
 		return plan, nil
 	}
+	changed, err := restoreproceeds.Changed(activeProceeds(before.data.Balances), activeProceeds(after.data.Balances))
+	if err != nil {
+		return restoreRuntimePlan{}, domain.Internal(err)
+	}
+	if changed {
+		plan.rebuild = true
+		plan.reason = "restore changes short-sale proceeds"
+		return plan, nil
+	}
 	plan.marketDataChanged = !reflect.DeepEqual(
 		marketDataRuntimeShape(before.marketDataInstances, before.data.MarketDataInstruments),
 		marketDataRuntimeShape(after.marketDataInstances, after.data.MarketDataInstruments),
@@ -285,6 +295,14 @@ func classifyRestoreRuntimeDelta(
 		plan.assetsChanged || plan.rateChanged || plan.orderSizeChanged || plan.positionChanged ||
 		plan.spotFundsChanged || plan.marketDataChanged
 	return plan, nil
+}
+
+func activeProceeds(rows []backup.Balance) []restoreproceeds.Entry {
+	entries := make([]restoreproceeds.Entry, len(rows))
+	for i, b := range rows {
+		entries[i] = restoreproceeds.Entry{Account: b.Account, Asset: b.Asset, Proceeds: b.ShortProceeds}
+	}
+	return entries
 }
 
 func restoreRuntimeShapeChanged(
@@ -362,18 +380,6 @@ func balanceRuntimeMap(balances []backup.Balance) map[string]domain.Balance {
 		}
 	}
 	return out
-}
-
-func limitMap[Limit domain.KeyedLimit](limits []Limit) (map[domain.LimitKey]Limit, error) {
-	out := make(map[domain.LimitKey]Limit, len(limits))
-	for _, limit := range limits {
-		key, err := domain.StoredLimitKey(limit)
-		if err != nil {
-			return nil, err
-		}
-		out[key] = limit
-	}
-	return out, nil
 }
 
 func orderSizeModes(limits []domain.LimitOrderSize) map[domain.RuleMode]bool {

@@ -29,6 +29,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -111,42 +112,49 @@ func newTestEngine(t *testing.T, reviewModes ...domain.RuleMode) *openPitEngine 
 		Accounts:           []domain.Account{account(testAccount)},
 		Assets:             []domain.Asset{testAsset(testBase), testAsset(testQuote)},
 	}
-	res, err := newIDResolver(snap.Accounts, snap.Groups, snap.Assets)
-	if err != nil {
-		t.Fatalf("newIDResolver: %v", err)
-	}
 	for _, mode := range reviewModes {
 		snap.OrderSizeLimits = append(snap.OrderSizeLimits, domain.LimitOrderSize{
 			Mode: mode, Scope: domain.ScopeBroker, MaxQuantity: "4",
 		})
 	}
+	adapter, eng := newSnapshotTestEngine(t, snap)
+	if err := seedBalances(eng, []domain.Balance{{
+		Account:   domain.AccountID(testAccount),
+		Asset:     testQuote,
+		Available: testQuoteFund,
+	}}, adapter.res); err != nil {
+		t.Fatalf("seed balance: %v", err)
+	}
+	return adapter
+}
+
+func newSnapshotTestEngine(t *testing.T, snap fwengine.Snapshot) (*openPitEngine, *openpit.Engine) {
+	t.Helper()
+	res, err := newIDResolver(snap.Accounts, snap.Groups, snap.Assets)
+	if err != nil {
+		t.Fatalf("newIDResolver: %v", err)
+	}
 	eng, service, registered, _, _, err := buildEngine(snap, res, nil)
 	if err != nil {
 		t.Fatalf("build engine: %v", err)
 	}
+	shared := &sharedMarketDataService{service: service}
+	t.Cleanup(shared.Close)
+	// Until the dispatcher takes ownership, the native engine needs cleanup.
+	stop := eng.Stop
+	t.Cleanup(func() { stop() })
 	adapter := newOpenPitEngine(
 		testAsyncEngine(t, eng),
 		eng.Configure(),
-		&sharedMarketDataService{service: service},
+		shared,
 		registered,
 		nil,
 		res,
 		make(map[accountAssetKey]positionLimitValue),
 		make(map[string]map[orderSizeLimitKey]orderSizeLimitValue),
 	).(*openPitEngine)
-	t.Cleanup(func() {
-		adapter.Stop()
-		adapter.CloseMarketDataService()
-	})
-
-	if err := seedBalances(eng, []domain.Balance{{
-		Account:   domain.AccountID(testAccount),
-		Asset:     testQuote,
-		Available: testQuoteFund,
-	}}, res); err != nil {
-		t.Fatalf("seed balance: %v", err)
-	}
-	return adapter
+	stop = adapter.Stop
+	return adapter, eng
 }
 
 // newUnpricedTestEngine builds the adapter with validation only, deliberately
@@ -240,24 +248,29 @@ func readReviewBalances(t *testing.T, e fwengine.Engine, order domain.Order) (*d
 		{Asset: order.QuoteAsset, Balance: zero, Held: zero},
 		{Asset: order.BaseAsset, Incoming: zero},
 	}
-	adjustments, err := e.AccountAdjustmentModels(reqs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	accountID, err := e.AccountID(order.Account)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	batch, err := e.AsyncEngine().ApplyAccountAdjustment(ctx, accountID, adjustments).Await(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	batch := rawRequestBatch(t, e, order.Account, reqs...)
 	results, rejected, err := e.AppliedAccountAdjustmentBatch(order.Account, reqs, batch)
 	if err != nil || rejected != nil || len(results) != 2 || results[0].Accepted == nil || results[1].Accepted == nil {
 		t.Fatalf("balance read = %+v, %+v, %v", results, rejected, err)
 	}
 	return results[0].Accepted, results[1].Accepted
+}
+
+func rawRequestBatch(t *testing.T, e fwengine.Engine, account domain.AccountID, reqs ...domain.AdjustmentRequest) accountadjustment.BatchResult {
+	t.Helper()
+	ops, err := e.AccountAdjustmentModels(reqs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := e.AccountID(account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch, err := e.AsyncEngine().ApplyAccountAdjustment(t.Context(), id, ops).Await(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return batch
 }
 
 func equalReservation(got, want string) bool {
@@ -283,9 +296,20 @@ func requireReportAmount(t *testing.T, report model.ExecutionReport, kind domain
 // Apply the report checked above and replay only trades the SDK has seen.
 func applyReservedReport(t *testing.T, e *openPitEngine, d *domain.OrderDetail, in domain.ExecutionReportInput, want string) fwengine.ExecutionReportResult {
 	t.Helper()
+	result, _ := settleReservedReport(t, e, *d, in, want)
+	if trade := result.Persistence.Trade; trade != nil {
+		d.Trades = append(d.Trades, *trade)
+	}
+	return result
+}
+
+func settleReservedReport(
+	t *testing.T, e *openPitEngine, d domain.OrderDetail, in domain.ExecutionReportInput, want string,
+) (fwengine.ExecutionReportResult, pretrade.PostTradeResult) {
+	t.Helper()
 	o := d.Order
 	in.Account, in.BaseAsset, in.QuoteAsset, in.Side, in.Lock = o.Account, o.BaseAsset, o.QuoteAsset, o.Side, o.Lock
-	report, err := e.ExecutionReportModel(in, *d)
+	report, err := e.ExecutionReportModel(in, d)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,14 +323,11 @@ func applyReservedReport(t *testing.T, e *openPitEngine, d *domain.OrderDetail, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := e.SettledExecutionReport(in, accountID, raw)
+	result, err := e.SettledExecutionReport(in, accountID, snapshotPostTrade(raw))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if trade := result.Persistence.Trade; trade != nil {
-		d.Trades = append(d.Trades, *trade)
-	}
-	return result
+	return result, raw
 }
 
 func reserveForReports(t *testing.T, e *openPitEngine, kind domain.OrderAmountKind, amount, price, base string) domain.OrderDetail {
@@ -927,66 +948,89 @@ func materializeOrderResult(
 func materializeImmediateResult(
 	eng fwengine.Engine, order domain.Order,
 ) (fwengine.ImmediateResult, error) {
+	result, _, err := materializeImmediateWithRaw(eng, order)
+	return result, err
+}
+
+func materializeImmediateWithRaw(
+	eng fwengine.Engine, order domain.Order,
+) (fwengine.ImmediateResult, pretrade.PostTradeResult, error) {
+	var prepared fwengine.ImmediatePreparation
+	return materializeImmediateWithPreparation(eng, order, &prepared)
+}
+
+func materializeImmediateWithPreparation(
+	eng fwengine.Engine, order domain.Order, prepared *fwengine.ImmediatePreparation,
+) (fwengine.ImmediateResult, pretrade.PostTradeResult, error) {
 	e, ok := eng.(*openPitEngine)
 	if !ok {
-		return fwengine.ImmediateResult{}, fmt.Errorf("test engine type %T is not native", eng)
+		return fwengine.ImmediateResult{}, pretrade.PostTradeResult{}, fmt.Errorf("test engine type %T is not native", eng)
 	}
 	source, err := e.OrderModel(order, fwengine.ReviewFlags{})
 	if err != nil {
-		return fwengine.ImmediateResult{}, err
+		return fwengine.ImmediateResult{}, pretrade.PostTradeResult{}, err
 	}
 	ctx := context.Background()
-	var prepared fwengine.ImmediatePreparation
 	if order.DropCopy {
 		operation, rejects, applyErr := e.AsyncEngine().ApplyDropCopy(
 			ctx, source,
 		).Await(ctx)
 		if applyErr != nil {
-			return fwengine.ImmediateResult{}, applyErr
+			return fwengine.ImmediateResult{}, pretrade.PostTradeResult{}, applyErr
 		}
 		if len(rejects) > 0 {
-			return e.RejectedImmediate(order, rejects)
+			result, err := e.RejectedImmediate(order, rejects)
+			return result, pretrade.PostTradeResult{}, err
 		}
 		if operation == nil {
-			return fwengine.ImmediateResult{}, errors.New("drop-copy operation missing")
+			return fwengine.ImmediateResult{}, pretrade.PostTradeResult{}, errors.New("drop-copy operation missing")
 		}
-		prepared, err = e.PrepareImmediateDropCopy(order, testDropCopyResult{operation})
+		*prepared, err = e.PrepareImmediateDropCopy(order, testDropCopyResult{operation})
 		if err != nil {
 			_, rollbackErr := operation.RollbackAndClose(ctx).Await(ctx)
-			return fwengine.ImmediateResult{}, errors.Join(err, rollbackErr)
+			return fwengine.ImmediateResult{}, pretrade.PostTradeResult{}, errors.Join(err, rollbackErr)
 		}
 		if _, err := operation.CommitAndClose(ctx).Await(ctx); err != nil {
-			return fwengine.ImmediateResult{}, err
+			return fwengine.ImmediateResult{}, pretrade.PostTradeResult{}, err
 		}
 	} else {
 		reservation, rejects, executeErr := e.AsyncEngine().ExecutePreTrade(
 			ctx, source,
 		).Await(ctx)
 		if executeErr != nil {
-			return fwengine.ImmediateResult{}, executeErr
+			return fwengine.ImmediateResult{}, pretrade.PostTradeResult{}, executeErr
 		}
 		if len(rejects) > 0 {
-			return e.RejectedImmediate(order, rejects)
+			result, err := e.RejectedImmediate(order, rejects)
+			return result, pretrade.PostTradeResult{}, err
 		}
 		if reservation == nil {
-			return fwengine.ImmediateResult{}, errors.New("reservation missing")
+			return fwengine.ImmediateResult{}, pretrade.PostTradeResult{}, errors.New("reservation missing")
 		}
-		prepared, err = e.PrepareImmediateReservation(order, reservation)
+		*prepared, err = e.PrepareImmediateReservation(order, reservation)
 		if err != nil {
 			_, rollbackErr := reservation.RollbackAndClose(ctx).Await(ctx)
-			return fwengine.ImmediateResult{}, errors.Join(err, rollbackErr)
+			return fwengine.ImmediateResult{}, pretrade.PostTradeResult{}, errors.Join(err, rollbackErr)
 		}
 		if _, err := reservation.CommitAndClose(ctx).Await(ctx); err != nil {
-			return fwengine.ImmediateResult{}, err
+			return fwengine.ImmediateResult{}, pretrade.PostTradeResult{}, err
 		}
 	}
 	postTrade, err := e.AsyncEngine().ApplyExecutionReport(
 		ctx, prepared.ExecutionReport,
 	).Await(ctx)
 	if err != nil {
-		return fwengine.ImmediateResult{}, err
+		return fwengine.ImmediateResult{}, pretrade.PostTradeResult{}, err
 	}
-	return e.SettleImmediate(order, prepared, postTrade)
+	raw := snapshotPostTrade(postTrade)
+	result, err := e.SettleImmediate(order, *prepared, postTrade)
+	return result, raw, err
+}
+
+func snapshotPostTrade(raw pretrade.PostTradeResult) pretrade.PostTradeResult {
+	raw.AccountBlocks = slices.Clone(raw.AccountBlocks)
+	raw.AccountAdjustments = slices.Clone(raw.AccountAdjustments)
+	return raw
 }
 
 func materializeExecutionReport(

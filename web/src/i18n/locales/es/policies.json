@@ -23,7 +23,7 @@
     "modes": {
       "enforce": {
         "title": "Comprobar fondos",
-        "description": "Se rechaza una orden que necesita más fondos de los que tiene la cuenta. Al volver a este modo, los saldos se mantienen tal como están, incluidos los negativos, y se rechazan las órdenes que requieren fondos contra ellos."
+        "description": "Se rechaza una orden que necesita más fondos de los que tiene la cuenta. Si un activo tiene «Posición corta máx.», la venta queda limitada por ese valor y no por la tenencia. La recompra de la parte de una posición corta que la cantidad entrante positiva del activo, normalmente de compras abiertas, aún no cubre no se rechaza por falta de fondos; solo el resto necesita fondos. Una orden de recompra abierta retiene su coste completo, y los ingresos por ventas en corto se liberan solo cuando se ejecuta, por lo que los fondos disponibles pueden quedar en negativo entretanto, incluso con una recompra rentable, y seguir en negativo tras una recompra con pérdidas. Mientras los fondos disponibles sean negativos, se rechaza una venta que abra o amplíe una posición corta en esa moneda. Al volver a este modo, los saldos se mantienen tal como están, incluidos los negativos, y se rechazan las órdenes que requieren fondos contra ellos."
       },
       "review_with_hold": {
         "title": "Revisión con retención",
@@ -35,7 +35,7 @@
       },
       "track_only": {
         "title": "Contabilidad sin bloqueos",
-        "description": "Las órdenes se aceptan desde cero y se contabilizan; solo se suprime el rechazo por fondos insuficientes. Los saldos y las posiciones pueden ser negativos. La contabilidad y todas las políticas que usted defina - límites de P&L, frecuencia y tamaño de orden - siguen funcionando y siguen deteniendo la negociación. La contabilidad parte de cero - solo cuentan las órdenes que pasan por Officer; no se importan las posiciones de la plataforma."
+        "description": "Las órdenes se aceptan desde cero y se contabilizan; solo se suprimen los rechazos por fondos insuficientes y los de ventas en corto con fondos disponibles negativos. Los saldos y las posiciones pueden ser negativos. Los ingresos por ventas en corto se mantienen separados de los fondos disponibles. La contabilidad y todas las políticas que usted defina - límites de P&L, frecuencia, tamaño de orden y posición - siguen funcionando y siguen deteniendo la negociación. La contabilidad parte de cero - solo cuentan las órdenes que pasan por Officer; no se importan las posiciones de la plataforma."
       }
     },
     "loadError": "No se pudo cargar el modo de límites de Spot Funds",

@@ -398,6 +398,20 @@ var clientDataAllowlist = []clientDataAllow{
 	{
 		Surface: driftBackup,
 		Entity:  "positions",
+		Field:   "positions.ShortProceeds",
+		Kind:    "optional-sentinel",
+		Why:     "a non-negative position holds no proceeds; the negative sentinel covers the field",
+	},
+	{
+		Surface: driftBusinessCSV,
+		Entity:  "positions",
+		Field:   "ShortProceeds",
+		Kind:    "uncovered",
+		Why:     "business positions omit the internal short proceeds bucket",
+	},
+	{
+		Surface: driftBackup,
+		Entity:  "positions",
 		Field:   "positions.RealizedPnl",
 		Kind:    "optional-sentinel",
 		Why:     "a halted realized P&L carries no number; the pair is covered by separate sentinel positions",
@@ -886,6 +900,7 @@ var expectedSchemaTableNames = []string{
 	"audit",
 	"audit_action",
 	"balance",
+	"balance_short_proceeds",
 	"event_attestation",
 	"execution_report",
 	"execution_report_event",
@@ -1032,6 +1047,12 @@ var schemaClientTables = map[string]schemaSurfaceSpec{
 			"archived":          "archived",
 		},
 	},
+	"balance_short_proceeds": {
+		backup: map[string]string{
+			"account_id": "Account", "asset_id": "Asset",
+			"currency_asset_id": "ShortProceeds[].Currency", "amount": "ShortProceeds[].Amount",
+		},
+	},
 	"balance": {
 		backup: map[string]string{
 			"account_id":               "Account",
@@ -1082,6 +1103,7 @@ var schemaClientTables = map[string]schemaSurfaceSpec{
 			"account_id":   "Account",
 			"asset_id":     "Asset",
 			"max_position": "MaxPosition",
+			"max_short":    "MaxShort",
 		},
 	},
 	"limit_spot_funds_pnl_bound": {
@@ -1362,8 +1384,9 @@ func TestClientDataBackupRoundTripDrift(t *testing.T) {
 
 	_, target := newClientDataDriftRealm(t, ctx)
 	_, err = target.RestoreBackup(ctx, sourceArchive, backup.RestoreOptions{
-		Scope: backup.Scope{All: true},
-		Mode:  backup.RestoreModeReplaceAll,
+		CheckBalanceSeed: engine.CheckBalanceSeed,
+		Scope:            backup.Scope{All: true},
+		Mode:             backup.RestoreModeReplaceAll,
 	})
 	if err != nil {
 		t.Fatalf("RestoreBackup target: %v", err)
@@ -1798,6 +1821,14 @@ func seedClientDataDriftRealm(
 		AverageEntryPrice: "101.23",
 		UpdatedAt:         time.Date(2026, 7, 8, 10, 11, 12, 0, time.UTC),
 	}))
+	if _, err := rs.CreateAsset(ctx, domain.Asset{Code: "EUR", Title: "Euro Sentinel", AssetClass: "equity"}); err != nil {
+		t.Fatal(err)
+	}
+	must(t, "UpsertBalance short", rs.UpsertBalance(ctx, domain.Balance{
+		Account: "acc-1", Asset: "AAPL", Available: "-9", Held: "1", Incoming: "2",
+		RealizedPnl: "3", AverageEntryPrice: "107", UpdatedAt: time.Date(2026, 7, 8, 10, 12, 10, 0, time.UTC),
+		ShortProceeds: []domain.ShortProceeds{{Currency: "EUR", Amount: "200"}, {Currency: "USD", Amount: "656"}},
+	}))
 	must(t, "UpsertBalance halted", rs.UpsertBalance(ctx, domain.Balance{
 		Account:               "acc-halted",
 		Asset:                 "AAPL",
@@ -1830,7 +1861,7 @@ func seedClientDataDriftRealm(
 		MaxNotional: "2500.75",
 	}))
 	must(t, "PutPositionLimit", rs.PutPositionLimit(ctx, domain.LimitPosition{Mode: domain.RuleModeReject,
-		Scope: domain.ScopeAccountAsset, Account: "acc-1", Asset: "AAPL", MaxPosition: "10.00000001",
+		Scope: domain.ScopeAccountAsset, Account: "acc-1", Asset: "AAPL", MaxPosition: "10.00000001", MaxShort: "4.5",
 	}))
 	must(t, "PutSpotFundsPnlBoundsLimit", rs.PutSpotFundsPnlBoundsLimit(
 		ctx,
@@ -2008,6 +2039,7 @@ func seedClientDataDriftRealm(
 			Type:                  domain.AdjustmentTypeDeposit,
 			Asset:                 "USD",
 			AverageEntryPrice:     "101.23",
+			ShortProceeds:         &domain.ShortProceedsAdjustment{Currency: "EUR", Amount: *adjustmentAmount(domain.AdjustmentModeDelta, "-3.00")},
 			Balance:               adjustmentAmount(domain.AdjustmentModeDelta, "5.50"),
 			BalanceBounds:         adjustmentBounds("1", "200"),
 			Held:                  adjustmentAmount(domain.AdjustmentModeDelta, "1.25"),
@@ -2019,6 +2051,7 @@ func seedClientDataDriftRealm(
 		},
 		Accepted: &domain.AdjustmentOutcomeAccepted{
 			BalanceDelta:          "5.50",
+			ShortProceeds:         []domain.ShortProceedsOutcome{{Currency: "EUR", Delta: "-3", Absolute: "8"}},
 			BalanceResult:         "128.95",
 			HeldDelta:             "1.25",
 			HeldResult:            "8.03",
@@ -2042,6 +2075,7 @@ func seedClientDataDriftRealm(
 			Type:                  domain.AdjustmentTypeWithdrawal,
 			Asset:                 "USD",
 			AverageEntryPrice:     "102.34",
+			ShortProceeds:         &domain.ShortProceedsAdjustment{Currency: "EUR", Amount: *adjustmentAmount(domain.AdjustmentModeAbsolute, "-5")},
 			Balance:               adjustmentAmount(domain.AdjustmentModeDelta, "6.50"),
 			BalanceBounds:         adjustmentBounds("1", "200"),
 			Held:                  adjustmentAmount(domain.AdjustmentModeDelta, "2.25"),
@@ -3145,4 +3179,30 @@ func adjustmentAmount(mode domain.AdjustmentAmountMode, value string) *domain.Ad
 
 func adjustmentBounds(lower, upper string) *domain.AdjustmentBounds {
 	return &domain.AdjustmentBounds{Lower: lower, Upper: upper}
+}
+
+func TestShortProceedsHistoryJSON(t *testing.T) {
+	const request = `{"type":"correction","asset":"AAPL","balance":{"mode":"delta","value":"1"}}`
+	const accepted = `{"balance_delta":"1","balance_result":"2","held_delta":"","held_result":"","incoming_delta":"","incoming_result":"","realized_pnl_delta":"","realized_pnl_result":""}`
+	for _, with := range []bool{false, true} {
+		req, result := request, accepted
+		if with {
+			req = `{"short_proceeds":{"currency":"USD","amount":{"mode":"delta","value":"-3.00"}},` + request[1:]
+			result = `{"short_proceeds":[{"currency":"USD","delta":"-3","result":"8"}],` + accepted[1:]
+		}
+		var r domain.AdjustmentRequest
+		var a domain.AdjustmentOutcomeAccepted
+		for want, value := range map[string]any{req: &r, result: &a} {
+			if err := json.Unmarshal([]byte(want), value); err != nil {
+				t.Fatal(err)
+			}
+			got, err := json.Marshal(value)
+			if err != nil || string(got) != want {
+				t.Fatalf("history JSON %s, %v, want %s", got, err, want)
+			}
+		}
+		if with && (r.ShortProceeds == nil || r.ShortProceeds.Amount.Value != "-3.00" || len(a.ShortProceeds) != 1 || a.ShortProceeds[0].Absolute != "8") {
+			t.Fatal("lost history fields")
+		}
+	}
 }

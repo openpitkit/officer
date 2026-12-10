@@ -28,6 +28,24 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// positionCeilingsText is the text every tool that reads or changes a position
+// barrier carries.
+const positionCeilingsText = "A position_limit barrier carries maxPosition, maxShort or both; " +
+	"an unset ceiling is empty, and zero is a value. maxPosition bounds the absolute position on both sides. " +
+	"maxShort permits sales beyond the holdings, down to that depth below zero. " +
+	"Within one rule mode the smaller of the two bounds such a sale. Each mode acts on its own: " +
+	"reject refuses, and the review modes send the order to review. " +
+	"A maxShort in any mode lifts only the availability check of the sold asset: the settlement side of the sale " +
+	"still follows the funds mode, as a negative price needs money. " +
+	"Removing the last maxShort restores insufficient_funds in enforce. " +
+	"A buy within the part of the open short that the asset's positive incoming, usually from open buys, " +
+	"does not cover yet is not refused for funds in any mode; " +
+	"only the rest needs money, checked per the funds mode. " +
+	"A working buy-back holds its whole cost without that check, and the short-sale proceeds are released only at its fill, " +
+	"so free money can go negative while it works, even when it is profitable, and after a losing one. " +
+	"While free money in a currency is negative, a sale that opens or extends a short settled in it " +
+	"triggers short_sale_restriction per the funds mode. "
+
 func TestServerToolSnapshot(t *testing.T) {
 	t.Parallel()
 	ctx := testCtx(t)
@@ -56,6 +74,7 @@ func TestServerToolSnapshot(t *testing.T) {
 				"in milliseconds. Rate, order-size, position and P&L-bound barriers carry " +
 				"read-only mode: reject, review_without_hold or review_with_hold. " +
 				"add_limit and update_limit address only their reject barriers. MCP deletes no barrier. " +
+				positionCeilingsText + "An agent can only keep or lower a stored maxShort, through update_limit. " +
 				"Read-only - no secrets, no order-flow control.",
 		},
 		{
@@ -66,7 +85,8 @@ func TestServerToolSnapshot(t *testing.T) {
 				"the rate window as windowMs in milliseconds. Rate, order-size, position and " +
 				"P&L-bound barriers carry read-only mode: reject, review_without_hold or " +
 				"review_with_hold. add_limit and update_limit address only their reject barriers. " +
-				"MCP deletes no barrier. Read-only - no secrets, no order-flow control.",
+				"MCP deletes no barrier. " + positionCeilingsText + "An agent can only keep or lower a stored maxShort, through update_limit. " +
+				"Read-only - no secrets, no order-flow control.",
 		},
 		{
 			name: "get_spot_funds_limit_mode",
@@ -76,6 +96,10 @@ func TestServerToolSnapshot(t *testing.T) {
 				"review without a pending hold, and track_only records the hold even into negative " +
 				"available funds. stored=false means no row and the default enforce. P&L-bound, " +
 				"rate, order-size and position barriers apply in all four modes. " +
+				"A sale of an asset under a position barrier's maxShort is bounded by it, not by holdings. " +
+				"A buy within the part of the open short that the asset's positive incoming, usually from " +
+				"open buys, does not cover yet is not refused for funds in any mode; only the rest needs money, " +
+				"checked per the funds mode. " +
 				"accountsWithoutCurrency lists the visible accounts " +
 				"with no effective realized P&L currency that a Spot Funds P&L bound applies " +
 				"to: their P&L halts, so the bound blocks them. Read-only - no secrets, no order-flow control.",
@@ -116,7 +140,7 @@ func TestServerToolSnapshot(t *testing.T) {
 		},
 		{
 			name: "list_balances",
-			description: "Return one page of balances from the Positions page, including held-only and P&L-only rows. " +
+			description: "Return one page of balances from the Positions page, including held-only, proceeds-only and P&L-only rows. " +
 				"Read-only - no secrets, no order-flow control. Filters: account and asset " +
 				"(text matcher objects), group, available, held, incoming, averageEntryPrice, realizedPnl, includeUnsetRealizedPnl, includeHaltedRealizedPnl and updatedAt. Sort by account, asset, available, held, incoming, realizedPnl or updatedAt. Paging: limit rows per page (default 50, capped at 500) " +
 				"and a 1-based page; total counts matching rows before paging. " +
@@ -129,7 +153,7 @@ func TestServerToolSnapshot(t *testing.T) {
 				"an average entry price; arithmetic_overflow means a value is " +
 				"outside SDK decimal range. Cash rows carry neither field. This is a " +
 				"snapshot; a later order may see a newer quote. updatedAt remains the " +
-				"holdings timestamp. Unrealized P&L is neither sortable nor filterable. " +
+				"holdings timestamp. Neither unrealized P&L nor shortProceeds can be sorted or filtered. " +
 				"An invalid input or a quote-read failure fails the read.",
 		},
 		{
@@ -183,6 +207,7 @@ func TestServerToolSnapshot(t *testing.T) {
 				"over from its currently applicable bound. An account P&L bound must use the account's effective " +
 				"currency: its own, else its group's, else the default group's. A different " +
 				"bound currency or no resolved currency is refused with pnl_bound_currency_mismatch. " +
+				"A new position barrier carries no maxShort: a maxShort here, zero included, is refused with loosening_refused. " +
 				"The first reject order-size barrier is refused while any rate-limit barrier is configured. " +
 				"Mutates Officer control-plane config; protected and disabled by default.",
 		},
@@ -201,7 +226,10 @@ func TestServerToolSnapshot(t *testing.T) {
 				"For rate_limit, the maximum order count cannot increase. The broker and asset " +
 				"scopes require an unchanged window; the account and account_asset scopes require a " +
 				"window at least as long. For order_size_limit, existing caps cannot be removed or raised. " +
-				"For position_limit, the ceiling cannot increase. " +
+				"For position_limit, the call replaces the whole barrier: send both current ceilings to keep them. " +
+				"maxPosition can be added, kept or lowered. An existing maxShort can only be kept or lowered; " +
+				"adding, raising or removing it is refused. A call with neither ceiling returns validation before loosening_refused. " +
+				positionCeilingsText +
 				"For a P&L-bound kill switch, the currency cannot change and existing bounds cannot be removed. " +
 				"The lower bound can only stay the same or rise, and the upper bound can only stay the same or fall. " +
 				"An account P&L bound must use the account's effective " +
@@ -261,7 +289,7 @@ func TestServerToolSnapshot(t *testing.T) {
 				"the default group's, and tracks no realized P&L when no tier is set. " +
 				"A change of the account's effective currency is refused with " +
 				"currency_change_blocked while the account holds any non-zero " +
-				"balance, position, cost-basis or P&L value, a P&L halt or an active " +
+				"balance, position, cost-basis, short-sale proceeds or P&L value, a P&L halt or an active " +
 				"order, or while a Spot Funds P&L bound applies to it. Mutates Officer " +
 				"control-plane config; protected and disabled by default.",
 		},
@@ -277,7 +305,7 @@ func TestServerToolSnapshot(t *testing.T) {
 				"refuses the whole adjustment with loosening_refused and changes " +
 				"nothing, and so does an averageEntryPrice or a realizedPnl other " +
 				"than the current one, or any realizedPnl while the position's P&L " +
-				"calculation is halted, as it would restart it. A bound " +
+				"calculation is halted, as it would restart it. A structurally valid shortProceeds object is refused with loosening_refused, even for zero. Null counts as absent. A bound " +
 				"constrains the value the adjustment results in, not the change: a " +
 				"result outside it records the adjustment as rejected with a " +
 				"structured reason and changes no balance, a policy outcome rather " +
@@ -302,15 +330,15 @@ func TestServerToolSnapshot(t *testing.T) {
 		},
 		{
 			name: "delete_asset",
-			description: "Delete an asset. An asset with dependent rows, the " +
-				"market-data and trading instruments that reference it included, is " +
-				"refused with has_dependents, and so is an asset an account or group " +
-				"holds as its currency. The delete is refused with loosening_refused " +
-				"while a rate-limit, order-size or position barrier references the asset or a " +
-				"Spot Funds P&L bound is denominated in it, and always with force: " +
-				"force would delete the asset's dependent rows with it - balances, " +
-				"orders, trades, adjustments and barriers among them. Mutates Officer " +
-				"control-plane config; protected and disabled by default.",
+			description: "Delete an asset. With force, MCP always returns loosening_refused " +
+				"because force would also delete dependent balances, orders, trades, " +
+				"adjustments and barriers. Without force, a rate-limit, order-size or " +
+				"position barrier referencing the asset or a Spot Funds P&L bound " +
+				"denominated in it also causes loosening_refused. Otherwise, MCP returns " +
+				"has_dependents if the asset is an account or group currency, is the " +
+				"currency of short-sale proceeds (balance_short_proceeds), or has " +
+				"other dependents such as balances or market-data or trading instruments. " +
+				"Mutates Officer control-plane config; protected and disabled by default.",
 		},
 		{
 			name: "create_group",
@@ -337,7 +365,7 @@ func TestServerToolSnapshot(t *testing.T) {
 				"when it carries a group-scoped Spot Funds P&L bound, or while any " +
 				"rate-limit barrier is configured; it is refused with " +
 				"currency_change_blocked, even with force, when leaving would " +
-				"change the effective currency of a member carrying protected state. " +
+				"change the effective currency of a member carrying protected state, including short-sale proceeds. " +
 				"The group's trading access grants are deleted with it; its former " +
 				"members keep only their own. The default group cannot be deleted. " +
 				"Mutates Officer control-plane config; protected and disabled by default.",
@@ -512,6 +540,28 @@ func TestServerToolSnapshot(t *testing.T) {
 			t.Fatalf("check_order held schema = %+v", held)
 		}
 	})
+	t.Run("adjustment-input", func(t *testing.T) {
+		input := decodeSchema(t, gotByName["apply_adjustment"].InputSchema)
+		p := input.Properties["adjustment"].Properties["shortProceeds"]
+		if p == nil || !slices.Contains(p.Required, "currency") || !slices.Contains(p.Required, "amount") ||
+			p.Properties["amount"].Properties["value"].Type != "string" ||
+			!strings.Contains(input.Properties["missingAsset"].Description, "must already exist") {
+			t.Fatalf("shortProceeds input schema: %+v", p)
+		}
+	})
+	t.Run("adjustment-output", func(t *testing.T) {
+		output := decodeSchema(t, gotByName["apply_adjustment"].OutputSchema)
+		accepted := output.Properties["adjustment"].Properties["outcome"].Properties["accepted"]
+		p := accepted.Properties["shortProceeds"]
+		if p == nil || p.Items == nil || !slices.Contains(accepted.Required, "shortProceeds") {
+			t.Fatalf("shortProceeds output schema: %+v", p)
+		}
+		for _, k := range []string{"currency", "delta", "result"} {
+			if !slices.Contains(p.Items.Required, k) || p.Items.Properties[k].Type != "string" {
+				t.Fatalf("shortProceeds output missing %s", k)
+			}
+		}
+	})
 	t.Run("balances-schema", func(t *testing.T) {
 		tool := gotByName["list_balances"]
 		if tool == nil {
@@ -528,6 +578,16 @@ func TestServerToolSnapshot(t *testing.T) {
 		rows := output.Properties["balances"]
 		if rows == nil || rows.Items == nil {
 			t.Fatalf("balance output schema = %+v", output)
+		}
+		bucket := rows.Items.Properties["shortProceeds"]
+		if !slices.Contains(rows.Items.Required, "shortProceeds") || bucket == nil || bucket.Items == nil ||
+			(bucket.Type != "array" && !slices.Contains(bucket.Types, "array")) {
+			t.Fatalf("required shortProceeds array missing: %+v", bucket)
+		}
+		for _, key := range []string{"currency", "amount"} {
+			if field := bucket.Items.Properties[key]; field == nil || field.Type != "string" || !slices.Contains(bucket.Items.Required, key) {
+				t.Fatalf("shortProceeds lacks required %s string", key)
+			}
 		}
 		for _, key := range []string{"unrealizedPnl", "unrealizedPnlHaltReason"} {
 			if field := rows.Items.Properties[key]; field == nil || field.Type != "string" {
@@ -568,12 +628,48 @@ func TestServerToolSnapshot(t *testing.T) {
 				"policy":      "position_limit",
 				"scope":       "account_asset for position_limit",
 				"asset":       "position_limit: the asset whose position is bounded",
-				"maxPosition": "position_limit: non-negative ceiling on the worst-case position as an exact decimal string in plain notation, without an exponent; zero is valid",
+				"maxPosition": "position_limit: non-negative ceiling on the worst-case position on both sides as an exact decimal string in plain notation, without an exponent; zero is valid; empty when unset",
 			} {
 				if !strings.Contains(input.Properties[field].Description, guidance) {
 					t.Errorf("%s.%s description must include %q", tool, field, guidance)
 				}
 			}
+		}
+	})
+	t.Run("short-ceiling-schema", func(t *testing.T) {
+		add, _ := decodeInputShape(t, gotByName["add_limit"])
+		set, _ := decodeInputShape(t, gotByName["update_limit"])
+		if _, ok := add.Properties["maxShort"]; ok {
+			t.Error("add_limit schema includes maxShort")
+		}
+		const want = "position_limit: non-negative depth below zero a sale may reach, written as maxPosition is; " +
+			"zero is valid; empty when unset. An agent can only keep or lower a stored one"
+		if got := set.Properties["maxShort"].Description; got != want {
+			t.Errorf("update_limit.maxShort description = %q, want %q", got, want)
+		}
+		if slices.Contains(set.Required, "maxShort") {
+			t.Error("update_limit requires maxShort")
+		}
+		requireCeilings := func(tool string, barrier *jsonschema.Schema) {
+			t.Helper()
+			if barrier == nil {
+				t.Fatalf("%s output schema lacks the position barrier", tool)
+			}
+			for _, key := range []string{"maxPosition", "maxShort"} {
+				if field := barrier.Properties[key]; field == nil || field.Type != "string" || !slices.Contains(barrier.Required, key) {
+					t.Errorf("%s output position barrier lacks required %s string", tool, key)
+				}
+			}
+		}
+		for _, name := range []string{"get_limits", "get_account_state"} {
+			limits := decodeSchema(t, gotByName[name].OutputSchema).Properties["limits"]
+			if limits == nil || limits.Properties["positionLimits"] == nil {
+				t.Fatalf("%s output schema lacks limits.positionLimits", name)
+			}
+			requireCeilings(name, limits.Properties["positionLimits"].Items)
+		}
+		for _, name := range []string{"add_limit", "update_limit"} {
+			requireCeilings(name, decodeSchema(t, gotByName[name].OutputSchema).Properties["positionLimit"])
 		}
 	})
 	t.Run("limit-mode-schema", func(t *testing.T) {

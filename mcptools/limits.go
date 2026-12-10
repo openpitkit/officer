@@ -41,6 +41,8 @@ const getSpotFundsLimitModeToolDescription = "Return the global Spot Funds limit
 	"records the hold even into negative available funds. stored=false means no row " +
 	"and the default enforce. P&L-bound, rate, order-size and position barriers " +
 	"apply in all four modes. " +
+	"A sale of an asset under a position barrier's maxShort is bounded by it, not by holdings. " +
+	shortCoverFundsDescription +
 	"accountsWithoutCurrency lists the visible accounts with no effective " +
 	"realized P&L currency that a Spot Funds P&L bound applies to: their P&L " +
 	"halts, so the bound blocks them. Read-only - no secrets, no order-flow control."
@@ -83,6 +85,24 @@ const limitPolicyFieldsDescription = "The other arguments are that " +
 	"Writes to rate, order-size, position and P&L-bound policies address the reject " +
 	"barrier and refuse a mode argument. Review barriers are read-only for an agent. "
 
+const shortCoverFundsDescription = "A buy within the part of the open short that the asset's " +
+	"positive incoming, usually from open buys, does not cover yet is not refused for funds in any mode; " +
+	"only the rest needs money, checked per the funds mode. "
+
+const positionCeilingsDescription = "A position_limit barrier carries maxPosition, maxShort or both; " +
+	"an unset ceiling is empty, and zero is a value. maxPosition bounds the absolute position on both sides. " +
+	"maxShort permits sales beyond the holdings, down to that depth below zero. " +
+	"Within one rule mode the smaller of the two bounds such a sale. Each mode acts on its own: " +
+	"reject refuses, and the review modes send the order to review. " +
+	"A maxShort in any mode lifts only the availability check of the sold asset: the settlement side of the sale " +
+	"still follows the funds mode, as a negative price needs money. " +
+	"Removing the last maxShort restores insufficient_funds in enforce. " +
+	shortCoverFundsDescription +
+	"A working buy-back holds its whole cost without that check, and the short-sale proceeds are released only at its fill, " +
+	"so free money can go negative while it works, even when it is profitable, and after a losing one. " +
+	"While free money in a currency is negative, a sale that opens or extends a short settled in it " +
+	"triggers short_sale_restriction per the funds mode. "
+
 const limitAccountCurrencyDescription = "An account P&L bound must use the account's effective " +
 	"currency: its own, else its group's, else the default group's. A different " +
 	"bound currency or no resolved currency is refused with pnl_bound_currency_mismatch. "
@@ -101,6 +121,7 @@ const addLimitToolDescription = "Create a risk barrier at a new address and retu
 	"bound must be in the currency of, and no looser than, the bound it takes " +
 	"over from. A group takes over from the global bound, and an account takes " +
 	"over from its currently applicable bound. " + limitAccountCurrencyDescription +
+	"A new position barrier carries no maxShort: a maxShort here, zero included, is refused with loosening_refused. " +
 	"The first reject order-size barrier is refused while any rate-limit barrier is configured. " +
 	"Mutates Officer control-plane config; protected and disabled by default."
 
@@ -111,7 +132,10 @@ const updateLimitToolDescription = "Change the risk barrier stored at the given 
 	"For rate_limit, the maximum order count cannot increase. The broker and asset " +
 	"scopes require an unchanged window; the account and account_asset scopes require a " +
 	"window at least as long. For order_size_limit, existing caps cannot be removed or raised. " +
-	"For position_limit, the ceiling cannot increase. " +
+	"For position_limit, the call replaces the whole barrier: send both current ceilings to keep them. " +
+	"maxPosition can be added, kept or lowered. An existing maxShort can only be kept or lowered; " +
+	"adding, raising or removing it is refused. A call with neither ceiling returns validation before loosening_refused. " +
+	positionCeilingsDescription +
 	"For a P&L-bound kill switch, the currency cannot change and existing bounds cannot be removed. " +
 	"The lower bound can only stay the same or rise, and the upper bound can only stay the same or fall. " +
 	limitAccountCurrencyDescription +
@@ -137,7 +161,8 @@ type limitWriteInput struct {
 	MaxOrders      uint64 `json:"maxOrders,omitempty" jsonschema:"rate_limit: most orders admitted within the window"`
 	MaxQuantity    string `json:"maxQuantity,omitempty" jsonschema:"order_size_limit: per-order quantity cap as an exact decimal string; a broker barrier carries either cap or both, the underlying-asset scopes this one only"`
 	MaxNotional    string `json:"maxNotional,omitempty" jsonschema:"order_size_limit: per-order notional cap as an exact decimal string; the settlement-asset scopes carry this one only"`
-	MaxPosition    string `json:"maxPosition,omitempty" jsonschema:"position_limit: non-negative ceiling on the worst-case position as an exact decimal string in plain notation, without an exponent; zero is valid"`
+	MaxPosition    string `json:"maxPosition,omitempty" jsonschema:"position_limit: non-negative ceiling on the worst-case position on both sides as an exact decimal string in plain notation, without an exponent; zero is valid; empty when unset"`
+	MaxShort       string `json:"maxShort,omitempty" jsonschema:"position_limit: non-negative depth below zero a sale may reach, written as maxPosition is; zero is valid; empty when unset. An agent can only keep or lower a stored one"`
 	Currency       string `json:"currency,omitempty" jsonschema:"P&L-bound kill switches: code of an existing asset that denominates both bounds"`
 	LowerBound     string `json:"lowerBound,omitempty" jsonschema:"P&L-bound kill switches: lower P&L bound as an exact decimal string in plain notation, without an exponent"`
 	UpperBound     string `json:"upperBound,omitempty" jsonschema:"P&L-bound kill switches: upper P&L bound, written as lowerBound is; at least one bound is set"`
@@ -202,6 +227,7 @@ func (in limitWriteInput) refuseForeignFields() error {
 		{"maxQuantity", []string{size}},
 		{"maxNotional", []string{size}},
 		{"maxPosition", []string{position}},
+		{"maxShort", []string{position}},
 		{"currency", bounds},
 		{"lowerBound", bounds},
 		{"upperBound", bounds},
@@ -335,7 +361,7 @@ func putPositionLimit(
 ) (httpx.PutLimitResultDTO, error) {
 	limit := httpx.FromPositionLimitDTO(httpx.PositionLimitDTO{
 		Scope: in.Scope, Account: in.Account, Asset: in.Asset,
-		MaxPosition: in.MaxPosition,
+		MaxPosition: in.MaxPosition, MaxShort: in.MaxShort,
 	})
 	stored, err := src.PutPositionLimit(ctx, limit, write, missingAccountPolicy(limit.Account, in.MissingAccount), domain.MissingAssetPolicy(in.MissingAsset))
 	if err != nil {

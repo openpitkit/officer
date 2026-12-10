@@ -223,6 +223,14 @@ paths:
         The trading runtime stops before restore and restarts afterwards,
         after both success and failure.
         Trading scope restrictions are described by BackupScope.
+        Changing active short-sale proceeds checks all resulting active balances
+        before commit, including untouched rows, then rebuilds the engine.
+        Tighten-only callers cannot do this if any rate limit existed before
+        restore, including on archived accounts. They also cannot raise or
+        remove a stored maxPosition, nor add, raise or remove maxShort.
+        Rebuilds seed stored averages, lose halted averages, may relatch a
+        cleared P&L breach and may resume halted P&L on another account's
+        closed position.
         A rebuild resets rate-limit windows for all accounts. An operator can
         restore account status with rate limits. A tighten-only caller cannot
         reactivate accounts or change status with rate limits before or after
@@ -680,6 +688,9 @@ paths:
     delete:
       operationId: deleteAsset
       summary: Delete an asset
+      description: >
+        Currency references (account_currency, account_group_currency and
+        balance_short_proceeds) block asset deletion even with force.
       tags: [assets]
       parameters:
         - $ref: "#/components/parameters/ForceCascade"
@@ -1513,7 +1524,7 @@ paths:
         membership. An archived account returns 409 `conflict`.
         The move returns 409 `currency_change_blocked` when it would
         alter the account's effective currency while the account has any
-        non-zero balance, position, cost-basis, or P&L value. An account with a
+        non-zero balance, position, cost-basis, short-sale proceeds, or P&L value. An account with a
         currency of its own resolves through no group tier, so its membership
         moves freely. The move changes the account's trading access inherited
         through a group grant; an own grant of the account is unaffected.
@@ -1572,7 +1583,7 @@ paths:
         Sets the account-level currency asset code. Pass an empty string to clear
         the account tier and inherit from group/default tiers. Changing the
         effective currency returns 409 `currency_change_blocked` when the account
-        has any non-zero balance, position, cost-basis, or P&L value. Setting
+        has any non-zero balance, position, cost-basis, short-sale proceeds, or P&L value. Setting
         or clearing currency on an archived account returns 409 `conflict`.
       tags: [accounts]
       parameters:
@@ -2017,7 +2028,7 @@ paths:
         Deletes a group and clears the group assignment of its member accounts.
         Accounts and their trading and compliance history remain intact. The
         request is rejected when detaching members would alter their effective
-        currency while they carry protected state. A group-scoped Spot Funds
+        currency while they carry protected state, including short-sale proceeds. A group-scoped Spot Funds
         P&L bound is a dependent row: deletion returns `has_dependents` until
         the caller explicitly passes `force=true`. The group's trading access
         grants are deleted with it and never return `has_dependents`; its
@@ -2065,7 +2076,7 @@ paths:
         Sets the reserved default account group currency asset code. Pass an
         empty string to clear the default tier. Changing effective currency is
         rejected with 409 for accounts that resolve through this tier and have
-        any non-zero balance, position, cost-basis, or P&L value.
+        any non-zero balance, position, cost-basis, short-sale proceeds, or P&L value.
       tags: [groups]
       parameters:
         - $ref: "#/components/parameters/MissingAssetOptional"
@@ -2120,8 +2131,8 @@ paths:
       description: >
         Sets the group-level currency asset code. Pass an empty string to clear
         the group tier and inherit from the reserved default group. The change
-        returns 409 when any member account has a non-zero balance, position,
-        cost-basis, or P&L value, including members with their own currency.
+        returns 409 if a member whose effective currency would change has a
+        non-zero balance, position, cost basis, short-sale proceeds, or P&L value.
       tags: [groups]
       parameters:
         - $ref: "#/components/parameters/MissingAssetOptional"
@@ -3423,7 +3434,9 @@ paths:
           schema:
             type: string
             enum: [policy, scope, account, accountGroup, asset, maxOrders, maxQuantity, maxNotional, maxPosition, lowerBound, upperBound]
-          description: Policy list sort key. Unknown keys are rejected.
+          description: >-
+            Policy list sort key. Unknown keys are rejected; `maxShort` is not
+            a sort key.
         - name: mode
           in: query
           description: >-
@@ -3747,18 +3760,42 @@ paths:
       summary: Create or replace a position barrier
       description: >
         Use PUT to edit the barrier at the key or create it if absent.
-        Sets a Spot Funds position ceiling for one (account, asset) pair on
-        scope `account_asset`, keyed by rule mode. `maxPosition` is a required
-        non-negative exact decimal string in plain notation; zero is valid. Officer stores the
-        ceiling; the SDK computes and enforces the worst-case position from
+        Sets the Spot Funds position ceilings for one (account, asset) pair on
+        scope `account_asset`, keyed by rule mode: `maxPosition`, `maxShort` or
+        both. The request replaces the whole barrier, so a ceiling it leaves
+        absent or empty is removed: send both current ceilings to keep them.
+        A barrier carrying neither ceiling is refused with 422 validation.
+        Each ceiling is a non-negative exact decimal string in plain notation;
+        zero is valid. Officer stores the
+        ceilings; the SDK computes and enforces the worst-case position from
         the next order, without a restart. Every engine build takes the
         stored set, including after a restart or backup restore. A buy adds
         the order to the owned position (`available + held`) plus open
         positive `incoming`; a sell
         subtracts the order from the owned position less open positive `held`.
-        A projection above the ceiling or below minus the ceiling respectively
-        triggers the barrier; equality passes. The barrier refuses the order
-        in `reject` mode and requests review in either review mode.
+        `maxPosition` bounds the absolute position on both sides: a buy
+        projected above it or a sell projected below minus it exceeds it.
+        `maxShort` bounds sells only: a sell projected below minus it exceeds
+        it. A projection equal to a ceiling does not exceed that ceiling.
+        Within one rule mode the smaller of `maxPosition` and `maxShort`
+        bounds a sale below zero; the modes act independently. An exceeded
+        ceiling refuses the order in `reject` mode and requests review in
+        either review mode.
+
+        One `maxShort` on the account and asset, whatever its mode, lifts only
+        the availability check of the sold asset. The settlement side of the
+        sale still follows the funds mode, as a negative price needs money.
+        Removing the last `maxShort` restores `insufficient_funds` in
+        `enforce`. A buy within the part of the open short that the asset's
+        positive `incoming`, usually from open buys, does not cover yet is
+        not refused for funds in any mode; only the rest needs money, checked
+        per the global funds mode. A working buy-back holds its whole cost
+        without that check, and the short-sale proceeds are released only at
+        its fill, so free money can go negative while it works, even when it
+        is profitable, and after a losing one. While free money in a currency
+        is negative, a sale that opens or extends a short settled in that
+        currency triggers `short_sale_restriction` per the global funds mode.
+
         The reject is policy `SpotFundsPolicy`,
         scope `order`, code `position_limit_exceeded`, reason "position limit
         exceeded", with details "asset {asset}, side long|short, projected
@@ -7054,6 +7091,8 @@ components:
       description: >
         Use reject to return 404 asset_missing for an unknown asset or create
         to register and audit each missing asset named by this write.
+        For applyAdjustment only, this covers only the adjusted asset.
+        The shortProceeds currency must already exist even with create.
       schema:
         type: string
         enum: [create, reject]
@@ -7513,7 +7552,10 @@ components:
             $ref: "#/components/schemas/Error"
 
     HasDependentsError:
-      description: Delete would remove dependent rows without force.
+      description: >
+        Delete would remove dependent rows without force.
+        Currency references (account_currency, account_group_currency and
+        balance_short_proceeds) block asset deletion even with force.
       content:
         application/json:
           schema:
@@ -7558,6 +7600,8 @@ components:
       description: >
         The target was not found, or a request with reject
         named a missing account (account_missing) or asset (asset_missing).
+        For applyAdjustment only, a missing shortProceeds currency also
+        returns asset_missing even with create.
       content:
         application/json:
           schema:
@@ -7957,7 +8001,7 @@ components:
           type: string
           enum:
             [available, held, incoming, average_entry_price, realized_pnl,
-             balance_pnl_halt, account_pnl, account_pnl_halt, active_order, pnl_limit]
+             balance_pnl_halt, account_pnl, account_pnl_halt, active_order, pnl_limit, short_proceeds]
         asset:
           type: string
           description: Asset code for a balance or position fact.
@@ -7982,7 +8026,7 @@ components:
           enum: [realized, unrealized, total]
         currency:
           type: string
-          description: P&L limit currency.
+          description: P&L limit currency or proceeds currency for short_proceeds.
         lowerBound:
           type: string
           description: Exact lower limit bound; absent when unset.
@@ -8883,10 +8927,30 @@ components:
 
     # Balance
 
+    ShortProceeds:
+      type: object
+      required: [currency, amount]
+      properties:
+        currency:
+          type: string
+          minLength: 1
+          description: Currency asset code.
+        amount:
+          type: string
+          description: Strictly positive decimal string in units of this currency, as stored.
+
     Balance:
       type: object
-      required: [account, asset, available, held, incoming, realizedPnl, realizedPnlHaltReason, averageEntryPrice, accountCurrency, updatedAt]
+      required: [account, asset, available, held, incoming, realizedPnl, realizedPnlHaltReason, averageEntryPrice, accountCurrency, updatedAt, shortProceeds]
       properties:
+        shortProceeds:
+          type: array
+          description: >-
+            Short-sale proceeds received in each currency, kept apart from free
+            money and ordered by unique currency code. Empty when none. Cannot
+            be sorted or filtered.
+          items:
+            $ref: "#/components/schemas/ShortProceeds"
         account:
           type: string
         asset:
@@ -8970,17 +9034,19 @@ components:
 
     AdjustmentAmount:
       type: object
+      additionalProperties: false
       required: [mode, value]
       properties:
         mode:
           type: string
-          description: Adjustment mode (e.g. `set`, `delta`).
+          enum: [absolute, delta]
         value:
           type: string
           description: Exact decimal string.
 
     AdjustmentBounds:
       type: object
+      additionalProperties: false
       properties:
         lower:
           type: string
@@ -8998,11 +9064,40 @@ components:
         `correction` - a manual correction of the books.
       enum: [venue_fee, deposit, withdrawal, correction]
 
+    ShortProceedsAdjustment:
+      type: [object, "null"]
+      additionalProperties: false
+      required: [currency, amount]
+      properties:
+        currency:
+          type: string
+          minLength: 1
+          description: Registered currency distinct from the adjusted asset.
+        amount:
+          $ref: "#/components/schemas/AdjustmentAmount"
+
+    ShortProceedsResult:
+      type: object
+      required: [currency, delta, result]
+      properties:
+        currency:
+          type: string
+        delta:
+          type: string
+          description: Exact signed decimal change.
+        result:
+          type: string
+          description: Exact nonnegative decimal amount after the operation.
+
     AdjustmentRequest:
+      description: Repeated member names are refused at every level, ignoring case.
       type: object
       additionalProperties: false
       required: [type, asset]
       properties:
+        shortProceeds:
+          $ref: "#/components/schemas/ShortProceedsAdjustment"
+          description: One currency per operation. Null or omitted leaves proceeds unchanged.
         id:
           $ref: "#/components/schemas/Id"
           description: >
@@ -9049,8 +9144,14 @@ components:
 
     AdjustmentAccepted:
       type: object
-      required: [balanceDelta, balanceResult, heldDelta, heldResult, incomingDelta, incomingResult, realizedPnlResult]
+      required: [balanceDelta, balanceResult, heldDelta, heldResult, incomingDelta, incomingResult, realizedPnlResult, shortProceeds]
       properties:
+        shortProceeds:
+          type: array
+          maxItems: 1
+          description: Reported movement in the requested currency, empty when none.
+          items:
+            $ref: "#/components/schemas/ShortProceedsResult"
         balanceDelta:
           type: string
           description: Exact decimal string.
@@ -9177,6 +9278,9 @@ components:
           enum: [accepted, rejected]
         request:
           $ref: "#/components/schemas/AdjustmentRequest"
+          properties:
+            shortProceeds:
+              type: object
         outcome:
           $ref: "#/components/schemas/AdjustmentOutcome"
 
@@ -9845,7 +9949,7 @@ components:
     PositionLimit:
       type: object
       additionalProperties: false
-      required: [scope, asset, maxPosition]
+      required: [scope, asset, maxPosition, maxShort]
       properties:
         mode:
           $ref: "#/components/schemas/LimitBarrierMode"
@@ -9864,14 +9968,30 @@ components:
         maxPosition:
           type: string
           description: >
-            Required non-negative exact decimal ceiling; zero is valid.
+            Ceiling on the absolute position, on both sides - exact decimal
+            string; empty when unset. Non-negative; zero is valid. A projection
+            equal to it does not exceed it; an order projected beyond it is
+            refused in `reject` mode and goes to review in either review mode.
             Plain notation only: an optional leading sign, digits with at most
             one point, at most 28 digits after the point and all digits, read as
             one integer as written, below 2^96. Exponent notation is refused
             with validation.
             Officer stores the value and the SDK computes the position and
             enforces the ceiling. Negative or non-decimal values are refused
-            with 422 validation.
+            with 422 validation. A barrier carrying neither ceiling is refused
+            with 422.
+        maxShort:
+          type: string
+          description: >
+            Ceiling on the depth below zero a sale may take the position to -
+            exact decimal string; empty when unset. Non-negative; zero is valid.
+            A set value, zero included, replaces the check of the asset's
+            holdings. A depth equal to it does not exceed it; a deeper sale is
+            refused in `reject` mode and goes to review in either review mode,
+            so zero refuses every sale below zero only in `reject`. Written and
+            refused as `maxPosition` is. The smaller of the two ceilings bounds
+            a sale within the rule mode. A barrier carrying neither ceiling is
+            refused with 422.
 
     SpotFundsPnlBoundsLimit:
       type: object
@@ -9923,7 +10043,12 @@ components:
         drop-copy orders use `track_only` without a review mark. Overflow
         still rejects. `track_only` records every hold and permits negative
         available funds. P&L-bound, rate, order-size and position barriers
-        apply in all four modes according to their own rule modes.
+        apply in all four modes according to their own rule modes. A sale of
+        an asset under a position barrier's `maxShort` is bounded by it, not
+        by holdings. A buy within the part of the open short that the asset's
+        positive `incoming`, usually from open buys, does not cover yet is
+        not refused for funds in any mode; only the rest needs money, checked
+        per the mode in force.
 
     SpotFundsLimitModeState:
       type: object
@@ -10102,11 +10227,18 @@ components:
                   description: Maximum order notional - exact decimal string; empty when unset.
             position:
               type: object
-              required: [maxPosition]
+              required: [maxPosition, maxShort]
               properties:
                 maxPosition:
                   type: string
-                  description: Non-negative exact decimal ceiling in plain notation; zero is valid.
+                  description: >
+                    Ceiling on the absolute position - exact decimal string;
+                    empty when unset. Zero is a value.
+                maxShort:
+                  type: string
+                  description: >
+                    Depth below zero that a sale may reach - exact decimal
+                    string; empty when unset. Zero is a value.
             spotFundsPnlBounds:
               type: object
               description: >

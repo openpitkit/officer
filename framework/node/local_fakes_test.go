@@ -25,6 +25,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"go.openpit.dev/openpit/asyncengine"
 	"go.openpit.dev/openpit/configure"
@@ -32,33 +33,52 @@ import (
 	"go.openpit.dev/openpit/param"
 	"go.openpit.dev/openpit/pretrade"
 
+	pitengine "go.openpit.dev/officer/engine"
 	"go.openpit.dev/officer/framework/backup"
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/engine"
 	"go.openpit.dev/officer/framework/marketdata"
 	"go.openpit.dev/officer/framework/store"
+	"go.openpit.dev/officer/internal/store/storetest"
 )
 
 type orderQueueObserver struct {
 	asyncengine.NoopObserver
 	mu          sync.Mutex
-	nextEnqueue chan struct{}
+	nextEnqueue chan param.AccountID
+	nextDequeue chan param.AccountID
 	cancelled   error
 }
 
-func (o *orderQueueObserver) observeNextEnqueue() <-chan struct{} {
+func (o *orderQueueObserver) observeNextEnqueue() <-chan param.AccountID {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	o.nextEnqueue = make(chan struct{})
+	o.nextEnqueue = make(chan param.AccountID, 1)
 	return o.nextEnqueue
 }
 
-func (o *orderQueueObserver) OnEnqueue(param.AccountID, int) {
+func (o *orderQueueObserver) OnEnqueue(id param.AccountID, _ int) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.nextEnqueue != nil {
-		close(o.nextEnqueue)
+		o.nextEnqueue <- id
 		o.nextEnqueue = nil
+	}
+}
+
+func (o *orderQueueObserver) observeNextDequeue() <-chan param.AccountID {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.nextDequeue = make(chan param.AccountID, 1)
+	return o.nextDequeue
+}
+
+func (o *orderQueueObserver) OnDequeue(id param.AccountID, _ time.Duration) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.nextDequeue != nil {
+		o.nextDequeue <- id
+		o.nextDequeue = nil
 	}
 }
 
@@ -141,6 +161,7 @@ type fakeEngine struct {
 	// Canned dry-run outcome and recorded probes for the check path.
 	checkResult domain.CheckResult
 	checkProbes []domain.OrderProbe
+	dryRunCalls int
 
 	// configureErr, when set, is returned by ConfigurePolicy instead of the
 	// generic failure; it lets a test assert a specific wrapped sentinel
@@ -159,8 +180,6 @@ type fakeEngine struct {
 	failSubmit             bool
 	failExecReport         bool
 	renameAssetResolverErr error
-	submitEntered          chan domain.AccountID
-	submitRelease          <-chan struct{}
 }
 
 type configureCall struct {
@@ -976,18 +995,28 @@ func (e *fakeEngine) materializeFakeAccountAdjustmentBatch(
 		return nil, e.adjustmentReject, nil
 	}
 	if e.adjustmentNoop {
-		return nil, nil, nil
+		return make([]engine.AdjustmentResult, len(reqs)), nil, nil
 	}
-	if e.adjustmentBatchResults != nil {
-		return append([]engine.AdjustmentResult(nil), e.adjustmentBatchResults...), nil, nil
+	results := append([]engine.AdjustmentResult(nil), e.adjustmentBatchResults...)
+	if e.adjustmentBatchResults == nil {
+		results = make([]engine.AdjustmentResult, len(reqs))
+		for i := range results {
+			results[i].Accepted = e.adjustmentAccepted
+			if results[i].Accepted == nil {
+				results[i].Accepted = &domain.AdjustmentOutcomeAccepted{}
+			}
+		}
 	}
-	accepted := e.adjustmentAccepted
-	if accepted == nil {
-		accepted = &domain.AdjustmentOutcomeAccepted{}
-	}
-	results := make([]engine.AdjustmentResult, 0, len(reqs))
-	for range reqs {
-		results = append(results, engine.AdjustmentResult{Accepted: accepted})
+	for i, result := range results {
+		if result.Accepted == nil {
+			continue
+		}
+		if i >= len(reqs) {
+			return nil, nil, fmt.Errorf("accepted adjustment %d without a request", i)
+		}
+		if err := storetest.ValidateAdjustmentFixture(reqs[i], *result.Accepted); err != nil {
+			return nil, nil, fmt.Errorf("fake adjustment %d for %s: %w", i, reqs[i].Asset, err)
+		}
 	}
 	return results, nil, nil
 }
@@ -1480,6 +1509,7 @@ func newTestNode(t *testing.T, eng *fakeEngine, options ...LocalOption) (*localN
 	t.Cleanup(func() { _ = st.Close() })
 
 	var seed engine.Snapshot
+	options = append([]LocalOption{WithBalanceSeedCheck(pitengine.CheckBalanceSeed)}, options...)
 	n, _, err := NewLocalNode(ctx, domain.DefaultRealm, st, fakeBuild(eng, &seed), failOnFatal(t), options...)
 	if err != nil {
 		t.Fatalf("NewLocalNode: %v", err)
@@ -1498,6 +1528,7 @@ func newTestNodeWithStore(
 ) *localNode {
 	t.Helper()
 	var seed engine.Snapshot
+	options = append([]LocalOption{WithBalanceSeedCheck(pitengine.CheckBalanceSeed)}, options...)
 	n, _, err := NewLocalNode(context.Background(), domain.DefaultRealm, st, fakeBuild(eng, &seed), fatal, options...)
 	if err != nil {
 		t.Fatalf("NewLocalNode: %v", err)

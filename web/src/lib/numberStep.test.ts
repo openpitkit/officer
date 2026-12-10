@@ -22,9 +22,9 @@ import {
   isDecimalString,
   isNonNegativeDecimalString,
   isNonNegativeIntegerRangeValid,
-  isOpenQuantityString,
   isOptionalPositiveDecimalString,
   isPositiveDecimalString,
+  isUnpaddedDecimalString,
   smartStep,
   stepValue,
   subtractDecimalStrings,
@@ -81,7 +81,7 @@ describe("decimal mutation validators", () => {
   });
 });
 
-describe("isOpenQuantityString", () => {
+describe("isUnpaddedDecimalString", () => {
   it.each([
     ["1", true],
     ["0", true],
@@ -93,7 +93,7 @@ describe("isOpenQuantityString", () => {
     ["-1", true],
     ["", false],
   ])("accepts %j: %s", (value, expected) => {
-    expect(isOpenQuantityString(value)).toBe(expected);
+    expect(isUnpaddedDecimalString(value)).toBe(expected);
   });
 });
 

@@ -199,6 +199,7 @@
     "max_quantity": "max quantity",
     "max_notional": "max notional",
     "max_position": "max position",
+    "max_short": "max short position",
     "currency": "currency",
     "lower_bound": "lower bound",
     "upper_bound": "upper bound",

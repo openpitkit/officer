@@ -2133,6 +2133,7 @@ func assetCurrencyDependents(
 	checks := []dependentQuery{
 		{"account_currency", `SELECT COUNT(*) FROM account WHERE currency_asset_id = ?`},
 		{"account_group_currency", `SELECT COUNT(*) FROM account_group WHERE currency_asset_id = ?`},
+		{"balance_short_proceeds", `SELECT COUNT(*) FROM balance_short_proceeds WHERE currency_asset_id = ?`},
 	}
 	return collectDependents(ctx, q, checks, assetID)
 }

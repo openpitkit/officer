@@ -23,11 +23,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Autocomplete } from "@/components/Autocomplete";
 
 function Harness({
+  explicitSelection,
   onClear,
   onKeyDown,
   initial = "",
   suggestions = ["crypto", "credit", "equity"],
 }: {
+  explicitSelection?: boolean;
   onClear?: () => void;
   onKeyDown?: (event: KeyboardEvent<HTMLInputElement>) => void;
   initial?: string;
@@ -37,6 +39,7 @@ function Harness({
   return (
     <Autocomplete
       trim={true}
+      explicitSelection={explicitSelection}
       aria-label="dictionary field"
       value={value}
       onChange={setValue}
@@ -306,4 +309,32 @@ describe("Autocomplete", () => {
       screen.queryByRole("button", { name: "Clear field" }),
     ).not.toBeInTheDocument();
   });
+});
+
+it("requires an explicit pick even for a truncated list or case match", async () => {
+  const user = userEvent.setup();
+  const onKeyDown = vi.fn();
+  render(
+    <Harness
+      explicitSelection
+      onKeyDown={onKeyDown}
+      suggestions={[
+        "USD",
+        ...Array.from({ length: 100 }, (_, i) => "USDC" + i),
+      ]}
+    />,
+  );
+  const field = openSuggestions("usd");
+  expect(screen.getAllByRole("option").length).toBeLessThan(101);
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field).toHaveValue("usd");
+  expect(field).toHaveAttribute("aria-expanded", "false");
+  expect(onKeyDown).not.toHaveBeenCalled();
+  fireEvent.focus(field);
+  fireEvent.keyDown(field, { key: "ArrowDown" });
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field).toHaveValue("USD");
+  fireEvent.focus(field);
+  await user.click(screen.getByRole("option", { name: "USDC0" }));
+  expect(field).toHaveValue("USDC0");
 });

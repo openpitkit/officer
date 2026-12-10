@@ -1984,10 +1984,8 @@ func (r *realmStore) recordOrderSettlementTx(
 
 	// Per-asset balance snapshots are merged inside this transaction; fields the
 	// engine omitted preserve their prior values.
-	for _, bal := range st.Balances {
-		if err := settleBalanceTx(ctx, tx, accountID, bal); err != nil {
-			return "", err
-		}
+	if err := settleBalancesTx(ctx, tx, accountID, st.Balances, true); err != nil {
+		return "", err
 	}
 
 	// Mirror engine-applied account blocks (the block UPDATE only; the audit row
@@ -2292,17 +2290,29 @@ func attestOrderEventTx(
 	return putEventAttestationTx(ctx, dictionaries, tx, event.ExternalID, att)
 }
 
-// settleBalanceTx applies one per-asset fill outcome inside tx. Available,
-// held, incoming, realized PnL, and average entry price are independent
-// engine-returned absolutes; an absent result preserves the prior value. The
-// balance table is owned by another store group; this method
-// touches it with direct SQL (never the public balance methods) to keep the
-// whole settlement atomic.
+func settleBalancesTx(
+	ctx context.Context, tx *sql.Tx, accountID int64, balances []domain.BalanceSettlement, execution bool,
+) error {
+	if err := domain.ValidateProceedsChanges(balances); err != nil {
+		return err
+	}
+	for _, bal := range balances {
+		if err := settleBalanceTx(ctx, tx, accountID, bal, execution); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// settleBalanceTx applies one execution or adjustment result. Omitted
+// absolutes survive, except that a flat execution clears the average.
+// Apply proceeds before pruning so a remaining currency keeps its parent.
 func settleBalanceTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	accountID int64,
 	bal domain.BalanceSettlement,
+	execution bool,
 ) error {
 	assetID, err := relational.ResolveAssetID(ctx, tx, bal.Asset)
 	if err != nil {
@@ -2335,7 +2345,7 @@ func settleBalanceTx(
 	}
 	averageEntryPrice := settlementResultOrPrevious(
 		bal.Outcome.AverageEntryPrice, prevAvgPx)
-	if decimalZeroOrEmpty(available) &&
+	if execution && decimalZeroOrEmpty(available) &&
 		decimalZeroOrEmpty(held) &&
 		decimalZeroOrEmpty(incoming) {
 		// A closed position has no cost basis; realised PnL remains independent.
@@ -2343,10 +2353,7 @@ func settleBalanceTx(
 	}
 	if _, err := tx.ExecContext(
 		ctx,
-		`INSERT OR REPLACE INTO balance
-		 (account_id, asset_id, available, held,
-		  incoming, realized_pnl, realized_pnl_halt_reason, average_entry_price, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		upsertBalanceSQL,
 		accountID, assetID,
 		available, held, incoming,
 		relational.NullablePnl(realized, domain.PnlHaltReason(pnlHaltReason)),
@@ -2354,6 +2361,23 @@ func settleBalanceTx(
 		nowStr(),
 	); err != nil {
 		return fmt.Errorf("store: settle balance %q write: %w", bal.Asset, err)
+	}
+	for _, change := range bal.Outcome.ShortProceeds {
+		if decimalZeroOrEmpty(change.Absolute) {
+			id, err := relational.ResolveAssetID(ctx, tx, change.Currency)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx,
+				`DELETE FROM balance_short_proceeds
+				 WHERE account_id = ? AND asset_id = ? AND currency_asset_id = ?`,
+				accountID, assetID, id); err != nil {
+				return fmt.Errorf("store: release short proceeds %q: %w", change.Currency, err)
+			}
+		} else if err := relational.SetShortProceeds(ctx, tx, accountID, assetID,
+			domain.ShortProceeds{Currency: change.Currency, Amount: change.Absolute}); err != nil {
+			return err
+		}
 	}
 	if err := pruneEmptySettlementBalanceTx(
 		ctx, tx, accountID, assetID, bal.Asset,
@@ -2382,7 +2406,9 @@ func pruneEmptySettlementBalanceTx(
 	}
 	if _, err := tx.ExecContext(
 		ctx,
-		`DELETE FROM balance WHERE account_id = ? AND asset_id = ?`,
+		`DELETE FROM balance WHERE account_id = ? AND asset_id = ?
+		 AND NOT EXISTS (SELECT 1 FROM balance_short_proceeds p
+		                 WHERE p.account_id = balance.account_id AND p.asset_id = balance.asset_id)`,
 		accountID, assetID,
 	); err != nil {
 		return fmt.Errorf("store: prune empty settlement balance %q: %w", asset, err)

@@ -45,6 +45,7 @@
   "balances": {
     "sectionLabel": "Saldos",
     "columns": {
+      "shortProceeds": "Ingresos por ventas en corto",
       "account": "Cuenta",
       "asset": "Activo",
       "available": "Disponible",
@@ -56,6 +57,7 @@
       "adjust": "Ajuste"
     },
     "columnDescriptions": {
+      "shortProceeds": "Los ingresos por ventas en corto en cada moneda se mantienen separados de los fondos disponibles.",
       "account": "Cuenta a la que corresponden los saldos disponible, retenido y entrante.",
       "asset": "Los tres saldos se expresan en unidades de este activo.",
       "available": "Cantidad disponible del activo para uso inmediato.",
@@ -99,6 +101,11 @@
     "assetAriaLabel": "Activo del nuevo ajuste"
   },
   "panel": {
+    "proceedsCurrency": "Moneda de los ingresos por ventas en corto",
+    "currencyRequired": "Indique la moneda de los ingresos por ventas en corto.",
+    "unknown": "Desconocido",
+    "mismatch": "El ajuste recibido no coincide con la solicitud",
+    "uncertain": "Se desconoce el resultado del ajuste de {{account}} / {{asset}} del {{time}} ({{message}}). Consulte el historial antes de volver a enviarlo.",
     "open": "Ajuste",
     "openAriaLabel": "Abrir el panel de ajuste de {{account}} {{asset}}",
     "openAriaLabelUnnamed": "Abrir el panel de ajuste de {{asset}}",

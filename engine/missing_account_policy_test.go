@@ -66,6 +66,7 @@ func openMissingAccountNode(t *testing.T, path string) (node.Node, func()) {
 		st,
 		NewOpenPitEngineBuildFunc(),
 		func(err error) { t.Errorf("unexpected fatal shutdown: %v", err) },
+		node.WithBalanceSeedCheck(CheckBalanceSeed),
 	)
 	if err != nil {
 		t.Fatalf("NewLocalNode: %v", err)

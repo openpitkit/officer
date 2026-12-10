@@ -39,7 +39,8 @@ is a command or under `internal/`, and cannot be imported:
 - `web` - the embedded dashboard build (`Dist`).
 - `httpapi` - the REST routes (`RouteConfig`) and the service lifecycle routes.
 - `mcptools` - the MCP tool set (`RegisterTools`).
-- `engine` - the OpenPit engine adapter (`NewOpenPitEngineBuildFunc`).
+- `engine` - the OpenPit engine adapter (`NewOpenPitEngineBuildFunc`) and the
+  check that a restored balance can be seeded (`CheckBalanceSeed`).
 - `signing` - the Ed25519 approval signer.
 - `accountmode` - a realm's account mode, the single-account strategy over a
   composition's own scope (`NewStrategy`), and the `/account-mode` routes.
@@ -174,6 +175,25 @@ transaction. A remote host installs its own signer and sends the resulting
 event in the command response. A host with account-scoped permissions can
 install `node.WithOrderAuthorizer` to verify its request-scoped authority
 against the stable account ID and the order assigned by the store.
+
+A host that restores backups must install a balance seed check. A
+`NodeBuilder` that calls `node.NewLocalNode` itself passes
+`node.WithBalanceSeedCheck(engine.CheckBalanceSeed)`; the default composition
+does so already, and `backuprestore.FirstPartyOptions` sets the check for an
+offline restore. The check receives the balances the restore wrote and the
+stored balances of every account it reactivated, and for a direct online
+restore that changes active short-sale proceeds also every active balance of
+the resulting state. It is not called for an empty set. Without the option, a
+restore is refused when it writes balances or changes an account status, and a
+direct online restore also when it changes active proceeds, even by only
+deleting balances, while any active balance remains.
+
+A tighten-only online restore that changes active proceeds is refused if any
+rate limit was stored before it, as the engine rebuild it needs resets every
+rate-limit window. A restore does not reconstruct the proceeds of a short
+opened by a version that did not record them, and changes no balance for it.
+The operator reconciles such shorts with adjustments, as
+[Backups](api.md#backups) describes.
 
 The dashboard is optional: leave `SetSPAFactory` unset, or pass nil to remove
 the one `Register` installed. Unmatched paths then answer the typed JSON 404.

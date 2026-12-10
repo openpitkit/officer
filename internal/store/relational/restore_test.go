@@ -113,3 +113,11 @@ func TestRestoreExecutionReportEventMissingReportIsNotFound(t *testing.T) {
 		t.Fatalf("restoreExecutionReportEvent = %v, want ErrNotFound", err)
 	}
 }
+
+func TestMissingWrittenBalance(t *testing.T) {
+	rt := restoreTx{writtenBalances: map[[2]string]bool{{"desk", "AAPL"}: true}}
+	_, err := rt.balancesToSeed(nil, nil)
+	if err == nil || errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "desk") || !strings.Contains(err.Error(), "AAPL") {
+		t.Fatalf("missing written balance: %v", err)
+	}
+}

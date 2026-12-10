@@ -29,24 +29,43 @@ import (
 // rows. The REST surface and the MCP tools share them so both return the same
 // row.
 
+// ShortProceedsDTO records positive short-sale proceeds received in the named
+// currency, kept apart from free money.
+type ShortProceedsDTO struct {
+	Currency string `json:"currency"`
+	Amount   string `json:"amount"`
+}
+
+// ToShortProceedsDTOs preserves stored amounts and currency order.
+func ToShortProceedsDTOs(in []domain.ShortProceeds) []ShortProceedsDTO {
+	out := make([]ShortProceedsDTO, len(in))
+	for i, entry := range in {
+		out[i] = ShortProceedsDTO{Currency: entry.Currency, Amount: entry.Amount}
+	}
+	return out
+}
+
 // BalanceDTO is the wire shape of one per-(account, asset) holdings snapshot.
 // All amounts are exact decimal strings passed through verbatim. Available,
 // held and incoming are quantities of Asset; realizedPnl and averageEntryPrice
 // are denominated in AccountCurrency, which is empty when the account's
 // currency cascade sets no tier and the two values therefore carry no unit.
+// ShortProceeds lists short-sale proceeds received in each currency, kept
+// apart from free money.
 type BalanceDTO struct {
-	UpdatedAt               time.Time `json:"updatedAt"`
-	Account                 string    `json:"account"`
-	Asset                   string    `json:"asset"`
-	Available               string    `json:"available"`
-	Held                    string    `json:"held"`
-	Incoming                string    `json:"incoming"`
-	RealizedPnl             string    `json:"realizedPnl"`
-	RealizedPnlHaltReason   string    `json:"realizedPnlHaltReason"`
-	AverageEntryPrice       string    `json:"averageEntryPrice"`
-	AccountCurrency         string    `json:"accountCurrency"`
-	UnrealizedPnl           string    `json:"unrealizedPnl,omitempty"`
-	UnrealizedPnlHaltReason string    `json:"unrealizedPnlHaltReason,omitempty"`
+	ShortProceeds           []ShortProceedsDTO `json:"shortProceeds"`
+	UpdatedAt               time.Time          `json:"updatedAt"`
+	Account                 string             `json:"account"`
+	Asset                   string             `json:"asset"`
+	Available               string             `json:"available"`
+	Held                    string             `json:"held"`
+	Incoming                string             `json:"incoming"`
+	RealizedPnl             string             `json:"realizedPnl"`
+	RealizedPnlHaltReason   string             `json:"realizedPnlHaltReason"`
+	AverageEntryPrice       string             `json:"averageEntryPrice"`
+	AccountCurrency         string             `json:"accountCurrency"`
+	UnrealizedPnl           string             `json:"unrealizedPnl,omitempty"`
+	UnrealizedPnlHaltReason string             `json:"unrealizedPnlHaltReason,omitempty"`
 }
 
 // ToBalanceRowDTO adds the read-time valuation to the shared holdings DTO.
@@ -60,6 +79,7 @@ func ToBalanceRowDTO(row store.BalanceListRow) BalanceDTO {
 // ToBalanceDTO maps a domain.Balance onto the wire DTO.
 func ToBalanceDTO(b domain.Balance) BalanceDTO {
 	return BalanceDTO{
+		ShortProceeds:         ToShortProceedsDTOs(b.ShortProceeds),
 		UpdatedAt:             b.UpdatedAt,
 		Account:               string(b.Account),
 		Asset:                 b.Asset,

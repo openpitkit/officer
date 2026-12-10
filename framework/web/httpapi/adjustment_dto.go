@@ -39,6 +39,19 @@ type AdjustmentBoundsDTO struct {
 	Upper string `json:"upper,omitempty" jsonschema:"Inclusive upper bound on the resulting value as an exact decimal string; omitted sets none"`
 }
 
+// ShortProceedsAdjustmentDTO addresses one registered currency.
+type ShortProceedsAdjustmentDTO struct {
+	Currency string              `json:"currency" jsonschema:"Registered currency code distinct from the adjusted asset"`
+	Amount   AdjustmentAmountDTO `json:"amount" jsonschema:"Exact absolute amount or signed change in this currency"`
+}
+
+// ShortProceedsResultDTO reports one engine movement.
+type ShortProceedsResultDTO struct {
+	Currency string `json:"currency" jsonschema:"Currency code of the reported movement"`
+	Delta    string `json:"delta" jsonschema:"Signed change as an exact decimal string"`
+	Result   string `json:"result" jsonschema:"Resulting proceeds as an exact decimal string"`
+}
+
 // AdjustmentRequestDTO is the wire body of POST .../adjustments. All values are
 // exact decimal strings passed through verbatim. Type is the required
 // adjustment type, also passed through verbatim: the node refuses a missing or
@@ -49,17 +62,18 @@ type AdjustmentBoundsDTO struct {
 // (a duplicate is a 409). It is omitted from the request echoed back in an
 // adjustment record (the record's own id carries the resolved handle).
 type AdjustmentRequestDTO struct {
-	Balance           *AdjustmentAmountDTO `json:"balance,omitempty" jsonschema:"Change of the available balance; omitted leaves it unchanged"`
-	BalanceBounds     *AdjustmentBoundsDTO `json:"balanceBounds,omitempty" jsonschema:"Bounds on the available balance the adjustment results in, not on the change, checked only when balance is given; a result outside them records the adjustment as rejected with its reason and changes no balance"`
-	Held              *AdjustmentAmountDTO `json:"held,omitempty" jsonschema:"Change of the held balance; omitted leaves it unchanged"`
-	HeldBounds        *AdjustmentBoundsDTO `json:"heldBounds,omitempty" jsonschema:"Bounds on the held balance the adjustment results in, not on the change, checked only when held is given; a result outside them records the adjustment as rejected with its reason and changes no balance"`
-	Incoming          *AdjustmentAmountDTO `json:"incoming,omitempty" jsonschema:"Change of the incoming balance; omitted leaves it unchanged"`
-	IncomingBounds    *AdjustmentBoundsDTO `json:"incomingBounds,omitempty" jsonschema:"Bounds on the incoming balance the adjustment results in, not on the change, checked only when incoming is given; a result outside them records the adjustment as rejected with its reason and changes no balance"`
-	ID                string               `json:"id,omitempty" jsonschema:"Optional caller-supplied unique adjustment id; omit to have the server generate one. A duplicate is refused with conflict. An id starting with trading: is reserved for the trading runtime and refused for an agent"`
-	Type              string               `json:"type" jsonschema:"Reason recorded with the adjustment: venue_fee (a fee or charge a trading venue booked), deposit (funds deposited into the account), withdrawal (funds withdrawn from the account) or correction (a manual correction of the books). It does not change how the amounts apply, so a withdrawal takes a negative delta"`
-	Asset             string               `json:"asset" jsonschema:"Code of the asset whose balances are adjusted. For an agent it must be the account's own currency, an asset that exists"`
-	AverageEntryPrice string               `json:"averageEntryPrice,omitempty" jsonschema:"Optional replacement for the average entry price of the asset's position as an exact decimal string; for an agent refused unless equal to the current value"`
-	RealizedPnl       string               `json:"realizedPnl,omitempty" jsonschema:"Optional replacement for the asset's cumulative realized P&L as an exact decimal string; from an operator it restarts a halted P&L calculation from this value, and for an agent it is refused unless equal to the current value, and always while the calculation is halted"`
+	ShortProceeds     *ShortProceedsAdjustmentDTO `json:"shortProceeds,omitempty" jsonschema:"Operator-only short-sale proceeds in one currency. An agent is refused even for zero. Null or omitted leaves proceeds unchanged"`
+	Balance           *AdjustmentAmountDTO        `json:"balance,omitempty" jsonschema:"Change of the available balance; omitted leaves it unchanged"`
+	BalanceBounds     *AdjustmentBoundsDTO        `json:"balanceBounds,omitempty" jsonschema:"Bounds on the available balance the adjustment results in, not on the change, checked only when balance is given; a result outside them records the adjustment as rejected with its reason and changes no balance"`
+	Held              *AdjustmentAmountDTO        `json:"held,omitempty" jsonschema:"Change of the held balance; omitted leaves it unchanged"`
+	HeldBounds        *AdjustmentBoundsDTO        `json:"heldBounds,omitempty" jsonschema:"Bounds on the held balance the adjustment results in, not on the change, checked only when held is given; a result outside them records the adjustment as rejected with its reason and changes no balance"`
+	Incoming          *AdjustmentAmountDTO        `json:"incoming,omitempty" jsonschema:"Change of the incoming balance; omitted leaves it unchanged"`
+	IncomingBounds    *AdjustmentBoundsDTO        `json:"incomingBounds,omitempty" jsonschema:"Bounds on the incoming balance the adjustment results in, not on the change, checked only when incoming is given; a result outside them records the adjustment as rejected with its reason and changes no balance"`
+	ID                string                      `json:"id,omitempty" jsonschema:"Optional caller-supplied unique adjustment id; omit to have the server generate one. A duplicate is refused with conflict. An id starting with trading: is reserved for the trading runtime and refused for an agent"`
+	Type              string                      `json:"type" jsonschema:"Reason recorded with the adjustment: venue_fee (a fee or charge a trading venue booked), deposit (funds deposited into the account), withdrawal (funds withdrawn from the account) or correction (a manual correction of the books). It does not change how the amounts apply, so a withdrawal takes a negative delta"`
+	Asset             string                      `json:"asset" jsonschema:"Code of the asset whose balances are adjusted. For an agent it must be the account's own currency, an asset that exists"`
+	AverageEntryPrice string                      `json:"averageEntryPrice,omitempty" jsonschema:"Optional replacement for the average entry price of the asset's position as an exact decimal string; for an agent refused unless equal to the current value"`
+	RealizedPnl       string                      `json:"realizedPnl,omitempty" jsonschema:"Optional replacement for the asset's cumulative realized P&L as an exact decimal string; from an operator it restarts a halted P&L calculation from this value, and for an agent it is refused unless equal to the current value, and always while the calculation is halted"`
 }
 
 // AdjustmentOutcomeDTO is the accept/reject outcome of an adjustment record.
@@ -71,6 +85,7 @@ type AdjustmentOutcomeDTO struct {
 
 // AdjustmentAcceptedDTO carries the per-field delta and absolute result.
 type AdjustmentAcceptedDTO struct {
+	ShortProceeds         []ShortProceedsResultDTO       `json:"shortProceeds" jsonschema:"Movements reported by the engine, empty when none"`
 	BalanceDelta          string                         `json:"balanceDelta"`
 	BalanceResult         string                         `json:"balanceResult"`
 	HeldDelta             string                         `json:"heldDelta"`
@@ -115,7 +130,7 @@ type AdjustmentDTO struct {
 // FromAdjustmentRequestDTO maps a wire request body onto the domain request.
 // Decimal values are carried through verbatim; never parsed to float.
 func FromAdjustmentRequestDTO(dto AdjustmentRequestDTO) domain.AdjustmentRequest {
-	return domain.AdjustmentRequest{
+	req := domain.AdjustmentRequest{
 		Type:              domain.AdjustmentType(dto.Type),
 		Asset:             dto.Asset,
 		AverageEntryPrice: dto.AverageEntryPrice,
@@ -127,6 +142,12 @@ func FromAdjustmentRequestDTO(dto AdjustmentRequestDTO) domain.AdjustmentRequest
 		Incoming:          fromAdjustmentAmountDTO(dto.Incoming),
 		IncomingBounds:    fromAdjustmentBoundsDTO(dto.IncomingBounds),
 	}
+	if p := dto.ShortProceeds; p != nil {
+		req.ShortProceeds = &domain.ShortProceedsAdjustment{
+			Currency: p.Currency, Amount: *fromAdjustmentAmountDTO(&p.Amount),
+		}
+	}
+	return req
 }
 
 func fromAdjustmentAmountDTO(dto *AdjustmentAmountDTO) *domain.AdjustmentAmount {
@@ -147,7 +168,7 @@ func fromAdjustmentBoundsDTO(dto *AdjustmentBoundsDTO) *domain.AdjustmentBounds 
 }
 
 func toAdjustmentRequestDTO(req domain.AdjustmentRequest) AdjustmentRequestDTO {
-	return AdjustmentRequestDTO{
+	dto := AdjustmentRequestDTO{
 		Type:              string(req.Type),
 		Asset:             req.Asset,
 		AverageEntryPrice: req.AverageEntryPrice,
@@ -159,6 +180,12 @@ func toAdjustmentRequestDTO(req domain.AdjustmentRequest) AdjustmentRequestDTO {
 		Incoming:          toAdjustmentAmountDTO(req.Incoming),
 		IncomingBounds:    toAdjustmentBoundsDTO(req.IncomingBounds),
 	}
+	if p := req.ShortProceeds; p != nil {
+		dto.ShortProceeds = &ShortProceedsAdjustmentDTO{
+			Currency: p.Currency, Amount: *toAdjustmentAmountDTO(&p.Amount),
+		}
+	}
+	return dto
 }
 
 func toAdjustmentAmountDTO(a *domain.AdjustmentAmount) *AdjustmentAmountDTO {
@@ -182,7 +209,12 @@ func ToAdjustmentDTO(r domain.AccountAdjustmentRecord) AdjustmentDTO {
 	status := domain.AdjustmentStatusAccepted
 	outcome := AdjustmentOutcomeDTO{}
 	if r.Accepted != nil {
+		changes := make([]ShortProceedsResultDTO, len(r.Accepted.ShortProceeds))
+		for i, item := range r.Accepted.ShortProceeds {
+			changes[i] = ShortProceedsResultDTO{Currency: item.Currency, Delta: item.Delta, Result: item.Absolute}
+		}
 		outcome.Accepted = &AdjustmentAcceptedDTO{
+			ShortProceeds:         changes,
 			BalanceDelta:          r.Accepted.BalanceDelta,
 			BalanceResult:         r.Accepted.BalanceResult,
 			HeldDelta:             r.Accepted.HeldDelta,

@@ -29,6 +29,7 @@ import (
 
 	"go.openpit.dev/officer/framework/domain"
 	fwstore "go.openpit.dev/officer/framework/store"
+	"go.openpit.dev/officer/internal/store/storetest"
 )
 
 // seedAdjustmentFixtures creates the dictionary rows adjustment tests need.
@@ -141,35 +142,7 @@ func TestRecordAccountAdjustmentPersistsEngineBalanceInSameTx(t *testing.T) {
 	t.Parallel()
 	ctx, rs := seedAdjustmentFixtures(t)
 
-	stored, err := rs.RecordAccountAdjustment(ctx, fwstore.AccountAdjustmentPersistence{
-		UpsertBalance: &domain.Balance{
-			Account: "acc-1", Asset: "AAPL", RealizedPnl: "-12.50",
-		},
-		Adjustment: domain.AccountAdjustmentRecord{
-			Account: "acc-1",
-			Asset:   "AAPL",
-			Source:  domain.SourcePanel,
-			Request: domain.AdjustmentRequest{
-				Type:        domain.AdjustmentTypeCorrection,
-				Asset:       "AAPL",
-				RealizedPnl: "-12.50",
-			},
-			Accepted: &domain.AdjustmentOutcomeAccepted{
-				RealizedPnlResult: "-12.50",
-			},
-		},
-		Audit: fwstore.AuditEntry{
-			Action:  domain.AuditActionAdjustment,
-			Account: "acc-1",
-			Asset:   "AAPL",
-			Source:  domain.SourcePanel,
-			Detail: domain.NewAuditDetail(domain.AuditDetailAdjustmentAccepted, domain.AuditDetailParams{
-				"account":        "acc-1",
-				"asset":          "AAPL",
-				"adjustmentType": string(domain.AdjustmentTypeCorrection),
-			}),
-		},
-	})
+	stored, err := rs.RecordAccountAdjustment(ctx, storetest.Adjustment(t, "acc-1", "AAPL", domain.AdjustmentOutcomeAccepted{RealizedPnlDelta: "-12.50", RealizedPnlResult: "-12.50"}))
 	if err != nil {
 		t.Fatalf("RecordAccountAdjustment: %v", err)
 	}
@@ -210,30 +183,9 @@ func TestRecordAccountAdjustmentPreservesUnsetAndZeroRealizedPnl(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			ctx, rs := seedAdjustmentFixtures(t)
-			_, err := rs.RecordAccountAdjustment(ctx, fwstore.AccountAdjustmentPersistence{
-				UpsertBalance: &domain.Balance{
-					Account: "acc-1", Asset: "AAPL",
-					Available: "1", RealizedPnl: test.realizedPnl,
-				},
-				Adjustment: domain.AccountAdjustmentRecord{
-					Account: "acc-1", Asset: "AAPL", Source: domain.SourcePanel,
-					Request: domain.AdjustmentRequest{
-						Type: domain.AdjustmentTypeCorrection, Asset: "AAPL",
-					},
-					Accepted: &domain.AdjustmentOutcomeAccepted{
-						BalanceResult: "1", RealizedPnlResult: test.realizedPnl,
-					},
-				},
-				Audit: fwstore.AuditEntry{
-					Action: domain.AuditActionAdjustment, Account: "acc-1",
-					Asset: "AAPL", Source: domain.SourcePanel,
-					Detail: domain.NewAuditDetail(domain.AuditDetailAdjustmentAccepted, domain.AuditDetailParams{
-						"account":        "acc-1",
-						"asset":          "AAPL",
-						"adjustmentType": string(domain.AdjustmentTypeCorrection),
-					}),
-				},
-			})
+			_, err := rs.RecordAccountAdjustment(ctx, storetest.Adjustment(t, "acc-1", "AAPL", domain.AdjustmentOutcomeAccepted{
+				BalanceDelta: "1", BalanceResult: "1", RealizedPnlDelta: test.realizedPnl, RealizedPnlResult: test.realizedPnl,
+			}))
 			if err != nil {
 				t.Fatalf("RecordAccountAdjustment: %v", err)
 			}
@@ -275,32 +227,10 @@ func TestRecordAccountAdjustmentPersistsHaltedRealizedPnlWithoutValue(t *testing
 		t.Run(string(halt), func(t *testing.T) {
 			t.Parallel()
 			ctx, rs := seedAdjustmentFixtures(t)
-			_, err := rs.RecordAccountAdjustment(ctx, fwstore.AccountAdjustmentPersistence{
-				UpsertBalance: &domain.Balance{
-					Account: "acc-1", Asset: "AAPL",
-					Available:             "1",
-					RealizedPnlHaltReason: halt,
-				},
-				Adjustment: domain.AccountAdjustmentRecord{
-					Account: "acc-1", Asset: "AAPL", Source: domain.SourcePanel,
-					Request: domain.AdjustmentRequest{
-						Type:  domain.AdjustmentTypeCorrection,
-						Asset: "AAPL", RealizedPnlHaltReason: halt,
-					},
-					Accepted: &domain.AdjustmentOutcomeAccepted{
-						RealizedPnlHaltReason: halt,
-					},
-				},
-				Audit: fwstore.AuditEntry{
-					Action: domain.AuditActionAdjustment, Account: "acc-1",
-					Asset: "AAPL", Source: domain.SourcePanel,
-					Detail: domain.NewAuditDetail(domain.AuditDetailAdjustmentAccepted, domain.AuditDetailParams{
-						"account":        "acc-1",
-						"asset":          "AAPL",
-						"adjustmentType": string(domain.AdjustmentTypeCorrection),
-					}),
-				},
-			})
+			if err := rs.UpsertBalance(ctx, domain.Balance{Account: "acc-1", Asset: "AAPL", Available: "1", RealizedPnl: "7"}); err != nil {
+				t.Fatal(err)
+			}
+			_, err := rs.RecordAccountAdjustment(ctx, storetest.Adjustment(t, "acc-1", "AAPL", domain.AdjustmentOutcomeAccepted{RealizedPnlHaltReason: halt}))
 			if err != nil {
 				t.Fatalf("RecordAccountAdjustment: %v", err)
 			}
@@ -308,7 +238,7 @@ func TestRecordAccountAdjustmentPersistsHaltedRealizedPnlWithoutValue(t *testing
 			if err != nil || !ok {
 				t.Fatalf("GetBalance: ok=%v err=%v", ok, err)
 			}
-			if balance.RealizedPnl != "" || balance.RealizedPnlHaltReason != halt {
+			if balance.Available != "1" || balance.RealizedPnl != "" || balance.RealizedPnlHaltReason != halt {
 				t.Fatalf("halted balance = %+v, want halt %q without value", balance, halt)
 			}
 			var stored any
@@ -339,31 +269,16 @@ func TestRecordAccountAdjustmentDeletesEngineEmptyBalance(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			ctx, rs := seedAdjustmentFixtures(t)
-			seedBalance(t, ctx, rs, "acc-1", "AAPL", "1", "0", "0", "0")
-			_, err := rs.RecordAccountAdjustment(ctx, fwstore.AccountAdjustmentPersistence{
-				UpsertBalance: &domain.Balance{
-					Account: "acc-1", Asset: "AAPL", RealizedPnl: realizedPnl,
-				},
-				Adjustment: domain.AccountAdjustmentRecord{
-					Account: "acc-1", Asset: "AAPL", Source: domain.SourcePanel,
-					Request: domain.AdjustmentRequest{
-						Type:  domain.AdjustmentTypeCorrection,
-						Asset: "AAPL", RealizedPnl: realizedPnl,
-					},
-					Accepted: &domain.AdjustmentOutcomeAccepted{
-						RealizedPnlResult: realizedPnl,
-					},
-				},
-				Audit: fwstore.AuditEntry{
-					Action: domain.AuditActionAdjustment, Account: "acc-1",
-					Asset: "AAPL", Source: domain.SourcePanel,
-					Detail: domain.NewAuditDetail(domain.AuditDetailAdjustmentAccepted, domain.AuditDetailParams{
-						"account":        "acc-1",
-						"asset":          "AAPL",
-						"adjustmentType": string(domain.AdjustmentTypeCorrection),
-					}),
-				},
-			})
+			if err := rs.UpsertBalance(ctx, domain.Balance{Account: "acc-1", Asset: "AAPL", Available: "1", RealizedPnl: realizedPnl}); err != nil {
+				t.Fatal(err)
+			}
+			b, ok, readErr := rs.GetBalance(ctx, "acc-1", "AAPL")
+			if readErr != nil || !ok || b.RealizedPnl != realizedPnl {
+				t.Fatalf("before deletion: %+v, %v", b, readErr)
+			}
+			_, err := rs.RecordAccountAdjustment(ctx, storetest.Adjustment(t, "acc-1", "AAPL", domain.AdjustmentOutcomeAccepted{
+				BalanceDelta: "-1", BalanceResult: "0", RealizedPnlDelta: realizedPnl, RealizedPnlResult: realizedPnl,
+			}))
 			if err != nil {
 				t.Fatalf("RecordAccountAdjustment: %v", err)
 			}

@@ -45,7 +45,7 @@ const applyAdjustmentToolDescription = "Apply an adjustment to an account's " +
 	"whole adjustment with loosening_refused and changes nothing, and so does " +
 	"an averageEntryPrice or a realizedPnl other than the current one, or any " +
 	"realizedPnl while the position's P&L calculation is halted, as it would " +
-	"restart it. A bound constrains the value the adjustment results in, not the change: a " +
+	"restart it. A structurally valid shortProceeds object is refused with loosening_refused, even for zero. Null counts as absent. A bound constrains the value the adjustment results in, not the change: a " +
 	"result outside it records the adjustment as rejected with a structured " +
 	"reason and changes no balance, a policy outcome rather than an error. An " +
 	"adjustment that changes nothing, such as one naming no field, is not " +
@@ -53,7 +53,7 @@ const applyAdjustmentToolDescription = "Apply an adjustment to an account's " +
 	"and disabled by default."
 
 type applyAdjustmentInput struct {
-	MissingAsset   string                     `json:"missingAsset" jsonschema:"Required: reject an unknown adjustment asset (asset_missing) or create it. An agent cannot create an asset through an adjustment."`
+	MissingAsset   string                     `json:"missingAsset" jsonschema:"Required: reject an unknown adjustment asset (asset_missing) or create it. Only the adjusted asset is covered. The shortProceeds currency must already exist even with create. An agent cannot create an asset through an adjustment."`
 	Account        string                     `json:"account" jsonschema:"Account code"`
 	MissingAccount string                     `json:"missingAccount" jsonschema:"Required: create or reject; for an account that does not exist yet, create is refused for an agent with loosening_refused, and reject fails the adjustment instead"`
 	Adjustment     httpx.AdjustmentRequestDTO `json:"adjustment" jsonschema:"Adjustment to apply to the account's balances of one asset"`

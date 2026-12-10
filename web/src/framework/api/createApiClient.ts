@@ -473,6 +473,8 @@ async function toApiError(
 const currencyChangeMessages: Record<string, string> = {
   available: "Account {{account}}: available {{asset}} balance = {{value}}.",
   held: "Account {{account}}: held {{asset}} balance = {{value}}.",
+  short_proceeds:
+    "Account {{account}}: short proceeds for {{asset}} = {{value}} {{currency}}.",
   incoming: "Account {{account}}: incoming {{asset}} balance = {{value}}.",
   average_entry_price:
     "Account {{account}}: average entry price for {{asset}} = {{value}}.",
@@ -511,6 +513,7 @@ function decodeCurrencyChangeReasons(
     available: ["asset", "value"],
     held: ["asset", "value"],
     incoming: ["asset", "value"],
+    short_proceeds: ["asset", "currency", "value"],
     average_entry_price: ["asset", "value"],
     realized_pnl: ["asset", "value"],
     account_pnl: ["value"],

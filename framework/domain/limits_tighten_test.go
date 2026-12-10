@@ -250,61 +250,122 @@ func TestLimitOrderSizeNoLooserThan(t *testing.T) {
 	}
 }
 
+// position builds a position barrier's two ceilings, empty when unset.
+func position(maxPosition, maxShort string) domain.LimitPosition {
+	return domain.LimitPosition{
+		Mode: domain.RuleModeReject, Scope: domain.ScopeAccountAsset,
+		Account: "acc", Asset: "AAPL", MaxPosition: maxPosition, MaxShort: maxShort,
+	}
+}
+
+// positionTighteningCases compare a position barrier, limit, with the one it
+// would replace, ref; want is the refusal's text, empty when limit is accepted.
+var positionTighteningCases = []struct {
+	name       string
+	limit, ref domain.LimitPosition
+	want       string
+}{
+	{"lower", position("9", ""), position("10", ""), ""},
+	{"equal", position("10.000", ""), position("10", ""), ""},
+	{"flat", position("0", ""), position("10", ""), ""},
+	{"flat unchanged", position("0", ""), position("0", ""), ""},
+	{"raise", position("11", ""), position("10", ""),
+		"max_position 11 above the current 10: " + loosening},
+	{"raise from flat", position("0.01", ""), position("0", ""),
+		"max_position 0.01 above the current 0: " + loosening},
+	{"fraction raise", position("0.1234567890123456789012345679", ""), position("0.1234567890123456789012345678", ""),
+		"max_position 0.1234567890123456789012345679 above the current 0.1234567890123456789012345678: " + loosening},
+	{"removed", position("", ""), position("10", ""),
+		"max_position unset while the current is 10: " + loosening},
+	{"new max position", position("10", ""), domain.LimitPosition{}, ""},
+	{"new max short", position("", "10"), domain.LimitPosition{},
+		"max_short 10 set while the current is unset: " + loosening},
+	{"new flat max short", position("", "0"), domain.LimitPosition{},
+		"max_short 0 set while the current is unset: " + loosening},
+	{"new barrier of both", position("10", "10"), domain.LimitPosition{},
+		"max_short 10 set while the current is unset: " + loosening},
+	{"max short added", position("10", "5"), position("10", ""),
+		"max_short 5 set while the current is unset: " + loosening},
+	{"flat max short added", position("10", "0"), position("10", ""),
+		"max_short 0 set while the current is unset: " + loosening},
+	{"max short replaces max position", position("", "5"), position("10", ""),
+		"max_short 5 set while the current is unset: " + loosening},
+	{"max short equal", position("", "10.00"), position("", "10"), ""},
+	{"max short lower", position("", "9.99999999"), position("", "10"), ""},
+	{"max short flat", position("", "0"), position("", "10"), ""},
+	{"max short raise", position("", "10.00000001"), position("", "10"),
+		"max_short 10.00000001 above the current 10: " + loosening},
+	{"max position added to max short", position("5", "10"), position("", "10"), ""},
+	{"max position replaces max short", position("5", ""), position("", "10"),
+		"max_short unset while the current is 10: " + loosening},
+	{"max short barrier removed", domain.LimitPosition{}, position("", "10"),
+		"max_short unset while the current is 10: " + loosening},
+	{"both equal", position("20.0", "+10"), position("20", "10"), ""},
+	{"both lower", position("19", "9"), position("20", "10"), ""},
+	{"max short removed", position("20", ""), position("20", "10"),
+		"max_short unset while the current is 10: " + loosening},
+	{"max position removed", position("", "10"), position("20", "10"),
+		"max_position unset while the current is 20: " + loosening},
+	{"max position raised over a lower max short", position("21", "9"), position("20", "10"),
+		"max_position 21 above the current 20: " + loosening},
+	{"max short raised under a lower max position", position("19", "11"), position("20", "10"),
+		"max_short 11 above the current 10: " + loosening},
+}
+
+// TestLimitPositionNoLooserThan compares the two ceilings independently over
+// their four presence states: MaxPosition may be added, MaxShort never.
 func TestLimitPositionNoLooserThan(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		name, value, ref, want string
-	}{
-		{"lower", "9", "10", ""},
-		{"equal", "10.000", "10", ""},
-		{"flat", "0", "10", ""},
-		{"flat unchanged", "0", "0", ""},
-		{"raise", "11", "10", "max_position 11 above the current 10: " + loosening},
-		{"raise from flat", "0.01", "0", "max_position 0.01 above the current 0: " + loosening},
-		{"fraction raise", "0.1234567890123456789012345679", "0.1234567890123456789012345678",
-			"max_position 0.1234567890123456789012345679 above the current 0.1234567890123456789012345678: " + loosening},
-		{"removed", "", "10", "max_position unset while the current is 10: " + loosening},
-	} {
+	for _, tc := range positionTighteningCases {
 		t.Run(tc.name, func(t *testing.T) {
-			limit := domain.LimitPosition{Mode: domain.RuleModeReject, MaxPosition: tc.value}
-			requireTightening(t, limit.NoLooserThan(domain.LimitPosition{Mode: domain.RuleModeReject, MaxPosition: tc.ref}), tc.want)
+			requireTightening(t, tc.limit.NoLooserThan(tc.ref), tc.want)
 		})
 	}
-	for _, values := range [][2]string{{"bad", "10"}, {"10", "bad"}} {
-		if err := (domain.LimitPosition{Mode: domain.RuleModeReject, MaxPosition: values[0]}).NoLooserThan(
-			domain.LimitPosition{Mode: domain.RuleModeReject, MaxPosition: values[1]},
-		); err == nil || errors.Is(err, domain.ErrInvalid) != (values[0] == "bad") {
-			t.Fatalf("NoLooserThan(%q, %q) = %v, only a bad request is invalid", values[0], values[1], err)
+	for _, build := range []func(string) domain.LimitPosition{
+		func(value string) domain.LimitPosition { return position(value, "") },
+		func(value string) domain.LimitPosition { return position("", value) },
+	} {
+		for _, values := range [][2]string{{"bad", "10"}, {"10", "bad"}} {
+			if err := build(values[0]).NoLooserThan(build(values[1])); err == nil ||
+				errors.Is(err, domain.ErrInvalid) != (values[0] == "bad") {
+				t.Fatalf("NoLooserThan(%q, %q) = %v, only a bad request is invalid", values[0], values[1], err)
+			}
 		}
 	}
 }
 
+// FuzzLimitPositionNoLooserThan holds every valid position barrier no looser
+// than itself, refuses it with a ceiling raised or dropped or a short ceiling
+// added, whatever the other ceiling does, and accepts it with a ceiling
+// lowered or MaxPosition added.
 func FuzzLimitPositionNoLooserThan(f *testing.F) {
-	f.Add("0", "0.01")
-	f.Add("100", "1")
-	f.Add("0.1234567890123456789012345678", "0.0000000000000000000000000001")
-	f.Fuzz(func(t *testing.T, value, rawStep string) {
-		ref := domain.LimitPosition{Mode: domain.RuleModeReject,
-			Scope: domain.ScopeAccountAsset, Account: "acc", Asset: "AAPL", MaxPosition: value,
+	for _, tc := range positionTighteningCases {
+		for _, limit := range []domain.LimitPosition{tc.limit, tc.ref} {
+			f.Add(limit.MaxPosition, limit.MaxShort, "0.01")
 		}
+	}
+	f.Add("100", "", "1")
+	f.Add("0.1234567890123456789012345678", "0.1234567890123456789012345678", "0.0000000000000000000000000001")
+	f.Fuzz(func(t *testing.T, maxPosition, maxShort, rawStep string) {
+		ref := position(maxPosition, maxShort)
 		if ref.Validate() != nil {
-			t.Skip("not a valid position ceiling")
+			t.Skip("not a valid position barrier")
 		}
 		step := fuzzStep(t, rawStep)
-		current, err := domain.ParseEngineDecimal(value)
-		if err != nil {
-			t.Fatal(err)
+		requireAccepted(t, "the barrier itself", ref.NoLooserThan(ref))
+		checkBound(t, "max_position", maxPosition, step, false, ref, func(bound string) domain.LimitPosition {
+			return position(bound, maxShort)
+		})
+		if maxShort != "" {
+			checkBound(t, "max_short", maxShort, step, false, ref, func(bound string) domain.LimitPosition {
+				return position(maxPosition, bound)
+			})
+			requireRefused(t, "a dropped max_short beside a flat max_position", position("0", "").NoLooserThan(ref))
+			return
 		}
-		requireAccepted(t, "the ceiling itself", ref.NoLooserThan(ref))
-		raised := ref
-		raised.MaxPosition = current.Add(step).String()
-		if raised.Validate() == nil {
-			requireRefused(t, "a raised ceiling", raised.NoLooserThan(ref))
-		}
-		lowered := ref
-		lowered.MaxPosition = current.Sub(step).String()
-		if lowered.Validate() == nil {
-			requireAccepted(t, "a lowered ceiling", lowered.NoLooserThan(ref))
+		for _, added := range []string{"0", step.String()} {
+			requireRefused(t, "an added max_short", position(maxPosition, added).NoLooserThan(ref))
+			requireRefused(t, "an added max_short beside a flat max_position", position("0", added).NoLooserThan(ref))
 		}
 	})
 }
@@ -1038,23 +1099,31 @@ func fuzzStep(t *testing.T, raw string) decimal.Decimal {
 	return step.Abs()
 }
 
-// checkBound asserts the comparison's monotonicity in one bound, value, of a
-// reference barrier: compareWith compares the reference with the bound
-// replaced by its argument against the reference itself. A bound the
-// reference lacks may be added with any value. A bound it carries is refused
-// when dropped or moved by step the loose way - down for a floor, up
-// otherwise - and accepted when moved the strict way, whenever the engine can
-// hold the moved value.
-func checkBound(
+// checkBound asserts the comparison's monotonicity in one bound, value, of
+// ref: withBound returns ref with the bound replaced by its argument. A bound
+// ref lacks is accepted when added. A bound it carries is refused when dropped
+// or moved by step the loose way - down for a floor, up otherwise - and
+// accepted when moved the strict way. Acceptance is asked only of a value the
+// engine can hold in a barrier that is a valid one.
+func checkBound[Limit interface {
+	Validate() error
+	NoLooserThan(Limit) error
+}](
 	t *testing.T, name, value string, step decimal.Decimal, floor bool,
-	compareWith func(bound string) error,
+	ref Limit, withBound func(bound string) Limit,
 ) {
 	t.Helper()
+	accepted := func(what, bound string) {
+		t.Helper()
+		if limit := withBound(bound); engineHolds(bound) && limit.Validate() == nil {
+			requireAccepted(t, what, limit.NoLooserThan(ref))
+		}
+	}
 	if value == "" {
-		requireAccepted(t, "an added "+name, compareWith(step.String()))
+		accepted("an added "+name, step.String())
 		return
 	}
-	requireRefused(t, "a dropped "+name, compareWith(""))
+	requireRefused(t, "a dropped "+name, withBound("").NoLooserThan(ref))
 	current, err := domain.ParseEngineDecimal(value)
 	if err != nil {
 		t.Fatalf("ParseEngineDecimal(%q): %v", value, err)
@@ -1065,11 +1134,9 @@ func checkBound(
 		loose, strict = lowered, raised
 	}
 	if engineHolds(loose) {
-		requireRefused(t, name+" "+loose+" from "+value, compareWith(loose))
+		requireRefused(t, name+" "+loose+" from "+value, withBound(loose).NoLooserThan(ref))
 	}
-	if engineHolds(strict) {
-		requireAccepted(t, name+" "+strict+" from "+value, compareWith(strict))
-	}
+	accepted(name+" "+strict+" from "+value, strict)
 }
 
 // FuzzLimitOrderSizeNoLooserThan holds every valid order-size barrier the
@@ -1090,15 +1157,15 @@ func FuzzLimitOrderSizeNoLooserThan(f *testing.F) {
 		}
 		step := fuzzStep(t, rawStep)
 		requireAccepted(t, "the barrier itself", ref.NoLooserThan(ref))
-		checkBound(t, "max_quantity", quantity, step, false, func(bound string) error {
+		checkBound(t, "max_quantity", quantity, step, false, ref, func(bound string) domain.LimitOrderSize {
 			limit := ref
 			limit.MaxQuantity = bound
-			return limit.NoLooserThan(ref)
+			return limit
 		})
-		checkBound(t, "max_notional", notional, step, false, func(bound string) error {
+		checkBound(t, "max_notional", notional, step, false, ref, func(bound string) domain.LimitOrderSize {
 			limit := ref
 			limit.MaxNotional = bound
-			return limit.NoLooserThan(ref)
+			return limit
 		})
 	})
 }
@@ -1114,6 +1181,9 @@ func FuzzLimitSpotFundsPnlBoundsNoLooserThan(f *testing.F) {
 			f.Add(limit.LowerBound, limit.UpperBound, "0.5")
 		}
 	}
+	// The added bound crosses the current one, so the barrier is not valid.
+	f.Add("", "0", "0.5")
+	f.Add("1", "", "0.5")
 	f.Fuzz(func(t *testing.T, lower, upper, rawStep string) {
 		ref := pnlBounds("USD", lower, upper)
 		// Validate parses both bounds as decimals the engine can hold before
@@ -1126,15 +1196,15 @@ func FuzzLimitSpotFundsPnlBoundsNoLooserThan(f *testing.F) {
 		other := ref
 		other.Currency = "EUR"
 		requireRefused(t, "another currency", other.NoLooserThan(ref))
-		checkBound(t, "lower_bound", lower, step, true, func(bound string) error {
+		checkBound(t, "lower_bound", lower, step, true, ref, func(bound string) domain.LimitSpotFundsPnlBounds {
 			limit := ref
 			limit.LowerBound = bound
-			return limit.NoLooserThan(ref)
+			return limit
 		})
-		checkBound(t, "upper_bound", upper, step, false, func(bound string) error {
+		checkBound(t, "upper_bound", upper, step, false, ref, func(bound string) domain.LimitSpotFundsPnlBounds {
 			limit := ref
 			limit.UpperBound = bound
-			return limit.NoLooserThan(ref)
+			return limit
 		})
 	})
 }

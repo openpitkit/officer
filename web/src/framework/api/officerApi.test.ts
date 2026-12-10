@@ -17,6 +17,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 
+import { BUILT_IN_POLICY_FIELDS } from "@/api/builtInPolicies";
 import type { Limit } from "@/api/types";
 import type { ApiClient } from "./createApiClient";
 import { createOfficerApi, limitRouteId } from "./officerApi";
@@ -47,6 +48,7 @@ function limitOf(policy: string): Limit {
       max_orders: "20",
       max_quantity: "1",
       max_position: "1",
+      max_short: "1",
       currency: "USD",
       lower_bound: "-1",
       upper_bound: "1",
@@ -55,11 +57,11 @@ function limitOf(policy: string): Limit {
   };
 }
 
-// The path the client sends a limit write to; the request is not answered.
-async function writePath(
+// The request the client sends for a limit write; it is not answered.
+async function writeRequest(
   operation: "addLimit" | "putLimit",
-  policy: string,
-): Promise<string> {
+  limit: Limit,
+): Promise<unknown[]> {
   const request = vi.fn().mockRejectedValue(new Error("stop"));
   const client: ApiClient = {
     baseUrl: "/app/api/v1",
@@ -67,9 +69,16 @@ async function writePath(
     requestBlob: vi.fn(),
   };
   await expect(
-    createOfficerApi(client)[operation](limitOf(policy), "reject", "reject"),
+    createOfficerApi(client)[operation](limit, "reject", "reject"),
   ).rejects.toThrow("stop");
-  return String(request.mock.calls[0][0]);
+  return request.mock.calls[0];
+}
+
+async function writePath(
+  operation: "addLimit" | "putLimit",
+  policy: string,
+): Promise<string> {
+  return String((await writeRequest(operation, limitOf(policy)))[0]);
 }
 
 describe("limitRouteId", () => {
@@ -142,5 +151,82 @@ describe("limitRouteId", () => {
     expect(await writePath("putLimit", "spot_funds_limit_mode")).toBe(
       "/app/api/v1/limits/spot-funds-limit-mode",
     );
+  });
+});
+
+describe("built-in policy fields", () => {
+  // Each field with a value and the property and value a write sends for it.
+  const WIRE: Record<string, [string, string, string | number]> = {
+    window: ["1m", "windowMs", 60_000],
+    max_orders: ["20", "maxOrders", 20],
+    max_quantity: ["2", "maxQuantity", "2"],
+    max_notional: ["3", "maxNotional", "3"],
+    max_position: ["4", "maxPosition", "4"],
+    max_short: ["5", "maxShort", "5"],
+    currency: ["USD", "currency", "USD"],
+    lower_bound: ["-6", "lowerBound", "-6"],
+    upper_bound: ["7", "upperBound", "7"],
+    mode: ["track_only", "mode", "track_only"],
+  };
+
+  it.each(Object.entries(BUILT_IN_POLICY_FIELDS))(
+    "writes exactly the fields of %s",
+    async (policy, fields) => {
+      const limit = {
+        ...limitOf(policy),
+        values: Object.fromEntries(
+          fields.map((field) => [field, WIRE[field][0]]),
+        ),
+      };
+      const [, options] = await writeRequest("putLimit", limit);
+      const { body } = options as { body: Record<string, unknown> };
+      const key = ["scope", "account", "accountGroup", "asset"];
+      const sent = Object.entries(body).filter(([name]) => !key.includes(name));
+      expect(Object.fromEntries(sent)).toEqual({
+        ...(limit.mode === null ? {} : { mode: limit.mode }),
+        ...Object.fromEntries(fields.map((field) => WIRE[field].slice(1))),
+      });
+    },
+  );
+});
+
+describe("position ceilings", () => {
+  const client = (answer: unknown): ApiClient => ({
+    baseUrl: "/app/api/v1",
+    request: vi.fn().mockResolvedValue(answer),
+    requestBlob: vi.fn(),
+  });
+  const key = { mode: "reject", scope: "account_asset", account: "acc-1" };
+
+  it.each([
+    ["10.50", ""],
+    ["", "0"],
+    ["10.50", "4"],
+  ])("reads a row holding %j and %j", async (maxPosition, maxShort) => {
+    const values = { max_position: maxPosition, max_short: maxShort };
+    const page = await createOfficerApi(
+      client({
+        policies: [
+          {
+            ...key,
+            kind: "position_limit",
+            asset: "AAPL",
+            values: { position: { maxPosition, maxShort } },
+          },
+        ],
+        total: 1,
+      }),
+    ).fetchPoliciesPage({ policy: "position" });
+    expect(page.items.map((limit) => limit.values)).toEqual([values]);
+
+    const state = await createOfficerApi(
+      client({
+        account: { status: "active", code: "acc-1" },
+        limits: {
+          positionLimits: [{ ...key, asset: "AAPL", maxPosition, maxShort }],
+        },
+      }),
+    ).fetchAccountState("acc-1");
+    expect(state.limits.map((limit) => limit.values)).toEqual([values]);
   });
 });

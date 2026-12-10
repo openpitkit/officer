@@ -160,7 +160,7 @@ func TestScanPolicyRowUnknownKindIsInternalError(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows, err := db.QueryContext(ctx, `SELECT 'unknown', 'global', NULL, NULL, NULL, NULL,
-		NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL`)
+		NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL`)
 	if err != nil {
 		t.Fatal(err)
 	}

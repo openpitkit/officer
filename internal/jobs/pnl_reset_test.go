@@ -298,7 +298,7 @@ func resetTaskFixture(t *testing.T) (*Runtime, node.Node, store.RealmStore, *par
 	if err := db.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	n, _, err := node.NewLocalNode(ctx, domain.DefaultRealm, db, engine.NewOpenPitEngineBuildFunc(), func(err error) { t.Errorf("unexpected fatal: %v", err) })
+	n, _, err := node.NewLocalNode(ctx, domain.DefaultRealm, db, engine.NewOpenPitEngineBuildFunc(), func(err error) { t.Errorf("unexpected fatal: %v", err) }, node.WithBalanceSeedCheck(engine.CheckBalanceSeed))
 	if err != nil {
 		t.Fatal(err)
 	}

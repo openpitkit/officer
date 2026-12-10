@@ -218,8 +218,8 @@ func (s *Service) PutOrderSizeLimit(
 		func(limits node.AccountLimits) []domain.LimitOrderSize { return limits.OrderSizeLimits })
 }
 
-// PutPositionLimit validates and writes the SDK's account-asset ceiling with
-// the given intent.
+// PutPositionLimit validates and writes the whole account-asset barrier, both
+// ceilings, with the given intent.
 // missing follows PutRateLimit.
 func (s *Service) PutPositionLimit(
 	ctx context.Context,

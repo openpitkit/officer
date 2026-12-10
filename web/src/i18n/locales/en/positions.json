@@ -45,6 +45,7 @@
   "balances": {
     "sectionLabel": "Balances",
     "columns": {
+      "shortProceeds": "Short proceeds",
       "account": "Account",
       "asset": "Asset",
       "available": "Available",
@@ -56,6 +57,7 @@
       "adjust": "Adjustment"
     },
     "columnDescriptions": {
+      "shortProceeds": "Short-sale proceeds received in each currency, kept apart from free money.",
       "account": "Account these available, held, and incoming balances belong to.",
       "asset": "All three balance amounts are in units of this asset.",
       "available": "Amount of the asset available to use now.",
@@ -99,6 +101,11 @@
     "assetAriaLabel": "New adjustment asset"
   },
   "panel": {
+    "proceedsCurrency": "Short proceeds currency",
+    "currencyRequired": "Enter the short proceeds currency.",
+    "unknown": "Unknown",
+    "mismatch": "The returned adjustment does not match the request",
+    "uncertain": "Outcome unknown for {{account}} / {{asset}} at {{time}} ({{message}}). Check history before submitting again.",
     "open": "Adjustment",
     "openAriaLabel": "Open adjustment panel for {{account}} {{asset}}",
     "openAriaLabelUnnamed": "Open adjustment panel for {{asset}}",

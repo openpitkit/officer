@@ -36,7 +36,13 @@ func setRateLimitDetail(key domain.LimitKey, limit domain.LimitRate) domain.Audi
 
 // setPositionLimitDetail renders a position-limit upsert as a short audit detail.
 func setPositionLimitDetail(key domain.LimitKey, limit domain.LimitPosition) domain.AuditDetail {
-	fields := append(axesFields(key), domain.AuditDetailField{Name: "max_position", Value: limit.MaxPosition})
+	fields := axesFields(key)
+	if limit.MaxPosition != "" {
+		fields = append(fields, domain.AuditDetailField{Name: "max_position", Value: limit.MaxPosition})
+	}
+	if limit.MaxShort != "" {
+		fields = append(fields, domain.AuditDetailField{Name: "max_short", Value: limit.MaxShort})
+	}
 	return domain.NewAuditDetail(domain.AuditDetailSetLimit, axesParams(key), fields...)
 }
 

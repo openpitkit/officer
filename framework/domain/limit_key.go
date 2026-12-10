@@ -38,6 +38,20 @@ func StoredLimitKey[Limit KeyedLimit](limit Limit) (LimitKey, error) {
 	return key, nil
 }
 
+// LimitMap maps stored barriers by key. A stored barrier that does not form a
+// key returns the StoredLimitKey error.
+func LimitMap[Limit KeyedLimit](limits []Limit) (map[LimitKey]Limit, error) {
+	out := make(map[LimitKey]Limit, len(limits))
+	for _, limit := range limits {
+		key, err := StoredLimitKey(limit)
+		if err != nil {
+			return nil, err
+		}
+		out[key] = limit
+	}
+	return out, nil
+}
+
 // FindLimit returns the first barrier whose stored key equals key. A stored
 // barrier that does not form a key returns the StoredLimitKey error.
 func FindLimit[L KeyedLimit](limits []L, key LimitKey) (L, bool, error) {

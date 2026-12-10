@@ -117,6 +117,7 @@ import type {
   PagedResult,
   Policy,
   PolicyListFilters,
+  PolicyPositionValues,
   PreMigrationBackup,
   RateLimit,
   RangeFilterMode,
@@ -415,8 +416,25 @@ function normalizeGroup(v: unknown): Group {
 }
 
 function normalizeBalance(v: unknown): Balance {
-  const o = isObject(v) ? v : {};
+  if (!isObject(v) || !Array.isArray(v.shortProceeds)) {
+    throw new ApiError("Expected a shortProceeds array", "internal");
+  }
+  const o = v;
+  const seen = new Set<string>();
+  const shortProceeds = v.shortProceeds.map((item: unknown) => {
+    if (!isObject(item)) {
+      throw new ApiError("Invalid shortProceeds entry", "internal");
+    }
+    const currency = requireStringField(item, "Proceeds currency", "currency");
+    const amount = requireStringField(item, "Proceeds amount", "amount");
+    if (currency === "" || seen.has(currency) || amount === "") {
+      throw new ApiError("Invalid proceeds currency or amount", "internal");
+    }
+    seen.add(currency);
+    return { currency, amount };
+  });
   return {
+    shortProceeds,
     account: asString(pick(o, "account", "Account")),
     asset: asString(pick(o, "asset", "Asset")),
     available: asString(pick(o, "available", "Available")),
@@ -482,12 +500,33 @@ function normalizeAdjustmentType(v: unknown): AdjustmentType {
   return type;
 }
 
+function proceedsText(item: Json, key: string): string {
+  const value = requireStringField(item, "shortProceeds." + key, key);
+  if (value === "")
+    throw new ApiError("Empty shortProceeds " + key, "internal");
+  return value;
+}
+
 function normalizeAdjustmentRequest(v: unknown): AdjustmentRequest {
   const o = isObject(v) ? v : {};
   const req: AdjustmentRequest = {
     type: normalizeAdjustmentType(o.type),
     asset: asString(pick(o, "asset", "Asset")),
   };
+  if ("shortProceeds" in o) {
+    const p = o.shortProceeds;
+    if (
+      !isObject(p) ||
+      !isObject(p.amount) ||
+      (p.amount.mode !== "absolute" && p.amount.mode !== "delta")
+    ) {
+      throw new ApiError("Invalid shortProceeds adjustment", "internal");
+    }
+    req.shortProceeds = {
+      currency: proceedsText(p, "currency"),
+      amount: { mode: p.amount.mode, value: proceedsText(p.amount, "value") },
+    };
+  }
   const id = pick(o, "id", "Id", "ID");
   if (id !== undefined) {
     req.id = asString(id);
@@ -541,9 +580,22 @@ function normalizeAdjustmentRequest(v: unknown): AdjustmentRequest {
 function normalizeAdjustmentAccepted(
   v: unknown,
 ): AdjustmentAccepted | undefined {
+  if (v === undefined) return undefined;
   if (!isObject(v)) {
-    return undefined;
+    throw new ApiError("Invalid accepted adjustment outcome", "internal");
   }
+  if (!Array.isArray(v.shortProceeds) || v.shortProceeds.length > 1) {
+    throw new ApiError("Invalid shortProceeds result array", "internal");
+  }
+  const shortProceeds = v.shortProceeds.map((p: unknown) => {
+    if (!isObject(p))
+      throw new ApiError("Invalid shortProceeds result", "internal");
+    return {
+      currency: proceedsText(p, "currency"),
+      delta: proceedsText(p, "delta"),
+      result: proceedsText(p, "result"),
+    };
+  });
   const realizedPnlResult = normalizeAdjustmentResultOptional(
     pick(v, "realizedPnlResult", "RealizedPnlResult", "realized_pnl_result"),
   );
@@ -570,6 +622,7 @@ function normalizeAdjustmentAccepted(
     incomingResult: asString(
       pick(v, "incomingResult", "IncomingResult", "incoming_result"),
     ),
+    shortProceeds,
     realizedPnlResult,
     ...(realizedPnlHaltReason ? { realizedPnlHaltReason } : {}),
     averageEntryPrice: asString(
@@ -581,15 +634,8 @@ function normalizeAdjustmentAccepted(
 function normalizeAdjustmentResultOptional(
   v: unknown,
 ): AdjustmentAccepted["realizedPnlResult"] {
-  // Legacy scalar shape: some payloads carry the result as a bare decimal
-  // string rather than the { delta, result } object. Map it to the object
-  // form so the type union is fully honored instead of silently dropped.
-  if (typeof v === "string") {
-    return v !== "" ? { delta: "", result: v } : undefined;
-  }
-  if (!isObject(v)) {
-    return undefined;
-  }
+  if (v === undefined) return undefined;
+  if (!isObject(v)) throw new ApiError("Invalid realizedPnlResult", "internal");
   const delta = asString(pick(v, "delta", "Delta"));
   const result = asString(pick(v, "result", "Result"));
   return delta !== "" || result !== "" ? { delta, result } : undefined;
@@ -598,15 +644,19 @@ function normalizeAdjustmentResultOptional(
 function normalizeAdjustmentRejected(
   v: unknown,
 ): AdjustmentRejected | undefined {
+  if (v === undefined) return undefined;
   if (!isObject(v)) {
-    return undefined;
+    throw new ApiError("Invalid rejected adjustment outcome", "internal");
   }
   return {
-    code: asString(pick(v, "code", "Code")),
+    code: requireStringField(v, "Adjustment code", "code"),
     scope: asString(pick(v, "scope", "Scope")),
     policy: asString(pick(v, "policy", "Policy")),
-    reason: asString(pick(v, "reason", "Reason")),
-    details: asString(pick(v, "details", "Details")),
+    reason: requireStringField(v, "Adjustment reason", "reason"),
+    details:
+      "details" in v
+        ? requireStringField(v, "Adjustment details", "details")
+        : "",
   };
 }
 
@@ -618,34 +668,52 @@ function asAdjustmentStatus(v: unknown): Adjustment["status"] {
   );
 }
 
+/** A fresh adjustment must carry only the decision named by its status. */
+export function hasAdjustmentDecision({
+  status,
+  accepted,
+  rejected,
+}: Pick<Adjustment, "status" | "accepted" | "rejected">): boolean {
+  return (
+    (status === "accepted" && !!accepted && !rejected) ||
+    (status === "rejected" && !!rejected && !accepted)
+  );
+}
+
 function normalizeAdjustment(v: unknown): Adjustment {
   const o = isObject(v) ? v : {};
   const outcome = isObject(pick(o, "outcome", "Outcome"))
     ? (pick(o, "outcome", "Outcome") as Record<string, unknown>)
     : {};
+  const source = asSource(pick(o, "source", "Source"));
+  const status = asAdjustmentStatus(pick(o, "status", "Status"));
+  const request = normalizeAdjustmentRequest(pick(o, "request", "Request"));
+  const accepted = normalizeAdjustmentAccepted(
+    pick(outcome, "accepted", "Accepted"),
+  );
+  const rejected = normalizeAdjustmentRejected(
+    pick(outcome, "rejected", "Rejected"),
+  );
+  const movement = accepted?.shortProceeds[0];
+  if (request.shortProceeds || movement) {
+    if (
+      !hasAdjustmentDecision({ status, accepted, rejected }) ||
+      (movement && movement.currency !== request.shortProceeds?.currency)
+    ) {
+      throw new ApiError("Inconsistent shortProceeds outcome", "internal");
+    }
+  }
   return {
     id: asString(pick(o, "id", "Id", "ID")),
     account: asString(pick(o, "account", "Account")),
     at: asString(pick(o, "at", "At")),
     principal: asString(pick(o, "principal", "Principal")) || undefined,
-    source: asSource(pick(o, "source", "Source")),
-    asset: asString(
-      pick(
-        isObject(pick(o, "request", "Request"))
-          ? (pick(o, "request", "Request") as Record<string, unknown>)
-          : {},
-        "asset",
-        "Asset",
-      ),
-    ),
-    status: asAdjustmentStatus(pick(o, "status", "Status")),
-    request: normalizeAdjustmentRequest(pick(o, "request", "Request")),
-    accepted: normalizeAdjustmentAccepted(
-      pick(outcome, "accepted", "Accepted"),
-    ),
-    rejected: normalizeAdjustmentRejected(
-      pick(outcome, "rejected", "Rejected"),
-    ),
+    source,
+    asset: request.asset,
+    status,
+    request,
+    accepted,
+    rejected,
   };
 }
 
@@ -923,6 +991,25 @@ function normalizeSpotFundsPnlBoundsLimit(v: unknown): SpotFundsPnlBoundsLimit {
   };
 }
 
+/** Both ceilings of a position barrier; the server sends an unset one empty
+ *  and never leaves both unset. */
+function requirePositionCeilings(v: Json): PolicyPositionValues {
+  const maxPosition = requireStringField(v, "Position ceiling", "maxPosition");
+  const maxShort = requireStringField(v, "Short position ceiling", "maxShort");
+  if (maxPosition === "" && maxShort === "") {
+    throw new ApiError(
+      "Position limit has neither ceiling in the API response",
+      "internal",
+    );
+  }
+  return { maxPosition, maxShort };
+}
+
+/** The form fields of both position ceilings. */
+function positionValues(v: PolicyPositionValues): Limit["values"] {
+  return { max_position: v.maxPosition, max_short: v.maxShort };
+}
+
 function normalizePositionLimit(v: unknown): PositionLimit {
   if (!isObject(v)) {
     throw new ApiError(
@@ -935,7 +1022,7 @@ function normalizePositionLimit(v: unknown): PositionLimit {
     scope: requireStringField(v, "Position limit scope", "scope"),
     account: requireStringField(v, "Position limit account", "account"),
     asset: requireStringField(v, "Position limit asset", "asset"),
-    maxPosition: requireStringField(v, "Position ceiling", "maxPosition"),
+    ...requirePositionCeilings(v),
   };
 }
 
@@ -1011,7 +1098,7 @@ function flattenAccountLimits(v: AccountLimits): Limit[] {
       account: limit.account,
       accountGroup: "",
       asset: limit.asset,
-      values: { max_position: limit.maxPosition },
+      values: positionValues(limit),
     })),
     ...SPOT_FUNDS_PNL_POLICY_IDS.flatMap((policy) =>
       v[SPOT_FUNDS_PNL_POLICIES[policy].listKey].map((limit) => ({
@@ -1129,13 +1216,7 @@ function normalizePolicy(v: unknown): Policy {
   }
   const position = pick(values, "position");
   if (isObject(position)) {
-    policy.values.position = {
-      maxPosition: requireStringField(
-        position,
-        "Position ceiling",
-        "maxPosition",
-      ),
-    };
+    policy.values.position = requirePositionCeilings(position);
   }
   const spotFundsPnlBounds = pick(
     values,
@@ -1214,7 +1295,7 @@ function policyToLimit(policy: Policy): Limit {
           "internal",
         );
       }
-      return { ...base, values: { max_position: position.maxPosition } };
+      return { ...base, values: positionValues(position) };
     }
     case "spot_funds_pnl_bounds_kill_switch":
     case "spot_funds_unrealized_pnl_bounds_kill_switch":
@@ -1405,7 +1486,8 @@ function limitEndpointBody(
           scope: limit.scope,
           account: limit.account,
           asset: limit.asset,
-          maxPosition: limit.values.max_position,
+          maxPosition: limit.values.max_position ?? "",
+          maxShort: limit.values.max_short ?? "",
           mode: limit.mode,
         },
       };
@@ -3849,6 +3931,7 @@ async function fetchBalances(
 }
 
 export interface AdjustmentBody {
+  shortProceeds?: AdjustmentRequest["shortProceeds"];
   id?: string;
   type: AdjustmentType;
   asset: string;
@@ -3905,7 +3988,11 @@ async function createAdjustment(
     return null;
   }
   const o = isObject(v) ? v : {};
-  return normalizeAdjustment(pick(o, "adjustment", "Adjustment"));
+  const result = normalizeAdjustment(pick(o, "adjustment", "Adjustment"));
+  if (!hasAdjustmentDecision(result)) {
+    throw new ApiError("Invalid adjustment decision", "internal");
+  }
+  return result;
 }
 
 export interface AdjustmentsFilter {

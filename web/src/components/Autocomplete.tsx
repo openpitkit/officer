@@ -40,6 +40,8 @@ export interface AutocompleteProps extends Omit<
   "onChange"
 > {
   trim: boolean;
+  /** Keep typed text on Enter unless the operator highlighted a suggestion. */
+  explicitSelection?: boolean;
   /** The current typed value (controlled). */
   value: string;
   /** Called on every keystroke and when a suggestion is selected. */
@@ -97,6 +99,7 @@ const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
       trim,
       onChange,
       onSuggestionSelect,
+      explicitSelection,
       suggestions,
       maxSuggestions = AUTOCOMPLETE_SUGGESTION_LIMIT,
       className,
@@ -181,7 +184,10 @@ const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
           if (activeIndex >= 0 && activeIndex < filtered.length) {
             e.preventDefault();
             select(filtered[activeIndex]);
-            forwardEnterAfterSelection(e);
+            if (!explicitSelection) forwardEnterAfterSelection(e);
+          } else if (explicitSelection) {
+            e.preventDefault();
+            setOpen(false);
           } else {
             const first = filtered[0];
             if (first !== undefined) {

@@ -21,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -527,6 +528,44 @@ func TestDeleteAssetForceFailureKeepsStoreAndOldEngine(t *testing.T) {
 				t.Fatalf("new engine after failed delete still running: %p", next)
 			}
 		})
+	}
+}
+
+func TestDeleteProceedsCurrencyBeforeBuild(t *testing.T) {
+	ctx := t.Context()
+	n := newAssetDeleteTestNode(t, newFakeEngine())
+	if _, err := n.CreateAsset(ctx, NewMutationKey(), domain.Asset{Code: "C"}, testCaller); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	n.build = func(engine.Snapshot) (engine.Engine, error) {
+		calls++
+		return nil, errors.New("unexpected build")
+	}
+	for i, code := range []domain.AccountID{"archived", "active"} {
+		account := domain.Account{Code: code, Archived: i == 0}
+		if i == 1 {
+			account.Currency = "C"
+		}
+		if _, err := n.realm.CreateAccount(ctx, account); err != nil {
+			t.Fatal(err)
+		}
+		if err := n.realm.UpsertBalance(ctx, domain.Balance{Account: code, Asset: "C", Available: "-1", Held: "0", Incoming: "0",
+			ShortProceeds: []domain.ShortProceeds{{Currency: "C", Amount: "2"}}}); err != nil {
+			t.Fatal(err)
+		}
+		want := []domain.DependentCount{{Kind: "balance_short_proceeds", Count: i + 1}}
+		if i == 1 {
+			want = append([]domain.DependentCount{{Kind: "account_currency", Count: 1}}, want...)
+		}
+		err := n.DeleteAsset(ctx, NewMutationKey(), "C", true, testCaller)
+		var deps domain.HasDependentsError
+		if !errors.As(err, &deps) || !slices.Equal(deps.Dependents, want) || calls != 0 {
+			t.Fatalf("want %v before build, got %v calls=%d err=%v", want, deps.Dependents, calls, err)
+		}
+		if err := n.DeleteAsset(ctx, NewMutationKey(), "C", true, agentCaller); !errors.Is(err, domain.ErrLoosening) {
+			t.Fatalf("tighten-only force: %v", err)
+		}
 	}
 }
 

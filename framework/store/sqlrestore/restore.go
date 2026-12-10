@@ -33,6 +33,15 @@ type Connector = relational.Connector
 
 // Apply validates the target and restores its selected sections. The caller
 // commits on success and rolls back on error.
+//
+// Apply requires opts.CheckBalanceSeed (backup.BalanceSeedCheck) when it
+// writes balances or changes account status. The check runs synchronously
+// inside tx, which holds SQLite's single connection. The check must use
+// only its arguments and must never call the store or a running engine.
+// SDK refusal is a validation error. A missing or failed check is internal.
+// A direct online restore changing active short-sale proceeds also
+// requires the check for every remaining active balance, even untouched
+// ones. Status changes require the check even for an empty set.
 func Apply(ctx context.Context, tx Tx, plan backup.RestorePlan, opts backup.RestoreOptions, connector Connector) (backup.RestoreSummary, error) {
 	return relational.Apply(ctx, tx, plan, opts, connector)
 }

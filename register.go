@@ -191,7 +191,7 @@ func Register(b *frameworkapp.Builder, cfg Config) error {
 			domain.DefaultRealm,
 			st,
 			engine.NewOpenPitEngineBuildFunc(),
-			fatalHook, options...,
+			fatalHook, append(options, node.WithBalanceSeedCheck(engine.CheckBalanceSeed))...,
 		)
 	})
 	b.AddNodeHook(func(ctx context.Context, st store.Store, n node.Node) error {

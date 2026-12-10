@@ -37,53 +37,40 @@ import (
 	"go.openpit.dev/officer/internal/store/relational"
 )
 
-// balanceFrom is the shared source block for balance reads. The JOINs surface
-// the account and asset as their codes so the surrogate ids never leave the
-// store, and reach the three tiers of the account's currency cascade (account,
-// its group, the reserved default group) that denominate the row's realized
-// P&L and average entry price. It is shared by the projection and the count so
-// the two always filter over the same rows.
-const balanceFrom = `
-FROM balance b
-JOIN account a   ON a.id  = b.account_id
-LEFT JOIN account_group g ON g.id = a.group_id
-JOIN asset   ast ON ast.id = b.asset_id
-LEFT JOIN asset ac ON ac.id = a.currency_asset_id
-LEFT JOIN asset gc ON gc.id = g.currency_asset_id
-LEFT JOIN account_group dg ON dg.code = ''
-LEFT JOIN asset dc ON dc.id = dg.currency_asset_id`
+const balanceSelect = relational.BalanceSelect
+const balanceAccountCurrency = relational.BalanceAccountCurrency
 
-// balanceAccountCurrency resolves the account currency cascade in SQL, mirroring
-// domain.ResolveCurrencyCascade: the first tier with a currency wins, and no
-// tier set yields the empty string. Rows are compared on this expression rather
-// than on the account tier alone, so an inherited currency denominates its rows
-// exactly as a directly assigned one does.
-const balanceAccountCurrency = `COALESCE(NULLIF(ac.code, ''), ` +
-	`NULLIF(gc.code, ''), NULLIF(dc.code, ''), '')`
+const upsertBalanceSQL = `
+INSERT INTO balance
+ (account_id, asset_id, available, held,
+  incoming, realized_pnl, realized_pnl_halt_reason, average_entry_price, updated_at)
+ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+ ON CONFLICT(account_id, asset_id) DO UPDATE SET
+  available = excluded.available,
+  held = excluded.held,
+  incoming = excluded.incoming,
+  realized_pnl = excluded.realized_pnl,
+  realized_pnl_halt_reason = excluded.realized_pnl_halt_reason,
+  average_entry_price = excluded.average_entry_price,
+  updated_at = excluded.updated_at`
 
-// balanceSelect is the shared projection for balance reads.
-const balanceSelect = `
-SELECT a.code, ast.code,
-       b.available, b.held, b.incoming, b.realized_pnl,
-       b.realized_pnl_halt_reason, b.average_entry_price, b.updated_at,
-       ` + balanceAccountCurrency + balanceFrom
-
-// UpsertBalance inserts or replaces the balance snapshot for the
-// (account, asset) named by balance. The caller supplies all amount fields
-// including realized_pnl as an absolute value (snapshot semantics). The
-// settlement path (settleBalanceTx) persists the engine absolute in its own tx;
-// it uses INSERT OR REPLACE directly, keeping the two paths consistent.
-// AccountCurrency is a read-only projection and is ignored on writes.
-func (r *realmStore) UpsertBalance(ctx context.Context, balance domain.Balance) error {
+// UpsertBalance writes a full snapshot with ON CONFLICT DO UPDATE,
+// replacing the entire proceeds set. AccountCurrency is read-only.
+func (r *realmStore) UpsertBalance(ctx context.Context, balance domain.Balance) (err error) {
 	db, err := r.db()
 	if err != nil {
 		return err
 	}
-	accountID, err := relational.ResolveAccountID(ctx, db, balance.Account)
+	tx, err := beginTx(ctx, db, nil)
+	if err != nil {
+		return fmt.Errorf("store: begin balance upsert: %w", err)
+	}
+	defer rollbackTransaction(ctx, &err, tx)
+	accountID, err := relational.ResolveAccountID(ctx, tx, balance.Account)
 	if err != nil {
 		return err
 	}
-	assetID, err := relational.ResolveAssetID(ctx, db, balance.Asset)
+	assetID, err := relational.ResolveAssetID(ctx, tx, balance.Asset)
 	if err != nil {
 		return err
 	}
@@ -91,12 +78,9 @@ func (r *realmStore) UpsertBalance(ctx context.Context, balance domain.Balance) 
 	if updatedAt.IsZero() {
 		updatedAt = time.Now().UTC()
 	}
-	_, err = db.ExecContext(
+	_, err = tx.ExecContext(
 		ctx,
-		`INSERT OR REPLACE INTO balance
-		 (account_id, asset_id, available, held,
-		  incoming, realized_pnl, realized_pnl_halt_reason, average_entry_price, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		upsertBalanceSQL,
 		accountID, assetID,
 		relational.SettleOrZero(balance.Available),
 		relational.SettleOrZero(balance.Held),
@@ -109,7 +93,10 @@ func (r *realmStore) UpsertBalance(ctx context.Context, balance domain.Balance) 
 	if err != nil {
 		return fmt.Errorf("store: upsert balance: %w", err)
 	}
-	return nil
+	if err := relational.ReplaceShortProceeds(ctx, tx, accountID, assetID, balance.ShortProceeds); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // GetBalance returns the balance for (account, asset). The bool is false when
@@ -117,24 +104,29 @@ func (r *realmStore) UpsertBalance(ctx context.Context, balance domain.Balance) 
 // method - there simply is no row to return.
 func (r *realmStore) GetBalance(
 	ctx context.Context, account domain.AccountID, asset string,
-) (domain.Balance, bool, error) {
-	db, err := r.db()
+) (value domain.Balance, found bool, resultErr error) {
+	tx, err := r.beginReadTx(ctx, "balance")
 	if err != nil {
 		return domain.Balance{}, false, err
 	}
-	row := db.QueryRowContext(
-		ctx,
-		balanceSelect+` WHERE a.code = ? AND ast.code = ?`,
-		account.String(), asset,
-	)
-	b, err := scanBalanceRow(row)
+	defer rollbackTransaction(ctx, &resultErr, tx)
+	const where = " WHERE a.code = ? AND ast.code = ?"
+	args := []any{account.String(), asset}
+	b, err := relational.ScanBalanceRow(tx.QueryRowContext(ctx, balanceSelect+where, args...))
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Balance{}, false, nil
 	}
 	if err != nil {
 		return domain.Balance{}, false, fmt.Errorf("store: get balance: %w", err)
 	}
-	return b, true, nil
+	page := []fwstore.BalanceListRow{{Balance: b}}
+	if err := relational.ReadShortProceeds(ctx, tx, page, where, args); err != nil {
+		return domain.Balance{}, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.Balance{}, false, fmt.Errorf("store: finish balance read: %w", err)
+	}
+	return page[0].Balance, true, nil
 }
 
 // ListBalances returns balance rows matching the non-empty filter fields. A
@@ -217,6 +209,13 @@ func (r *realmStore) ListAccountsBlockingCurrencyChange(
         kind = 'balance_pnl_halt' OR value COLLATE DECIMAL <> '0'
     )
     UNION ALL
+    SELECT a.code, 'short_proceeds', ast.code, p.amount,
+           '', '', '', '', '', '', c.code, '', ''
+    FROM candidates a
+    JOIN balance_short_proceeds p ON p.account_id = a.id
+    JOIN asset ast ON ast.id = p.asset_id
+    JOIN asset c ON c.id = p.currency_asset_id
+    UNION ALL
     SELECT code, 'account_pnl', '', pnl, '', '', '', '', '', '', '', '', ''
     FROM candidates
     WHERE pnl IS NOT NULL AND pnl <> '' AND pnl COLLATE DECIMAL <> '0'
@@ -245,7 +244,7 @@ func (r *realmStore) ListAccountsBlockingCurrencyChange(
     WHERE l.lower_bound <> '' OR l.upper_bound <> ''
 )
 SELECT * FROM reasons
-ORDER BY account, kind, asset, order_id, scope, group_code, axis, mode`
+ORDER BY account, kind, asset, order_id, scope, group_code, axis, mode, currency`
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("store: list currency change blockers: %w", err)
@@ -296,34 +295,21 @@ func (r *realmStore) ListBalanceRows(
 		return fwstore.BalanceListPage{}, err
 	}
 	defer rollbackTransaction(ctx, &resultErr, tx)
-	countQuery := `SELECT COUNT(*)` + balanceFrom + where
+	countQuery := `SELECT COUNT(*)` + relational.BalanceFrom + where
 	var total int
 	if err := tx.QueryRowContext(ctx, countQuery, args...).Scan(&total); err != nil {
 		return fwstore.BalanceListPage{}, fmt.Errorf("store: count balance rows: %w", err)
 	}
 
 	queryArgs := append([]any{}, args...)
-	query := balanceSelect + where + orderBy
+	suffix := where + orderBy
 	if filter.Page.Limit > 0 {
-		query += ` LIMIT ? OFFSET ?`
+		suffix += ` LIMIT ? OFFSET ?`
 		queryArgs = append(queryArgs, filter.Page.Limit, max(filter.Page.Offset, 0))
 	}
-	rows, err := tx.QueryContext(ctx, query, queryArgs...)
+	result, err := relational.ReadBalanceRows(ctx, tx, suffix, queryArgs, where == "" && filter.Page.Limit <= 0)
 	if err != nil {
-		return fwstore.BalanceListPage{}, fmt.Errorf("store: list balance rows: %w", err)
-	}
-	defer func() { resultErr = errors.Join(resultErr, rows.Close()) }()
-
-	result := make([]fwstore.BalanceListRow, 0)
-	for rows.Next() {
-		b, err := scanBalance(rows)
-		if err != nil {
-			return fwstore.BalanceListPage{}, err
-		}
-		result = append(result, fwstore.BalanceListRow{Balance: b})
-	}
-	if err := rows.Err(); err != nil {
-		return fwstore.BalanceListPage{}, fmt.Errorf("store: iterate balance rows: %w", err)
+		return fwstore.BalanceListPage{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return fwstore.BalanceListPage{}, fmt.Errorf("store: finish balance read: %w", err)
@@ -418,59 +404,4 @@ func (r *realmStore) DeleteBalance(
 		return fmt.Errorf("store: delete balance: %w", err)
 	}
 	return notFoundIfNoRows(res, "balance", account.String()+"/"+asset)
-}
-
-// --- Balance scan helpers ----------------------------------------------------
-
-func scanBalance(rows *sql.Rows) (domain.Balance, error) {
-	var b domain.Balance
-	if err := scanBalanceInto(rows.Scan, &b); err != nil {
-		return domain.Balance{}, fmt.Errorf("store: scan balance: %w", err)
-	}
-	return b, nil
-}
-
-func scanBalanceRow(row *sql.Row) (domain.Balance, error) {
-	var b domain.Balance
-	if err := scanBalanceInto(row.Scan, &b); err != nil {
-		return domain.Balance{}, err
-	}
-	return b, nil
-}
-
-// scanBalanceInto scans one balance projection into b. Amounts are exact text
-// decimals; updated_at is fixed-width UTC text. The three currency tiers are
-// resolved into the single effective account currency that denominates the
-// row's realized P&L and average entry price.
-func scanBalanceInto(scan func(...any) error, b *domain.Balance) error {
-	var (
-		accountCode, assetCode                          string
-		available, held, incoming                       string
-		realizedPnl                                     sql.NullString
-		realizedPnlHaltReason, avgEntryPrice, updatedAt string
-		accountCurrency                                 string
-	)
-	if err := scan(
-		&accountCode, &assetCode,
-		&available, &held, &incoming, &realizedPnl, &realizedPnlHaltReason,
-		&avgEntryPrice, &updatedAt,
-		&accountCurrency,
-	); err != nil {
-		return err
-	}
-	t, err := time.Parse(time.RFC3339Nano, updatedAt)
-	if err != nil {
-		return fmt.Errorf("store: parse balance updated_at %q: %w", updatedAt, err)
-	}
-	b.Account = domain.AccountID(accountCode)
-	b.Asset = assetCode
-	b.Available = available
-	b.Held = held
-	b.Incoming = incoming
-	b.RealizedPnl = realizedPnl.String
-	b.RealizedPnlHaltReason = domain.PnlHaltReason(realizedPnlHaltReason)
-	b.AverageEntryPrice = avgEntryPrice
-	b.AccountCurrency = accountCurrency
-	b.UpdatedAt = t
-	return nil
 }

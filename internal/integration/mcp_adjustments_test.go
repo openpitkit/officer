@@ -106,7 +106,7 @@ const (
 		`"request":{"balance":{"mode":"absolute","value":"7"},"type":"correction","asset":"EUR"},`
 	storedAdjustmentTail   = `"account":"desk-2","principal":"operator","source":"mcp",`
 	acceptedAdjustmentBody = storedAdjustmentHead +
-		`"outcome":{"accepted":{"balanceDelta":"2","balanceResult":"7","heldDelta":"0",` +
+		`"outcome":{"accepted":{"shortProceeds":[],"balanceDelta":"2","balanceResult":"7","heldDelta":"0",` +
 		`"heldResult":"0","incomingDelta":"0","incomingResult":"0",` +
 		`"realizedPnlResult":{"delta":"","result":""}}},` +
 		storedAdjustmentTail + `"status":"accepted"}}`

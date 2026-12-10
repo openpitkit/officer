@@ -38,7 +38,7 @@ rules:
                       func ($RECV $TYPE) $FUNC(...) $RET { ... }
               - metavariable-regex:
                   metavariable: $FUNC
-                  regex: '^(?:scan|decode)'
+                  regex: '^(?:[sS]can|[dD]ecode)'
               - pattern-either: &invalid
                   - pattern: errors.Join(..., domain.ErrInvalid, ...)
                   - pattern: fmt.Errorf(..., domain.ErrInvalid, ...)
@@ -88,6 +88,8 @@ rules:
     paths:
       include:
         - "/internal/store/sqlite/**"
+        - "/internal/store/relational/balances.go"
+        - "/internal/store/relational/limits.go"
       exclude:
         - "**/*_test.go"
         - "/checks/semgrep/testdata/**"

@@ -25,6 +25,7 @@ import (
 	"testing"
 
 	"go.openpit.dev/officer/framework/backup"
+	httpx "go.openpit.dev/officer/framework/web/httpapi"
 )
 
 const (
@@ -49,6 +50,55 @@ func TestOpenAPIBackupDataContract(t *testing.T) {
 	}
 }
 
+func TestOpenAPIBalanceContract(t *testing.T) {
+	spec := string(openapiSpec)
+	for name, value := range map[string]any{"Balance": httpx.BalanceDTO{}, "ShortProceeds": httpx.ShortProceedsDTO{}} {
+		wantRequired, wantProperties := jsonMembers(reflect.TypeOf(value))
+		required, properties := openAPISchemaMembers(t, spec, name)
+		if !reflect.DeepEqual(required, wantRequired) || !reflect.DeepEqual(properties, wantProperties) {
+			t.Fatalf("%s required=%v properties=%v want %v %v", name, required, properties, wantRequired, wantProperties)
+		}
+	}
+	schemas, ok := openAPIComponents(strings.Split(spec, "\n"), "schemas")
+	if !ok {
+		t.Fatal("missing OpenAPI schemas")
+	}
+	balance := openAPIFields(t, "Balance", schemas["Balance"])
+	fields := openAPIFields(t, "Balance.properties", balance["properties"])
+	bucket := openAPIFields(t, "shortProceeds", fields["shortProceeds"])
+	element := openAPIFields(t, "ShortProceeds", schemas["ShortProceeds"])
+	members := openAPIFields(t, "ShortProceeds.properties", element["properties"])
+	if strings.TrimSpace(bucket["type"]) != "type: array" ||
+		!strings.Contains(bucket["items"], `$ref: "#/components/schemas/ShortProceeds"`) ||
+		!strings.Contains(members["currency"], "type: string") || !strings.Contains(members["amount"], "type: string") {
+		t.Fatal("expected an array of ShortProceeds with string currency and amount")
+	}
+}
+
+func TestOpenAPIAdjustmentProceeds(t *testing.T) {
+	schemas, ok := openAPIComponents(strings.Split(string(openapiSpec), "\n"), "schemas")
+	if !ok {
+		t.Fatal("missing OpenAPI schemas")
+	}
+	properties := func(name string) map[string]string {
+		t.Helper()
+		schema := openAPIFields(t, name, schemas[name])
+		return openAPIFields(t, name+".properties", schema["properties"])
+	}
+	input := openAPIFields(t, "ShortProceedsAdjustment", schemas["ShortProceedsAdjustment"])
+	if strings.TrimSpace(input["type"]) != `type: [object, "null"]` ||
+		!strings.Contains(properties("AdjustmentRequest")["shortProceeds"], `$ref: "#/components/schemas/ShortProceedsAdjustment"`) {
+		t.Fatal("shortProceeds input must accept null")
+	}
+	request := openAPIFields(t, "Adjustment.request", properties("Adjustment")["request"])
+	echo := openAPIFields(t, "Adjustment.request.properties", request["properties"])
+	proceeds := openAPIFields(t, "Adjustment.request.shortProceeds", echo["shortProceeds"])
+	if strings.TrimSpace(request["$ref"]) != `$ref: "#/components/schemas/AdjustmentRequest"` ||
+		strings.TrimSpace(proceeds["type"]) != "type: object" {
+		t.Fatal("echoed shortProceeds must be an object when present")
+	}
+}
+
 func TestOpenAPIAssetRegistration(t *testing.T) {
 	spec := string(openapiSpec)
 	params, ok := openAPIComponents(strings.Split(spec, "\n"), "parameters")
@@ -65,6 +115,12 @@ func TestOpenAPIAssetRegistration(t *testing.T) {
 		"PUT /trading/connections/{id}/instruments":   "AssetMissingOrNotFoundError",
 	}
 	responses, _ := openAPIComponents(strings.Split(spec, "\n"), "responses")
+	for _, description := range []string{params["MissingAsset"], responses["WriteIdentityMissingError"]} {
+		if !strings.Contains(description, "For applyAdjustment only") ||
+			!strings.Contains(description, "shortProceeds currency") || !strings.Contains(description, "even with create") {
+			t.Fatalf("missing proceeds registration exception: %s", description)
+		}
+	}
 	for _, op := range openAPIOperations(spec) {
 		key := op.Method + " " + op.Path
 		response, required := want[key]
@@ -123,6 +179,41 @@ func TestOpenAPIArchivedConflicts(t *testing.T) {
 		path := "/limits/spot-funds-" + axis + "pnl-bounds"
 		check("POST "+path, "LimitExistsOrPnlBoundCurrencyMismatchError", "`limit_exists`", "pnl_bound_currency_mismatch")
 		check("PUT "+path, "PnlBoundCurrencyMismatchError", "pnl_bound_currency_mismatch")
+	}
+}
+
+// One PositionLimit schema serves the request, the write answer and the list
+// items; both ceilings are required as an unset one is the empty string.
+func TestOpenAPIPositionCeilingsContract(t *testing.T) {
+	lines := strings.Split(string(openapiSpec), "\n")
+	schemas, ok := openAPIComponents(lines, "schemas")
+	if !ok {
+		t.Fatal("OpenAPI schemas are missing")
+	}
+	requests, ok := openAPIComponents(lines, "requestBodies")
+	if !ok {
+		t.Fatal("OpenAPI request bodies are missing")
+	}
+	responses, ok := openAPIComponents(lines, "responses")
+	if !ok {
+		t.Fatal("OpenAPI responses are missing")
+	}
+	const ref = `"#/components/schemas/PositionLimit"`
+	for _, tc := range []struct{ name, body, declaration string }{
+		{"required ceilings", schemas["PositionLimit"], "required: [scope, asset, maxPosition, maxShort]"},
+		{"long ceiling", schemas["PositionLimit"], "\n        maxPosition:\n"},
+		{"short ceiling", schemas["PositionLimit"], "\n        maxShort:\n"},
+		{"list ceilings", schemas["Policy"], "required: [maxPosition, maxShort]"},
+		{"list short ceiling", schemas["Policy"], "\n                maxShort:\n"},
+		{"request", requests["PositionLimitWrite"], ref},
+		{"write answer", responses["PositionLimitWriteResult"], ref},
+		{"account limits", schemas["AccountLimits"], ref},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if !strings.Contains(tc.body, tc.declaration) {
+				t.Fatalf("missing declaration %q", tc.declaration)
+			}
+		})
 	}
 }
 

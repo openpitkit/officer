@@ -23,7 +23,7 @@
     "modes": {
       "enforce": {
         "title": "Verificar fundos",
-        "description": "Uma ordem que exige mais fundos do que a conta possui é rejeitada. Ao voltar para este modo, os saldos são mantidos como estão, inclusive os negativos, e as ordens que exigem fundos contra eles são rejeitadas."
+        "description": "Uma ordem que exige mais fundos do que a conta possui é rejeitada. Se um ativo tem “Posição vendida máx.”, a venda é limitada por esse valor, e não pela quantidade detida. A recompra da parte de uma posição vendida que o saldo a receber positivo do ativo, geralmente de compras abertas, ainda não cobre não é rejeitada por falta de fundos; apenas o restante exige fundos. Uma ordem de recompra aberta retém seu custo integral, e a receita de vendas a descoberto só é liberada quando ela é executada, de modo que os recursos disponíveis podem ficar negativos nesse intervalo, mesmo com uma recompra lucrativa, e continuar negativos após uma recompra com prejuízo. Enquanto os recursos disponíveis estiverem negativos, uma venda que abra ou aumente uma posição vendida nessa moeda é rejeitada. Ao voltar para este modo, os saldos são mantidos como estão, inclusive os negativos, e as ordens que exigem fundos contra eles são rejeitadas."
       },
       "review_with_hold": {
         "title": "Revisão com retenção",
@@ -35,7 +35,7 @@
       },
       "track_only": {
         "title": "Contabilidade sem bloqueios",
-        "description": "As ordens são aceitas a partir de zero e contabilizadas; apenas a rejeição por fundos insuficientes deixa de valer. Os saldos e as posições podem ficar negativos. A contabilidade e todas as políticas que você definir - pisos e tetos de P&L, frequência e tamanho de ordem - continuam funcionando e continuam interrompendo a negociação. A contabilidade começa em zero - apenas as ordens que passam pelo Officer contam; as posições da plataforma não são importadas."
+        "description": "As ordens são aceitas a partir de zero e contabilizadas; apenas as rejeições por fundos insuficientes e as de vendas a descoberto com recursos disponíveis negativos deixam de valer. Os saldos e as posições podem ficar negativos. A receita de vendas a descoberto fica separada dos recursos disponíveis. A contabilidade e todas as políticas que você definir - pisos e tetos de P&L, frequência, tamanho de ordem e posição - continuam funcionando e continuam interrompendo a negociação. A contabilidade começa em zero - apenas as ordens que passam pelo Officer contam; as posições da plataforma não são importadas."
       }
     },
     "loadError": "Não foi possível carregar o modo de limites de Spot Funds",

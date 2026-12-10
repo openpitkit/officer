@@ -72,7 +72,7 @@ const (
 		"inherits its group's, then the default group's, and tracks no realized " +
 		"P&L when no tier is set. A change of the account's effective currency " +
 		"is refused with currency_change_blocked while the account holds any " +
-		"non-zero balance, position, cost-basis or P&L value, a P&L halt or an " +
+		"non-zero balance, position, cost-basis, short-sale proceeds or P&L value, a P&L halt or an " +
 		"active order, or while a Spot Funds P&L bound applies to it. Mutates " +
 		"Officer control-plane config; protected and disabled by default."
 )

@@ -63,11 +63,11 @@ func TestLocalNode_OrderSizeModeKeyLifecycle(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				gotMap, err := limitMap(got)
+				gotMap, err := domain.LimitMap(got)
 				if err != nil {
 					t.Fatal(err)
 				}
-				wantMap, err := limitMap(want)
+				wantMap, err := domain.LimitMap(want)
 				if err != nil {
 					t.Fatal(err)
 				}

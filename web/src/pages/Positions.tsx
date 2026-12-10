@@ -15,10 +15,13 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import { errMessage, mutationErrorMessage } from "@/lib/mutationError";
 import { useLinkFilters, type LinkFilters } from "@/lib/linkFilters";
 import { ClearSortButton } from "@/components/ClearSortButton";
 import {
+  useCallback,
   useEffect,
+  useLayoutEffect,
   useId,
   useMemo,
   useRef,
@@ -44,6 +47,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   ActionButton,
   ApiError,
+  AssetCodeField,
   AutocompleteFilterField,
   AUTOCOMPLETE_SUGGESTION_LIMIT,
   CloneButton,
@@ -70,6 +74,7 @@ import {
   type MissingAccountPolicy,
   type MissingAssetPolicy,
 } from "@/framework";
+import { hasAdjustmentDecision } from "@/framework/api/officerApi";
 import { codeLabel, sourceLabel } from "@/i18n/codeLabel";
 import { formatDate, formatDecimal, formatTime } from "@/i18n/format";
 import type {
@@ -163,13 +168,6 @@ import { cn } from "@/lib/utils";
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-function errMessage(err: unknown): string {
-  if (err instanceof ApiError) {
-    return err.message;
-  }
-  return err instanceof Error ? err.message : String(err);
-}
 
 function positionsFilterHref({
   tab,
@@ -360,6 +358,11 @@ function adjustmentCsvRow(adj: Adjustment): string[] {
     adj.rejected?.code ?? "",
     adj.rejected?.reason ?? "",
     adj.rejected?.details ?? "",
+    adj.request.shortProceeds?.currency ?? "",
+    adj.request.shortProceeds?.amount.mode ?? "",
+    adj.request.shortProceeds?.amount.value ?? "",
+    adj.accepted?.shortProceeds[0]?.delta ?? "",
+    adj.accepted?.shortProceeds[0]?.result ?? "",
   ];
 }
 
@@ -510,21 +513,6 @@ function outcomeAmountText(
     return result || "-";
   }
   return `Δ${delta} → ${result}`;
-}
-
-function adjustmentResultParts(
-  result: Exclude<
-    NonNullable<Adjustment["accepted"]>["realizedPnlResult"],
-    undefined
-  >,
-): {
-  delta: string;
-  result: string;
-} {
-  if (typeof result === "string") {
-    return { delta: "", result };
-  }
-  return result;
 }
 
 function pnlHaltText(t: TFunction, reason: string): string | null {
@@ -971,7 +959,7 @@ function PositionRangeFilter({
 /** The balance table's column count: the account column shows only while
  *  accounts are shown, the adjustment column only when adjusting is allowed. */
 function balanceTableCols(canAdjust: boolean): number {
-  return (accountScope().showsAccounts ? 9 : 8) + (canAdjust ? 1 : 0);
+  return (accountScope().showsAccounts ? 10 : 9) + (canAdjust ? 1 : 0);
 }
 const DRAFT_ADJUSTMENT_KEY = "__draft__";
 
@@ -1211,7 +1199,97 @@ function RealizedPnlIntentRow({
   );
 }
 
+type ProceedsDraft = AmountFieldState & { currency: string };
+
+function proceedsDraft(
+  seed?: Adjustment["request"]["shortProceeds"],
+): ProceedsDraft {
+  return seed
+    ? { ...seed.amount, enabled: true, currency: seed.currency }
+    : { ...emptyAmount(), currency: "" };
+}
+
+function proceedsIntent(field: ProceedsDraft) {
+  if (!field.enabled || !hasValue(field.value)) return {};
+  if (!hasValue(field.currency))
+    return { error: "panel.currencyRequired" as const };
+  if (!isDecimal(field.value))
+    return { error: "panel.invalidDecimal" as const };
+  return {
+    pair: {
+      currency: field.currency,
+      amount: { mode: field.mode, value: field.value },
+    },
+  };
+}
+
+function ShortProceedsIntentRow({
+  balance,
+  asset,
+  field,
+  disabled,
+  onChange,
+  onSubmit,
+  intent,
+}: {
+  balance?: Balance;
+  asset: string;
+  field: ProceedsDraft;
+  disabled: boolean;
+  onChange: (value: ProceedsDraft) => void;
+  onSubmit: () => void;
+  intent: ReturnType<typeof proceedsIntent>;
+}) {
+  const { t } = useTranslation("positions");
+  const currency = field.currency;
+  const current = balance ? (
+    currency ? (
+      <DenominatedAmount
+        value={
+          balance.shortProceeds.find((p) => p.currency === currency)?.amount ??
+          "0"
+        }
+        currency={currency}
+      />
+    ) : (
+      "-"
+    )
+  ) : (
+    t("panel.unknown")
+  );
+  return (
+    <AmountIntentRow
+      id="proceeds"
+      label={t("balances.columns.shortProceeds")}
+      current={undefined}
+      field={field}
+      disabled={disabled}
+      onChange={(next) => onChange({ ...field, ...next })}
+      onSubmit={onSubmit}
+      proceeds={{
+        current,
+        currency: (
+          <AssetCodeField
+            id="adjust-proceeds-currency"
+            trim
+            explicitSelection
+            placeholderLabel
+            label={t("panel.proceedsCurrency")}
+            exclude={asset}
+            disabled={disabled}
+            value={field.currency}
+            onChange={(currency) => onChange({ ...field, currency })}
+          />
+        ),
+        error: intent.error && t(intent.error),
+        active: !!intent.pair,
+      }}
+    />
+  );
+}
+
 function AmountIntentRow({
+  proceeds,
   id,
   label,
   current,
@@ -1223,14 +1301,22 @@ function AmountIntentRow({
   id: string;
   label: string;
   current: string | undefined;
+  proceeds?: {
+    current: ReactNode;
+    currency: ReactNode;
+    error?: string;
+    active: boolean;
+  };
   field: AmountDraftState;
   disabled: boolean;
   onChange: (next: AmountDraftState) => void;
   onSubmit: () => void;
 }) {
   const { t } = useTranslation("positions");
-  const result = amountResult(current, field);
-  const invalid = hasValue(field.value) && result === null;
+  const result = proceeds ? null : amountResult(current, field);
+  const invalid = proceeds
+    ? !!proceeds.error
+    : hasValue(field.value) && result === null;
 
   return (
     <div className="grid gap-4 border-t border-border px-3 py-3 md:grid-cols-[minmax(8rem,1fr)_8rem_minmax(10rem,1.2fr)_minmax(8rem,1fr)] md:items-end">
@@ -1239,10 +1325,11 @@ function AmountIntentRow({
           {label}
         </p>
         <p className="nums mt-1 text-sm text-text">
-          {current ? formatDecimal(current) : "-"}
+          {proceeds ? proceeds.current : current ? formatDecimal(current) : "-"}
         </p>
       </div>
       <div className="flex flex-col gap-y-1">
+        {proceeds?.currency}
         <Label htmlFor={`adjust-${id}-mode`} className="md:hidden">
           {t("panel.columns.intent")}
         </Label>
@@ -1305,11 +1392,13 @@ function AmountIntentRow({
                 : "text-muted-lt",
           )}
         >
-          {invalid
-            ? t("panel.invalidDecimal")
-            : result
-              ? formatDecimal(result)
-              : t("panel.noChange")}
+          {proceeds
+            ? (proceeds.error ?? (proceeds.active ? "-" : t("panel.noChange")))
+            : invalid
+              ? t("panel.invalidDecimal")
+              : result
+                ? formatDecimal(result)
+                : t("panel.noChange")}
         </p>
       </div>
     </div>
@@ -1390,10 +1479,119 @@ function BoundsIntentRow({
   );
 }
 
+interface AdjustmentDecision {
+  adjustment: Adjustment;
+  account: string;
+  asset: string;
+  time: string;
+}
+
+type AdjustmentNotice = AdjustmentDecision | { warning: string };
+
 interface AdjustmentSubmission {
   busy: boolean;
   setBusy: (busy: boolean) => void;
   onDone: () => void;
+  onStart: () => void;
+  onGone: (notice: AdjustmentNotice) => void;
+}
+
+type CreateAdjustment = ReturnType<typeof useOfficerApi>["createAdjustment"];
+
+function useAdjustmentSubmission(
+  { onStart, onGone, onDone, setBusy }: AdjustmentSubmission,
+  open: boolean,
+) {
+  const { createAdjustment } = useOfficerApi();
+  const { t } = useTranslation("positions");
+  const [error, setError] = useState<string | null>(null);
+  const [outcome, setOutcome] = useState<Adjustment | null>(null);
+  // What this editor shows; the page takes it over once the editor does not.
+  const notice = useRef<AdjustmentNotice | null>(null);
+  const release = useCallback(() => {
+    if (notice.current) onGone(notice.current);
+    notice.current = null;
+  }, [onGone]);
+  // A refresh may remove the row after the response reached its editor.
+  useLayoutEffect(() => {
+    if (open) return release;
+  }, [open, release]);
+
+  const showError = useCallback(
+    (message: string | null) => {
+      if (notice.current && "warning" in notice.current) release();
+      setError(message);
+    },
+    [release],
+  );
+
+  const reset = useCallback(() => {
+    showError(null);
+    notice.current = null;
+    setOutcome(null);
+  }, [showError]);
+
+  async function send(
+    args: Parameters<CreateAdjustment>,
+    current: () => boolean,
+    ask: (error: unknown) => boolean,
+  ) {
+    const [account, body] = args;
+    const now = new Date().toISOString();
+    const sent = {
+      account,
+      asset: body.asset,
+      time: formatDate(now) + " " + formatTime(now),
+    };
+    reset();
+    onStart();
+    setBusy(true);
+    try {
+      const result = await createAdjustment(...args);
+      if (result) {
+        const expected = body.shortProceeds;
+        const returned = result.request.shortProceeds;
+        if (
+          !hasAdjustmentDecision(result) ||
+          expected?.currency !== returned?.currency ||
+          expected?.amount.mode !== returned?.amount.mode ||
+          expected?.amount.value !== returned?.amount.value ||
+          (expected &&
+            (account !== result.account || body.asset !== result.request.asset))
+        ) {
+          throw new ApiError(t("panel.mismatch"), "internal");
+        }
+        const decision = { ...sent, adjustment: result };
+        if (current()) {
+          notice.current = decision;
+          setOutcome(result);
+        } else onGone(decision);
+      }
+    } catch (err) {
+      let uncertain = false;
+      const message = mutationErrorMessage(
+        err,
+        (message) => {
+          uncertain = true;
+          return t("panel.uncertain", { ...sent, message });
+        },
+        (status) => status >= 400 && status < 500,
+      );
+      if (!uncertain) {
+        if (current() && !ask(err)) setError(message);
+        return;
+      }
+      const warning = { warning: message };
+      if (current()) {
+        notice.current = warning;
+        setError(message);
+      } else onGone(warning);
+    } finally {
+      setBusy(false);
+    }
+    onDone();
+  }
+  return { send, reset, error, setError: showError, outcome };
 }
 
 function AdjustmentPanel({
@@ -1403,7 +1601,7 @@ function AdjustmentPanel({
   accountSuggestions,
   assetSuggestions,
   lockIdentity,
-  submission: { busy, setBusy, onDone },
+  submission,
   onClose,
 }: {
   balance?: Balance;
@@ -1417,7 +1615,11 @@ function AdjustmentPanel({
 }) {
   const { t } = useTranslation("positions");
   const { t: tc } = useTranslation();
-  const { createAdjustment } = useOfficerApi();
+  const { busy } = submission;
+  const { send, reset, error, setError, outcome } = useAdjustmentSubmission(
+    submission,
+    true,
+  );
   const panelRef = useRef<HTMLDivElement>(null);
   const focusInsideRef = useRef(false);
   useEffect(() => {
@@ -1447,6 +1649,11 @@ function AdjustmentPanel({
   const [incoming, setIncoming] = useState<AmountDraftState>(emptyAmountDraft);
   const [avgPrice, setAvgPrice] = useState("");
   const [realizedPnl, setRealizedPnl] = useState("");
+  const [proceeds, setProceeds] = useState(() => ({
+    ...proceedsDraft(),
+    enabled: true,
+  }));
+  const intent = proceedsIntent(proceeds);
   const [balanceBounds, setBalanceBounds] =
     useState<BoundsDraftState>(emptyBoundsDraft);
   const [heldBounds, setHeldBounds] =
@@ -1454,8 +1661,7 @@ function AdjustmentPanel({
   const [incomingBounds, setIncomingBounds] =
     useState<BoundsDraftState>(emptyBoundsDraft);
   const [boundsOpen, setBoundsOpen] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [outcome, setOutcome] = useState<Adjustment | null>(null);
+
   const localAccountSuggestionResult = useAccountCodeSuggestions(
     account,
     !lockIdentity && showsAccounts,
@@ -1492,6 +1698,7 @@ function AdjustmentPanel({
     !hasValue(avgPrice) ||
     hasValue(realizedPnl) ||
     balance !== undefined ||
+    !!intent.pair ||
     amountFields.some(({ current, field }) => {
       const result = amountResult(current, field);
       const parsed = result === null ? null : parseDecimal(result);
@@ -1518,6 +1725,7 @@ function AdjustmentPanel({
   ).length;
   const hasChanges =
     hasAmountChange ||
+    !!intent.pair ||
     hasValue(avgPrice) ||
     hasValue(realizedPnl) ||
     hasBoundsChange;
@@ -1525,11 +1733,15 @@ function AdjustmentPanel({
     (!lockIdentity &&
       ((showsAccounts && hasValue(account)) || hasValue(asset))) ||
     type !== "" ||
+    hasValue(proceeds.currency) ||
+    hasValue(proceeds.value) ||
+    proceeds.mode !== "absolute" ||
     hasChanges;
   const canSubmit =
     trimAccount !== "" &&
     trimAsset !== "" &&
     hasChanges &&
+    !intent.error &&
     averageEntryPriceAllowed &&
     amountFieldsValid &&
     avgPriceValid &&
@@ -1546,13 +1758,13 @@ function AdjustmentPanel({
     setAvailable(emptyAmountDraft());
     setHeld(emptyAmountDraft());
     setIncoming(emptyAmountDraft());
+    setProceeds({ ...proceedsDraft(), enabled: true });
     setAvgPrice("");
     setRealizedPnl("");
     setBalanceBounds(emptyBoundsDraft());
     setHeldBounds(emptyBoundsDraft());
     setIncomingBounds(emptyBoundsDraft());
-    setError(null);
-    setOutcome(null);
+    reset();
   };
 
   const registration = useAssetConfirmation(
@@ -1564,6 +1776,7 @@ function AdjustmentPanel({
       type,
       held,
       incoming,
+      proceeds,
       avgPrice,
       realizedPnl,
       balanceBounds,
@@ -1575,6 +1788,7 @@ function AdjustmentPanel({
     missingAccount: MissingAccountPolicy = "reject",
     missingAsset: MissingAssetPolicy = "reject",
   ) => {
+    if (busy || intent.error) return;
     if (!trimAccount) {
       setError(t("dialog.error.accountRequired"));
       return;
@@ -1604,59 +1818,49 @@ function AdjustmentPanel({
       setError(t("panel.positionAmountRequired"));
       return;
     }
-    const current = registration.begin();
-    setBusy(true);
-    setError(null);
-    try {
-      const body: Parameters<typeof createAdjustment>[1] = {
-        type,
-        asset: trimAsset,
+    const body: Parameters<CreateAdjustment>[1] = {
+      type,
+      asset: trimAsset,
+    };
+    if (hasValue(available.value)) {
+      body.balance = {
+        mode: available.mode,
+        value: available.value.trim(),
       };
-      if (hasValue(available.value)) {
-        body.balance = {
-          mode: available.mode,
-          value: available.value.trim(),
-        };
-      }
-      if (hasValue(held.value)) {
-        body.held = { mode: held.mode, value: held.value.trim() };
-      }
-      if (hasValue(incoming.value)) {
-        body.incoming = {
-          mode: incoming.mode,
-          value: incoming.value.trim(),
-        };
-      }
-      if (hasValue(avgPrice)) {
-        body.averageEntryPrice = avgPrice.trim();
-      }
-      if (hasValue(realizedPnl)) {
-        body.realizedPnl = realizedPnl.trim();
-      }
-      const bb = buildBoundsDraft(balanceBounds);
-      if (bb) {
-        body.balanceBounds = bb;
-      }
-      const hb = buildBoundsDraft(heldBounds);
-      if (hb) {
-        body.heldBounds = hb;
-      }
-      const ib = buildBoundsDraft(incomingBounds);
-      if (ib) {
-        body.incomingBounds = ib;
-      }
-      const result = await createAdjustment(
-        trimAccount,
-        body,
-        missingAccount,
-        missingAsset,
-      );
-      if (current()) setOutcome(result);
-      onDone();
-    } catch (err) {
-      if (
-        current() &&
-        !registration.askWrite(
+    }
+    if (hasValue(held.value)) {
+      body.held = { mode: held.mode, value: held.value.trim() };
+    }
+    if (hasValue(incoming.value)) {
+      body.incoming = {
+        mode: incoming.mode,
+        value: incoming.value.trim(),
+      };
+    }
+    if (hasValue(avgPrice)) {
+      body.averageEntryPrice = avgPrice.trim();
+    }
+    if (hasValue(realizedPnl)) {
+      body.realizedPnl = realizedPnl.trim();
+    }
+    const bb = buildBoundsDraft(balanceBounds);
+    if (bb) {
+      body.balanceBounds = bb;
+    }
+    const hb = buildBoundsDraft(heldBounds);
+    if (hb) {
+      body.heldBounds = hb;
+    }
+    const ib = buildBoundsDraft(incomingBounds);
+    if (ib) {
+      body.incomingBounds = ib;
+    }
+    if (intent.pair) body.shortProceeds = intent.pair;
+    await send(
+      [trimAccount, body, missingAccount, missingAsset],
+      registration.begin(),
+      (err) =>
+        registration.askWrite(
           err,
           lockIdentity ? "" : trimAccount,
           trimAsset,
@@ -1664,13 +1868,8 @@ function AdjustmentPanel({
           missingAsset,
           submit,
           "positions",
-        )
-      ) {
-        setError(errMessage(err));
-      }
-    } finally {
-      setBusy(false);
-    }
+        ),
+    );
   };
 
   // Fields stay editable after a submit so the operator can tweak the same
@@ -1828,6 +2027,15 @@ function AdjustmentPanel({
             valid={realizedPnlValid}
             disabled={disabled}
             onChange={setRealizedPnl}
+            onSubmit={() => void submit()}
+          />
+          <ShortProceedsIntentRow
+            balance={balance}
+            asset={asset}
+            field={proceeds}
+            intent={intent}
+            disabled={disabled}
+            onChange={setProceeds}
             onSubmit={() => void submit()}
           />
         </div>
@@ -2049,6 +2257,15 @@ function BalanceEditRow({
               signed
             />
           )}
+        </TableCell>
+        <TableCell className="nums text-right text-xs">
+          {b.shortProceeds.length === 0
+            ? "-"
+            : b.shortProceeds.map((p) => (
+                <div key={p.currency}>
+                  <DenominatedAmount currency={p.currency} value={p.amount} />
+                </div>
+              ))}
         </TableCell>
         <TableCell className="nums text-right text-xs">
           {formatDecimal(b.available)}
@@ -2304,6 +2521,14 @@ function BalancesTable({
             </ColumnHeader>
           </TableHead>
           <TableHead className="text-right">
+            <ColumnHeader
+              align="right"
+              description={t("balances.columnDescriptions.shortProceeds")}
+            >
+              {t("balances.columns.shortProceeds")}
+            </ColumnHeader>
+          </TableHead>
+          <TableHead className="text-right">
             <SortableHeader
               field="available"
               label={t("balances.columns.available")}
@@ -2439,6 +2664,7 @@ function AdjustOutcomeView({ adjustment }: AdjustOutcome) {
       <div className="rounded-card border border-[var(--danger)] bg-[var(--danger-dim)] p-3 text-xs text-[var(--danger)]">
         <p className="font-medium">{t("dialog.outcome.rejectedTitle")}</p>
         <p className="mt-1 text-[var(--danger)]">{rejected.reason}</p>
+        {rejected.details && <p>{rejected.details}</p>}
       </div>
     );
   }
@@ -2450,6 +2676,14 @@ function AdjustOutcomeView({ adjustment }: AdjustOutcome) {
       delta: string;
       result: string;
     }[] = [];
+    for (const movement of accepted.shortProceeds) {
+      rows.push({
+        label: t("balances.columns.shortProceeds") + " " + movement.currency,
+        request: undefined,
+        delta: movement.delta,
+        result: movement.result,
+      });
+    }
     if (accepted.balanceDelta || accepted.balanceResult) {
       rows.push({
         label: t("dialog.outcome.fieldBalance"),
@@ -2475,7 +2709,7 @@ function AdjustOutcomeView({ adjustment }: AdjustOutcome) {
       });
     }
     if (accepted.realizedPnlResult) {
-      const realizedPnl = adjustmentResultParts(accepted.realizedPnlResult);
+      const realizedPnl = accepted.realizedPnlResult;
       rows.push({
         label: t("dialog.outcome.fieldRealizedPnl"),
         request: {
@@ -2541,6 +2775,7 @@ interface AmountFieldState {
 }
 
 function AmountField({
+  children,
   id,
   label,
   field,
@@ -2549,6 +2784,7 @@ function AmountField({
   id: string;
   label: string;
   field: AmountFieldState;
+  children?: ReactNode;
   onChange: (next: AmountFieldState) => void;
 }) {
   const { t } = useTranslation("positions");
@@ -2567,7 +2803,8 @@ function AmountField({
         </Label>
       </div>
       {field.enabled && (
-        <div className="ml-5 flex items-center gap-2">
+        <div className="ml-5 flex flex-wrap items-center gap-2">
+          {children && <div className="w-full">{children}</div>}
           <Select
             value={field.mode}
             onValueChange={(v) =>
@@ -2585,6 +2822,7 @@ function AmountField({
             </SelectContent>
           </Select>
           <NumberStepper
+            aria-label={t("panel.amountAriaLabel", { field: label })}
             value={field.value}
             valueType="quantity"
             spellCheck={false}
@@ -2701,6 +2939,7 @@ interface AdjustDialogProps {
   initialIncomingValue?: string;
   initialAvgPrice?: string;
   initialRealizedPnl?: string;
+  initialShortProceeds?: Adjustment["request"]["shortProceeds"];
   initialBalanceBoundsLower?: string;
   initialBalanceBoundsUpper?: string;
   initialHeldBoundsLower?: string;
@@ -2726,6 +2965,7 @@ function AdjustDialog({
   initialIncomingValue,
   initialAvgPrice,
   initialRealizedPnl,
+  initialShortProceeds,
   initialBalanceBoundsLower,
   initialBalanceBoundsUpper,
   initialHeldBoundsLower,
@@ -2734,7 +2974,7 @@ function AdjustDialog({
   initialIncomingBoundsUpper,
   assetSuggestions,
   accountSuggestions,
-  submission: { busy, setBusy, onDone },
+  submission,
 }: AdjustDialogProps) {
   // A preseeded amount (e.g. from an inline row or clone) opens the field
   // already enabled so the operator only adjusts what they need.
@@ -2761,6 +3001,10 @@ function AdjustDialog({
   const [type, setType] = useState<AdjustmentType | "">(initialType);
   const [avgPrice, setAvgPrice] = useState(initialAvgPrice ?? "");
   const [realizedPnl, setRealizedPnl] = useState(initialRealizedPnl ?? "");
+  const [proceeds, setProceeds] = useState(() =>
+    proceedsDraft(initialShortProceeds),
+  );
+  const intent = proceedsIntent(proceeds);
   const [balance, setBalance] = useState<AmountFieldState>(() =>
     seedAmount(initialBalanceMode, initialBalanceValue),
   );
@@ -2779,11 +3023,15 @@ function AdjustDialog({
   const [incomingBounds, setIncomingBounds] = useState<BoundsFieldState>(() =>
     seedBounds(initialIncomingBoundsLower, initialIncomingBoundsUpper),
   );
-  const [error, setError] = useState<string | null>(null);
-  const [outcome, setOutcome] = useState<Adjustment | null>(null);
+
   const localAccountSuggestionResult = useAccountCodeSuggestions(
     account,
     open && showsAccounts,
+  );
+  const { busy } = submission;
+  const { send, reset, error, setError, outcome } = useAdjustmentSubmission(
+    submission,
+    open,
   );
   const localAssetSuggestionResult = useAssetCodeSuggestions(asset, open);
   const mergedAccountSuggestions = useMemo(
@@ -2810,6 +3058,7 @@ function AdjustDialog({
       setType(initialType);
       setAvgPrice(initialAvgPrice ?? "");
       setRealizedPnl(initialRealizedPnl ?? "");
+      setProceeds(proceedsDraft(initialShortProceeds));
       setBalance(seedAmount(initialBalanceMode, initialBalanceValue));
       setHeld(seedAmount(initialHeldMode, initialHeldValue));
       setIncoming(seedAmount(initialIncomingMode, initialIncomingValue));
@@ -2820,8 +3069,7 @@ function AdjustDialog({
       setIncomingBounds(
         seedBounds(initialIncomingBoundsLower, initialIncomingBoundsUpper),
       );
-      setError(null);
-      setOutcome(null);
+      reset();
     }
   }, [
     open,
@@ -2836,6 +3084,8 @@ function AdjustDialog({
     initialIncomingValue,
     initialAvgPrice,
     initialRealizedPnl,
+    reset,
+    initialShortProceeds,
     initialBalanceBoundsLower,
     initialBalanceBoundsUpper,
     initialHeldBoundsLower,
@@ -2862,8 +3112,8 @@ function AdjustDialog({
   }
 
   const { t } = useTranslation("positions");
-  const { createAdjustment } = useOfficerApi();
   const hasModalAdjustmentChange =
+    !!intent.pair ||
     hasValue(avgPrice) ||
     (balance.enabled && hasValue(balance.value)) ||
     (held.enabled && hasValue(held.value)) ||
@@ -2882,6 +3132,7 @@ function AdjustDialog({
     ((!hasValue(field.lower) || isDecimal(field.lower)) &&
       (!hasValue(field.upper) || isDecimal(field.upper)));
   const modalFieldsValid =
+    !intent.error &&
     (!hasValue(avgPrice) || isDecimal(avgPrice)) &&
     (!hasValue(realizedPnl) || isDecimal(realizedPnl)) &&
     amountFieldValid(balance) &&
@@ -2900,11 +3151,11 @@ function AdjustDialog({
     setBalance(emptyAmount());
     setHeld(emptyAmount());
     setIncoming(emptyAmount());
+    setProceeds(proceedsDraft());
     setBalanceBounds(emptyBounds());
     setHeldBounds(emptyBounds());
     setIncomingBounds(emptyBounds());
-    setError(null);
-    setOutcome(null);
+    reset();
   };
 
   const registration = useAssetConfirmation(
@@ -2916,6 +3167,7 @@ function AdjustDialog({
       type,
       held,
       incoming,
+      proceeds,
       avgPrice,
       realizedPnl,
       balanceBounds,
@@ -2929,6 +3181,7 @@ function AdjustDialog({
   ) => {
     const trimAccount = account;
     const trimAsset = asset;
+    if (busy || intent.error) return;
     if (!trimAccount) {
       setError(t("dialog.error.accountRequired"));
       return;
@@ -2949,54 +3202,43 @@ function AdjustDialog({
       setError(t("panel.invalidDecimal"));
       return;
     }
-    const current = registration.begin();
-    setBusy(true);
-    setError(null);
-    setOutcome(null);
-    try {
-      const body: Parameters<typeof createAdjustment>[1] = {
-        type,
-        asset: trimAsset,
-      };
-      if (avgPrice.trim()) {
-        body.averageEntryPrice = avgPrice.trim();
-      }
-      if (balance.enabled && balance.value.trim()) {
-        body.balance = { mode: balance.mode, value: balance.value.trim() };
-      }
-      if (held.enabled && held.value.trim()) {
-        body.held = { mode: held.mode, value: held.value.trim() };
-      }
-      if (incoming.enabled && incoming.value.trim()) {
-        body.incoming = { mode: incoming.mode, value: incoming.value.trim() };
-      }
-      if (realizedPnl.trim()) {
-        body.realizedPnl = realizedPnl.trim();
-      }
-      const bb = buildBounds(balanceBounds);
-      if (bb) {
-        body.balanceBounds = bb;
-      }
-      const hb = buildBounds(heldBounds);
-      if (hb) {
-        body.heldBounds = hb;
-      }
-      const ib = buildBounds(incomingBounds);
-      if (ib) {
-        body.incomingBounds = ib;
-      }
-      const result = await createAdjustment(
-        trimAccount,
-        body,
-        missingAccount,
-        missingAsset,
-      );
-      if (current()) setOutcome(result);
-      onDone();
-    } catch (err) {
-      if (
-        current() &&
-        !registration.askWrite(
+    const body: Parameters<CreateAdjustment>[1] = {
+      type,
+      asset: trimAsset,
+    };
+    if (avgPrice.trim()) {
+      body.averageEntryPrice = avgPrice.trim();
+    }
+    if (balance.enabled && balance.value.trim()) {
+      body.balance = { mode: balance.mode, value: balance.value.trim() };
+    }
+    if (held.enabled && held.value.trim()) {
+      body.held = { mode: held.mode, value: held.value.trim() };
+    }
+    if (incoming.enabled && incoming.value.trim()) {
+      body.incoming = { mode: incoming.mode, value: incoming.value.trim() };
+    }
+    if (realizedPnl.trim()) {
+      body.realizedPnl = realizedPnl.trim();
+    }
+    const bb = buildBounds(balanceBounds);
+    if (bb) {
+      body.balanceBounds = bb;
+    }
+    const hb = buildBounds(heldBounds);
+    if (hb) {
+      body.heldBounds = hb;
+    }
+    const ib = buildBounds(incomingBounds);
+    if (ib) {
+      body.incomingBounds = ib;
+    }
+    if (intent.pair) body.shortProceeds = intent.pair;
+    await send(
+      [trimAccount, body, missingAccount, missingAsset],
+      registration.begin(),
+      (err) =>
+        registration.askWrite(
           err,
           trimAccount,
           trimAsset,
@@ -3004,13 +3246,8 @@ function AdjustDialog({
           missingAsset,
           submit,
           "positions",
-        )
-      ) {
-        setError(errMessage(err));
-      }
-    } finally {
-      setBusy(false);
-    }
+        ),
+    );
   };
 
   return (
@@ -3136,6 +3373,31 @@ function AdjustDialog({
                 field={incoming}
                 onChange={setIncoming}
               />
+              <AmountField
+                id="proceeds"
+                label={t("balances.columns.shortProceeds")}
+                field={proceeds}
+                onChange={(field) => setProceeds({ ...proceeds, ...field })}
+              >
+                <AssetCodeField
+                  id="dialog-proceeds-currency"
+                  trim
+                  explicitSelection
+                  placeholderLabel
+                  label={t("panel.proceedsCurrency")}
+                  exclude={asset}
+                  disabled={busy}
+                  value={proceeds.currency}
+                  onChange={(currency) =>
+                    setProceeds({ ...proceeds, currency })
+                  }
+                />
+              </AmountField>
+              {intent.error && (
+                <p className="text-xs text-[var(--danger)]">
+                  {t(intent.error)}
+                </p>
+              )}
             </fieldset>
 
             {/* Bounds fields */}
@@ -3217,12 +3479,17 @@ function HistoryRowOutcome({ adj }: { adj: Adjustment }) {
   const { accepted, rejected } = adj;
   if (rejected) {
     return (
-      <span className="text-[var(--danger)]">{rejected.reason || "-"}</span>
+      <span className="text-[var(--danger)]">
+        {rejected.reason || "-"}
+        {rejected.details && <span className="block">{rejected.details}</span>}
+      </span>
     );
   }
   if (accepted) {
     const haltText = pnlHaltText(t, accepted.realizedPnlHaltReason ?? "");
-    const parts: string[] = [];
+    const parts: string[] = accepted.shortProceeds.map(
+      (p) => p.currency + " " + outcomeAmountText(undefined, p.delta, p.result),
+    );
     if (accepted.balanceDelta || accepted.balanceResult) {
       parts.push(
         `${t("dialog.outcome.fieldBalance")} ${outcomeAmountText(
@@ -3251,7 +3518,7 @@ function HistoryRowOutcome({ adj }: { adj: Adjustment }) {
       );
     }
     if (accepted.realizedPnlResult) {
-      const realizedPnl = adjustmentResultParts(accepted.realizedPnlResult);
+      const realizedPnl = accepted.realizedPnlResult;
       parts.push(
         `${t("dialog.outcome.fieldRealizedPnl")} ${outcomeAmountText(
           { mode: "absolute", value: adj.request.realizedPnl ?? "" },
@@ -3317,6 +3584,17 @@ function HistoryRow({
   if (req.averageEntryPrice) {
     reqParts.push(
       t("history.request.avgPrice", { value: req.averageEntryPrice }),
+    );
+  }
+  if (req.shortProceeds) {
+    const { currency, amount } = req.shortProceeds;
+    reqParts.push(
+      [
+        t("balances.columns.shortProceeds"),
+        currency,
+        t(`dialog.mode.${amount.mode}`),
+        amount.value,
+      ].join(" "),
     );
   }
   if (req.realizedPnl) {
@@ -3607,6 +3885,8 @@ function PositionsPage() {
   const [adjustAvgPrice, setAdjustAvgPrice] = useState<string | undefined>(
     undefined,
   );
+  const [adjustProceeds, setAdjustProceeds] =
+    useState<Adjustment["request"]["shortProceeds"]>();
   const [adjustRealizedPnl, setAdjustRealizedPnl] = useState<
     string | undefined
   >(undefined);
@@ -3823,6 +4103,7 @@ function PositionsPage() {
     setAdjustIncomingValue(req.incoming?.value);
     setAdjustAvgPrice(req.averageEntryPrice);
     setAdjustRealizedPnl(req.realizedPnl);
+    setAdjustProceeds(req.shortProceeds);
     setAdjustBalanceBoundsLower(req.balanceBounds?.lower);
     setAdjustBalanceBoundsUpper(req.balanceBounds?.upper);
     setAdjustHeldBoundsLower(req.heldBounds?.lower);
@@ -3834,7 +4115,20 @@ function PositionsPage() {
 
   // A row can unmount and reopen before its write completes.
   const [adjusting, setAdjusting] = useState(false);
+  const [decision, setDecision] = useState<AdjustmentDecision | null>(null);
+  const nextWarning = useRef(0);
+  const [warnings, setWarnings] = useState<{ id: number; message: string }[]>(
+    [],
+  );
+  const onGone = useCallback((notice: AdjustmentNotice) => {
+    if ("warning" in notice) {
+      const warning = { id: nextWarning.current++, message: notice.warning };
+      setWarnings((current) => [...current, warning]);
+    } else setDecision(notice);
+  }, []);
   const submission = {
+    onStart: () => setDecision(null),
+    onGone,
     busy: adjusting,
     setBusy: setAdjusting,
     onDone: () => {
@@ -4001,6 +4295,11 @@ function PositionsPage() {
           "rejected_code",
           "rejected_reason",
           "rejected_details",
+          "short_proceeds_currency",
+          "short_proceeds_mode",
+          "short_proceeds_value",
+          "short_proceeds_delta",
+          "short_proceeds_result",
         ],
         ...page.items.map(adjustmentCsvRow),
       ]);
@@ -4380,6 +4679,33 @@ function PositionsPage() {
         </>
       }
     >
+      {warnings.map(({ id, message }) => (
+        <ErrorBanner
+          key={id}
+          message={message}
+          onDismiss={() =>
+            setWarnings((current) => current.filter((item) => item.id !== id))
+          }
+        />
+      ))}
+      {decision && (
+        <div className="flex items-start gap-2">
+          <div>
+            <p className="mb-1 text-xs text-muted-lt">
+              {decision.account} / {decision.asset} · {decision.time}
+            </p>
+            <AdjustOutcomeView adjustment={decision.adjustment} />
+          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={tc("actions.close")}
+            onClick={() => setDecision(null)}
+          >
+            <X className="h-4 w-4" />
+          </Button>
+        </div>
+      )}
       {link.problem && <ErrorBanner message={link.problem} />}
       {unknownTypeParam && (
         <ErrorBanner message={t("history.unknownType", { type: typeParam })} />
@@ -5008,6 +5334,7 @@ function PositionsPage() {
         initialIncomingValue={adjustIncomingValue}
         initialAvgPrice={adjustAvgPrice}
         initialRealizedPnl={adjustRealizedPnl}
+        initialShortProceeds={adjustProceeds}
         initialBalanceBoundsLower={adjustBalanceBoundsLower}
         initialBalanceBoundsUpper={adjustBalanceBoundsUpper}
         initialHeldBoundsLower={adjustHeldBoundsLower}

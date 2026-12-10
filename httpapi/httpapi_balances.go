@@ -105,7 +105,12 @@ func handleApplyAdjustment(svc backend.ControlPlane) http.HandlerFunc {
 			return
 		}
 		var req httpx.AdjustmentRequestDTO
-		if !httpx.DecodeBody(w, r, &req) {
+		raw := httpx.DecodeBodyWithRaw(w, r, &req)
+		if raw == nil {
+			return
+		}
+		if err := httpx.CheckUniqueMembers(raw); err != nil {
+			httpx.WriteErr(w, err)
 			return
 		}
 		// A caller-supplied external id is optional. When present, the backend

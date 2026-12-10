@@ -143,7 +143,9 @@ func TestLocalNode_OperatorPrincipalSurvivesReset(t *testing.T) {
 
 func TestLocalNode_AdjustmentUnderOperatorCallerOnColdStore(t *testing.T) {
 	t.Parallel()
-	n, _ := newColdStartTestNode(t, newFakeEngine())
+	eng := newFakeEngine()
+	eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{BalanceDelta: "1000", BalanceResult: "1000"}
+	n, _ := newColdStartTestNode(t, eng)
 	ctx := context.Background()
 
 	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("cold"), testCaller, domain.MissingAssetCreate); err != nil {
@@ -253,7 +255,7 @@ func TestLocalNode_ColdStartCreateAccountThenTrade(t *testing.T) {
 	eng := newFakeEngine()
 	eng.enforceResolver = true
 	eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{
-		BalanceResult: "10000",
+		BalanceDelta: "10000", BalanceResult: "10000",
 	}
 	n, _ := newColdStartTestNode(t, eng)
 	ctx := context.Background()

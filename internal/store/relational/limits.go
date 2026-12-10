@@ -20,7 +20,9 @@ package relational
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+
 	"go.openpit.dev/officer/framework/domain"
 )
 
@@ -147,4 +149,70 @@ func ResolveSubjectIDs(
 		groupID = sql.NullInt64{Int64: id, Valid: true}
 	}
 	return accountID, groupID, nil
+}
+
+// ListPositionLimits returns the position barriers in key order, optionally
+// narrowed to an account.
+func ListPositionLimits(
+	ctx context.Context, q sqlQueryer, account domain.AccountID,
+) (value []domain.LimitPosition, resultErr error) {
+	query := `SELECT lp.scope, a.code, ast.code, lp.max_position, lp.max_short, lp.mode
+FROM limit_position lp
+JOIN account a ON a.id = lp.account_id
+JOIN asset ast ON ast.id = lp.asset_id`
+	args := make([]any, 0, 1)
+	if account != "" {
+		query += ` WHERE a.code = ?`
+		args = append(args, account.String())
+	}
+	query += ` ORDER BY a.code, ast.code, lp.mode`
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("store: list position limits: %w", err)
+	}
+	defer func() { resultErr = errors.Join(resultErr, rows.Close()) }()
+	result := make([]domain.LimitPosition, 0)
+	for rows.Next() {
+		var limit domain.LimitPosition
+		var maxPosition, maxShort sql.NullString
+		if err := rows.Scan(
+			&limit.Scope, &limit.Account, &limit.Asset, &maxPosition, &maxShort, &limit.Mode,
+		); err != nil {
+			return nil, fmt.Errorf("store: scan position limit: %w", err)
+		}
+		limit, err := DecodePositionLimit(limit, maxPosition, maxShort)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, limit)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: iterate position limits: %w", err)
+	}
+	return result, nil
+}
+
+// DecodePositionLimit completes limit with its two stored ceilings. NULL is
+// the only stored unset ceiling; a barrier that does not validate is corrupt,
+// an internal error.
+func DecodePositionLimit(
+	limit domain.LimitPosition, maxPosition, maxShort sql.NullString,
+) (domain.LimitPosition, error) {
+	for _, column := range []struct {
+		name  string
+		value sql.NullString
+	}{{"max_position", maxPosition}, {"max_short", maxShort}} {
+		if column.value.Valid && column.value.String == "" {
+			return domain.LimitPosition{}, fmt.Errorf(
+				"store: position limit %s:%s has an empty %s", limit.Account, limit.Asset, column.name,
+			)
+		}
+	}
+	limit.MaxPosition, limit.MaxShort = maxPosition.String, maxShort.String
+	if err := limit.Validate(); err != nil {
+		return domain.LimitPosition{}, domain.Internal(fmt.Errorf(
+			"store: position limit %s:%s is corrupt: %w", limit.Account, limit.Asset, err,
+		))
+	}
+	return limit, nil
 }

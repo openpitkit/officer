@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"go.openpit.dev/officer/framework/domain"
@@ -57,8 +58,9 @@ func TestLocalNode_PositionLimitCRUD(t *testing.T) {
 	replacement.MaxPosition = "90"
 	review := first
 	review.Mode = domain.RuleModeReviewWithHold
+	review.MaxShort = "7"
 	other := first
-	other.Account, other.Asset = "other", "USD"
+	other.Account, other.Asset, other.MaxPosition, other.MaxShort = "other", "USD", "", "0"
 	wantSets := [][]domain.LimitPosition{{first}, {replacement}, {replacement, review}, {replacement, review, other}}
 	for i, limit := range []domain.LimitPosition{first, replacement, review, other} {
 		if sink, err := n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate); err != nil || sink != nil {
@@ -77,8 +79,7 @@ func TestLocalNode_PositionLimitCRUD(t *testing.T) {
 		rows, err := st.ListAudit(ctx, 1)
 		if err != nil || len(rows) != 1 || rows[0].Action != domain.AuditActionSetLimit ||
 			rows[0].Account != limit.Account || rows[0].Detail.Code != domain.AuditDetailSetLimit ||
-			rows[0].Detail.Params["policy"] != domain.PolicyPositionLimit ||
-			!slices.Contains(rows[0].Detail.Fields, domain.AuditDetailField{Name: "max_position", Value: limit.MaxPosition}) {
+			rows[0].Detail.Params["policy"] != domain.PolicyPositionLimit {
 			t.Fatalf("position set audit = %+v, %v", rows, err)
 		}
 	}
@@ -118,6 +119,34 @@ func TestLocalNode_PositionLimitCRUD(t *testing.T) {
 	}
 	if builds != 0 || n.currentEngine() != eng {
 		t.Fatalf("position CRUD rebuilt engine %d times", builds)
+	}
+}
+
+func TestLocalNode_PositionLimitAudit(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	n, st := newTestNode(t, newFakeEngine())
+	const line = "Limit set: position_limit (account_asset) mode=reject account=acc asset=AAPL"
+	axes := []domain.AuditDetailField{{Name: "mode", Value: "reject"}, {Name: "account", Value: "acc"}, {Name: "asset", Value: "AAPL"}}
+	for _, tc := range []struct {
+		maxPosition, maxShort, text string
+		fields                      []domain.AuditDetailField
+	}{
+		{"010.50", "", line + " max_position=010.50", []domain.AuditDetailField{{Name: "max_position", Value: "010.50"}}},
+		{"", "0", line + " max_short=0", []domain.AuditDetailField{{Name: "max_short", Value: "0"}}},
+		{"0", "7.0", line + " max_position=0 max_short=7.0", []domain.AuditDetailField{{Name: "max_position", Value: "0"}, {Name: "max_short", Value: "7.0"}}},
+	} {
+		if _, err := n.PutPositionLimit(ctx, NewMutationKey(), domain.LimitPosition{
+			Mode: domain.RuleModeReject, Scope: domain.ScopeAccountAsset, Account: "acc", Asset: "AAPL",
+			MaxPosition: tc.maxPosition, MaxShort: tc.maxShort,
+		}, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := st.ListAudit(ctx, 1)
+		if err != nil || len(rows) != 1 || rows[0].Detail.Text != tc.text ||
+			!slices.Equal(rows[0].Detail.Fields, slices.Concat(axes, tc.fields)) {
+			t.Fatalf("audit %+v, %v; want %q with fields %+v", rows, err, tc.text, tc.fields)
+		}
 	}
 }
 
@@ -187,6 +216,75 @@ func TestLocalNode_PositionLimitTightensOnly(t *testing.T) {
 	}
 }
 
+// An agent's write is compared with the stored barrier, or with the empty one,
+// after the write intent and before any account or asset is registered.
+func TestLocalNode_ShortCeilingTightensOnly(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	eng := newFakeEngine()
+	n, probe := newRebuildProbeNode(t, eng)
+	limit := func(maxPosition, maxShort string) domain.LimitPosition {
+		return domain.LimitPosition{
+			Mode: domain.RuleModeReject, Scope: domain.ScopeAccountAsset, Account: "acc", Asset: "AAPL",
+			MaxPosition: maxPosition, MaxShort: maxShort,
+		}
+	}
+	put := func(limit domain.LimitPosition, write domain.LimitWrite, caller domain.Caller) error {
+		_, err := n.PutPositionLimit(ctx, NewMutationKey(), limit, write, domain.MissingAccountCreate, caller, domain.MissingAssetCreate)
+		return err
+	}
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("acc"), testCaller, domain.MissingAssetCreate); err != nil {
+		t.Fatal(err)
+	}
+	refused := func(limit domain.LimitPosition, write domain.LimitWrite, want error, detail string) {
+		t.Helper()
+		unchanged := refusalKeepsRiskState(t, n, probe)
+		calls := len(eng.configureCalls)
+		if err := put(limit, write, agentCaller); !errors.Is(err, want) || !strings.Contains(err.Error(), detail) {
+			t.Fatalf("agent %s of %+v = %v, want %v naming %q", write, limit, err, want, detail)
+		}
+		unchanged()
+		if len(eng.configureCalls) != calls {
+			t.Fatalf("refused %+v reached the engine", limit)
+		}
+	}
+	for _, maxPosition := range []string{"", "10"} {
+		for _, maxShort := range []string{"0", "5"} {
+			refused(limit(maxPosition, maxShort), domain.LimitWriteAdd, domain.ErrLoosening, "max_short")
+			refused(limit(maxPosition, maxShort), domain.LimitWriteReplace, domain.ErrLoosening, "max_short")
+			refused(limit(maxPosition, maxShort), domain.LimitWriteChange, domain.ErrNotFound, "")
+		}
+	}
+	// The comparison answers before the asset policy, whatever it says.
+	for _, missingAsset := range []domain.MissingAssetPolicy{"", "bogus", domain.MissingAssetReject} {
+		unregistered := limit("", "5")
+		unregistered.Asset = "NEW"
+		if _, err := n.PutPositionLimit(ctx, NewMutationKey(), unregistered, domain.LimitWriteAdd, domain.MissingAccountCreate, agentCaller, missingAsset); !errors.Is(err, domain.ErrLoosening) {
+			t.Fatalf("agent add with missing asset policy %q = %v, want %v", missingAsset, err, domain.ErrLoosening)
+		}
+	}
+	if err := put(limit("10", ""), domain.LimitWriteAdd, agentCaller); err != nil {
+		t.Fatalf("agent adds a long ceiling: %v", err)
+	}
+	refused(limit("10", "0"), domain.LimitWriteChange, domain.ErrLoosening, "max_short")
+	if err := put(limit("", "5"), domain.LimitWriteReplace, testCaller); err != nil {
+		t.Fatal(err)
+	}
+	refused(limit("", "6"), domain.LimitWriteAdd, domain.ErrLimitExists, "")
+	refused(limit("", "5.00000001"), domain.LimitWriteChange, domain.ErrLoosening, "max_short")
+	refused(limit("5", ""), domain.LimitWriteChange, domain.ErrLoosening, "max_short")
+	for _, next := range []domain.LimitPosition{limit("", "5.0"), limit("9", "5"), limit("9", "0")} {
+		if err := put(next, domain.LimitWriteChange, agentCaller); err != nil {
+			t.Fatalf("agent tightens to %+v: %v", next, err)
+		}
+		stored, err := n.ListLimits(ctx, "acc")
+		if err != nil || !samePositionLimits(stored.PositionLimits, []domain.LimitPosition{next}) {
+			t.Fatalf("stored %+v, %v; want %+v", stored.PositionLimits, err, next)
+		}
+	}
+	refused(limit("", "0"), domain.LimitWriteChange, domain.ErrLoosening, "max_position")
+}
+
 func TestLocalNode_PositionLimitConfigureFailureRebuilds(t *testing.T) {
 	t.Parallel()
 	for _, failure := range []struct {
@@ -197,15 +295,20 @@ func TestLocalNode_PositionLimitConfigureFailureRebuilds(t *testing.T) {
 		{name: "not_implemented", cause: domain.ErrNotImplemented},
 		{name: "validation", cause: domain.ErrInvalid},
 	} {
-		t.Run(failure.name, func(t *testing.T) {
-			t.Parallel()
+		forms := map[string][2]domain.LimitPosition{
+			"long":  {{MaxPosition: "100"}, {MaxPosition: "200"}},
+			"short": {{MaxShort: "5"}, {MaxShort: "6"}},
+			"both":  {{MaxPosition: "100", MaxShort: "5"}, {MaxPosition: "200", MaxShort: "0"}},
+		}
+		for form, ceilings := range forms {
 			for _, operation := range []string{"create", "replace", "delete"} {
-				t.Run(operation, func(t *testing.T) {
+				t.Run(failure.name+"/"+form+"/"+operation, func(t *testing.T) {
 					t.Parallel()
 					ctx := context.Background()
 					eng := newFakeEngine()
 					n, probe := newRebuildProbeNode(t, eng)
-					limit := domain.LimitPosition{Mode: domain.RuleModeReject, Scope: domain.ScopeAccountAsset, Account: "acc", Asset: "AAPL", MaxPosition: "100"}
+					limit := ceilings[0]
+					limit.Mode, limit.Scope, limit.Account, limit.Asset = domain.RuleModeReject, domain.ScopeAccountAsset, "acc", "AAPL"
 					var want []domain.LimitPosition
 					if operation != "create" {
 						if _, err := n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate); err != nil {
@@ -220,7 +323,7 @@ func TestLocalNode_PositionLimitConfigureFailureRebuilds(t *testing.T) {
 					if operation == "delete" {
 						_, err = n.DeleteLimit(ctx, NewMutationKey(), LimitTarget{Mode: domain.RuleModeReject, Policy: domain.PolicyPositionLimit, Scope: limit.Scope, Account: limit.Account, Asset: limit.Asset}, testCaller)
 					} else {
-						limit.MaxPosition = "200"
+						limit.MaxPosition, limit.MaxShort = ceilings[1].MaxPosition, ceilings[1].MaxShort
 						_, err = n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 					}
 					if !errors.Is(err, failure.cause) || !errors.Is(err, configureErr) {
@@ -235,7 +338,7 @@ func TestLocalNode_PositionLimitConfigureFailureRebuilds(t *testing.T) {
 					}
 				})
 			}
-		})
+		}
 	}
 }
 

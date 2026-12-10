@@ -47,7 +47,7 @@
     "orderSizeUnderlyingNoNotional": "Deixe Nocional máx. em branco em um escopo de ativo-objeto",
     "orderSizeSettlementRequires": "Informe Nocional máx. em um escopo de ativo de liquidação",
     "orderSizeSettlementNoQuantity": "Deixe Quantidade máx. em branco em um escopo de ativo de liquidação",
-    "positionRequires": "Informe Posição máx. para {{policy}}",
+    "positionRequires": "Informe Posição máx., Posição vendida máx. ou ambas para o limite de posição",
     "pnlCurrencyRequired": "Informe Moeda para {{policy}}",
     "pnlRequires": "Informe Piso, Teto ou ambos para {{policy}}",
     "pnlBoundOrder": "Piso deve ser menor ou igual a Teto",

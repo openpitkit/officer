@@ -52,13 +52,16 @@ type OrderSizeLimitDTO struct {
 	MaxNotional string `json:"maxNotional"`
 }
 
-// PositionLimitDTO carries a non-negative exact decimal ceiling; zero is valid.
+// PositionLimitDTO is the wire shape of a position barrier. The ceilings are
+// exact decimal strings and zero is a value; an unset ceiling is the empty
+// string.
 type PositionLimitDTO struct {
 	Mode        string `json:"mode"`
 	Scope       string `json:"scope"`
 	Account     string `json:"account"`
 	Asset       string `json:"asset"`
 	MaxPosition string `json:"maxPosition"`
+	MaxShort    string `json:"maxShort"`
 }
 
 // SpotFundsPnlBoundsLimitDTO is the wire shape of a currency-valued SpotFunds
@@ -183,6 +186,7 @@ func FromPositionLimitDTO(dto PositionLimitDTO) domain.LimitPosition {
 		Account:     domain.AccountID(dto.Account),
 		Asset:       dto.Asset,
 		MaxPosition: dto.MaxPosition,
+		MaxShort:    dto.MaxShort,
 	}
 }
 
@@ -249,7 +253,7 @@ func ToOrderSizeLimitDTO(l domain.LimitOrderSize) OrderSizeLimitDTO {
 	}
 }
 
-// ToPositionLimitDTO preserves the stored exact decimal ceiling.
+// ToPositionLimitDTO preserves the stored exact decimal ceilings.
 func ToPositionLimitDTO(l domain.LimitPosition) PositionLimitDTO {
 	return PositionLimitDTO{
 		Mode:        string(l.Mode),
@@ -257,6 +261,7 @@ func ToPositionLimitDTO(l domain.LimitPosition) PositionLimitDTO {
 		Account:     string(l.Account),
 		Asset:       l.Asset,
 		MaxPosition: l.MaxPosition,
+		MaxShort:    l.MaxShort,
 	}
 }
 

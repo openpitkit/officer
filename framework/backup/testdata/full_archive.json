@@ -108,7 +108,8 @@
         "Scope": "account_asset",
         "Account": "acc-1",
         "Asset": "AAPL",
-        "MaxPosition": "10.00000001"
+        "MaxPosition": "10.00000001",
+        "MaxShort": "4.5"
       }
     ],
     "spotFundsPnlBoundsLimits": [

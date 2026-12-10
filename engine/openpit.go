@@ -515,9 +515,13 @@ func (e *openPitEngine) ExecutionReportModel(
 func (e *openPitEngine) AccountAdjustmentModels(
 	reqs []domain.AdjustmentRequest,
 ) ([]model.AccountAdjustment, error) {
+	return accountAdjustmentModels(reqs, e.res)
+}
+
+func accountAdjustmentModels(reqs []domain.AdjustmentRequest, res idResolver) ([]model.AccountAdjustment, error) {
 	adjustments := make([]model.AccountAdjustment, 0, len(reqs))
 	for _, req := range reqs {
-		adjustment, err := accountAdjustmentFromRequest(req, e.res)
+		adjustment, err := accountAdjustmentFromRequest(req, res)
 		if err != nil {
 			return nil, err
 		}
@@ -787,8 +791,8 @@ func (e *openPitEngine) configureOrderSizeLocked(limits []domain.LimitOrderSize)
 }
 
 // configurePositionLimits validates and resolves the whole set before SDK calls,
-// pins new or changed (account, asset, mode) entries, and clears applied entries
-// absent from the set.
+// then sets and clears the two ceilings of every (account, asset, mode) entry
+// independently, clearing applied entries absent from the set.
 // It updates applied after each successful SDK call, matching partial failures.
 func configurePositionLimits(
 	configurator configure.Configurator,
@@ -801,28 +805,49 @@ func configurePositionLimits(
 		return domain.Internal(err)
 	}
 	for key, value := range desired {
-		if current, exists := applied[key]; exists && current.maxPosition == value.maxPosition {
-			continue
-		}
-		if err := configurator.SpotFundsPositionLimit(
-			nameSpotFunds, key.account, value.asset,
-			key.mode, optional.Some(value.quantity),
-		); err != nil {
+		if err := configurePositionLimit(configurator, key, value, applied); err != nil {
 			return fmt.Errorf("engine: configure position_limit: %w", err)
 		}
-		applied[key] = value
 	}
 	for key, value := range applied {
 		if _, exists := desired[key]; exists {
 			continue
 		}
-		if err := configurator.SpotFundsPositionLimit(
-			nameSpotFunds, key.account, value.asset,
-			key.mode, optional.None[param.Quantity](),
+		if err := configurePositionLimit(
+			configurator, key, positionLimitValue{asset: value.asset}, applied,
 		); err != nil {
 			return fmt.Errorf("engine: clear position_limit: %w", err)
 		}
 		delete(applied, key)
+	}
+	return nil
+}
+
+func configurePositionLimit(
+	configurator configure.Configurator,
+	key accountAssetKey,
+	value positionLimitValue,
+	applied map[accountAssetKey]positionLimitValue,
+) error {
+	current := applied[key]
+	current.asset = value.asset
+	if current.maxPosition.text != value.maxPosition.text {
+		if err := configurator.SpotFundsPositionLimit(
+			nameSpotFunds, key.account, value.asset, key.mode, value.maxPosition.quantity,
+		); err != nil {
+			return fmt.Errorf("max_position: %w", err)
+		}
+		current.maxPosition = value.maxPosition
+		applied[key] = current
+	}
+	if current.maxShort.text != value.maxShort.text {
+		if err := configurator.SpotFundsShortLimit(
+			nameSpotFunds, key.account, value.asset, key.mode, value.maxShort.quantity,
+		); err != nil {
+			return fmt.Errorf("max_short: %w", err)
+		}
+		current.maxShort = value.maxShort
+		applied[key] = current
 	}
 	return nil
 }
@@ -978,23 +1003,8 @@ func (e *openPitEngine) AppliedAccountAdjustmentBatch(
 	if err != nil {
 		return nil, nil, err
 	}
-	outcomes := batch.Outcomes
-	if len(outcomes) == 0 && len(blocks) == 0 {
-		return nil, nil, nil
-	}
-	results := make([]fwengine.AdjustmentResult, 0, len(reqs))
-	for _, req := range reqs {
-		result := fwengine.AdjustmentResult{AccountBlocks: blocks}
-		accepted, ok, err := outcomeAcceptedFromList(outcomes, req.Asset, e.res)
-		if err != nil {
-			return nil, nil, err
-		}
-		if ok {
-			result.Accepted = &accepted
-		}
-		results = append(results, result)
-	}
-	return results, nil, nil
+	results, err := adjustmentOutcomes(reqs, batch.Outcomes, blocks, e.res)
+	return results, nil, err
 }
 
 // RejectedOrder materializes the rejected branch of an SDK order chain.
@@ -1153,11 +1163,7 @@ func (e *openPitEngine) materializeOrderResult(
 	if err != nil {
 		return fwengine.OrderResult{}, err
 	}
-	adjustments, err := result.AccountAdjustments()
-	if err != nil {
-		return fwengine.OrderResult{}, err
-	}
-	outcomes, err := balanceOutcomesFromList(adjustments, e.res)
+	outcomes, err := e.reservationOutcomes(o, result)
 	if err != nil {
 		return fwengine.OrderResult{}, err
 	}
@@ -1257,7 +1263,7 @@ func (e *openPitEngine) SettledExecutionReport(
 	if err != nil {
 		return fwengine.ExecutionReportResult{}, err
 	}
-	outcomes, err := balanceOutcomesFromList(result.AccountAdjustments, e.res)
+	outcomes, err := balanceOutcomesFromList(result.AccountAdjustments, in.BaseAsset, in.QuoteAsset, e.res)
 	if err != nil {
 		return fwengine.ExecutionReportResult{}, err
 	}
@@ -1750,30 +1756,82 @@ func applyCurrencies(
 	return nil
 }
 
-// seedBalances applies each persisted balance as one absolute account
-// adjustment, setting available/held/incoming, average-entry-price, and
-// realized PnL so the spot-funds policy starts from the stored holdings. A
-// reject or error signals corruption of our own persisted values and aborts
-// startup.
+// seedBalances restores stored balances. A rejection or error indicates
+// corrupt stored values and aborts startup.
 func seedBalances(eng *openpit.Engine, balances []domain.Balance, res idResolver) error {
 	for _, balance := range balances {
-		account, err := res.account(balance.Account)
+		if err := seedBalance(eng, balance, res); err != nil {
+			return fmt.Errorf("engine: seed balance %s/%s: %w", balance.Account, balance.Asset, domain.Internal(err))
+		}
+	}
+	return nil
+}
+
+func seedBalance(eng *openpit.Engine, balance domain.Balance, res idResolver) error {
+	account, err := res.account(balance.Account)
+	if err != nil {
+		return err
+	}
+	if err := domain.ValidateShortProceeds(balance.ShortProceeds); err != nil {
+		return err
+	}
+	expected := make(map[string]param.PositionSize, len(balance.ShortProceeds))
+	for _, item := range balance.ShortProceeds {
+		size, err := param.NewPositionSizeFromString(item.Amount)
 		if err != nil {
-			return fmt.Errorf("engine: seed balance account %q: %w", balance.Account, domain.Internal(err))
+			return fmt.Errorf("short proceeds in %q: %w", item.Currency, err)
 		}
-		adjustment, err := balanceSeedAdjustment(balance, res)
+		expected[item.Currency] = size
+	}
+	reqs := balanceSeedRequests(balance)
+	adjustments, err := accountAdjustmentModels(reqs, res)
+	if err != nil {
+		return err
+	}
+	batch, err := eng.ApplyAccountAdjustment(account, adjustments)
+	if err != nil {
+		return err
+	}
+	if rej, ok := batch.BatchError.Get(); ok {
+		return seedRejectReason(rej, reqs, res)
+	}
+	return verifySeedOutcomes(balance.Asset, reqs, expected, batch.Outcomes, res)
+}
+
+func verifySeedOutcomes(
+	asset string,
+	reqs []domain.AdjustmentRequest,
+	expected map[string]param.PositionSize,
+	outcomes []accountadjustment.Outcome,
+	res idResolver,
+) error {
+	if _, err := adjustmentOutcomes(reqs, outcomes, nil, res); err != nil {
+		return err
+	}
+	for _, outcome := range outcomes {
+		code, err := res.assetAlias(outcome.Entry.Asset)
 		if err != nil {
-			return domain.Internal(err)
+			return err
 		}
-		batch, err := eng.ApplyAccountAdjustment(account, []model.AccountAdjustment{adjustment})
+		if code != asset {
+			return fmt.Errorf("seed returned asset %q, want %q", code, asset)
+		}
+		proceeds, ok := outcome.Entry.ShortProceeds.Get()
+		if !ok {
+			continue
+		}
+		currency, err := res.assetAlias(proceeds.Currency)
 		if err != nil {
-			return fmt.Errorf("engine: seed balance %s/%s: %w",
-				balance.Account, balance.Asset, err)
+			return err
 		}
-		if rej, ok := batch.BatchError.Get(); ok {
-			return fmt.Errorf("engine: seed balance %s/%s rejected: %s",
-				balance.Account, balance.Asset, seedRejectReason(rej))
+		want, exists := expected[currency]
+		if !exists || !want.Equal(proceeds.Amount.Absolute) {
+			return fmt.Errorf("unexpected short proceeds in %q: %s", currency, proceeds.Amount.Absolute)
 		}
+		delete(expected, currency)
+	}
+	for currency := range expected {
+		return fmt.Errorf("missing seeded short proceeds in %q", currency)
 	}
 	return nil
 }
@@ -1855,14 +1913,7 @@ func seedSpotFundsAccountPnls(
 	return blocks, nil
 }
 
-// balanceSeedAdjustment builds the absolute adjustment that seeds one stored
-// balance: available/held/incoming set absolutely when the persisted value is
-// non-empty, left nil when empty. adjustmentAmountValues treats a nil pointer
-// as not set, so the binding never sees an empty string.
-func balanceSeedAdjustment(
-	balance domain.Balance,
-	res idResolver,
-) (model.AccountAdjustment, error) {
+func balanceSeedRequests(balance domain.Balance) []domain.AdjustmentRequest {
 	absField := func(v string) *domain.AdjustmentAmount {
 		if v == "" {
 			return nil
@@ -1878,15 +1929,86 @@ func balanceSeedAdjustment(
 		Held:                  absField(balance.Held),
 		Incoming:              absField(balance.Incoming),
 	}
-	return accountAdjustmentFromRequest(req, res)
+	reqs := []domain.AdjustmentRequest{req}
+	for i, item := range balance.ShortProceeds {
+		if i > 0 {
+			reqs = append(reqs, domain.AdjustmentRequest{Asset: balance.Asset})
+		}
+		reqs[i].ShortProceeds = &domain.ShortProceedsAdjustment{
+			Currency: item.Currency,
+			Amount:   domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: item.Amount},
+		}
+	}
+	return reqs
 }
 
-// seedRejectReason renders the first reject of a seed batch error for the
-// startup failure message.
-func seedRejectReason(batch reject.AccountAdjustmentBatchError) string {
-	if len(batch.Rejects) == 0 {
-		return "no reject detail"
+// CheckBalanceSeed synchronously seeds an isolated OpenPit instance inside
+// the restore transaction. It uses only these values, never the store or a
+// running engine. SQLite holds its single connection. Balance writes and
+// status changes require this check. Only an SDK refusal is a validation
+// error. Missing capability and execution failures are internal.
+// A direct online restore changing active short-sale proceeds also
+// requires the check for every remaining active balance, even untouched
+// ones. Status changes require the check even for an empty set.
+func CheckBalanceSeed(balances []domain.Balance, accounts []domain.Account, assets []domain.Asset) error {
+	res, err := newIDResolver(accounts, nil, assets)
+	if err != nil {
+		return domain.Internal(err)
 	}
-	r := batch.Rejects[0]
-	return fmt.Sprintf("%s %s", rejectCodeName(r.Code), sanitizeText(r.Reason))
+	// Adjustments and short proceeds do not consult the funds limit mode.
+	snap := fwengine.Snapshot{SpotFundsLimitMode: domain.SpotFundsLimitModeEnforce}
+	eng, service, _, _, _, err := buildEngine(snap, res, nil)
+	if err != nil {
+		return domain.Internal(err)
+	}
+	defer service.Close()
+	defer eng.Stop()
+	for _, b := range balances {
+		if err := seedBalance(eng, b, res); err != nil {
+			return fmt.Errorf("engine: seed balance %q/%q: %w", b.Account, b.Asset, classifySeedError(err))
+		}
+	}
+	return nil
+}
+
+func classifySeedError(err error) error {
+	var refusal *seedRefusal
+	if errors.As(err, &refusal) {
+		return fmt.Errorf("%w: %w", refusal, domain.ErrInvalid)
+	}
+	return domain.Internal(err)
+}
+
+type seedRefusal struct {
+	rejected domain.AdjustmentOutcomeRejected
+	currency string
+}
+
+func seedOperation(index int, currency string) string {
+	operation := fmt.Sprintf("adjustment %d", index)
+	if currency != "" {
+		operation += fmt.Sprintf(" (%s)", currency)
+	}
+	return operation
+}
+
+func (e *seedRefusal) Error() string {
+	r := e.rejected
+	return fmt.Sprintf("%s rejected: %s %s %s", seedOperation(r.FailedAdjustmentIndex, e.currency), r.Code, r.Reason, r.Details)
+}
+
+func seedRejectReason(batch reject.AccountAdjustmentBatchError, reqs []domain.AdjustmentRequest, res idResolver) error {
+	i := batch.FailedAdjustmentIndex
+	if i < 0 || i >= len(reqs) {
+		return fmt.Errorf("invalid rejected adjustment index %d", i)
+	}
+	var currency string
+	if proceeds := reqs[i].ShortProceeds; proceeds != nil {
+		currency = proceeds.Currency
+	}
+	rejected, err := outcomeRejectedFrom(batch, res)
+	if err != nil {
+		return fmt.Errorf("%s rejected: %w", seedOperation(i, currency), err)
+	}
+	return &seedRefusal{rejected: rejected, currency: currency}
 }

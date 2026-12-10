@@ -148,6 +148,21 @@ func (e *openPitEngine) PrepareImmediateDropCopy(
 	)
 }
 
+func (e *openPitEngine) reservationOutcomes(
+	o domain.Order, result asyncengine.OperationResult,
+) ([]fwengine.BalanceOutcome, error) {
+	adjustments, err := result.AccountAdjustments()
+	if err != nil {
+		return nil, err
+	}
+	for i, adjustment := range adjustments {
+		if adjustment.Entry.ShortProceeds.IsSet() {
+			return nil, fmt.Errorf("engine: pre-trade short proceeds at index %d", i)
+		}
+	}
+	return balanceOutcomesFromList(adjustments, o.BaseAsset, o.QuoteAsset, e.res)
+}
+
 func (e *openPitEngine) prepareImmediate(
 	o domain.Order,
 	result asyncengine.OperationResult,
@@ -169,11 +184,7 @@ func (e *openPitEngine) prepareImmediate(
 	if err != nil {
 		return fwengine.ImmediatePreparation{}, err
 	}
-	adjustments, err := result.AccountAdjustments()
-	if err != nil {
-		return fwengine.ImmediatePreparation{}, err
-	}
-	outcomes, err := balanceOutcomesFromList(adjustments, e.res)
+	outcomes, err := e.reservationOutcomes(o, result)
 	if err != nil {
 		return fwengine.ImmediatePreparation{}, err
 	}
@@ -280,7 +291,7 @@ func (e *openPitEngine) SettleImmediate(
 		return fwengine.ImmediateResult{}, fmt.Errorf("engine: unknown immediate verdict %q", prepared.Verdict)
 	}
 	postTradeOutcomes, err := balanceOutcomesFromList(
-		postTrade.AccountAdjustments, e.res,
+		postTrade.AccountAdjustments, o.BaseAsset, o.QuoteAsset, e.res,
 	)
 	if err != nil {
 		return fwengine.ImmediateResult{}, immediateReconciliationError(

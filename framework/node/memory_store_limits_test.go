@@ -31,6 +31,8 @@ import (
 func (r *memoryRealm) ListPolicyRows(
 	_ context.Context, filter store.PolicyListFilter,
 ) (store.PolicyListPage, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	if err := memoryRestrictionSupported(filter.Restriction); err != nil {
 		return store.PolicyListPage{}, err
 	}

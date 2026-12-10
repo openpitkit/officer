@@ -47,7 +47,7 @@
     "orderSizeUnderlyingNoNotional": "Deje Nocional máx. en blanco para un ámbito de activo subyacente",
     "orderSizeSettlementRequires": "Introduzca Nocional máx. para un ámbito de activo de liquidación",
     "orderSizeSettlementNoQuantity": "Deje Cantidad máx. en blanco para un ámbito de activo de liquidación",
-    "positionRequires": "Introduzca Posición máx. para {{policy}}",
+    "positionRequires": "Introduzca Posición máx., Posición corta máx. o ambas para el límite de posición",
     "pnlCurrencyRequired": "Introduzca Moneda para {{policy}}",
     "pnlRequires": "Introduzca Límite inferior, Límite superior o ambos para {{policy}}",
     "pnlBoundOrder": "Límite inferior debe ser menor o igual que Límite superior",

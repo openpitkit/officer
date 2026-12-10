@@ -29,6 +29,7 @@ import { useTranslation } from "react-i18next";
 import { Input } from "@/components/ui/input";
 import {
   isDecimalString,
+  isUnpaddedDecimalString,
   isUnsignedIntegerEdit,
   stepValue,
 } from "@/lib/numberStep";
@@ -51,6 +52,11 @@ export interface NumberStepperProps extends Omit<
   onClear?: () => void;
   /** Accessible name + tooltip for the inline reset icon. */
   clearLabel?: string;
+  /** Keep any typed or pasted text as it is instead of reverting a refused
+   *  edit and turning a comma into a dot. The text goes to onChange and the
+   *  field stays marked invalid, so the parent must validate it before use.
+   *  Only an empty text is an empty value; surrounding whitespace is refused. */
+  keepInvalidText?: boolean;
   /** Classes applied to the inner input; className applies to the wrapper. */
   inputClassName?: string;
   /** Extra validity message owned by a parent control, such as range ordering. */
@@ -78,6 +84,7 @@ export const NumberStepper = forwardRef<HTMLInputElement, NumberStepperProps>(
       onChange,
       valueType,
       integerOnly = false,
+      keepInvalidText = false,
       min = valueType === undefined ? "0" : null,
       onClear,
       clearLabel,
@@ -98,13 +105,17 @@ export const NumberStepper = forwardRef<HTMLInputElement, NumberStepperProps>(
       !integerOnly &&
       (valueType !== undefined || min === null || min.trim().startsWith("-"));
     const invalidMessage = t("filters.invalidNumber");
-    const validityMessage =
+    const refusedSign = keepInvalidText ? /^-/ : /^[+-]/;
+    const validityOf = (text: string) =>
       (integerOnly
-        ? !isUnsignedIntegerEdit(draftValue)
-        : !isDecimalString(draftValue)) ||
-      (!acceptsSign && /^[+-]/.test(draftValue.trim()))
+        ? !isUnsignedIntegerEdit(text)
+        : keepInvalidText
+          ? text !== "" && !isUnpaddedDecimalString(text)
+          : !isDecimalString(text)) ||
+      (!acceptsSign && refusedSign.test(text.trim()))
         ? invalidMessage
         : customValidity;
+    const validityMessage = validityOf(draftValue);
     const invalid = validityMessage !== "";
 
     useEffect(() => {
@@ -148,21 +159,28 @@ export const NumberStepper = forwardRef<HTMLInputElement, NumberStepperProps>(
             inputClassName,
           )}
           onChange={(e) => {
-            const ungrouped = e.target.value.replace(/\u202f/g, "");
-            const next = integerOnly ? ungrouped : ungrouped.replace(/,/g, ".");
-            const editable = integerOnly
-              ? isUnsignedIntegerEdit(next)
-              : acceptsSign
-                ? /^[+-]?\d*(?:\.\d*)?$/.test(next)
-                : /^\d*(?:\.\d*)?$/.test(next);
+            // Kept text loses the separator only between digits, so pasting a
+            // bare one does not empty the field.
+            const ungrouped = keepInvalidText
+              ? e.target.value.replace(/(\d)\u202f(?=\d)/g, "$1")
+              : e.target.value.replace(/\u202f/g, "");
+            const next =
+              integerOnly || keepInvalidText
+                ? ungrouped
+                : ungrouped.replace(/,/g, ".");
+            const editable =
+              keepInvalidText ||
+              (integerOnly
+                ? isUnsignedIntegerEdit(next)
+                : acceptsSign
+                  ? /^[+-]?\d*(?:\.\d*)?$/.test(next)
+                  : /^\d*(?:\.\d*)?$/.test(next));
             if (!editable) {
               e.currentTarget.value = draftValue;
               return;
             }
             setDraftValue(next);
-            e.target.setCustomValidity(
-              isDecimalString(next) ? customValidity : invalidMessage,
-            );
+            e.target.setCustomValidity(validityOf(next));
             onChange(next);
           }}
           onKeyDown={(e) => {

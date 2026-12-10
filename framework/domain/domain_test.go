@@ -26,6 +26,7 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -1651,44 +1652,86 @@ func TestLimitPositionValidate(t *testing.T) {
 	base := domain.LimitPosition{Mode: domain.RuleModeReject,
 		Scope: domain.ScopeAccountAsset, Account: "acc-1", Asset: "AAPL", MaxPosition: "100",
 	}
-	for _, value := range []string{"100", "10.00000001", "0", "0.1234567890123456789012345678"} {
-		t.Run("valid/"+value, func(t *testing.T) {
+	// Each ceiling is judged alone and beside a valid other one.
+	forms := []struct {
+		name, pointer, field string
+		with                 func(value string) domain.LimitPosition
+	}{
+		{"max position only", "/maxPosition", "max_position", func(value string) domain.LimitPosition {
 			limit := base
 			limit.MaxPosition = value
-			if err := limit.Validate(); err != nil {
-				t.Fatalf("Validate(%q): %v", value, err)
-			}
-		})
-	}
-	for _, tc := range []struct {
-		name, value, constraint string
-	}{
-		{"missing", "", "required"},
-		{"negative", "-0.01", "range"},
-		{"negative zero", "-0", "range"},
-		{"negative fractional zero", "-0.00", "range"},
-		{"not decimal", "no", "decimal"},
-		{"too precise", "0.12345678901234567890123456789", "decimal"},
-		{"out of range", "79228162514264337593543950336", "decimal"},
-		{"exponent", "1e3", "decimal"},
-		{"signed exponent", "1E+2", "decimal"},
-		{"excess fractional zeros", "1.00000000000000000000000000000000", "decimal"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+			return limit
+		}},
+		{"max short only", "/maxShort", "max_short", func(value string) domain.LimitPosition {
 			limit := base
-			limit.MaxPosition = tc.value
-			err := limit.Validate()
-			if !errors.Is(err, domain.ErrInvalid) {
-				t.Fatalf("Validate(%q) = %v, want ErrInvalid", tc.value, err)
-			}
-			if got := domain.ValidationPointer(err); got != "/maxPosition" {
-				t.Fatalf("pointer = %q, want /maxPosition", got)
-			}
-			if got := domain.ValidationConstraint(err); got != tc.constraint {
-				t.Fatalf("constraint = %q, want %q", got, tc.constraint)
-			}
-		})
+			limit.MaxPosition, limit.MaxShort = "", value
+			return limit
+		}},
+		{"max position beside max short", "/maxPosition", "max_position", func(value string) domain.LimitPosition {
+			limit := base
+			limit.MaxPosition, limit.MaxShort = value, "10"
+			return limit
+		}},
+		{"max short beside max position", "/maxShort", "max_short", func(value string) domain.LimitPosition {
+			limit := base
+			limit.MaxShort = value
+			return limit
+		}},
 	}
+	for _, form := range forms {
+		for _, value := range []string{
+			"100", "10.00000001", "0", "0.1234567890123456789012345678", "+010.50",
+		} {
+			t.Run("valid/"+form.name+"/"+value, func(t *testing.T) {
+				if err := form.with(value).Validate(); err != nil {
+					t.Fatalf("Validate(%q): %v", value, err)
+				}
+			})
+		}
+		for _, tc := range []struct {
+			name, value, constraint string
+		}{
+			{"negative", "-0.01", "range"},
+			{"negative zero", "-0", "range"},
+			{"negative fractional zero", "-0.00", "range"},
+			{"not decimal", "no", "decimal"},
+			{"leading space", " 1", "decimal"},
+			{"trailing space", "1 ", "decimal"},
+			{"too precise", "0.12345678901234567890123456789", "decimal"},
+			{"out of range", "79228162514264337593543950336", "decimal"},
+			{"exponent", "1e3", "decimal"},
+			{"signed exponent", "1E+2", "decimal"},
+			{"excess fractional zeros", "1.00000000000000000000000000000000", "decimal"},
+		} {
+			t.Run(form.name+"/"+tc.name, func(t *testing.T) {
+				err := form.with(tc.value).Validate()
+				if !errors.Is(err, domain.ErrInvalid) {
+					t.Fatalf("Validate(%q) = %v, want ErrInvalid", tc.value, err)
+				}
+				if got := domain.ValidationPointer(err); got != form.pointer {
+					t.Fatalf("pointer = %q, want %s", got, form.pointer)
+				}
+				if got := domain.ValidationConstraint(err); got != tc.constraint {
+					t.Fatalf("constraint = %q, want %q", got, tc.constraint)
+				}
+				if !strings.HasPrefix(err.Error(), form.field) {
+					t.Fatalf("message = %q, want it to name %s", err, form.field)
+				}
+			})
+		}
+	}
+	t.Run("neither ceiling", func(t *testing.T) {
+		limit := base
+		limit.MaxPosition = ""
+		err := limit.Validate()
+		if !errors.Is(err, domain.ErrInvalid) ||
+			err.Error() != "position_limit requires at least max_position or max_short: invalid" {
+			t.Fatalf("Validate = %v, want the both-unset refusal", err)
+		}
+		if pointer, constraint := domain.ValidationPointer(err), domain.ValidationConstraint(err); pointer != "" || constraint != "" {
+			t.Fatalf("pointer %q, constraint %q; want neither ceiling blamed", pointer, constraint)
+		}
+	})
 	for _, scope := range []domain.LimitScope{
 		"", domain.ScopeBroker, domain.ScopeGlobal, domain.ScopeAccount, domain.ScopeAsset,
 		domain.ScopeAccountGroup, domain.ScopeUnderlyingAsset, domain.ScopeSettlementAsset,
@@ -2542,6 +2585,103 @@ func TestReportLengthsBeforeRegistration(t *testing.T) {
 			if size == 64 && err != nil || size == 65 && (!errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "at most 64") || strings.Contains(err.Error(), value)) {
 				t.Errorf("%s length %d = %v", name, size, err)
 			}
+		}
+	}
+}
+
+func TestValidateShortProceeds(t *testing.T) {
+	for _, entries := range [][]domain.ShortProceeds{
+		{},
+		{{Currency: "USD", Amount: "1"}, {Currency: "EUR", Amount: "2"}},
+	} {
+		if err := domain.ValidateShortProceeds(entries); err != nil {
+			t.Errorf("valid snapshot %+v: %v", entries, err)
+		}
+	}
+	for _, entries := range [][]domain.ShortProceeds{
+		{{Amount: "1"}},
+		{{Currency: "USD", Amount: "1"}, {Currency: "USD", Amount: "2"}},
+		{{Currency: "USD", Amount: "0"}},
+		{{Currency: "USD", Amount: "-1"}},
+		{{Currency: "USD", Amount: "bad"}},
+	} {
+		if err := domain.ValidateShortProceeds(entries); !errors.Is(err, domain.ErrInvalid) {
+			t.Errorf("snapshot %+v: got %v, want invalid", entries, err)
+		}
+	}
+}
+
+func TestValidateProceedsChanges(t *testing.T) {
+	leg := func(currency, delta, absolute string) domain.BalanceSettlement {
+		return domain.BalanceSettlement{Asset: "AAPL", Outcome: domain.AdjustmentOutcomeAccepted{
+			ShortProceeds: []domain.ShortProceedsOutcome{{Currency: currency, Delta: delta, Absolute: absolute}},
+		}}
+	}
+	multi := leg("USD", "-1", "0")
+	multi.Outcome.ShortProceeds = append(multi.Outcome.ShortProceeds,
+		domain.ShortProceedsOutcome{Currency: "EUR", Delta: "0", Absolute: "2"})
+	other := leg("USD", "1", "1")
+	other.Asset = "MSFT"
+	for _, changes := range [][]domain.BalanceSettlement{
+		{},
+		{multi},
+		{leg("USD", "-1", "2")},
+		{leg("USD", "0", "1")},
+		{leg("USD", "-1", "0")},
+		{leg("USD", "1", "1"), other},
+	} {
+		if err := domain.ValidateProceedsChanges(changes); err != nil {
+			t.Errorf("valid changes %+v: %v", changes, err)
+		}
+	}
+	multi.Outcome.ShortProceeds[1].Currency = "USD"
+	for _, changes := range [][]domain.BalanceSettlement{
+		{multi},
+		{leg("", "1", "1")},
+		{leg("USD", "1", "1"), leg("USD", "-1", "0")},
+		{leg("USD", "-2", "-1")},
+		{leg("USD", "bad", "1")},
+		{leg("USD", "1", "bad")},
+	} {
+		if err := domain.ValidateProceedsChanges(changes); !errors.Is(err, domain.ErrInvalid) {
+			t.Errorf("changes %+v: got %v, want invalid", changes, err)
+		}
+	}
+}
+
+func TestAdjustmentAgentFields(t *testing.T) {
+	decisions := map[string]string{
+		"Asset": "account currency", "Type": "reason",
+		"Balance": "lower", "Held": "lower", "Incoming": "lower",
+		"BalanceBounds": "constraint", "HeldBounds": "constraint", "IncomingBounds": "constraint",
+		"AverageEntryPrice": "unchanged", "RealizedPnl": "unchanged", "RealizedPnlHaltReason": "internal",
+		"ShortProceeds": "refuse",
+	}
+	for _, f := range reflect.VisibleFields(reflect.TypeOf(domain.AdjustmentRequest{})) {
+		if f.IsExported() && decisions[f.Name] == "" {
+			t.Errorf("no agent decision for %s", f.Name)
+		}
+	}
+	current := domain.Balance{Available: "-5", Held: "0", Incoming: "0", ShortProceeds: []domain.ShortProceeds{{Currency: "EUR", Amount: "10"}}}
+	for _, tc := range []struct{ currency, mode, value string }{
+		{"GBP", "absolute", "1"}, {"EUR", "delta", "1"}, {"EUR", "delta", "-1"}, {"EUR", "absolute", "0"}, {"EUR", "delta", "0"}, {"EUR", "absolute", "10"},
+	} {
+		r := domain.AdjustmentRequest{Asset: "USD", ShortProceeds: &domain.ShortProceedsAdjustment{Currency: tc.currency, Amount: domain.AdjustmentAmount{Mode: domain.AdjustmentAmountMode(tc.mode), Value: tc.value}}}
+		for _, b := range []*domain.AdjustmentAmount{nil, {Mode: domain.AdjustmentModeDelta, Value: "-1"}} {
+			r.Balance = b
+			if err := r.NoLooserThan("USD", current); !errors.Is(err, domain.ErrLoosening) {
+				t.Fatalf("agent proceeds %+v: %v", tc, err)
+			}
+		}
+	}
+}
+
+func TestAdjustmentProceedsDecimalParity(t *testing.T) {
+	for _, v := range []string{"", "-0", "0", "+5", "-5.0", ".5", "5.", "1_000", "abc", " 1", "1e5", "1.00000000000000000000000000001", strings.Repeat("9", 65)} {
+		_, sdkErr := param.NewPositionSizeFromString(v)
+		_, err := domain.ParseEngineDecimal(v)
+		if (err == nil) != (sdkErr == nil && domain.ValidateDecimalText(v) == nil) {
+			t.Errorf("decimal %q: domain %v SDK %v", v, err, sdkErr)
 		}
 	}
 }

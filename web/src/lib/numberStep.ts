@@ -48,10 +48,11 @@ export function isPositiveDecimalString(value: string): boolean {
   return decimal !== null && decimal.units > 0n;
 }
 
-/** Whether a leaves field contains a required plain decimal. Values travel
- *  verbatim; the API owns the sign and value constraints. */
-export function isOpenQuantityString(value: string): boolean {
-  return value !== "" && value === value.trim() && isDecimalString(value);
+/** Whether a required field holds a plain decimal with no surrounding
+ *  whitespace, so the value can travel verbatim. The caller owns the sign and
+ *  range rules. */
+export function isUnpaddedDecimalString(value: string): boolean {
+  return DECIMAL_PATTERN.test(value);
 }
 
 /** Whether an optional decimal field is empty or strictly positive. */

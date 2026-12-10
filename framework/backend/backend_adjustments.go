@@ -33,7 +33,8 @@ import (
 // error, and is persisted to the adjustment history and audit log like an
 // accepted one. missing is the caller's required choice for an account that does
 // not exist yet: register it with no group and no currency, or fail with
-// domain.ErrAccountMissing. missingAsset applies to the adjustment asset.
+// domain.ErrAccountMissing. missingAsset covers only the adjusted asset.
+// The short proceeds currency must already exist.
 //
 // externalID is the caller-supplied external id for the adjustment record. When
 // non-zero it is used verbatim and must be canonical; a duplicate is rejected by

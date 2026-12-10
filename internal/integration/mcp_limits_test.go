@@ -82,10 +82,10 @@ type limitWriteDriver[Limit comparable] struct {
 	body func(Limit) map[string]any
 }
 
-// accepts requires the tool to answer text and the body
-// REST answers for want, which the service stores as the only barrier of the
+// accepts requires the tool to answer text and the body REST answers for want.
+// The service then stores want followed by kept as the only barriers of the
 // kind.
-func (d limitWriteDriver[Limit]) accepts(tool string, in map[string]any, text string, want Limit) {
+func (d limitWriteDriver[Limit]) accepts(tool string, in map[string]any, text string, want Limit, kept ...Limit) {
 	d.t.Helper()
 	res := callTool[map[string]any](d.t, d.src, tool, in)
 	if res.IsError {
@@ -94,8 +94,8 @@ func (d limitWriteDriver[Limit]) accepts(tool string, in map[string]any, text st
 	if got := summaryText(res.Content); got != text {
 		d.t.Fatalf("%s %v text = %q, want %q", tool, in, got, text)
 	}
-	if got := d.stored(); !slices.Equal(got, []Limit{want}) {
-		d.t.Fatalf("%s %v stored %+v, want %+v", tool, in, got, want)
+	if got, all := d.stored(), append([]Limit{want}, kept...); !slices.Equal(got, all) {
+		d.t.Fatalf("%s %v stored %+v, want %+v", tool, in, got, all)
 	}
 	assertResultBody(d.t, res.Wire, d.body(want))
 }
@@ -582,6 +582,9 @@ func TestUpdateLimitPositionRefusesForeignFields(t *testing.T) {
 		{"policy": "position_limit", "scope": "account_asset", "account": "desk", "missingAsset": "create", "asset": "ETH", "maxPosition": "1", "maxQuantity": "", "missingAccount": "reject"},
 		{"policy": "order_size_limit", "scope": "broker", "maxQuantity": "1", "maxPosition": "1"},
 		{"policy": "order_size_limit", "scope": "broker", "maxQuantity": "1", "maxPosition": ""},
+		{"policy": "order_size_limit", "scope": "broker", "maxQuantity": "1", "maxShort": "1"},
+		{"policy": "order_size_limit", "scope": "broker", "maxQuantity": "1", "maxShort": ""},
+		{"policy": "order_size_limit", "scope": "broker", "maxQuantity": "1", "maxShort": nil},
 	} {
 		positionLimitDriver(t, service, src).refuses("update_limit", in, "validation")
 		requireNoLimits(t, service)

@@ -336,13 +336,14 @@ func (n *localNode) DeleteAsset(
 		return fmt.Errorf("asset %q: %w", code, domain.ErrNotFound)
 	}
 
-	snapshot, _, err := n.loadSnapshot(ctx)
+	snapshot, err := n.loadFullSnapshot(ctx)
 	if err != nil {
 		return fmt.Errorf("load snapshot for asset delete: %w", err)
 	}
 	if dependents := snapshotAssetCurrencyDependents(snapshot, code); len(dependents) > 0 {
 		return domain.NewHasDependentsError(dependents)
 	}
+	snapshot = activeSnapshot(snapshot, snapshot.Accounts, "")
 	snapshot = snapshotWithoutAsset(snapshot, code)
 	previousEngine := n.currentEngine()
 	next, err := n.build(snapshot)
@@ -498,7 +499,7 @@ func snapshotAssetCurrencyDependents(
 		}
 	}
 
-	dependents := make([]domain.DependentCount, 0, 2)
+	dependents := make([]domain.DependentCount, 0, 3)
 	if accountCount > 0 {
 		dependents = append(dependents, domain.DependentCount{
 			Kind:  "account_currency",
@@ -511,7 +512,22 @@ func snapshotAssetCurrencyDependents(
 			Count: groupCount,
 		})
 	}
+	if count := proceedsCurrencyCount(snapshot.Balances, asset); count > 0 {
+		dependents = append(dependents, domain.DependentCount{Kind: "balance_short_proceeds", Count: count})
+	}
 	return dependents
+}
+
+func proceedsCurrencyCount(balances []domain.Balance, asset string) int {
+	count := 0
+	for _, b := range balances {
+		for _, p := range b.ShortProceeds {
+			if p.Currency == asset {
+				count++
+			}
+		}
+	}
+	return count
 }
 
 // ListAssetClasses returns every persisted asset class.

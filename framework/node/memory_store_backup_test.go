@@ -20,16 +20,22 @@ package node
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	pitengine "go.openpit.dev/officer/engine"
 	"go.openpit.dev/officer/framework/backup"
 	"go.openpit.dev/officer/framework/domain"
+	fwsigning "go.openpit.dev/officer/framework/signing"
 	"go.openpit.dev/officer/framework/store"
+	"go.openpit.dev/officer/internal/store/relational"
 )
 
 func (r *memoryRealm) ExportBackup(
@@ -50,6 +56,9 @@ func (r *memoryRealm) RestoreBackup(
 ) (backup.RestoreSummary, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if err := archive.Upgrade(); err != nil {
+		return backup.RestoreSummary{}, err
+	}
 	if opts.Mode == "" {
 		return backup.RestoreSummary{}, domain.ErrInvalid
 	}
@@ -77,36 +86,11 @@ func (r *memoryRealm) RestoreBackup(
 				return backup.RestoreSummary{}, err
 			}
 		}
-		previousAccounts := r.accounts
-		previousGroups := r.groups
-		// Runtime sections replace data except assets, which restore by code to
-		// match SQLite's non-pruning contract.
-		if err := r.restoreDataWithCredentialForm(data, opts.Mode, archive.CredentialForm); err != nil {
+		if err := r.restoreRuntime(ctx, archive, opts); err != nil {
 			return backup.RestoreSummary{}, err
 		}
-		// The real connector updates dictionary rows by code and preserves their
-		// stable engine ids in every restore mode. Keep the memory connector honest
-		// about that identity contract so online-restore tests do not manufacture an
-		// id change which SQLite never makes for a surviving code.
-		for code, account := range r.accounts {
-			if previous, ok := previousAccounts[code]; ok {
-				account.EngineAccountID = previous.EngineAccountID
-				r.accounts[code] = account
-			}
-		}
-		for code, group := range r.groups {
-			if code == "" {
-				group.EngineGroupID = 0
-				r.groups[code] = group
-				continue
-			}
-			if previous, ok := previousGroups[code]; ok {
-				group.EngineGroupID = previous.EngineGroupID
-				r.groups[code] = group
-			}
-		}
 	} else {
-		r.restoreAssets(data.Assets, opts.Mode)
+		restoreAssets(data.Assets, opts.Mode, r.assets, &r.nextAssetID)
 		if opts.Scope.Normalize().Included(backup.SectionGeneralSettings) {
 			r.restoreSigningKeys(data.SigningKeys, opts.Mode)
 			r.settings = map[string]string{}
@@ -130,6 +114,8 @@ func (r *memoryRealm) RestoreBackup(
 }
 
 func (r *memoryRealm) exportData(context.Context) backup.Data {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	data := backup.Data{
 		Assets:          make([]backup.Asset, 0, len(r.assets)),
 		Principals:      make([]domain.Principal, 0, len(r.principals)),
@@ -186,6 +172,7 @@ func (r *memoryRealm) exportData(context.Context) backup.Data {
 	}
 	for _, balance := range r.balances {
 		data.Balances = append(data.Balances, backup.Balance{
+			ShortProceeds:         slices.Clone(balance.ShortProceeds),
 			UpdatedAt:             balance.UpdatedAt,
 			Available:             balance.Available,
 			Held:                  balance.Held,
@@ -261,20 +248,20 @@ func (r *memoryRealm) exportData(context.Context) backup.Data {
 	return data
 }
 
-func (r *memoryRealm) restoreAssets(
-	assets []backup.Asset,
-	mode backup.RestoreMode,
+func restoreAssets(
+	assets []backup.Asset, mode backup.RestoreMode,
+	target map[string]domain.Asset, nextID *domain.EngineAssetID,
 ) {
 	for _, asset := range assets {
-		stored, ok := r.assets[asset.Code]
+		stored, ok := target[asset.Code]
 		if ok && mode == backup.RestoreModeInsertMissing {
 			continue
 		}
 		if !ok {
-			r.nextAssetID++
-			stored.EngineAssetID = r.nextAssetID
+			*nextID++
+			stored.EngineAssetID = *nextID
 		}
-		r.assets[asset.Code] = domain.Asset{
+		target[asset.Code] = domain.Asset{
 			Code:          asset.Code,
 			Title:         asset.Title,
 			AssetClass:    asset.AssetClass,
@@ -283,85 +270,121 @@ func (r *memoryRealm) restoreAssets(
 	}
 }
 
-func (r *memoryRealm) restoreData(data backup.Data, mode backup.RestoreMode) error {
-	return r.restoreDataWithCredentialForm(data, mode, backup.CredentialFormPlaintext)
-}
-
-func (r *memoryRealm) restoreDataWithCredentialForm(
-	data backup.Data, mode backup.RestoreMode, credentialForm string,
+func (r *memoryRealm) restoreRuntime(
+	ctx context.Context, archive backup.Archive, opts backup.RestoreOptions,
 ) error {
-	rateLimits, err := limitMap(data.RateLimits)
+	data := archive.Data
+	rateLimits, err := domain.LimitMap(data.RateLimits)
 	if err != nil {
 		return err
 	}
-	orderSizeLimits, err := limitMap(data.OrderSizeLimits)
+	orderSizeLimits, err := domain.LimitMap(data.OrderSizeLimits)
 	if err != nil {
 		return err
 	}
-	positionLimits, err := limitMap(data.PositionLimits)
+	positionLimits, err := domain.LimitMap(data.PositionLimits)
 	if err != nil {
 		return err
 	}
-	spotFundsPnlBoundsLimits, err := limitMap(data.SpotFundsPnlBoundsLimits)
+	spotFundsPnlBoundsLimits, err := domain.LimitMap(data.SpotFundsPnlBoundsLimits)
 	if err != nil {
 		return err
 	}
+	// Only assets survive a rebuild by code. Keep all tentative rows and
+	// counters private until the isolated engine accepts the final balances.
+	assets := maps.Clone(r.assets)
+	nextAssetID, nextGroupID, nextAccountID := r.nextAssetID, r.nextGroupID, r.nextAccountID
+	restoreAssets(data.Assets, opts.Mode, assets, &nextAssetID)
 	defaultGroup, hadDefaultGroup := r.groups[""]
-	previousAssets := r.assets
-	r.assets = make(map[string]domain.Asset, len(previousAssets))
-	for code, asset := range previousAssets {
-		r.assets[code] = asset
-	}
-	r.restoreAssets(data.Assets, mode)
-	r.principals = map[string]domain.Principal{}
-	for _, principal := range data.Principals {
-		r.principals[principal.Code] = principal
-	}
-	r.groups = map[string]domain.AccountGroup{}
+	groups := map[string]domain.AccountGroup{}
 	for _, group := range data.Groups {
-		r.nextGroupID++
-		r.groups[group.Code] = domain.AccountGroup{
+		nextGroupID++
+		id := domain.EngineGroupID(nextGroupID)
+		if group.Code == "" {
+			id = 0
+		} else if previous, ok := r.groups[group.Code]; ok {
+			id = previous.EngineGroupID
+		}
+		groups[group.Code] = domain.AccountGroup{
 			Code: group.Code, Title: group.Title, Currency: group.Currency, Notes: group.Notes,
 			BlockReason: group.BlockReason, Blocked: group.Blocked,
-			EngineGroupID: domain.EngineGroupID(r.nextGroupID),
+			EngineGroupID: id,
 		}
 	}
 	if hadDefaultGroup || data.DefaultGroupCurrency != "" {
 		defaultGroup.Code = ""
 		defaultGroup.Currency = data.DefaultGroupCurrency
 		defaultGroup.EngineGroupID = 0
-		r.groups[""] = defaultGroup
+		groups[""] = defaultGroup
 	}
-	r.accounts = map[domain.AccountID]domain.Account{}
+	statusChanged := false
+	accounts := map[domain.AccountID]domain.Account{}
 	for _, account := range data.Accounts {
 		pnl := account.Pnl
 		if pnl == "" {
 			pnl = "0"
 		}
-		r.nextAccountID++
+		nextAccountID++
 		code := domain.AccountID(account.Code)
-		r.accounts[code] = domain.Account{
+		id := nextAccountID
+		if previous, ok := r.accounts[code]; ok {
+			id = previous.EngineAccountID
+			statusChanged = statusChanged || previous.Archived != account.Archived
+		}
+		accounts[code] = domain.Account{
 			Code: code, Title: account.Title, Pnl: pnl, PnlHaltReason: account.PnlHaltReason,
 			Currency: account.Currency, GroupCode: account.GroupCode,
 			Notes: account.Notes, BlockReason: account.BlockReason,
 			BlockPolicy: account.BlockPolicy, BlockCode: account.BlockCode,
 			BlockDetails: account.BlockDetails,
-			Blocked:      account.Blocked, Archived: account.Archived, EngineAccountID: r.nextAccountID,
+			Blocked:      account.Blocked, Archived: account.Archived, EngineAccountID: id,
 		}
 	}
-	r.balances = map[string]domain.Balance{}
-	for _, balance := range data.Balances {
-		r.balances[balanceKey(balance.Account, balance.Asset)] = domain.Balance{
-			UpdatedAt:             balance.UpdatedAt,
-			Available:             balance.Available,
-			Held:                  balance.Held,
-			Incoming:              balance.Incoming,
-			RealizedPnl:           balance.RealizedPnl,
-			RealizedPnlHaltReason: balance.RealizedPnlHaltReason,
-			AverageEntryPrice:     balance.AverageEntryPrice,
-			Asset:                 balance.Asset,
-			Account:               balance.Account,
+	balances := map[string]domain.Balance{}
+	for _, b := range data.Balances {
+		if err := restoreBalance(b, accounts, assets, balances); err != nil {
+			return fmt.Errorf("store: restore balance %q/%q: %w", b.Account, b.Asset, err)
 		}
+	}
+	if opts.CheckBalanceSeed == nil && (statusChanged || len(balances) != 0) {
+		return errors.New("store: restore requires a balance seed check")
+	}
+	if len(balances) != 0 {
+		prepared := memoryRealm{accounts: accounts, groups: groups, balances: balances}
+		rows, err := prepared.listBalancesLocked(ctx, "", "")
+		if err != nil {
+			return err
+		}
+		var seedAccounts []domain.Account
+		var seedAssets []domain.Asset
+		seen := make(map[string]bool)
+		addAsset := func(code string) {
+			if !seen[code] {
+				seedAssets = append(seedAssets, domain.Asset{Code: code, EngineAssetID: assets[code].EngineAssetID})
+				seen[code] = true
+			}
+		}
+		for _, row := range rows {
+			if len(seedAccounts) == 0 || seedAccounts[len(seedAccounts)-1].Code != row.Account {
+				seedAccounts = append(seedAccounts, domain.Account{
+					Code: row.Account, EngineAccountID: accounts[row.Account].EngineAccountID,
+				})
+			}
+			addAsset(row.Asset)
+			for _, entry := range row.ShortProceeds {
+				addAsset(entry.Currency)
+			}
+		}
+		if err := opts.CheckBalanceSeed(rows, seedAccounts, seedAssets); err != nil {
+			return err
+		}
+	}
+
+	r.assets, r.groups, r.accounts, r.balances = assets, groups, accounts, balances
+	r.nextAssetID, r.nextGroupID, r.nextAccountID = nextAssetID, nextGroupID, nextAccountID
+	r.principals = map[string]domain.Principal{}
+	for _, principal := range data.Principals {
+		r.principals[principal.Code] = principal
 	}
 	r.rateLimits = rateLimits
 	r.orderSizeLimits = orderSizeLimits
@@ -383,7 +406,7 @@ func (r *memoryRealm) restoreDataWithCredentialForm(
 		r.orderReviews[row.Order] = review
 	}
 	r.attestations = map[domain.ExternalID]domain.EventAttestation{}
-	r.events = r.events[:0]
+	r.events = make([]domain.OrderEvent, 0, len(data.OrderEvents))
 	for _, event := range data.OrderEvents {
 		if event.Attestation != nil {
 			r.attestations[event.ExternalID] = *event.Attestation
@@ -397,7 +420,7 @@ func (r *memoryRealm) restoreDataWithCredentialForm(
 	for _, instance := range data.MarketDataInstances {
 		credentials := ""
 		enabled := false
-		if credentialForm == backup.CredentialFormPlaintext {
+		if archive.CredentialForm == backup.CredentialFormPlaintext {
 			credentials = string(instance.Credentials)
 			enabled = instance.Enabled
 		}
@@ -429,7 +452,7 @@ func (r *memoryRealm) restoreDataWithCredentialForm(
 		}
 		r.instruments[instrumentKey(instrument.Instance, instrument.ExternalSymbol)] = stored
 	}
-	r.restoreSigningKeys(data.SigningKeys, mode)
+	r.restoreSigningKeys(data.SigningKeys, opts.Mode)
 	r.settings = map[string]string{}
 	for _, entry := range data.Settings {
 		r.settings[entry.Key] = entry.Value
@@ -438,6 +461,73 @@ func (r *memoryRealm) restoreDataWithCredentialForm(
 	for key, value := range data.McpAccess {
 		r.mcpAccess[key] = value
 	}
+	return nil
+}
+
+// Match relational.restoreBalances (backup_restore.go:366-433), including
+// validation of historical P&L before a halt discards it.
+func restoreBalance(
+	b backup.Balance, accounts map[domain.AccountID]domain.Account,
+	assets map[string]domain.Asset, balances map[string]domain.Balance,
+) error {
+	if err := domain.ValidatePnlHaltReason(b.RealizedPnlHaltReason); err != nil {
+		return err
+	}
+	for _, field := range []struct{ name, value string }{
+		{"available", b.Available},
+		{"held", b.Held},
+		{"incoming", b.Incoming},
+		{"realized_pnl", b.RealizedPnl},
+		{"average_entry_price", b.AverageEntryPrice},
+	} {
+		if field.value == "" {
+			continue
+		}
+		if err := domain.ValidateDecimal(field.value); err != nil {
+			return fmt.Errorf("%s: %w", field.name, err)
+		}
+	}
+	if err := domain.ValidateAccountID(b.Account); err != nil {
+		return domain.WithValidationPointer("", err)
+	}
+	if err := domain.ValidateAsset(b.Asset); err != nil {
+		return err
+	}
+	if _, ok := accounts[b.Account]; !ok {
+		return fmt.Errorf("unknown account: %w", domain.ErrInvalid)
+	}
+	if _, ok := assets[b.Asset]; !ok {
+		return fmt.Errorf("unknown asset: %w", domain.ErrInvalid)
+	}
+	for _, entry := range b.ShortProceeds {
+		if err := domain.ValidateAsset(entry.Currency); err != nil {
+			return fmt.Errorf("proceeds currency %q: %w", entry.Currency, err)
+		}
+	}
+	row := domain.Balance{Account: b.Account, Asset: b.Asset}
+	if len(b.ShortProceeds) > 0 {
+		row.ShortProceeds = b.ShortProceeds
+	}
+	if err := prepareShortProceeds(&row, assets); err != nil {
+		return err
+	}
+	if err := relational.RequireAt("balance", b.UpdatedAt); err != nil {
+		return err
+	}
+	at, err := relational.ParseStoredTime("balance.updated_at", relational.TimeString(b.UpdatedAt))
+	if err != nil {
+		return fmt.Errorf("%w: %w", err, domain.ErrInvalid)
+	}
+	row.UpdatedAt = at
+	row.Available = relational.SettleOrZero(b.Available)
+	row.Held = relational.SettleOrZero(b.Held)
+	row.Incoming = relational.SettleOrZero(b.Incoming)
+	row.RealizedPnlHaltReason = b.RealizedPnlHaltReason
+	if relational.NullablePnl(b.RealizedPnl, b.RealizedPnlHaltReason) != nil {
+		row.RealizedPnl = b.RealizedPnl
+	}
+	row.AverageEntryPrice = b.AverageEntryPrice
+	balances[balanceKey(b.Account, b.Asset)] = row
 	return nil
 }
 
@@ -493,6 +583,453 @@ func (r *memoryRealm) sectionCount(_ context.Context, section backup.Section) in
 	}
 }
 
+type recordedBalanceSeed struct {
+	calls    int
+	rows     []domain.Balance
+	accounts []domain.Account
+	assets   []domain.Asset
+}
+
+func (s *recordedBalanceSeed) check(rows []domain.Balance, accounts []domain.Account, assets []domain.Asset) error {
+	s.calls++
+	s.rows, s.accounts, s.assets = rows, accounts, assets
+	return pitengine.CheckBalanceSeed(rows, accounts, assets)
+}
+
+func balanceRestoreArchive() backup.Archive {
+	return testArchive(backup.Scope{All: true}, backup.Data{
+		Accounts: []backup.Account{{Code: "A", GroupCode: "desk"}},
+		Groups:   []backup.AccountGroup{{Code: "desk", Currency: "USD"}},
+		Assets:   []backup.Asset{{Code: "AAPL"}, {Code: "USD"}, {Code: "EUR"}},
+		Balances: []backup.Balance{{
+			Account: "A", Asset: "AAPL", Available: "-5",
+			UpdatedAt:   time.Date(2026, 6, 22, 14, 0, 0, 0, time.FixedZone("east", 7200)),
+			RealizedPnl: "12.5", RealizedPnlHaltReason: domain.PnlHaltReasonMissingFx,
+			ShortProceeds: []domain.ShortProceeds{
+				{Currency: "USD", Amount: "7.125"}, {Currency: "EUR", Amount: "4.01"},
+			},
+		}},
+	})
+}
+
+func TestMemoryRestoreInvalidBalance(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*backup.Archive, *backup.Balance)
+	}{
+		{"format 6 populated", func(a *backup.Archive, _ *backup.Balance) { a.Manifest.FormatVersion = 6 }},
+		{"format 6 empty", func(a *backup.Archive, b *backup.Balance) {
+			a.Manifest.FormatVersion = 6
+			b.ShortProceeds = []domain.ShortProceeds{}
+		}},
+		{"currency grammar", func(a *backup.Archive, b *backup.Balance) {
+			a.Data.Assets = append(a.Data.Assets, backup.Asset{Code: "US D"})
+			b.ShortProceeds[0].Currency = "US D"
+		}},
+		{"unknown currency", func(_ *backup.Archive, b *backup.Balance) { b.ShortProceeds[0].Currency = "CAD" }},
+		{"duplicate currency", func(_ *backup.Archive, b *backup.Balance) { b.ShortProceeds[0].Currency = "EUR" }},
+		{"missing account", func(a *backup.Archive, _ *backup.Balance) { a.Data.Accounts = nil }},
+		{"missing asset", func(a *backup.Archive, _ *backup.Balance) { a.Data.Assets = a.Data.Assets[1:] }},
+		{"available", func(_ *backup.Archive, b *backup.Balance) { b.Available = "1e3" }},
+		{"held", func(_ *backup.Archive, b *backup.Balance) { b.Held = "1e3" }},
+		{"incoming", func(_ *backup.Archive, b *backup.Balance) { b.Incoming = "1e3" }},
+		{"halt reason", func(_ *backup.Archive, b *backup.Balance) { b.RealizedPnlHaltReason = "unknown" }},
+		{"halted pnl", func(_ *backup.Archive, b *backup.Balance) { b.RealizedPnl = "1e3" }},
+		{"price", func(_ *backup.Archive, b *backup.Balance) { b.AverageEntryPrice = "1e3" }},
+		{"zero time", func(_ *backup.Archive, b *backup.Balance) { b.UpdatedAt = time.Time{} }},
+		{"UTC overflow", func(_ *backup.Archive, b *backup.Balance) {
+			b.UpdatedAt = time.Date(9999, 12, 31, 23, 59, 59, 0, time.FixedZone("west", -3600))
+		}},
+		{"asset separator", func(a *backup.Archive, b *backup.Balance) {
+			a.Data.Assets[0].Code, b.Asset = "B\x00C", "B\x00C"
+		}},
+		{"account separator", func(a *backup.Archive, b *backup.Balance) {
+			a.Data.Accounts[0].Code, b.Account = "A\x00B", "A\x00B"
+			a.Data.Assets[0].Code, b.Asset = "C", "C"
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newMemoryStore("invalid.db").realm
+			a := balanceRestoreArchive()
+			b := &a.Data.Balances[0]
+			tc.change(&a, b)
+			key := fmt.Sprintf("%q/%q", b.Account, b.Asset)
+			var seed recordedBalanceSeed
+			assertMemoryIsolationRefusal(t, r, domain.ErrInvalid, func() error {
+				_, err := r.RestoreBackup(t.Context(), a, backup.RestoreOptions{
+					Scope: backup.Scope{All: true}, Mode: backup.RestoreModeOverwrite, CheckBalanceSeed: seed.check,
+				})
+				if seed.calls != 0 || err == nil || !strings.Contains(err.Error(), key) {
+					t.Errorf("want %s refused before seed, calls=%d err=%v", key, seed.calls, err)
+				}
+				if pointer := domain.ValidationPointer(err); tc.name == "account separator" && pointer != "" {
+					t.Errorf("balance account validation pointer = %q, want empty", pointer)
+				}
+				return err
+			})
+		})
+	}
+}
+
+func TestMemoryRestoreBalanceShape(t *testing.T) {
+	for _, name := range []string{"short", "empty bucket", "no proceeds", "format 6 absent"} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			r := newMemoryStore("shape.db").realm
+			a := balanceRestoreArchive()
+			b := &a.Data.Balances[0]
+			want := domain.Balance{
+				Account: "A", Asset: "AAPL", AccountCurrency: "USD", UpdatedAt: backupTestTime(),
+				Available: "-5", Held: "0", Incoming: "0", RealizedPnlHaltReason: domain.PnlHaltReasonMissingFx,
+			}
+			switch name {
+			case "short":
+				want.ShortProceeds = []domain.ShortProceeds{
+					{Currency: "EUR", Amount: "4.01"}, {Currency: "USD", Amount: "7.125"},
+				}
+			case "empty bucket":
+				b.ShortProceeds = []domain.ShortProceeds{}
+			case "no proceeds":
+				b.ShortProceeds, b.Available, b.RealizedPnlHaltReason, b.AverageEntryPrice = nil, "", "", "21.4"
+				want.Available, want.RealizedPnlHaltReason, want.RealizedPnl, want.AverageEntryPrice = "0", "", "12.5", "21.4"
+			case "format 6 absent":
+				a.Manifest.FormatVersion = 6
+				b.ShortProceeds = nil
+			}
+			before := fmt.Sprintf("%#v", a)
+			var seed recordedBalanceSeed
+			_, err := r.RestoreBackup(ctx, a, backup.RestoreOptions{
+				Scope: backup.Scope{All: true}, Mode: backup.RestoreModeOverwrite, CheckBalanceSeed: seed.check,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fmt.Sprintf("%#v", a) != before {
+				t.Error("restore mutated the archive")
+			}
+			if seed.calls != 1 || !reflect.DeepEqual(seed.rows, []domain.Balance{want}) {
+				t.Errorf("seed calls=%d rows=%#v, want %#v", seed.calls, seed.rows, want)
+			}
+			if len(b.ShortProceeds) > 0 {
+				b.ShortProceeds[0].Amount = "999"
+			}
+			got, ok, err := r.GetBalance(ctx, "A", "AAPL")
+			if err != nil || !ok || !reflect.DeepEqual(got, want) {
+				t.Errorf("GetBalance = %#v ok=%t err=%v, want %#v", got, ok, err, want)
+			}
+			out, err := r.ExportBackup(ctx, backup.Scope{All: true})
+			wantExport := []backup.Balance{{
+				Account: want.Account, Asset: want.Asset, UpdatedAt: want.UpdatedAt, ShortProceeds: want.ShortProceeds,
+				Available: want.Available, Held: want.Held, Incoming: want.Incoming, RealizedPnl: want.RealizedPnl,
+				RealizedPnlHaltReason: want.RealizedPnlHaltReason, AverageEntryPrice: want.AverageEntryPrice,
+			}}
+			if err != nil || !reflect.DeepEqual(out.Data.Balances, wantExport) {
+				t.Errorf("export = %#v err=%v, want %#v", out.Data.Balances, err, wantExport)
+			}
+		})
+	}
+}
+
+func restorePublicKey(seedByte byte) ed25519.PublicKey {
+	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{seedByte}, ed25519.SeedSize))
+	return key.Public().(ed25519.PublicKey)
+}
+
+func restoreOrderAndEvent(orderID, eventID domain.ExternalID) (domain.Order, domain.OrderEvent) {
+	order := restoredOrder(orderID, "A")
+	order.At = backupTestTime()
+	order.Status = domain.OrderStatusCancelled
+	order.Leaves, order.ReservedQuantity = "0", "0"
+	return order, domain.OrderEvent{
+		ExternalID: eventID, Order: order.ExternalID, Type: domain.OrderEventCancelled,
+		Source: order.Source, At: order.At,
+		Payload: domain.OrderEventPayload{OrderStatus: string(order.Status), LeavesQuantity: order.Leaves},
+	}
+}
+
+func overwriteRestoreArchive() backup.Archive {
+	a := balanceRestoreArchive()
+	a.Data.SigningKeys = []backup.SigningKey{{
+		KeyID: "new", CreatedAt: backupTestTime(), Alg: fwsigning.AlgEd25519, PublicKey: restorePublicKey(0x53),
+	}}
+	order, event := restoreOrderAndEvent("order", "new")
+	a.Data.Orders = []backup.OrderRecord{{Order: order}}
+	a.Data.OrderEvents = []domain.OrderEvent{event}
+	return a
+}
+
+func restoreTarget(t *testing.T, archived bool) *memoryRealm {
+	t.Helper()
+	r := newMemoryStore("target.db").realm
+	r.assetClasses["stock"] = domain.AssetClass{Code: "stock", Title: "Stocks"}
+	r.signingKeys["old"] = domain.SigningKey{
+		KeyID: "old", CreatedAt: backupTestTime(), Alg: fwsigning.AlgEd25519, Active: true,
+		PrivateKey: bytes.Repeat([]byte{0x51}, ed25519.SeedSize), PublicKey: restorePublicKey(0x51),
+	}
+	for _, code := range []string{"OLD", "EUR"} {
+		if _, err := r.CreateAsset(t.Context(), domain.Asset{Code: code}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := r.CreateGroup(t.Context(), domain.AccountGroup{Code: "desk", Currency: "EUR"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.CreateAccount(t.Context(), domain.Account{
+		Code: "A", Archived: archived, Blocked: true, BlockReason: "hold", GroupCode: "desk",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	order, event := restoreOrderAndEvent("old-order", "old")
+	order.BaseAsset, order.QuoteAsset = "OLD", "EUR"
+	r.orders[order.ExternalID] = order
+	r.events = []domain.OrderEvent{event}
+	if err := r.UpsertBalance(t.Context(), domain.Balance{
+		Account: "A", Asset: "OLD", Available: "7", UpdatedAt: backupTestTime(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestMemoryRestoreReactivation(t *testing.T) {
+	ctx := t.Context()
+	r := restoreTarget(t, true)
+	oldAccount, oldGroup := r.accounts["A"], r.groups["desk"]
+	oldEvents := r.events
+	a := overwriteRestoreArchive()
+	a.Data.Accounts[0].Blocked, a.Data.Accounts[0].BlockReason = true, "hold"
+	a.Data.Balances = append([]backup.Balance{{
+		Account: "A", Asset: "USD", Available: "50", UpdatedAt: backupTestTime(),
+	}}, a.Data.Balances...)
+	var seed recordedBalanceSeed
+	_, err := r.RestoreBackup(ctx, a, backup.RestoreOptions{
+		Scope: backup.Scope{All: true}, Mode: backup.RestoreModeOverwrite, CheckBalanceSeed: seed.check,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	account, ok, err := r.GetAccount(ctx, "A")
+	if err != nil || !ok || account.Archived || !account.Blocked || account.EngineAccountID != oldAccount.EngineAccountID {
+		t.Fatalf("reactivated account = %+v, ok=%t err=%v", account, ok, err)
+	}
+	group, ok, err := r.GetGroup(ctx, "desk")
+	if err != nil || !ok || group.EngineGroupID != oldGroup.EngineGroupID {
+		t.Fatalf("restored group = %+v, ok=%t err=%v", group, ok, err)
+	}
+	rows, err := r.ListBalances(ctx, "", "")
+	if err != nil || len(rows) != 2 || rows[0].Asset != "AAPL" || rows[1].Asset != "USD" ||
+		rows[0].AccountCurrency != "USD" || rows[1].AccountCurrency != "USD" ||
+		seed.calls != 1 || !reflect.DeepEqual(seed.rows, rows) {
+		t.Fatalf("reactivation seed calls=%d rows=%+v, published=%+v err=%v", seed.calls, seed.rows, rows, err)
+	}
+	wantAccounts := []domain.Account{{Code: "A", EngineAccountID: account.EngineAccountID}}
+	var wantAssets []domain.Asset
+	for _, code := range []string{"AAPL", "EUR", "USD"} {
+		asset, ok, err := r.GetAsset(ctx, code)
+		if err != nil || !ok {
+			t.Fatalf("asset %s ok=%t err=%v", code, ok, err)
+		}
+		wantAssets = append(wantAssets, domain.Asset{Code: code, EngineAssetID: asset.EngineAssetID})
+	}
+	if !reflect.DeepEqual(seed.accounts, wantAccounts) || !reflect.DeepEqual(seed.assets, wantAssets) {
+		t.Fatalf("seed dictionaries = %+v %+v, want %+v %+v", seed.accounts, seed.assets, wantAccounts, wantAssets)
+	}
+	if r.assetClasses["stock"].Title != "Stocks" || !r.signingKeys["old"].Active ||
+		!bytes.Equal(r.signingKeys["old"].PrivateKey, bytes.Repeat([]byte{0x51}, ed25519.SeedSize)) ||
+		!bytes.Equal(r.signingKeys["new"].PublicKey, restorePublicKey(0x53)) {
+		t.Fatal("overwrite lost asset classes or failed to merge signing keys")
+	}
+	if oldEvents[0].ExternalID != "old" || len(r.events) != 1 || r.events[0].ExternalID != "new" {
+		t.Fatal("overwrite failed to replace events independently")
+	}
+}
+
+func TestMemoryRestoreSeedRefusal(t *testing.T) {
+	for _, archived := range []bool{false, true} {
+		t.Run(fmt.Sprintf("archived=%t", archived), func(t *testing.T) {
+			r := restoreTarget(t, archived)
+			a := overwriteRestoreArchive()
+			a.Data.Accounts[0].Archived = archived
+			a.Data.Balances[0].Available = "0"
+			var seed recordedBalanceSeed
+			assertMemoryIsolationRefusal(t, r, domain.ErrInvalid, func() error {
+				_, err := r.RestoreBackup(t.Context(), a, backup.RestoreOptions{
+					Scope: backup.Scope{All: true}, Mode: backup.RestoreModeOverwrite, CheckBalanceSeed: seed.check,
+				})
+				if seed.calls != 1 || len(seed.rows) != 1 || seed.rows[0].Available != "0" ||
+					len(seed.rows[0].ShortProceeds) != 2 || err == nil || !strings.Contains(err.Error(), "rejected") {
+					t.Errorf("want SDK refusal, calls=%d rows=%+v err=%v", seed.calls, seed.rows, err)
+				}
+				return err
+			})
+		})
+	}
+}
+
+func TestMemoryRestoreSeedRequired(t *testing.T) {
+	for _, name := range []string{"balance", "internal"} {
+		t.Run(name, func(t *testing.T) {
+			r := restoreTarget(t, false)
+			a := overwriteRestoreArchive()
+			opts := backup.RestoreOptions{Scope: backup.Scope{All: true}, Mode: backup.RestoreModeOverwrite}
+			sentinel := errors.New("seed failed")
+			var seed recordedBalanceSeed
+			if name == "internal" {
+				opts.CheckBalanceSeed = func(rows []domain.Balance, accounts []domain.Account, assets []domain.Asset) error {
+					if err := seed.check(rows, accounts, assets); err != nil {
+						return err
+					}
+					return domain.Internal(sentinel)
+				}
+			}
+			before := fmt.Sprintf("%#v", r)
+			_, err := r.RestoreBackup(t.Context(), a, opts)
+			if err == nil || errors.Is(err, domain.ErrInvalid) {
+				t.Fatalf("want internal refusal, got %v", err)
+			}
+			if name == "internal" {
+				if seed.calls != 1 || !errors.Is(err, sentinel) {
+					t.Errorf("lost seed error, calls=%d err=%v", seed.calls, err)
+				}
+			} else if !strings.Contains(err.Error(), "balance seed check") {
+				t.Errorf("missing check not identified: %v", err)
+			}
+			if fmt.Sprintf("%#v", r) != before {
+				t.Error("internal refusal changed the realm")
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name         string
+		existing     *domain.Account
+		wantArchived bool
+		wantBlocked  bool
+		requireCheck bool
+	}{
+		{
+			name: "reactivate", existing: &domain.Account{Code: "A", Archived: true, Blocked: true},
+			wantArchived: false, wantBlocked: true, requireCheck: true,
+		},
+		{
+			name: "archive", existing: &domain.Account{Code: "A", Blocked: true},
+			wantArchived: true, wantBlocked: true, requireCheck: true,
+		},
+		{name: "block only", existing: &domain.Account{Code: "A"}, wantBlocked: true},
+		{name: "new archived", wantArchived: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			r := newMemoryStore("status.db").realm
+			if tc.existing != nil {
+				if _, err := r.CreateAccount(ctx, *tc.existing); err != nil {
+					t.Fatal(err)
+				}
+			}
+			scope := backup.Scope{All: true}
+			a := testArchive(scope, backup.Data{Accounts: []backup.Account{{
+				Code: "A", Archived: tc.wantArchived, Blocked: tc.wantBlocked,
+			}}})
+			opts := backup.RestoreOptions{Scope: scope, Mode: backup.RestoreModeOverwrite}
+			before := fmt.Sprintf("%#v", r)
+			_, err := r.RestoreBackup(ctx, a, opts)
+			if tc.requireCheck {
+				if err == nil || errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "balance seed check") {
+					t.Fatalf("want internal refusal for missing balance seed check, got %v", err)
+				}
+				if fmt.Sprintf("%#v", r) != before {
+					t.Error("internal refusal changed the realm")
+				}
+				var seed recordedBalanceSeed
+				opts.CheckBalanceSeed = seed.check
+				_, err = r.RestoreBackup(ctx, a, opts)
+				if seed.calls != 0 {
+					t.Fatalf("empty status change calls=%d, want 0", seed.calls)
+				}
+			}
+			if err != nil {
+				t.Fatalf("status restore failed: %v", err)
+			}
+			account, ok := r.accounts["A"]
+			if !ok || account.Archived != tc.wantArchived || account.Blocked != tc.wantBlocked {
+				t.Fatalf("account A present=%t archived=%t blocked=%t, want present archived=%t blocked=%t",
+					ok, account.Archived, account.Blocked, tc.wantArchived, tc.wantBlocked)
+			}
+		})
+	}
+}
+
+func TestMemoryRestoreSettingsSkipSeed(t *testing.T) {
+	r := restoreTarget(t, false)
+	ctx := t.Context()
+	if _, err := r.CreateAsset(ctx, domain.Asset{Code: "USD"}); err != nil {
+		t.Fatal(err)
+	}
+	b := domain.Balance{Account: "A", Asset: "OLD", Available: "0", UpdatedAt: backupTestTime(),
+		ShortProceeds: []domain.ShortProceeds{{Currency: "USD", Amount: "5"}}}
+	if err := r.UpsertBalance(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	scope := backup.Scope{Sections: []backup.Section{backup.SectionGeneralSettings}}
+	a := testArchive(scope, backup.Data{Settings: []backup.SettingEntry{{Key: "setting", Value: "value"}}})
+	var seed recordedBalanceSeed
+	_, err := r.RestoreBackup(ctx, a, backup.RestoreOptions{
+		Scope: scope, Mode: backup.RestoreModeOverwrite, CheckBalanceSeed: seed.check,
+	})
+	if err != nil || seed.calls != 0 || r.settings["setting"] != "value" ||
+		!reflect.DeepEqual(r.balances[balanceKey("A", "OLD")], b) {
+		t.Fatalf("settings restore touched runtime, calls=%d err=%v", seed.calls, err)
+	}
+}
+
+func TestMemoryRestoreBlocksBalanceWriter(t *testing.T) {
+	ctx := t.Context()
+	r := restoreTarget(t, false)
+	entered, resume := make(chan struct{}), make(chan struct{})
+	refused := errors.New("late refusal")
+	restore, write := make(chan error, 1), make(chan error, 1)
+	opts := backup.RestoreOptions{Scope: backup.Scope{All: true}, Mode: backup.RestoreModeOverwrite}
+	opts.CheckBalanceSeed = func(rows []domain.Balance, accounts []domain.Account, assets []domain.Asset) error {
+		if err := pitengine.CheckBalanceSeed(rows, accounts, assets); err != nil {
+			return err
+		}
+		close(entered)
+		<-resume
+		return domain.Internal(refused)
+	}
+	go func() {
+		_, err := r.RestoreBackup(ctx, balanceRestoreArchive(), opts)
+		restore <- err
+	}()
+	select {
+	case <-entered:
+	case err := <-restore:
+		t.Fatalf("restore returned before seed: %v", err)
+	}
+	contended := make(chan struct{}, 1)
+	r.mu.contended = contended
+	go func() {
+		write <- r.UpsertBalance(ctx, domain.Balance{Account: "A", Asset: "OLD", Available: "9", UpdatedAt: backupTestTime()})
+	}()
+	select {
+	case <-contended:
+		close(resume)
+	case err := <-write:
+		close(resume)
+		t.Fatalf("writer returned inside seed: %v, restore: %v", err, <-restore)
+	}
+	if err := <-restore; !errors.Is(err, refused) {
+		t.Fatalf("restore error = %v", err)
+	}
+	if err := <-write; err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := r.GetBalance(ctx, "A", "OLD")
+	if err != nil || !ok || got.Available != "9" || got.AccountCurrency != "EUR" || len(r.balances) != 1 {
+		t.Fatalf("write after refusal = %+v ok=%t err=%v", got, ok, err)
+	}
+}
+
 func TestMemoryRealmOrderReviewBackupRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	src := newMemoryStore("review-backup-source.db").realm
@@ -516,7 +1053,9 @@ func TestMemoryRealmOrderReviewBackupRoundTrip(t *testing.T) {
 		}
 	}
 	dst := newMemoryStore("review-backup-target.db").realm
-	opts := backup.RestoreOptions{Scope: backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll}
+	opts := backup.RestoreOptions{
+		Scope: backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll, CheckBalanceSeed: pitengine.CheckBalanceSeed,
+	}
 	if _, err := dst.RestoreBackup(ctx, archive, opts); err != nil {
 		t.Fatal(err)
 	}
@@ -543,7 +1082,7 @@ func TestMemoryRealmPositionLimitsBackupRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	src := newMemoryStore("position-backup-source.db").realm
 	limit := domain.LimitPosition{Mode: domain.RuleModeReject,
-		Scope: domain.ScopeAccountAsset, Account: "acc-1", Asset: "AAPL", MaxPosition: "10.00000001",
+		Scope: domain.ScopeAccountAsset, Account: "acc-1", Asset: "AAPL", MaxPosition: "10.00000001", MaxShort: "4.5",
 	}
 	if _, err := src.CreateAsset(ctx, domain.Asset{Code: "AAPL"}); err != nil {
 		t.Fatal(err)
@@ -568,7 +1107,8 @@ func TestMemoryRealmPositionLimitsBackupRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	summary, err := dst.RestoreBackup(ctx, archive, backup.RestoreOptions{
-		Scope: backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
+		CheckBalanceSeed: pitengine.CheckBalanceSeed,
+		Scope:            backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -654,7 +1194,7 @@ func TestMemoryRealmRestoreAssetsHonorsMode(t *testing.T) {
 							},
 						}},
 					),
-					backup.RestoreOptions{Scope: path.scope, Mode: mode.mode},
+					backup.RestoreOptions{Scope: path.scope, Mode: mode.mode, CheckBalanceSeed: pitengine.CheckBalanceSeed},
 				)
 				if err != nil {
 					t.Fatalf("RestoreBackup: %v", err)

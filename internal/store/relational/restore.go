@@ -29,6 +29,7 @@ import (
 	"go.openpit.dev/officer/framework/backup"
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/store"
+	"go.openpit.dev/officer/internal/restoreproceeds"
 )
 
 type sqlQueryer interface {
@@ -104,22 +105,45 @@ func Apply(ctx context.Context, tx Tx, plan backup.RestorePlan, opts backup.Rest
 	}
 	summary := backup.NewSummary()
 	rt := restoreTx{
-		connector: connector, tx: tx, dictionaries: connector.EnumID,
+		writtenBalances: make(map[[2]string]bool),
+		connector:       connector, tx: tx, dictionaries: connector.EnumID,
 		mode: plan.Mode, sourceRealm: plan.SourceRealm, credentialForm: plan.CredentialForm,
 		validateMarketDataInstance: opts.ValidateMarketDataInstance, tradingProviderRequiresFeeAccount: opts.TradingProviderRequiresFeeAccount,
 		disableTradingConnections: opts.DisableTradingConnections,
 		summary:                   &summary, isolationAccounts: make(map[domain.AccountID]bool), restoredOrders: make(map[domain.ExternalID]bool),
 	}
+	tightenOnly := opts.OnlineCaller != nil && opts.OnlineCaller.TightenOnly()
 	var hadRates bool
-	if opts.OnlineCaller != nil && opts.OnlineCaller.TightenOnly() {
+	var positionsBefore []domain.LimitPosition
+	if tightenOnly {
 		var err error
 		hadRates, err = rt.hasRateLimits(ctx)
 		if err != nil {
 			return backup.RestoreSummary{}, fmt.Errorf("read rate limits before restore: %w", err)
 		}
+		if positionsBefore, err = ListPositionLimits(ctx, tx, ""); err != nil {
+			return backup.RestoreSummary{}, fmt.Errorf("read position limits before restore: %w", err)
+		}
+	}
+	var before []restoreproceeds.Entry
+	if opts.OnlineCaller != nil {
+		var err error
+		before, err = rt.activeProceeds(ctx)
+		if err != nil {
+			return backup.RestoreSummary{}, err
+		}
 	}
 	if err := rt.run(ctx, plan.Scope, plan.Data); err != nil {
 		return backup.RestoreSummary{}, err
+	}
+	if tightenOnly {
+		after, err := ListPositionLimits(ctx, tx, "")
+		if err != nil {
+			return backup.RestoreSummary{}, fmt.Errorf("read restored position limits: %w", err)
+		}
+		if err := positionLimitsNoLooserThan(after, positionsBefore); err != nil {
+			return backup.RestoreSummary{}, err
+		}
 	}
 	accounts := make([]domain.AccountID, 0, len(rt.isolationAccounts))
 	for account := range rt.isolationAccounts {
@@ -133,7 +157,153 @@ func Apply(ctx context.Context, tx Tx, plan backup.RestorePlan, opts backup.Rest
 			return backup.RestoreSummary{}, err
 		}
 	}
+	if opts.OnlineCaller != nil {
+		after, err := rt.activeProceeds(ctx)
+		if err != nil {
+			return backup.RestoreSummary{}, err
+		}
+		changed, err := restoreproceeds.Changed(before, after)
+		if err != nil {
+			return backup.RestoreSummary{}, domain.Internal(err)
+		}
+		if changed {
+			if opts.OnlineCaller.TightenOnly() && hadRates {
+				return backup.RestoreSummary{}, fmt.Errorf("restore changes short-sale proceeds with rate limits: %w", domain.ErrLoosening)
+			}
+			// A rebuild seeds even untouched active balances.
+			for _, b := range after {
+				rt.writtenBalances[[2]string{b.Account.String(), b.Asset}] = true
+			}
+		}
+	}
+	if err := rt.checkBalances(ctx, opts.CheckBalanceSeed); err != nil {
+		return backup.RestoreSummary{}, err
+	}
 	return summary, nil
+}
+
+// positionLimitsNoLooserThan compares every barrier of the restored set with
+// the one it replaces; a barrier absent on one side is the empty one.
+func positionLimitsNoLooserThan(limits, refs []domain.LimitPosition) error {
+	restored, err := domain.LimitMap(limits)
+	if err != nil {
+		return err
+	}
+	compare := func(key domain.LimitKey, ref domain.LimitPosition) error {
+		if err := restored[key].NoLooserThan(ref); err != nil {
+			return fmt.Errorf(
+				"restore position limit %s:%s mode %s: %w",
+				key.Account(), key.Asset(), key.Mode(), err,
+			)
+		}
+		delete(restored, key)
+		return nil
+	}
+	for _, ref := range refs {
+		key, err := domain.StoredLimitKey(ref)
+		if err != nil {
+			return err
+		}
+		if err := compare(key, ref); err != nil {
+			return err
+		}
+	}
+	for key := range restored {
+		if err := compare(key, domain.LimitPosition{}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (rt *restoreTx) activeProceeds(ctx context.Context) ([]restoreproceeds.Entry, error) {
+	rows, err := ReadBalanceRows(ctx, rt.tx, " WHERE a.archived = 0", nil, false)
+	if err != nil {
+		return nil, domain.Internal(err)
+	}
+	entries := make([]restoreproceeds.Entry, len(rows))
+	for i, row := range rows {
+		b := row.Balance
+		entries[i] = restoreproceeds.Entry{Account: b.Account, Asset: b.Asset, Proceeds: b.ShortProceeds}
+	}
+	return entries, nil
+}
+
+func (rt *restoreTx) checkBalances(ctx context.Context, check backup.BalanceSeedCheck) error {
+	if len(rt.writtenBalances) == 0 && len(rt.statusChanges) == 0 {
+		return nil
+	}
+	if check == nil {
+		return fmt.Errorf("store: restore requires a balance seed check")
+	}
+	reactivated := make(map[domain.AccountID]bool)
+	for _, account := range rt.statusChanges {
+		if !account.Archived {
+			reactivated[account.Code] = true
+		}
+	}
+	if len(rt.writtenBalances) == 0 && len(reactivated) == 0 {
+		return nil
+	}
+	rows, err := ReadBalanceRows(ctx, rt.tx, " ORDER BY a.code, ast.code", nil, true)
+	if err != nil {
+		return domain.Internal(err)
+	}
+	balances, err := rt.balancesToSeed(rows, reactivated)
+	if err != nil || len(balances) == 0 {
+		return err
+	}
+
+	var accounts []domain.Account
+	var assets []domain.Asset
+	seen := make(map[string]bool)
+	addAsset := func(code string) error {
+		if seen[code] {
+			return nil
+		}
+		id, err := ResolveAssetID(ctx, rt.tx, code)
+		if err != nil {
+			return domain.Internal(err)
+		}
+		assets = append(assets, domain.Asset{Code: code, EngineAssetID: domain.EngineAssetID(id)})
+		seen[code] = true
+		return nil
+	}
+	for _, b := range balances {
+		if len(accounts) == 0 || accounts[len(accounts)-1].Code != b.Account {
+			id, err := ResolveAccountID(ctx, rt.tx, b.Account)
+			if err != nil {
+				return domain.Internal(err)
+			}
+			accounts = append(accounts, domain.Account{Code: b.Account, EngineAccountID: domain.EngineAccountID(id)})
+		}
+		if err := addAsset(b.Asset); err != nil {
+			return err
+		}
+		for _, item := range b.ShortProceeds {
+			if err := addAsset(item.Currency); err != nil {
+				return err
+			}
+		}
+	}
+	return check(balances, accounts, assets)
+}
+
+// Consume the written keys so a missing parent cannot silently pass.
+func (rt *restoreTx) balancesToSeed(rows []store.BalanceListRow, reactivated map[domain.AccountID]bool) ([]domain.Balance, error) {
+	var balances []domain.Balance
+	for _, row := range rows {
+		b := row.Balance
+		key := [2]string{b.Account.String(), b.Asset}
+		if rt.writtenBalances[key] || reactivated[b.Account] {
+			balances = append(balances, b)
+			delete(rt.writtenBalances, key)
+		}
+	}
+	for key := range rt.writtenBalances {
+		return nil, fmt.Errorf("store: written balance %q/%q missing after restore", key[0], key[1])
+	}
+	return balances, nil
 }
 
 func (rt *restoreTx) hasRateLimits(ctx context.Context) (bool, error) {

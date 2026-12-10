@@ -151,8 +151,8 @@ func appendAdjustment(
 	return rec, nil
 }
 
-// RecordAccountAdjustment writes the balance snapshot command, adjustment
-// record, and audit row in one SQLite transaction.
+// RecordAccountAdjustment applies an acceptance through settleBalanceTx in
+// the transaction that records the decision and its audit.
 func (r *realmStore) RecordAccountAdjustment(
 	ctx context.Context, in fwstore.AccountAdjustmentPersistence,
 ) (domain.AccountAdjustmentRecord, error) {
@@ -177,21 +177,17 @@ func (r *realmStore) recordAccountAdjustment(
 	}
 	defer rollbackTransaction(ctx, &err, tx)
 
-	if in.UpsertBalance != nil {
-		if err := upsertBalancesTx(ctx, tx, []domain.Balance{*in.UpsertBalance}); err != nil {
-			return domain.AccountAdjustmentRecord{}, err
-		}
+	changes, err := in.Adjustment.BalanceChanges()
+	if err != nil {
+		return domain.AccountAdjustmentRecord{}, err
 	}
-	if in.DeleteBalance != nil {
-		if _, err := tx.ExecContext(
-			ctx,
-			`DELETE FROM balance
-			 WHERE account_id = (SELECT id FROM account WHERE code = ?)
-			   AND asset_id   = (SELECT id FROM asset   WHERE code = ?)`,
-			in.DeleteBalance.Account.String(), in.DeleteBalance.Asset,
-		); err != nil {
-			return domain.AccountAdjustmentRecord{},
-				fmt.Errorf("store: delete adjustment balance: %w", err)
+	if len(changes) != 0 {
+		accountID, err := relational.ResolveAccountID(ctx, tx, in.Adjustment.Account)
+		if err != nil {
+			return domain.AccountAdjustmentRecord{}, domain.Internal(err)
+		}
+		if err := settleBalancesTx(ctx, tx, accountID, changes, false); err != nil {
+			return domain.AccountAdjustmentRecord{}, err
 		}
 	}
 	stored, err := appendAdjustment(ctx, dictionaries, tx, in.Adjustment)
@@ -206,76 +202,6 @@ func (r *realmStore) recordAccountAdjustment(
 			fmt.Errorf("store: commit account adjustment tx: %w", err)
 	}
 	return stored, nil
-}
-
-func upsertBalancesTx(
-	ctx context.Context, tx *sql.Tx, balances []domain.Balance,
-) error {
-	for _, b := range balances {
-		accountID, err := relational.ResolveAccountID(ctx, tx, b.Account)
-		if err != nil {
-			return fmt.Errorf("store: balance account %q: %w", b.Account, domain.Internal(err))
-		}
-		assetID, err := relational.ResolveAssetID(ctx, tx, b.Asset)
-		if err != nil {
-			return fmt.Errorf(
-				"store: balance asset %q for account %q: %w",
-				b.Asset, b.Account, domain.Internal(err),
-			)
-		}
-		available := relational.SettleOrZero(b.Available)
-		held := relational.SettleOrZero(b.Held)
-		incoming := relational.SettleOrZero(b.Incoming)
-		if balanceAmountsEmpty(
-			available,
-			held,
-			incoming,
-			b.RealizedPnl,
-			string(b.RealizedPnlHaltReason),
-			b.AverageEntryPrice,
-		) {
-			if _, err := tx.ExecContext(
-				ctx,
-				`DELETE FROM balance WHERE account_id = ? AND asset_id = ?`,
-				accountID,
-				assetID,
-			); err != nil {
-				return fmt.Errorf(
-					"store: prune empty adjustment balance %s/%s: %w",
-					b.Account,
-					b.Asset,
-					err,
-				)
-			}
-			continue
-		}
-		updatedAt := nowStr()
-		if !b.UpdatedAt.IsZero() {
-			updatedAt = relational.TimeString(b.UpdatedAt)
-		}
-		if _, err := tx.ExecContext(
-			ctx,
-			`INSERT INTO balance
-			 (account_id, asset_id, available, held,
-			  incoming, realized_pnl, realized_pnl_halt_reason, average_entry_price, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-			 ON CONFLICT(account_id, asset_id) DO UPDATE SET
-			  available = excluded.available,
-			  held = excluded.held,
-			  incoming = excluded.incoming,
-			  realized_pnl = excluded.realized_pnl,
-			  realized_pnl_halt_reason = excluded.realized_pnl_halt_reason,
-			  average_entry_price = excluded.average_entry_price,
-			  updated_at = excluded.updated_at`,
-			accountID, assetID,
-			available, held, incoming,
-			relational.NullablePnl(b.RealizedPnl, b.RealizedPnlHaltReason), b.RealizedPnlHaltReason,
-			b.AverageEntryPrice, updatedAt,
-		); err != nil {
-			return fmt.Errorf("store: balance %s/%s: %w", b.Account, b.Asset, err)
-		}
-	}
-	return nil
 }
 
 // ListAdjustments returns the most recent n adjustment, newest first. A

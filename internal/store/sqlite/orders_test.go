@@ -36,6 +36,7 @@ import (
 	"go.openpit.dev/officer/framework/domain"
 	fwstore "go.openpit.dev/officer/framework/store"
 	"go.openpit.dev/officer/internal/store/relational"
+	"go.openpit.dev/officer/internal/store/storetest"
 )
 
 // seedOrderFixtures creates the dictionary rows the orders group references: an
@@ -82,11 +83,8 @@ func seedBalance(
 	}
 	if _, err := r.rawDB().ExecContext(
 		ctx,
-		`INSERT OR REPLACE INTO balance
-		 (account_id, asset_id, available, held, incoming, realized_pnl,
-		  average_entry_price, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, '', ?)`,
-		accountID, assetID, available, held, incoming, realized, nowStr(),
+		upsertBalanceSQL,
+		accountID, assetID, available, held, incoming, realized, "", "", nowStr(),
 	); err != nil {
 		t.Fatalf("seed balance: %v", err)
 	}
@@ -2365,6 +2363,7 @@ func TestRecordOrderSettlementRacesRealizedPnlAdjustmentNoDeadlock(t *testing.T)
 			Balances: []domain.BalanceSettlement{{
 				Asset: "USD",
 				Outcome: domain.AdjustmentOutcomeAccepted{
+					BalanceDelta:      "2",
 					BalanceResult:     "802",
 					RealizedPnlDelta:  "2",
 					RealizedPnlResult: "12",
@@ -2382,37 +2381,11 @@ func TestRecordOrderSettlementRacesRealizedPnlAdjustmentNoDeadlock(t *testing.T)
 		})
 		done <- err
 	}()
+	// The engine applies the correction before the fill. Their writes race.
+	adjustment := storetest.Adjustment(t, "acc-1", "USD", domain.AdjustmentOutcomeAccepted{RealizedPnlDelta: "9", RealizedPnlResult: "10"})
 	go func() {
 		<-start
-		_, err := rs.RecordAccountAdjustment(ctx, fwstore.AccountAdjustmentPersistence{
-			UpsertBalance: &domain.Balance{
-				Account: "acc-1", Asset: "USD", Available: "800", RealizedPnl: "10",
-			},
-			Adjustment: domain.AccountAdjustmentRecord{
-				Account: "acc-1",
-				Asset:   "USD",
-				Source:  domain.SourcePanel,
-				Request: domain.AdjustmentRequest{
-					Type:        domain.AdjustmentTypeCorrection,
-					Asset:       "USD",
-					RealizedPnl: "10",
-				},
-				Accepted: &domain.AdjustmentOutcomeAccepted{
-					RealizedPnlResult: "10",
-				},
-			},
-			Audit: fwstore.AuditEntry{
-				Action:  domain.AuditActionAdjustment,
-				Account: "acc-1",
-				Asset:   "USD",
-				Source:  domain.SourcePanel,
-				Detail: domain.NewAuditDetail(domain.AuditDetailAdjustmentAccepted, domain.AuditDetailParams{
-					"account":        "acc-1",
-					"asset":          "USD",
-					"adjustmentType": string(domain.AdjustmentTypeCorrection),
-				}),
-			},
-		})
+		_, err := rs.RecordAccountAdjustment(ctx, adjustment)
 		done <- err
 	}()
 	close(start)

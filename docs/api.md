@@ -270,7 +270,16 @@ still apply to its stored balance of realized P&L.
 
 An operator's status change rebuilds the engine and resets rate-limit windows
 for all accounts, including other accounts. An online restore that rebuilds
-the engine has the same cost. A restore checks the resulting account mode,
+the engine has the same cost. An online restore that changes any active
+balance's short-sale proceeds rebuilds the engine. In that case the isolated
+SDK seed check before commit includes every active balance in the resulting
+state. A refusal can name an untouched balance. This check covers balance
+seeding only. A rebuild replaces live average prices with stored values and
+loses the average on a halted position. A cleared P&L kill-switch block can
+latch again if the breach persists. Halted P&L on another account's closed
+position may resume.
+
+A restore checks the resulting account mode,
 obligations and fee duties before committing. Each actual transition of an
 existing account, including during restore, emits `update_account` with detail
 code `archive_account` or `reactivate_account`. Unchanged and skipped rows emit
@@ -282,7 +291,15 @@ archived accounts. Repeating `archived` is a no-op. Requesting `active` always
 returns `loosening_refused` for an agent, even when already active. An agent
 cannot delete an archived account. A tighten-only restore cannot reactivate
 an account or change its status with rate limits present before or after
-restore.
+restore. A tighten-only restore cannot change active short-sale proceeds if
+any rate limit existed beforehand, even on an archived account. A newly added
+limit alone does not trigger this refusal. A tighten-only restore cannot raise
+or remove a stored `maxPosition`, nor add, raise or remove a `maxShort`.
+
+Deleting a proceeds currency through REST returns `has_dependents` with
+`balance_short_proceeds` and the number of referring rows, including archived
+accounts. REST force cannot remove a currency dependency. The MCP tool
+`delete_asset` always returns `loosening_refused` when called with force.
 
 ## Realized account P&L reset
 
@@ -401,7 +418,9 @@ currency of its own, a delta above zero, an absolute above the field's current
 value and an `averageEntryPrice` or `realizedPnl` other than the current one
 are refused, and so is any `realizedPnl` while the position's P&L calculation
 is halted, as it would restart it. An `id` starting with `trading:` is refused
-too, as that namespace is reserved for the trading runtime. `delete_asset`
+too, as that namespace is reserved for the trading runtime. Any valid
+`shortProceeds` object is refused with `loosening_refused`, even for zero
+or the current amount. A null field counts as absent. `delete_asset`
 without `force` and a code change in
 `update_asset` are refused while a rate-limit, order-size or position barrier
 references the asset or a Spot Funds P&L bound is denominated in it, and `delete_asset`
@@ -414,7 +433,10 @@ barriers among them.
 cap must be no looser than the reject asset-tier cap it overrides. For every
 policy with a rule mode, `add_limit` and `update_limit` address only the reject
 barrier and refuse a `mode` argument. Review barriers are read-only for an
-agent. MCP deletes no barrier.
+agent. MCP deletes no barrier. A new position barrier carries no `maxShort`: a
+`maxShort` sent to `add_limit`, zero included, is refused with
+`loosening_refused`: any `maxShort` replaces the check of the asset's holdings,
+so in a review mode a sale that check would refuse goes to review instead.
 A new account or group bound must use the currency of the bound it takes over
 from and be at least as strict. The first reject order-size barrier is refused
 while a rate-limit barrier is configured, as installing it rebuilds the engine
@@ -426,8 +448,12 @@ barrier at least as strict. A rate limit can admit no more orders, and its
 window must stay the same on a broker or asset scope or be at least as long on
 an account or account_asset scope. Keep every cap and bound, and keep the
 currency of each P&L bound. Caps and upper bounds can only stay the same or
-decrease. Lower bounds can only stay the same or increase. For `position_limit` the ceiling
-can only stay the same or decrease.
+decrease. Lower bounds can only stay the same or increase. For `position_limit`
+the call replaces the whole barrier, so an agent sends both current ceilings to
+keep them. `maxPosition` can be added, kept or lowered. A stored `maxShort` can
+only be kept or lowered: adding, raising or removing it is refused in every
+fund-control mode. A call with neither ceiling answers `validation` before
+`loosening_refused`.
 `update_limit` with policy `spot_funds_limit_mode` accepts `enforce` and
 `track_only` as arguments. It refuses a switch down to `track_only` with
 `loosening_refused` and either review value with `validation`. Set the
@@ -472,7 +498,7 @@ the backend's account restriction. A matcher anchored at both ends with
 one nonempty fragment explicitly names an account. In single-account mode,
 naming a different account returns `validation` and omits the requested
 code from the message. Other matchers search within the caller's scope.
-The Positions rows include held-only and
+The Positions rows include held-only, proceeds-only and
 realized-P&L-only rows. Filter by exact `group`, decimal ranges `available`,
 `held`, `incoming`, denominated ranges `averageEntryPrice` and `realizedPnl`
 (`currency` and `range`), and the `updatedAt` time range.
@@ -504,8 +530,11 @@ missing FX, missing cost basis. A quote-service failure fails the request.
 
 This is a snapshot: a later order may use a newer quote. `updatedAt` remains
 the holdings timestamp. The values are never stored or exported in business
-CSV and cannot be sorted or filtered. The realized-P&L PUT response is
-unchanged and carries neither new field.
+CSV and cannot be sorted or filtered. The realized-P&L PUT response
+omits both unrealized fields. Like GET and MCP, it includes `shortProceeds`,
+an array ordered by unique currency code or `[]` when empty. Each entry holds
+a `currency` and its strictly positive `amount` as stored. These proceeds are
+separate from free money and cannot be sorted or filtered.
 
 ### Other list filters
 
@@ -560,7 +589,8 @@ These tools map to the following REST operations:
 - `add_limit`: `POST /limits/rate`, `POST /limits/order-size`,
   `POST /limits/position`, `POST /limits/spot-funds-pnl-bounds`,
   `POST /limits/spot-funds-unrealized-pnl-bounds` or
-  `POST /limits/spot-funds-total-pnl-bounds`, by its `policy` argument;
+  `POST /limits/spot-funds-total-pnl-bounds`, by its `policy` argument; its
+  schema omits `mode` and `maxShort`;
 - `update_limit`: `PUT /limits/rate`, `PUT /limits/order-size`,
   `PUT /limits/position`, `PUT /limits/spot-funds-pnl-bounds`,
   `PUT /limits/spot-funds-unrealized-pnl-bounds`,
@@ -605,8 +635,9 @@ field, path, constraint and target.
 A REST `currency_change_blocked` error also carries `reasons` when the guard
 reports blocking facts. Each fact names the affected `account` and its `kind`:
 `available`, `held`, `incoming`, `average_entry_price`, `realized_pnl`,
-`balance_pnl_halt`, `account_pnl`, `account_pnl_halt`, `active_order` or
-`pnl_limit`. Balance facts include `asset` and exact `value`; halt facts carry
+`balance_pnl_halt`, `account_pnl`, `account_pnl_halt`, `active_order`,
+`short_proceeds` or `pnl_limit`. For `short_proceeds`, `asset` is the short
+asset, `currency` the proceeds currency and `value` the amount. Balance facts include `asset` and exact `value`; halt facts carry
 the engine's reason code in `value`. Orders include their external `order` ID
 and `status`. Limits include `scope`, `axis`, `currency`, the owning `group`
 where applicable, and the set `lowerBound` and `upperBound`. These facts come
@@ -615,7 +646,8 @@ of a group. The panel translates reason kinds and keeps decimal strings exact.
 
 When `PUT /accounts/{code}/currency` assigns the first effective currency, an
 available cash balance in that currency can remain. Any non-zero balance in
-another asset, held or incoming amounts, position accounting state, active
+another asset, held or incoming amounts, short-sale proceeds, position
+accounting state, active
 orders, applicable P&L limits, or non-zero account P&L still block the
 assignment. The account P&L halt for a missing currency may remain alongside
 that cash balance. A separate account P&L reset starts a new calculation.
@@ -750,6 +782,36 @@ An archive exported by a non-release build has
 `nonRelease: true` in its manifest. A release build refuses it with `422`
 `non_release_archive` before decoding its data, so an `edge` backup restores
 only into a non-release build.
+
+Before it commits, a restore seeds balances into an isolated engine: those it
+wrote, the stored balances of every account it reactivated and, for an online
+restore that changes the short-sale proceeds of any active balance, also by
+only deleting balances, every active balance of the resulting state. With none
+to seed no engine is started. A balance the engine refuses to seed, for example
+its short-sale proceeds, fails the whole restore with `422` `validation`, and
+nothing is stored. The answer names the account and asset, the proceeds
+currency when the engine refused proceeds, and the engine's code, reason and
+details; after changed proceeds that can be a balance the archive did not
+touch.
+
+Officer installs this check itself; a custom host must
+[install it](development.md). Without it a restore is refused when it writes
+balances or changes an account status, and an online restore also when it
+changes active proceeds, even by only deleting balances, while any active
+balance remains.
+
+An online restore that changes active proceeds then rebuilds the engine, at the
+costs listed in [Account status](#account-status). A tighten-only restore is
+refused with `loosening_refused` when it changes active proceeds while any rate
+limit was stored before it, because the rebuild resets every rate-limit window,
+and when it raises or removes a stored `maxPosition` or adds, raises or removes
+a `maxShort`.
+
+A row restored from an archive written before short-sale proceeds were recorded
+has none, as does a short opened by such a version. Officer does not
+reconstruct them and changes no balance for it: the sale's money stays in the
+free balance. Reconcile such a short with adjustments: set its `shortProceeds`
+and lower the currency's free balance by the same amount.
 
 A restore in a non-release build disables enabled trading connections it
 restores. Its summary names those disabled for this reason in
@@ -943,6 +1005,22 @@ for a nonempty currency on account or group creation or currency changes
 an asset. Known codes require the same choice. Omitting it returns 422.
 The corresponding MCP tools take `missingAsset` as a separate argument.
 
+On `POST /accounts/{code}/adjustments`, `missingAsset` covers only the adjusted
+asset. An operator can include
+`"shortProceeds":{"currency":"USD","amount":{"mode":"delta","value":"-100.00"}}`
+alongside other fields. Using the adjusted asset as the currency returns 422
+`validation` at `/shortProceeds/currency`. An unregistered currency returns
+404 `asset_missing` for that code, even with `create`.
+Use `absolute` to replace an amount, including zero to clear it, or `delta`
+to change it. Omission or null leaves proceeds unchanged. Repeated keys
+at any level, including case variants, are refused. Each currency requires
+a separate, independently committed request. Clear other currencies before
+closing a short. The engine checks the combined operation and can reject it
+with a recorded reason and details. POST and both history lists echo the
+request and return `outcome.accepted.shortProceeds` as an array of
+`{currency, delta, result}` with exact decimal strings, empty when the engine
+reported no movement or the record predates proceeds.
+
 Start with `reject`. An unknown code returns 404 `asset_missing` with the
 asset code. Check it before retrying with `create`. Creation on request
 is audited as `create_asset` with detail `create_asset_on_request`.
@@ -1017,34 +1095,57 @@ P&L.
 
 ## Position limit
 
-The SDK's SpotFunds policy enforces a non-negative position ceiling for each
+The SDK's SpotFunds policy enforces the non-negative ceilings of each
 (account, asset) pair; Officer stores exact decimal strings and computes no
-position or decision. A buy adds the order to the owned position
+position or decision. A barrier carries `maxPosition`, `maxShort` or both.
+A buy adds the order to the owned position
 (`available + held`) plus open positive `incoming`. A sell subtracts the order
-from the owned position less open positive `held`. A buy above the ceiling or
-a sell below minus the ceiling triggers the barrier, while equality passes.
-The barrier refuses the order in `reject` mode and requests review in either
-review mode.
+from the owned position less open positive `held`. `maxPosition` bounds the
+absolute position on both sides: a buy projected above it or a sell projected
+below minus it exceeds it. `maxShort` bounds sells only: a sell projected below
+minus it exceeds it. A projection equal to a ceiling does not exceed that
+ceiling. Within one rule mode the smaller of the two bounds a sale below zero,
+and the modes act independently.
+An exceeded ceiling refuses the order in `reject` mode and requests review in
+either review mode, so a zero `maxShort` refuses every sale below zero in
+`reject` and sends it to review in a review mode.
 The reject is policy `SpotFundsPolicy`, scope `order`, code
 `position_limit_exceeded`, reason "position limit exceeded", with details
 `asset {asset}, side long|short, projected worst-case position {projected}, limit {limit}`;
 the account is not blocked.
 
+One `maxShort` on the account and asset, whatever its mode, lifts only the
+availability check of the sold asset. The settlement side of the sale still
+follows the funds mode, as a negative price needs money. Removing the last
+`maxShort` restores `insufficient_funds` in `enforce`. A buy within the part of
+the open short that the asset's positive `incoming`, usually from open buys,
+does not cover yet is not refused for funds in any mode; only the rest needs
+money, checked per the global funds mode. A working buy-back holds its whole
+cost without that check, and the short-sale proceeds are released only at its
+fill, so free money can go negative while it works, even when it is profitable,
+and after a losing one. While free money in a currency is negative, a sale that
+opens or extends a short settled in that currency triggers
+`short_sale_restriction` per the global funds mode.
+
 `POST /limits/position` and `PUT /limits/position` take
-`{scope, account, asset, maxPosition, mode}` with scope `account_asset`, a
-required asset, an optional rule mode and a required non-negative exact decimal
-`maxPosition` in plain notation; zero is valid. A negative or non-decimal
-ceiling answers `422` `validation`. `missingAsset=create|reject` is always
+`{scope, account, asset, maxPosition, maxShort, mode}` with scope
+`account_asset`, a required asset, an optional rule mode and at least one
+ceiling. Each ceiling is a non-negative exact decimal in plain notation; zero is
+valid, and an absent or empty one is unset. PUT replaces the whole barrier: a
+body with only `maxPosition` removes a stored `maxShort`. A negative or
+non-decimal ceiling answers `422` `validation` at its field, and a body with
+neither ceiling answers `422` `validation`. `missingAsset=create|reject` is always
 required. `missingAccount=create|reject` is
 required when an account is named, choosing whether to register a missing
 account or refuse with `404`. In single-account mode an omitted or empty
 account stands for that account. The answer is
-`{"positionLimit": {scope, account, asset, maxPosition, mode}}`, read back as
-stored.
+`{"positionLimit": {scope, account, asset, maxPosition, maxShort, mode}}`, read
+back as stored; both ceilings are always present, an unset one as `""`.
 
 `GET /limits` lists the barrier as kind `position_limit`, scope `account_asset`,
-with `values.position.maxPosition`; `policy=position` selects it alone and
-`policy=all` includes it. The account answer includes `limits.positionLimits`,
+with `values.position.maxPosition` and `values.position.maxShort`, an unset one
+as `""`; `policy=position` selects it alone and `policy=all` includes it.
+`maxShort` is not a sort key. The account answer includes `limits.positionLimits`,
 always an array, and account-scoped callers see only their visible accounts'
 pairs. `DELETE /limits?policy=position_limit&scope=account_asset&account=acc-1&asset=BTC`
 clears the reject barrier for that pair and answers `204`, or `404` when no
@@ -1074,6 +1175,12 @@ database set up before that requirement may have none.
 - `track_only` does not refuse on funds but records every hold, so balances and
   positions may go negative: an account trades from zero without prepared
   balances.
+
+In every mode a sale of an asset under a position barrier's `maxShort` is
+bounded by it, not by holdings, and a buy within the part of the open short
+that the asset's positive `incoming`, usually from open buys, does not cover
+yet is not refused for funds; only the rest needs money, checked per the mode
+in force.
 
 P&L-bound, rate, order-size and position barriers apply in all four modes
 according to their own rule modes.

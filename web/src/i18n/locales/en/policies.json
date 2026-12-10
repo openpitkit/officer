@@ -23,7 +23,7 @@
     "modes": {
       "enforce": {
         "title": "Check funds",
-        "description": "Refuses an order that needs more funds than the account holds. Switching back to this mode keeps balances as they are, including negative balances, and refuses orders that need funds against them."
+        "description": "Refuses an order that needs more funds than the account holds. Where Max short position is set for an asset, it bounds the sale instead of the holdings. Buying back the part of an open short that the asset's positive incoming amount, usually from open buys, does not cover yet is not refused for funds; only the rest needs funds. An open buy-back holds its full cost, and short proceeds are released only when it fills, so free money can go negative meanwhile, even for a profitable buy-back, and stay negative after a losing one. While free money is negative, a sale that opens or extends a short in that currency is refused. Switching back to this mode keeps balances as they are, including negative balances, and refuses orders that need funds against them."
       },
       "review_with_hold": {
         "title": "Review with hold",
@@ -35,7 +35,7 @@
       },
       "track_only": {
         "title": "Accounting without blocking",
-        "description": "Orders pass from zero and are accounted; only the refusal for insufficient funds is lifted. Balances and positions may go negative. Accounting and every policy you set - P&L bounds, rate and order size - keep working and still stop trading. Accounting starts from zero - only orders through Officer count; venue positions are not imported."
+        "description": "Orders pass from zero and are accounted; only the refusals for insufficient funds and for a short sale while free money is negative are lifted. Balances and positions may go negative. Short proceeds are kept apart from free money. Accounting and every policy you set - P&L bounds, rate, order size and position - keep working and still stop trading. Accounting starts from zero - only orders through Officer count; venue positions are not imported."
       }
     },
     "loadError": "Could not load Spot Funds limit mode",

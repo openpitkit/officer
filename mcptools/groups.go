@@ -56,7 +56,7 @@ const (
 		"group is blocked, when it carries a group-scoped Spot Funds P&L " +
 		"bound, or while any rate-limit barrier is configured; it is refused " +
 		"with currency_change_blocked, even with force, when leaving would " +
-		"change the effective currency of a member carrying protected state. " +
+		"change the effective currency of a member carrying protected state, including short-sale proceeds. " +
 		"The group's trading access grants are deleted with it; its former " +
 		"members keep only their own. The default group cannot be deleted. " +
 		"Mutates Officer control-plane config; protected and disabled by default."

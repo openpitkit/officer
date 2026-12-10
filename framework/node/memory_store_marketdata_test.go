@@ -26,6 +26,8 @@ import (
 func (r *memoryRealm) CreateMarketDataInstance(
 	_ context.Context, instance domain.MarketDataInstance,
 ) (domain.MarketDataInstance, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	for _, existing := range r.instances {
 		if existing.Label == instance.Label {
 			return domain.MarketDataInstance{}, domain.ErrAlreadyExists
@@ -41,6 +43,8 @@ func (r *memoryRealm) CreateMarketDataInstance(
 func (r *memoryRealm) GetMarketDataInstance(
 	_ context.Context, id domain.ExternalID,
 ) (domain.MarketDataInstance, bool, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	instance, ok := r.instances[id]
 	return instance, ok, nil
 }
@@ -48,6 +52,8 @@ func (r *memoryRealm) GetMarketDataInstance(
 func (r *memoryRealm) ListMarketDataInstances(
 	context.Context,
 ) ([]domain.MarketDataInstance, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	out := make([]domain.MarketDataInstance, 0, len(r.instances))
 	for _, instance := range r.instances {
 		out = append(out, instance)

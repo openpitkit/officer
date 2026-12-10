@@ -1,5 +1,6 @@
 {
   "currencyChange": {
+    "short_proceeds": "Account {{account}}: short proceeds for {{asset}} = {{value}} {{currency}}.",
     "halt_missing_fx": "a required FX quote is unavailable",
     "halt_missing_account_currency": "the account currency is not set",
     "halt_missing_initial_pnl": "an authoritative initial P&L value is unavailable",

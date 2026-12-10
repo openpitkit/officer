@@ -26,6 +26,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"go.openpit.dev/officer/framework/backup"
@@ -59,6 +60,7 @@ func (r *realmStore) exportBalances(ctx context.Context) ([]backup.Balance, erro
 	out := make([]backup.Balance, 0, len(balances))
 	for _, balance := range balances {
 		out = append(out, backup.Balance{
+			ShortProceeds:         slices.Clone(balance.ShortProceeds),
 			UpdatedAt:             balance.UpdatedAt,
 			Available:             balance.Available,
 			Held:                  balance.Held,

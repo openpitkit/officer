@@ -30,6 +30,8 @@ import (
 func (r *memoryRealm) CreateGroup(
 	_ context.Context, group domain.AccountGroup,
 ) (domain.AccountGroup, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if _, ok := r.groups[group.Code]; ok {
 		return domain.AccountGroup{}, domain.ErrAlreadyExists
 	}
@@ -42,11 +44,19 @@ func (r *memoryRealm) CreateGroup(
 func (r *memoryRealm) GetGroup(
 	_ context.Context, code string,
 ) (domain.AccountGroup, bool, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	group, ok := r.groups[code]
 	return group, ok, nil
 }
 
-func (r *memoryRealm) ListGroups(context.Context) ([]domain.AccountGroup, error) {
+func (r *memoryRealm) ListGroups(ctx context.Context) ([]domain.AccountGroup, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.listGroupsLocked(ctx)
+}
+
+func (r *memoryRealm) listGroupsLocked(context.Context) ([]domain.AccountGroup, error) {
 	out := make([]domain.AccountGroup, 0, len(r.groups))
 	for _, group := range r.groups {
 		if group.Code == "" {
@@ -64,6 +74,8 @@ func (r *memoryRealm) ListGroups(context.Context) ([]domain.AccountGroup, error)
 func (r *memoryRealm) ListGroupRows(
 	ctx context.Context, filter store.GroupListFilter,
 ) (store.GroupListPage, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	if err := memoryRestrictionSupported(filter.Restriction); err != nil {
 		return store.GroupListPage{}, err
 	}
@@ -71,7 +83,7 @@ func (r *memoryRealm) ListGroupRows(
 		return store.GroupListPage{}, fmt.Errorf(
 			"memory store: venue filter is not supported: %w", domain.ErrNotImplemented)
 	}
-	groups, err := r.ListGroups(ctx)
+	groups, err := r.listGroupsLocked(ctx)
 	if err != nil {
 		return store.GroupListPage{}, err
 	}
@@ -121,6 +133,8 @@ func (r *memoryRealm) ListGroupRows(
 }
 
 func (r *memoryRealm) SetGroupNotes(_ context.Context, code, notes string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	group, ok := r.groups[code]
 	if !ok {
 		return domain.ErrNotFound
@@ -133,6 +147,8 @@ func (r *memoryRealm) SetGroupNotes(_ context.Context, code, notes string) error
 func (r *memoryRealm) SetGroupCurrency(
 	_ context.Context, code, currency string,
 ) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if currency != "" {
 		if _, ok := r.assets[currency]; !ok {
 			return domain.ErrInvalid
@@ -153,6 +169,8 @@ func (r *memoryRealm) SetGroupCurrency(
 func (r *memoryRealm) UpdateGroup(
 	_ context.Context, oldCode string, group domain.AccountGroup,
 ) (domain.AccountGroup, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	current, ok := r.groups[oldCode]
 	if !ok {
 		return domain.AccountGroup{}, domain.ErrNotFound
@@ -171,14 +189,12 @@ func (r *memoryRealm) UpdateGroup(
 		// The group's trading grants follow the rename, as SQLite's grants
 		// reference the group row the rename keeps; tradingAccess is guarded
 		// by mu like every trading method.
-		r.mu.Lock()
 		renamed := domain.TradingAccess{AccountGroup: oldCode}
 		for i, access := range r.tradingAccess {
 			if access.SameSubject(renamed) {
 				r.tradingAccess[i].AccountGroup = group.Code
 			}
 		}
-		r.mu.Unlock()
 	}
 	current.Code = group.Code
 	current.Title = group.Title
@@ -189,6 +205,8 @@ func (r *memoryRealm) UpdateGroup(
 func (r *memoryRealm) SetGroupBlocked(
 	_ context.Context, code string, blocked bool, reason string,
 ) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	group, ok := r.groups[code]
 	if !ok {
 		return domain.ErrNotFound
@@ -202,6 +220,8 @@ func (r *memoryRealm) SetGroupBlocked(
 func (r *memoryRealm) DeleteGroup(
 	_ context.Context, code string, force bool,
 ) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if _, ok := r.groups[code]; !ok {
 		return domain.ErrNotFound
 	}
@@ -232,8 +252,6 @@ func (r *memoryRealm) DeleteGroup(
 	}
 	// The group's trading grants go with it, as SQLite's ON DELETE CASCADE
 	// drops them; tradingAccess is guarded by mu like every trading method.
-	r.mu.Lock()
-	defer r.mu.Unlock()
 	group := domain.TradingAccess{AccountGroup: code}
 	r.tradingAccess = slices.DeleteFunc(r.tradingAccess, func(access domain.TradingAccess) bool {
 		return access.SameSubject(group)
@@ -244,6 +262,8 @@ func (r *memoryRealm) DeleteGroup(
 func (r *memoryRealm) ListGroupAccounts(
 	_ context.Context, code string,
 ) ([]domain.Account, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	var out []domain.Account
 	for _, account := range r.accounts {
 		if account.GroupCode == code {

@@ -277,6 +277,61 @@ describe("NumberStepper", () => {
     expect(input).toHaveValue("3.5");
   });
 
+  it("keeps refused text and its commas when asked, marked invalid until corrected", async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <NumberStepper
+        aria-label="Amount"
+        value=""
+        keepInvalidText
+        onChange={onChange}
+      />,
+    );
+    const input = screen.getByRole("textbox", { name: "Amount" });
+    await user.type(input, "1e3");
+    expect(onChange.mock.calls).toEqual([["1"], ["1e"], ["1e3"]]);
+    await user.keyboard("{ArrowUp}");
+    expect(input).toHaveValue("1e3");
+    for (const text of [
+      "1e3",
+      "10,000",
+      "-5",
+      "-0",
+      "1._2",
+      "12 x",
+      " ",
+      " 5",
+      "5 ",
+      "\u202f",
+    ]) {
+      await user.clear(input);
+      await user.paste(text);
+      expect(input).toHaveValue(text);
+      expect(onChange).toHaveBeenLastCalledWith(text);
+      expect(input).toBeInvalid();
+      expect(input).toHaveAttribute("aria-invalid", "true");
+      expect(input).toHaveProperty(
+        "validationMessage",
+        "Enter a valid number.",
+      );
+    }
+    for (const [text, kept] of [
+      ["1\u202f185\u202f000.25", "1185000.25"],
+      ["+0010.50", "+0010.50"],
+    ]) {
+      await user.clear(input);
+      await user.paste(text);
+      expect(input).toHaveValue(kept);
+      expect(onChange).toHaveBeenLastCalledWith(kept);
+      expect(input).toBeValid();
+      expect(input).not.toHaveAttribute("aria-invalid");
+    }
+    await user.clear(input);
+    expect(onChange).toHaveBeenLastCalledWith("");
+    expect(input).toBeValid();
+  });
+
   it("commits empty and decimal values", async () => {
     const onChange = vi.fn();
     const user = userEvent.setup();

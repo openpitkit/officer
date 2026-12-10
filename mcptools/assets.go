@@ -46,14 +46,14 @@ const (
 		"loosening_refused while a rate-limit, order-size or position barrier references " +
 		"the asset or a Spot Funds P&L bound is denominated in it. Mutates " +
 		"Officer control-plane config; protected and disabled by default."
-	deleteAssetToolDescription = "Delete an asset. An asset with dependent " +
-		"rows, the market-data and trading instruments that reference it " +
-		"included, is refused with has_dependents, and so is an asset an " +
-		"account or group holds as its currency. The delete is refused with " +
-		"loosening_refused while a rate-limit, order-size or position barrier references " +
-		"the asset or a Spot Funds P&L bound is denominated in it, and always " +
-		"with force: force would delete the asset's dependent rows with it - " +
-		"balances, orders, trades, adjustments and barriers among them. " +
+	deleteAssetToolDescription = "Delete an asset. With force, MCP always returns loosening_refused " +
+		"because force would also delete dependent balances, orders, trades, " +
+		"adjustments and barriers. Without force, a rate-limit, order-size or " +
+		"position barrier referencing the asset or a Spot Funds P&L bound " +
+		"denominated in it also causes loosening_refused. Otherwise, MCP returns " +
+		"has_dependents if the asset is an account or group currency, is the " +
+		"currency of short-sale proceeds (balance_short_proceeds), or has " +
+		"other dependents such as balances or market-data or trading instruments. " +
 		"Mutates Officer control-plane config; protected and disabled by default."
 )
 

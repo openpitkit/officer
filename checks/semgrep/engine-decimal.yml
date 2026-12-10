@@ -162,6 +162,14 @@ rules:
       - patterns: &unvalidated-decimal
           - patterns: *decimal-constructor
           - pattern-not-inside: |
+              if $ERR := domain.ValidateShortProceeds($BAL.ShortProceeds); $ERR != nil { return $ERR }
+              $EXPECTED := make(map[string]param.PositionSize, len($BAL.ShortProceeds))
+              for _, $ITEM := range $BAL.ShortProceeds {
+                $SIZE, $PARSEERR := param.NewPositionSizeFromString($ITEM.Amount)
+                if $PARSEERR != nil { return ... }
+                $EXPECTED[$ITEM.Currency] = $SIZE
+              }
+          - pattern-not-inside: |
               if $ERR := domain.ValidateDecimalText($TEXT); $ERR != nil { return ... }
               $VALUE, $PARSEERR := param.$NEW($TEXT, ...)
           - pattern-not-inside: |

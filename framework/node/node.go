@@ -339,10 +339,12 @@ type Node interface {
 		missing domain.MissingAccountPolicy, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
 	) (marketdata.Sink, error)
 
-	// PutPositionLimit writes the position ceiling with the given intent and
-	// reconfigures the live SpotFunds policy from every persisted pair, then
-	// audits the action.
-	// Intent errors follow PutRateLimit.
+	// PutPositionLimit writes the whole position barrier, both ceilings, with
+	// the given intent and reconfigures the live SpotFunds policy from every
+	// persisted barrier, then audits the action.
+	// Intent errors follow PutRateLimit. A tighten-only caller is refused with
+	// domain.ErrLoosening a barrier looser than the stored one, or than none
+	// (domain.LimitPosition.NoLooserThan).
 	// missing follows PutRateLimit. A replacement market-data sink is returned
 	// only when the engine was rebuilt.
 	PutPositionLimit(
@@ -380,7 +382,7 @@ type Node interface {
 	// named policy from the persisted full barrier set, audits the action, and
 	// returns a replacement market-data sink only when the engine was rebuilt.
 	// An archived account's barrier is removed and audited only in the store.
-	// A tighten-only caller is refused, since removing a barrier only loosens.
+	// A tighten-only caller is refused: it may not remove any barrier.
 	// The permanent Spot Funds limit-mode policy cannot be deleted.
 	DeleteLimit(
 		ctx context.Context, mutationKey MutationKey, target LimitTarget, caller domain.Caller,
@@ -449,15 +451,20 @@ type Node interface {
 		ctx context.Context, mutationKey MutationKey, code string, force bool, caller domain.Caller,
 	) error
 
-	// ApplyAdjustment applies one spot-funds adjustment through the engine,
-	// persists the resulting balance snapshot and adjustment record, and audits
-	// the action. On reject the balances are left unchanged and the rejected
-	// record is recorded. externalID is the caller-supplied id for the adjustment
-	// record: when non-zero it is carried onto the record verbatim (the store
-	// rejects a duplicate with domain.ErrAlreadyExists); when zero the store mints
-	// one. missing decides whether an account that does not exist yet is
+	// ApplyAdjustment submits one spot-funds adjustment to the engine. If a
+	// required balance is missing, even an accepted request returns
+	// domain.ErrNoChange without recording or auditing the adjustment.
+	// Otherwise the store applies the accepted result in the transaction that
+	// records and audits the adjustment. Unreported proceeds stay unchanged.
+	// A zero absolute removes that currency. A rejection is recorded and
+	// leaves balances unchanged. externalID is the caller-supplied id for the
+	// adjustment record. The store preserves a non-zero id, rejects duplicates
+	// with domain.ErrAlreadyExists and mints an id when zero is supplied.
+	// missing decides whether an account that does not exist yet is
 	// registered first or reported as domain.ErrAccountMissing. missingAsset
 	// controls registration of the adjustment asset.
+	// ShortProceeds requires a registered currency distinct from the asset.
+	// Tighten-only callers cannot set it, even to its current amount.
 	ApplyAdjustment(
 		ctx context.Context, mutationKey MutationKey, account domain.AccountID, externalID domain.ExternalID,
 		req domain.AdjustmentRequest, missing domain.MissingAccountPolicy,

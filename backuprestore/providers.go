@@ -22,6 +22,7 @@ package backuprestore
 import (
 	"fmt"
 
+	"go.openpit.dev/officer/engine"
 	"go.openpit.dev/officer/framework/backend"
 	"go.openpit.dev/officer/framework/backup"
 	"go.openpit.dev/officer/framework/domain"
@@ -34,6 +35,17 @@ import (
 // FirstPartyOptions applies first-party provider capabilities and the caller's
 // build policy. Bind the returned lookup to the target store before applying
 // the options. Creating these registries starts no feeds.
+//
+// FirstPartyOptions sets opts.CheckBalanceSeed (backup.BalanceSeedCheck),
+// required when a restore writes balances or changes account status.
+// A direct online restore changing active short-sale proceeds also
+// requires the check for every remaining active balance, even untouched
+// ones. Status changes require the check even for an empty set.
+// The check runs synchronously inside the restore transaction holding
+// SQLite's single connection. For each nonempty set of balances the check
+// builds an isolated OpenPit instance using only its arguments, without
+// calling the store or a running engine.
+// SDK refusal is a validation error. A missing or failed check is internal.
 func FirstPartyOptions(opts backup.RestoreOptions, nonRelease bool) (backup.RestoreOptions, domain.ExecutionPolicyProviderLookup, error) {
 	market := marketdata.NewRegistry()
 	for _, provider := range appmarketdata.FirstPartyProviders() {
@@ -47,6 +59,7 @@ func FirstPartyOptions(opts backup.RestoreOptions, nonRelease bool) (backup.Rest
 			return backup.RestoreOptions{}, nil, err
 		}
 	}
+	opts.CheckBalanceSeed = engine.CheckBalanceSeed
 	return backend.BuildRestoreOptions(opts, nonRelease, market,
 		func(name string) (trading.Provider, error) {
 			p, ok := venues.Lookup(name)

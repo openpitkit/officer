@@ -363,6 +363,7 @@ var auditDetailFieldNames = map[string]bool{
 	"max_quantity":         true,
 	"max_notional":         true,
 	"max_position":         true,
+	"max_short":            true,
 	"currency":             true,
 	"lower_bound":          true,
 	"upper_bound":          true,

@@ -1064,6 +1064,7 @@ func newRealmTestNode(t *testing.T, realm domain.RealmID) node.Node {
 	n, _, err := node.NewLocalNode(
 		ctx, realm, st, engine.NewOpenPitEngineBuildFunc(),
 		func(err error) { t.Errorf("unexpected fatal shutdown: %v", err) },
+		node.WithBalanceSeedCheck(engine.CheckBalanceSeed),
 	)
 	if err != nil {
 		_ = st.Close()

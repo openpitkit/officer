@@ -41,7 +41,8 @@
       "max_notional": "Notional per order in units of the settlement asset, greater than 0"
     },
     "position_limit": {
-      "max_position": "Maximum long or short position including open orders, in units of the asset, at least 0"
+      "max_position": "Maximum long or short position including open orders, in units of the asset, at least 0. On its own it does not lift the check of the asset's holdings on a sale.",
+      "max_short": "How far below zero a sale may take the position, including open orders, in units of the asset, at least 0. In any barrier mode it lifts only the check of the asset's holdings; the settlement side of the sale still follows the funds limit mode. Each barrier mode acts on its own. Short proceeds do not fund other buys. Buying back the part of an open short that the asset's positive incoming amount, usually from open buys, does not cover yet skips the funds check; only the rest needs funds. An open buy-back holds its full cost, and short proceeds are released only when it fills, so free money can go negative meanwhile, even for a profitable buy-back, and stay negative after a losing one; while it is negative, a sale that opens or extends a short in that currency is handled per the funds limit mode."
     },
     "spot_funds_pnl_bounds_kill_switch": {
       "currency": "Asset code for the currency used to measure P&L (e.g. USD)",
@@ -70,7 +71,7 @@
     },
     "position_limit": {
       "label": "Position limit",
-      "description": "Caps an account's worst-case position in one asset on both the long and short side, including open orders. A position equal to the ceiling is allowed."
+      "description": "Caps an account's worst-case position in one asset, including open orders. Max position bounds both the long and the short side; Max short position permits sales beyond the holdings down to that depth below zero. Within one barrier mode the smaller of the two bounds such a sale, and each mode acts on its own. A position equal to a ceiling does not exceed it. An order beyond a ceiling is refused in Reject mode and goes to review in either review mode."
     },
     "spot_funds_pnl_bounds_kill_switch": {
       "label": "Realized profit and loss kill switch",
@@ -113,7 +114,11 @@
     "position_limit": {
       "max_position": {
         "label": "Max position",
-        "hint": "Maximum long or short position including open orders, in units of the asset, at least 0"
+        "hint": "Maximum long or short position including open orders, in units of the asset, at least 0. On its own it does not lift the check of the asset's holdings on a sale."
+      },
+      "max_short": {
+        "label": "Max short position",
+        "hint": "How far below zero a sale may take the position, including open orders, in units of the asset, at least 0. In any barrier mode it lifts only the check of the asset's holdings; the settlement side of the sale still follows the funds limit mode. Each barrier mode acts on its own. Short proceeds do not fund other buys. Buying back the part of an open short that the asset's positive incoming amount, usually from open buys, does not cover yet skips the funds check; only the rest needs funds. An open buy-back holds its full cost, and short proceeds are released only when it fills, so free money can go negative meanwhile, even for a profitable buy-back, and stay negative after a losing one; while it is negative, a sale that opens or extends a short in that currency is handled per the funds limit mode."
       }
     },
     "spot_funds_pnl_bounds_kill_switch": {

@@ -204,6 +204,7 @@ func TestLocalNode_CreateAssetPublishesLiveResolver(t *testing.T) {
 	ctx := context.Background()
 	eng := newFakeEngine()
 	eng.enforceResolver = true
+	eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{BalanceDelta: "1", BalanceResult: "1"}
 	n, st := newTestNode(t, eng)
 
 	asset, err := n.CreateAsset(ctx, NewMutationKey(), domain.Asset{Code: "GOLD"}, testCaller)
@@ -1666,6 +1667,7 @@ func TestLocalNode_SetAccountCurrencyCreatesAndPublishesMissingAsset(t *testing.
 	ctx := context.Background()
 	eng := newFakeEngine()
 	eng.enforceResolver = true
+	eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{BalanceDelta: "1", BalanceResult: "1"}
 	n, _ := newTestNode(t, eng)
 	const id domain.AccountID = "currency-asset-account"
 	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount(id), testCaller, domain.MissingAssetCreate); err != nil {

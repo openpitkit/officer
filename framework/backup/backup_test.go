@@ -105,7 +105,7 @@ func TestFixtureArchiveDecodes(t *testing.T) {
 		t.Fatalf("limits not portable: %+v", data.OrderSizeLimits)
 	}
 	if len(data.PositionLimits) != 1 || data.PositionLimits[0] != (domain.LimitPosition{Mode: domain.RuleModeReject,
-		Scope: domain.ScopeAccountAsset, Account: "acc-1", Asset: "AAPL", MaxPosition: "10.00000001",
+		Scope: domain.ScopeAccountAsset, Account: "acc-1", Asset: "AAPL", MaxPosition: "10.00000001", MaxShort: "4.5",
 	}) {
 		t.Fatalf("position limits not portable: %+v", data.PositionLimits)
 	}
@@ -392,6 +392,74 @@ func TestVersion6PnlLimitModes(t *testing.T) {
 					t.Fatalf("upgraded bounds = %+v", bounds)
 				}
 			})
+		}
+	}
+}
+
+func TestPositionCeilingsJSON(t *testing.T) {
+	const axes = `"Mode":"reject","Scope":"account_asset","Account":"acc","Asset":"AAPL"`
+	limit := domain.LimitPosition{Mode: domain.RuleModeReject, Scope: domain.ScopeAccountAsset, Account: "acc", Asset: "AAPL"}
+	for _, tc := range []struct {
+		maxPosition, maxShort string
+		written               string
+		read                  []string
+	}{
+		{"10.50", "", `,"MaxPosition":"10.50"`, []string{`,"MaxPosition":"10.50","MaxShort":null`, `,"MaxPosition":"10.50","MaxShort":""`}},
+		{"", "0", `,"MaxShort":"0"`, []string{`,"MaxPosition":null,"MaxShort":"0"`, `,"MaxPosition":"","MaxShort":"0"`}},
+		{"0", "7", `,"MaxPosition":"0","MaxShort":"7"`, nil},
+	} {
+		want := limit
+		want.MaxPosition, want.MaxShort = tc.maxPosition, tc.maxShort
+		raw, err := json.Marshal(Data{PositionLimits: []domain.LimitPosition{want}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row := `"positionLimits":[{` + axes + tc.written + `}]`; !strings.Contains(string(raw), row) {
+			t.Fatalf("written %s, want %s", raw, row)
+		}
+		for _, ceilings := range append(tc.read, tc.written) {
+			var data Data
+			if err := json.Unmarshal([]byte(`{"positionLimits":[{`+axes+ceilings+`}]}`), &data); err != nil {
+				t.Fatal(err)
+			}
+			if len(data.PositionLimits) != 1 || data.PositionLimits[0] != want {
+				t.Fatalf("%s read as %+v, want %+v", ceilings, data.PositionLimits, want)
+			}
+		}
+	}
+}
+
+func TestVersion6PositionCeilings(t *testing.T) {
+	for _, tc := range []struct{ maxPosition, maxShort, detail string }{
+		{"10", "", ""}, {"10", "5", `carries MaxShort "5"`}, {"10", "0", `carries MaxShort "0"`},
+		{"", "5", `carries MaxShort "5"`}, {"", "", "has no MaxPosition"},
+	} {
+		for _, version := range []int{6, FormatVersion} {
+			build := func() Archive {
+				var a Archive
+				a.Manifest.FormatVersion = version
+				a.Data.RateLimits = []domain.LimitRate{{Scope: domain.ScopeBroker, Window: time.Second, MaxOrders: 10}}
+				a.Data.PositionLimits = []domain.LimitPosition{
+					{Scope: domain.ScopeAccountAsset, Account: "acc", Asset: "USD", MaxPosition: "1"},
+					{Scope: domain.ScopeAccountAsset, Account: "acc", Asset: "AAPL", MaxPosition: tc.maxPosition, MaxShort: tc.maxShort},
+				}
+				return a
+			}
+			a := build()
+			err := a.Upgrade()
+			if version == FormatVersion || tc.detail == "" {
+				got := a.Data.PositionLimits[1]
+				if err != nil || a.Manifest.FormatVersion != FormatVersion || got.MaxPosition != tc.maxPosition || got.MaxShort != tc.maxShort {
+					t.Fatalf("format %d %+v: %+v, %v", version, tc, a, err)
+				}
+				continue
+			}
+			if !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), tc.detail) || !strings.Contains(err.Error(), `"acc"/"AAPL"`) {
+				t.Fatalf("format 6 %+v: %v, want %q", tc, err, tc.detail)
+			}
+			if !reflect.DeepEqual(a, build()) {
+				t.Fatalf("refused upgrade changed the archive: %+v", a)
+			}
 		}
 	}
 }
@@ -1036,4 +1104,104 @@ func sameStrings(got, want []string) bool {
 		counts[v]--
 	}
 	return true
+}
+
+func TestBalanceShortProceedsJSON(t *testing.T) {
+	const entries = `[{"currency":"EUR","amount":"2.00"},{"currency":"USD","amount":"3"}]`
+	var b Balance
+	if err := json.Unmarshal([]byte(`{"account":"desk","shortProceeds":`+entries+`}`), &b); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.ShortProceeds) != 2 || b.ShortProceeds[0].Currency != "EUR" || b.ShortProceeds[0].Amount != "2.00" || b.ShortProceeds[1].Currency != "USD" || b.ShortProceeds[1].Amount != "3" {
+		t.Fatalf("decoded %+v", b)
+	}
+	copyRows := filterBalances([]Balance{b}, EntitySelector{Accounts: []string{"desk"}}, nil)
+	copyRows[0].ShortProceeds[0].Amount = "4"
+	for _, tc := range []struct {
+		bucket []domain.ShortProceeds
+		want   string
+	}{
+		{b.ShortProceeds, entries},
+		{nil, ""},
+		{[]domain.ShortProceeds{}, ""},
+	} {
+		b.ShortProceeds = tc.bucket
+		data, err := json.Marshal(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(data, &fields); err != nil {
+			t.Fatal(err)
+		}
+		if string(fields["shortProceeds"]) != tc.want {
+			t.Fatalf("bucket %#v: shortProceeds = %s want %q", tc.bucket, fields["shortProceeds"], tc.want)
+		}
+	}
+}
+
+func TestRestoreProceedsSelection(t *testing.T) {
+	scope := Scope{All: true}
+	makeArchive := func(items []domain.ShortProceeds) Archive {
+		return NewArchive(time.Now().UTC(), "test", RealmLabel{Code: "desk"}, scope,
+			Data{Balances: []Balance{{Account: "cash", Asset: "AAPL", ShortProceeds: items}}},
+			CredentialFormPlaintext)
+	}
+	valid := domain.ShortProceeds{Currency: "USD", Amount: "1"}
+	for _, items := range [][]domain.ShortProceeds{{}, {valid}} {
+		a := makeArchive(items)
+		a.Manifest.FormatVersion = 6
+		if err := a.Upgrade(); !errors.Is(err, domain.ErrInvalid) || a.Manifest.FormatVersion != 6 {
+			t.Errorf("format 6 accepted or changed %v: %v", items, err)
+		}
+	}
+	check := func(items ...domain.ShortProceeds) {
+		t.Helper()
+		a := makeArchive(items)
+		opts := RestoreOptions{Mode: RestoreModeInsertMissing, Scope: scope}
+		_, err := PrepareRestore(a, opts)
+		if !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "cash") ||
+			!strings.Contains(err.Error(), "AAPL") || !strings.Contains(err.Error(), items[0].Currency) {
+			t.Errorf("selected proceeds %+v: %v", items, err)
+		}
+		opts.Scope = Scope{Sections: []Section{SectionAccountsGroups}}
+		if _, err := PrepareRestore(a, opts); err != nil {
+			t.Errorf("unselected proceeds %+v: %v", items, err)
+		}
+	}
+	check(valid, valid)
+	check(domain.ShortProceeds{Currency: "U SD", Amount: "1"})
+	for _, amount := range []string{"", "0", "0.00", "-1", "-0", "1e2", "0." + strings.Repeat("1", 40), strings.Repeat("1", 65)} {
+		check(domain.ShortProceeds{Currency: "USD", Amount: amount})
+	}
+}
+
+func TestUpgradeAdjustmentProceeds(t *testing.T) {
+	for _, s := range []string{`{}`, `{"Request":{"short_proceeds":null},"Accepted":{"short_proceeds":null}}`, `{"Request":{"short_proceeds":{}}}`, `{"Accepted":{"short_proceeds":[]}}`, `{"Accepted":{"short_proceeds":[{}]}}`} {
+		for _, v := range []int{6, 7} {
+			archive := func() Archive {
+				var rec domain.AccountAdjustmentRecord
+				if err := json.Unmarshal([]byte(s), &rec); err != nil {
+					t.Fatal(err)
+				}
+				var a Archive
+				a.Manifest.FormatVersion = v
+				a.Data.Adjustments = []domain.AccountAdjustmentRecord{rec}
+				a.Data.RateLimits = []domain.LimitRate{{Scope: domain.ScopeBroker, Window: time.Second, MaxOrders: 10}}
+				a.Data.OrderSizeLimits = []domain.LimitOrderSize{{Scope: domain.ScopeBroker, MaxQuantity: "100"}}
+				a.Data.PositionLimits = []domain.LimitPosition{{Scope: domain.ScopeAccountAsset, Account: "acc", Asset: "AAPL", MaxPosition: "10"}}
+				a.Data.SpotFundsPnlBoundsLimits = []domain.LimitSpotFundsPnlBounds{{Axis: domain.SpotFundsPnlAxisRealized, Scope: domain.ScopeAccountGroup, AccountGroup: "grp", Currency: "USD", LowerBound: "-100"}}
+				return a
+			}
+			a := archive()
+			wantErr := v == 6 && strings.Contains(s, "short_proceeds") && !strings.Contains(s, "null")
+			err := a.Upgrade()
+			if wantErr && !reflect.DeepEqual(a, archive()) {
+				t.Fatalf("refused upgrade changed archive: %s", s)
+			}
+			if wantErr && !errors.Is(err, domain.ErrInvalid) || !wantErr && (err != nil || a.Manifest.FormatVersion != 7) {
+				t.Fatalf("upgrade %d %s: %v version %v", v, s, err, a.Manifest.FormatVersion)
+			}
+		}
+	}
 }

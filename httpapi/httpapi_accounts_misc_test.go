@@ -1411,6 +1411,9 @@ func TestListBalances(t *testing.T) {
 			t.Fatalf("balance missing field %q", field)
 		}
 	}
+	if bucket, ok := b["shortProceeds"].([]any); !ok || len(bucket) != 0 {
+		t.Fatalf("cash proceeds %v", b)
+	}
 	if b["account"] != "acc-1" || b["asset"] != "USD" || b["available"] != "1000" {
 		t.Fatalf("unexpected balance: %v", b)
 	}

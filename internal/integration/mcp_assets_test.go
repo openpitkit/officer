@@ -20,6 +20,7 @@ package integration_test
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	"go.openpit.dev/officer/framework/domain"
@@ -110,9 +111,25 @@ func TestAssetToolsSourceRefusal(t *testing.T) {
 		{"not_found", fmt.Errorf("asset %q: %w", "ETH", domain.ErrNotFound),
 			`not_found: asset "ETH": not found`},
 		{"has_dependents", fmt.Errorf("asset %q: %w", "ETH", domain.NewHasDependentsError(
-			[]domain.DependentCount{{Kind: "account_currency", Count: 1}, {Kind: "market_data_instrument", Count: 2}},
-		)), "has_dependents: has dependents; account_currency (1); market_data_instrument (2)"},
+			[]domain.DependentCount{{Kind: "account_currency", Count: 1}, {Kind: "balance_short_proceeds", Count: 3}, {Kind: "market_data_instrument", Count: 2}},
+		)), "has_dependents: has dependents; account_currency (1); balance_short_proceeds (3); market_data_instrument (2)"},
 	})
+}
+
+func TestDeleteProceedsCurrencyOverMCP(t *testing.T) {
+	t.Parallel()
+	n, r := newLocalNode(t)
+	refusedProceeds(t, r, "-1")
+	src := enabledControlPlaneSource{frameworkmcp.SourceFor(newOfficerService(t, n, nil, nil))}
+	for _, force := range []bool{false, true} {
+		res := callTool[map[string]any](t, src, "delete_asset", map[string]any{"asset": "USD", "force": force})
+		requireToolError(t, res.IsError)
+		got := textContent(res.Content)
+		if force && !strings.HasPrefix(got, "loosening_refused:") ||
+			!force && got != "has_dependents: has dependents; balance_short_proceeds (1)" {
+			t.Fatalf("delete force=%t: %s", force, got)
+		}
+	}
 }
 
 // TestAssetToolsDisabled covers each asset tool with its command disabled: the

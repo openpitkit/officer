@@ -48,7 +48,7 @@ const (
 
 var (
 	listBalancesToolDescription = fmt.Sprintf(
-		"Return one page of balances from the Positions page, including held-only and P&L-only rows. "+
+		"Return one page of balances from the Positions page, including held-only, proceeds-only and P&L-only rows. "+
 			"Read-only - no secrets, no order-flow control. Filters: account and asset "+
 			"(text matcher objects), group, available, held, incoming, averageEntryPrice, realizedPnl, includeUnsetRealizedPnl, includeHaltedRealizedPnl and updatedAt. Sort by account, asset, available, held, incoming, realizedPnl or updatedAt. Paging: limit rows per page (default %d, capped at %d) "+
 			"and a 1-based page; total counts matching rows before paging. "+
@@ -61,7 +61,7 @@ var (
 			"an average entry price; arithmetic_overflow means a value is "+
 			"outside SDK decimal range. Cash rows carry neither field. This is a "+
 			"snapshot; a later order may see a newer quote. updatedAt remains the "+
-			"holdings timestamp. Unrealized P&L is neither sortable nor filterable. "+
+			"holdings timestamp. Neither unrealized P&L nor shortProceeds can be sorted or filtered. "+
 			"An invalid input or a quote-read failure fails the read.",
 		listDefaultLimit, listMaxLimit,
 	)

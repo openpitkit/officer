@@ -21,6 +21,7 @@ import (
 	"bytes"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 
 	"go.openpit.dev/officer/framework/domain"
@@ -305,6 +306,27 @@ func TestDeleteAsset(t *testing.T) {
 	}
 	if len(svc.assets) != 0 {
 		t.Fatalf("want asset removed, got %v", svc.assets)
+	}
+}
+
+func TestDeleteAssetProceeds(t *testing.T) {
+	for _, query := range []string{"", "?force=true"} {
+		svc := &fakeService{deleteAssetErr: domain.NewHasDependentsError([]domain.DependentCount{{Kind: "balance_short_proceeds", Count: 3}})}
+		r, err := newRouter(svc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/v1/assets/USD"+query, nil))
+		if svc.deleteAssetForce != (query == "?force=true") {
+			t.Fatalf("delete %q forwarded force=%t", query, svc.deleteAssetForce)
+		}
+		body := bodyMap(t, rec.Result())
+		got, _ := body["error"].(map[string]any)
+		want := []any{map[string]any{"kind": "balance_short_proceeds", "count": float64(3)}}
+		if rec.Code != 409 || got["code"] != "has_dependents" || !reflect.DeepEqual(got["dependents"], want) {
+			t.Fatalf("delete %s: %d %v", query, rec.Code, body)
+		}
 	}
 }
 

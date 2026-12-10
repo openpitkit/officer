@@ -442,7 +442,7 @@ func callSessionTool(
 }
 
 // standaloneSession exercises the real composition, including its private tool registrars.
-func standaloneSession(t *testing.T, mode string) (*frameworkapp.App, *sdkmcp.ClientSession, string) {
+func standaloneSession(t *testing.T, mode string, hooks ...frameworkapp.NodeHook) (*frameworkapp.App, *sdkmcp.ClientSession, string) {
 	t.Helper()
 	ctx := testCtx(t)
 	path := filepath.Join(t.TempDir(), "officer.db")
@@ -452,6 +452,9 @@ func standaloneSession(t *testing.T, mode string) (*frameworkapp.App, *sdkmcp.Cl
 		t.Fatal(err)
 	}
 	b.SetSPAFactory(nil) // This fixture serves MCP without a dashboard bundle.
+	for _, hook := range hooks {
+		b.AddNodeHook(hook)
+	}
 	app, err := b.Build(ctx, slog.Default(), func(err error) { t.Errorf("fatal: %v", err) })
 	if err != nil {
 		t.Fatal(err)

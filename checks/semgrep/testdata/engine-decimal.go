@@ -388,3 +388,35 @@ func misplacedBalance(row domain.Balance) (param.PositionSize, error) {
 	available, err := param.NewPositionSizeFromString(row.Available)
 	return available, err
 }
+
+func checkedSnapshot(balance, other domain.Balance) error {
+	if err := domain.ValidateShortProceeds(balance.ShortProceeds); err != nil {
+		return err
+	}
+	expected := make(map[string]param.PositionSize, len(balance.ShortProceeds))
+	for _, item := range balance.ShortProceeds {
+		// ok: sdk-decimal-text, sdk-decimal-text-domain, sdk-decimal-text-unrealized
+		size, err := param.NewPositionSizeFromString(item.Amount)
+		if err != nil {
+			return err
+		}
+		expected[item.Currency] = size
+	}
+	return nil
+}
+
+func otherSnapshot(balance, other domain.Balance) error {
+	if err := domain.ValidateShortProceeds(balance.ShortProceeds); err != nil {
+		return err
+	}
+	expected := make(map[string]param.PositionSize, len(balance.ShortProceeds))
+	for _, item := range other.ShortProceeds {
+		// ruleid: sdk-decimal-text, sdk-decimal-text-domain, sdk-decimal-text-unrealized
+		size, err := param.NewPositionSizeFromString(item.Amount)
+		if err != nil {
+			return err
+		}
+		expected[item.Currency] = size
+	}
+	return nil
+}

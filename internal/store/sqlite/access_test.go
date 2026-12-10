@@ -39,6 +39,7 @@ import (
 	"testing"
 	"time"
 
+	"go.openpit.dev/officer/engine"
 	"go.openpit.dev/officer/framework/backup"
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/secret"
@@ -826,7 +827,8 @@ func TestAccessStateStaysOutOfBackups(t *testing.T) {
 		t.Fatalf("ForRealm(target): %v", err)
 	}
 	if _, err := targetRealm.RestoreBackup(ctx, archive, backup.RestoreOptions{
-		Scope: backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
+		CheckBalanceSeed: engine.CheckBalanceSeed,
+		Scope:            backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
 	}); err != nil {
 		t.Fatalf("RestoreBackup: %s", redactAccess(t, err))
 	}

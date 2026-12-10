@@ -24,11 +24,15 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
+  errorResponse,
+  jsonResponse,
   limitedAccountVisibility,
+  makeApi,
   renderWithApi as render,
   type RenderWithApiOptions,
 } from "@/test/apiClient";
 import { deferred } from "@/test/deferred";
+import { DEFAULT_SEARCH_DEBOUNCE_MS } from "@/lib/useDebounce";
 import {
   chooseDialogOption,
   confirmRefusedSegment,
@@ -61,6 +65,7 @@ import {
   type GlobalAdjustmentsFilter,
 } from "@/framework";
 import i18n from "@/i18n";
+import { formatDate, formatTime } from "@/i18n/format";
 import { setAccountScope } from "@/lib/accountScope";
 import { ACTIVE_STATUS_QUERY } from "@/lib/orderStatus";
 import { Positions } from "@/pages/Positions";
@@ -151,6 +156,8 @@ const setBalanceRealizedPnlMock = vi.fn();
 const exportBusinessCsvMock = vi.fn();
 const fetchAdjustmentsMock = vi.fn();
 const fetchAssetsMock = vi.fn();
+const fetchBalancesMock = vi.fn();
+const fetchBalancesPageMock = vi.fn();
 const fetchAccountsMock = vi.fn();
 const fetchGroupsMock = vi.fn();
 
@@ -189,6 +196,7 @@ const account: Account = {
 };
 
 const balance: Balance = {
+  shortProceeds: [],
   account: "Bucks McMoneyface",
   asset: "AAPL",
   available: "0",
@@ -213,15 +221,16 @@ const group: Group = {
 
 function acceptedAdjustment(request: Adjustment["request"]): Adjustment {
   const accepted: NonNullable<Adjustment["accepted"]> = {
-    balanceDelta: "600",
-    balanceResult: "600",
-    heldDelta: "10",
-    heldResult: "10",
-    incomingDelta: "-50",
-    incomingResult: "450",
+    shortProceeds: [],
+    balanceDelta: request.balance ? "600" : "",
+    balanceResult: request.balance ? "600" : "",
+    heldDelta: request.held ? "10" : "",
+    heldResult: request.held ? "10" : "",
+    incomingDelta: request.incoming ? "-50" : "",
+    incomingResult: request.incoming ? "450" : "",
   };
   if (request.realizedPnl) {
-    accepted.realizedPnlResult = request.realizedPnl;
+    accepted.realizedPnlResult = { delta: "", result: request.realizedPnl };
   }
   return {
     id: "adj-alpha-10",
@@ -278,6 +287,8 @@ function renderPositions(
         fetchAccounts: fetchAccountsMock,
         fetchAdjustmentsPage: fetchAdjustmentsMock,
         fetchAssets: fetchAssetsMock,
+        fetchBalances: fetchBalancesMock,
+        fetchBalancesPage: fetchBalancesPageMock,
         fetchGroups: fetchGroupsMock,
       },
     },
@@ -928,7 +939,9 @@ describe("Positions adjustment panel", () => {
 
     const submit = scope.getByRole("button", { name: /submit adjustment/i });
     await user.click(submit);
-    expect(await scope.findByText("temporary failure")).toBeInTheDocument();
+    expect(
+      await scope.findByText(/Outcome unknown.*temporary failure/),
+    ).toBeInTheDocument();
 
     await user.click(submit);
     await waitFor(() => expect(createAdjustmentMock).toHaveBeenCalledTimes(2));
@@ -1728,7 +1741,7 @@ describe("Positions business CSV", () => {
             balance: { mode: "absolute", value: "-10.5" },
           },
           rejected: {
-            code: "balance_bound",
+            code: "account_adjustment_bounds_exceeded",
             reason: "=cmd|calc!A1",
             details: "@SUM(1)",
           },
@@ -3057,16 +3070,34 @@ describe("Positions account surfaces with accounts shown", () => {
     expect(search.get("status")).toBe(ACTIVE_STATUS_QUERY);
   });
 
+  it("counts proceeds without adjustment rights", () => {
+    const denied = {
+      can: (id: string) => id !== "accounts.adjustments.apply.post",
+    };
+    const view = renderPositions("/positions", denied);
+    expect(screen.getAllByRole("columnheader")).toHaveLength(10);
+    expect(within(screen.getByRole("table")).getAllByRole("cell")).toHaveLength(
+      10,
+    );
+    view.unmount();
+    useBalancesMock.mockReturnValue({
+      load: { state: "loading", data: null, error: null },
+      reload: vi.fn(),
+    });
+    renderPositions("/positions", denied);
+    expect(skeletonColumns()).toBe(10);
+  });
+
   it("spans the balance and draft rows over every column, the account included", async () => {
     const user = userEvent.setup();
     renderPositions();
 
     expect(await balanceTableSpans(user)).toEqual({
-      columns: 10,
-      balance: 10,
-      expanded: 10,
-      draft: 10,
-      expandedDraft: 10,
+      columns: 11,
+      balance: 11,
+      expanded: 11,
+      draft: 11,
+      expandedDraft: 11,
     });
   });
 
@@ -3108,7 +3139,7 @@ describe("Positions account surfaces with accounts shown", () => {
     const user = userEvent.setup();
 
     expect(await loadingSkeletonColumns(user)).toEqual({
-      positions: 10,
+      positions: 11,
       history: 10,
     });
   });
@@ -3228,16 +3259,34 @@ describe("Positions page with accounts hidden", () => {
     expect(filters?.account).toBeUndefined();
   });
 
+  it("counts proceeds without adjustment rights", () => {
+    const denied = {
+      can: (id: string) => id !== "accounts.adjustments.apply.post",
+    };
+    const view = renderPositions("/positions", denied);
+    expect(screen.getAllByRole("columnheader")).toHaveLength(9);
+    expect(within(screen.getByRole("table")).getAllByRole("cell")).toHaveLength(
+      9,
+    );
+    view.unmount();
+    useBalancesMock.mockReturnValue({
+      load: { state: "loading", data: null, error: null },
+      reload: vi.fn(),
+    });
+    renderPositions("/positions", denied);
+    expect(skeletonColumns()).toBe(9);
+  });
+
   it("spans the balance and draft rows over every column without the account", async () => {
     const user = userEvent.setup();
     renderPositions();
 
     expect(await balanceTableSpans(user)).toEqual({
-      columns: 9,
-      balance: 9,
-      expanded: 9,
-      draft: 9,
-      expandedDraft: 9,
+      columns: 10,
+      balance: 10,
+      expanded: 10,
+      draft: 10,
+      expandedDraft: 10,
     });
   });
 
@@ -3337,7 +3386,7 @@ describe("Positions page with accounts hidden", () => {
     const user = userEvent.setup();
 
     expect(await loadingSkeletonColumns(user)).toEqual({
-      positions: 9,
+      positions: 10,
       history: 9,
     });
   });
@@ -3770,3 +3819,1176 @@ it.each(["Clear all", "Remove advanced"])(
     ).toBeNull();
   },
 );
+
+describe("short proceeds", () => {
+  const base = { asset: "AAPL", type: "deposit" } as const;
+  const pair = {
+    currency: "USD",
+    amount: { mode: "absolute", value: "120" },
+  } as const;
+  const request = { ...base, shortProceeds: pair };
+  const submitName = /^Submit( adjustment)?$/;
+  const userField = (field: HTMLElement, value: string) =>
+    fireEvent.change(field, { target: { value } });
+  const currency = (ui: ReturnType<typeof within>) =>
+    ui.getByLabelText("Short proceeds currency");
+  const amount = (ui: ReturnType<typeof within>) =>
+    ui.getByLabelText("Short proceeds adjustment amount");
+  const submit = (ui: ReturnType<typeof within>) =>
+    ui.getByRole("button", { name: submitName });
+  const expected = (body: unknown, code = account.code) =>
+    expect(createAdjustmentMock.mock.calls).toEqual([
+      [code, body, "reject", "reject"],
+    ]);
+  // The SDK's refusals of a proceeds adjustment.
+  const refused = (reason: string, details: string) => ({
+    code: "invalid_field_value",
+    scope: "account",
+    policy: "SpotFundsPolicy",
+    reason,
+    details,
+  });
+  const negativeProceeds = (amount: string) =>
+    refused(
+      "short-sale proceeds cannot be negative",
+      `asset "AAPL": proceeds in "USD" would be ${amount}`,
+    );
+  const proceedsWithoutShort = refused(
+    "short-sale proceeds held without a short position",
+    'asset "AAPL": available 0, held 0 is not short, but short-sale proceeds remain held',
+  );
+  const selfCurrency =
+    "short proceeds currency must differ from the adjusted asset";
+  const refuseSelf = makeApi(async () => {
+    const problem = jsonResponse(
+      {
+        type: "about:blank",
+        title: "Unprocessable Content",
+        status: 422,
+        detail: selfCurrency,
+        errors: [
+          {
+            code: "validation",
+            pointer: "/shortProceeds/currency",
+            constraint: "unsupported_value",
+          },
+        ],
+      },
+      422,
+    );
+    problem.headers.set("Content-Type", "application/problem+json");
+    return problem;
+  }).createAdjustment;
+  const missingAsset = (asset: string) =>
+    makeApi(async () =>
+      jsonResponse(
+        {
+          error: {
+            code: "asset_missing",
+            message: `asset "${asset}" does not exist`,
+            asset,
+          },
+        },
+        404,
+      ),
+    ).createAdjustment;
+  function response(
+    delta: string,
+    result: string,
+    body: Adjustment["request"] = request,
+  ) {
+    const row = acceptedAdjustment(body);
+    row.accepted!.shortProceeds = [
+      { currency: body.shortProceeds!.currency, delta, result },
+    ];
+    return row;
+  }
+  async function editor(
+    kind: string,
+    user: ReturnType<typeof userEvent.setup>,
+    body: Adjustment["request"] = request,
+    denied?: string,
+    shortProceeds = [
+      { currency: "USD", amount: "100" },
+      { currency: "usd", amount: "15" },
+    ],
+  ) {
+    const balances = readyPage([
+      {
+        ...balance,
+        available: "-5",
+        averageEntryPrice: "",
+        incoming: "0",
+        held: "0",
+        shortProceeds,
+      },
+    ]);
+    const history = readyPage([acceptedAdjustment(body)]);
+    useBalancesMock.mockReturnValue(balances);
+    useAdjustmentsMock.mockReturnValue(history);
+    const dialog = kind === "clone";
+    renderPositions(
+      dialog ? "/positions?tab=history" : "/positions",
+      denied ? { can: (id) => id !== denied } : undefined,
+    );
+    const open = async () => {
+      await user.click(
+        screen.getByRole("button", {
+          name: dialog
+            ? /clone adj-alpha-10/i
+            : /open adjustment panel for bucks/i,
+        }),
+      );
+      return within(
+        screen.getByRole(dialog ? "dialog" : "region", {
+          name: dialog ? "Adjust position" : "Adjustment",
+        }),
+      );
+    };
+    const ui = await open();
+    if (!dialog) {
+      await user.click(ui.getByRole("button", { name: "Deposit" }));
+      userField(currency(ui), "USD");
+      userField(amount(ui), "120");
+    }
+    return { ui, open, balances, history };
+  }
+
+  it.each(["0", "25"])(
+    "allows a complete draft pair with average and value %s",
+    async (value) => {
+      const user = userEvent.setup();
+      renderPositions();
+      const ui = within(await openDraftPanel(user));
+      userField(ui.getByLabelText("Account"), account.code);
+      userField(ui.getByLabelText("Asset"), "AAPL");
+      await user.click(ui.getByRole("button", { name: "Deposit" }));
+      userField(ui.getByLabelText(/average entry price/i), "5");
+      userField(amount(ui), value);
+      expect(ui.getByText("Unknown")).toBeVisible();
+      expect(submit(ui)).toBeDisabled();
+      const available = ui.getByLabelText("Available adjustment amount");
+      userField(available, "-5");
+      expect(submit(ui)).toBeDisabled();
+      await user.click(submit(ui));
+      fireEvent.keyDown(amount(ui), { key: "Enter" });
+      expect(ui.getByText("Enter the short proceeds currency.")).toBeVisible();
+      expect(createAdjustmentMock).not.toHaveBeenCalled();
+      userField(available, "");
+      userField(currency(ui), "USD");
+      expect(submit(ui)).toBeEnabled();
+      const row = ui.getByText("Short proceeds").closest(".grid")!;
+      expect(row.lastElementChild).toHaveTextContent(/^Result-$/);
+      if (value === "0") fireEvent.keyDown(amount(ui), { key: "Enter" });
+      else await user.click(submit(ui));
+      expected({
+        ...base,
+        averageEntryPrice: "5",
+        shortProceeds: { currency: "USD", amount: { mode: "absolute", value } },
+      });
+    },
+  );
+  it("uses exact case and registered suggestions without a computed result", async () => {
+    const user = userEvent.setup();
+    fetchAssetsMock.mockResolvedValue(
+      ["USD", "USDC", "EUR", "AAPL", "AMD"].map((code) => ({ code })),
+    );
+    const { ui } = await editor("inline", user);
+    const input = currency(ui);
+    userField(input, "usd");
+    expect(ui.getByText("15")).toBeVisible();
+    await user.click(ui.getByLabelText("Short proceeds adjustment mode"));
+    await user.click(screen.getByRole("option", { name: "delta" }));
+    userField(amount(ui), "-10.00");
+    fireEvent.focus(input);
+    await screen.findByRole("option", { name: "USD" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input).toHaveValue("usd");
+    expect(createAdjustmentMock).not.toHaveBeenCalled();
+    expect(
+      ui.getByText("Short proceeds").closest(".grid")!.lastElementChild,
+    ).toHaveTextContent(/^Result-$/);
+    await user.click(submit(ui));
+    expected({
+      ...base,
+      shortProceeds: {
+        currency: "usd",
+        amount: { mode: "delta", value: "-10.00" },
+      },
+    });
+    await user.click(ui.getByRole("button", { name: "Reset all" }));
+    expect(input).toHaveValue("");
+    expect(amount(ui)).toHaveValue("");
+    userField(input, "A");
+    fireEvent.focus(input);
+    await screen.findByRole("option", { name: "AMD" });
+    expect(screen.queryByRole("option", { name: "AAPL" })).toBeNull();
+    userField(input, "E");
+    await user.click(await screen.findByRole("option", { name: "EUR" }));
+    expect(input).toHaveValue("EUR");
+    expect(ui.getByText("EUR").parentElement).toHaveTextContent("0EUR");
+    expect(submit(ui)).toBeDisabled();
+  });
+  it("skips currency lookups while submission disables the picker", async () => {
+    const { ui } = await editor("inline", userEvent.setup());
+    const pending = deferred<Adjustment>();
+    createAdjustmentMock.mockReturnValueOnce(pending.promise);
+    vi.useFakeTimers();
+    try {
+      userField(currency(ui), "EUR");
+      fireEvent.click(submit(ui));
+      expect(currency(ui)).toBeDisabled();
+      await act(async () =>
+        vi.advanceTimersByTimeAsync(DEFAULT_SEARCH_DEBOUNCE_MS),
+      );
+      expect(fetchAssetsMock).not.toHaveBeenCalledWith(
+        expect.objectContaining({ code: "EUR" }),
+        expect.anything(),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+    await act(async () =>
+      pending.resolve(
+        response("120", "120", {
+          ...request,
+          shortProceeds: { ...pair, currency: "EUR" },
+        }),
+      ),
+    );
+  });
+  it("keeps the highlighted currency across a re-render", async () => {
+    const user = userEvent.setup();
+    fetchAssetsMock.mockResolvedValue([{ code: "USD" }, { code: "USDC" }]);
+    const { ui } = await editor("inline", user);
+    const input = currency(ui);
+    fireEvent.focus(input);
+    const option = await screen.findByRole("option", { name: "USDC" });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(option).toHaveAttribute("aria-selected", "true");
+    userField(amount(ui), "125");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input).toHaveValue("USDC");
+    await user.click(submit(ui));
+    expected({
+      ...base,
+      shortProceeds: {
+        currency: "USDC",
+        amount: { mode: "absolute", value: "125" },
+      },
+    });
+  });
+  it("keeps USD during a stale USDC suggestion", async () => {
+    const user = userEvent.setup();
+    const pending = deferred<{ code: string }[]>();
+    fetchAssetsMock.mockImplementation(({ code }) =>
+      code === "USD" ? pending.promise : Promise.resolve([{ code: "USDC" }]),
+    );
+    const { ui } = await editor("inline", user);
+    const input = currency(ui);
+    userField(input, "USDC");
+    fireEvent.focus(input);
+    await screen.findByRole("option", { name: "USDC" });
+    userField(input, "USD");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(ui.getByText("100")).toBeVisible();
+    expect(createAdjustmentMock).not.toHaveBeenCalled();
+    await user.click(submit(ui));
+    expected(request);
+    await act(async () => pending.resolve([{ code: "USD" }]));
+  });
+  /** Types a currency code and lets its suggestion lookup become due. */
+  async function typeCurrency(ui: ReturnType<typeof within>, code: string) {
+    vi.useFakeTimers();
+    try {
+      userField(currency(ui), code);
+      await act(async () =>
+        vi.advanceTimersByTimeAsync(DEFAULT_SEARCH_DEBOUNCE_MS),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+  it("looks up a typed currency with asset permission", async () => {
+    const { ui } = await editor("inline", userEvent.setup());
+    fetchAssetsMock.mockClear();
+    await typeCurrency(ui, "GBP");
+    expect(fetchAssetsMock).toHaveBeenCalledWith(
+      expect.objectContaining({ code: "GBP" }),
+      expect.anything(),
+    );
+  });
+  it("shows a known missing amount as zero without asset permission", async () => {
+    const user = userEvent.setup();
+    const { ui } = await editor("inline", user, request, "assets.list.get");
+    fetchAssetsMock.mockClear();
+    await typeCurrency(ui, "GBP");
+    expect(ui.getByText("GBP").parentElement).toHaveTextContent("0GBP");
+    expect(fetchAssetsMock).not.toHaveBeenCalled();
+    userField(amount(ui), ".5");
+    expect(ui.getByText("Invalid decimal")).toBeVisible();
+    expect(submit(ui)).toBeDisabled();
+    userField(amount(ui), "0.5");
+    expect(submit(ui)).toBeEnabled();
+  });
+  it("restores a mixed clone and ignores an incomplete disabled pair", async () => {
+    const user = userEvent.setup();
+    const ordinary = {
+      ...base,
+      balance: { mode: "delta", value: "-2" },
+    } as const;
+    const mixed = {
+      ...ordinary,
+      shortProceeds: { currency: "EUR", amount: { mode: "delta", value: "0" } },
+    } as const;
+    const { ui, open, balances } = await editor("clone", user, mixed);
+    const row = ui
+      .getByRole("checkbox", { name: "Short proceeds" })
+      .closest(".flex-col");
+    expect(row).toHaveTextContent(/^Short proceedsdelta$/);
+    expect(fetchBalancesMock).not.toHaveBeenCalled();
+    expect(fetchBalancesPageMock).not.toHaveBeenCalled();
+    expect(balances.reload).not.toHaveBeenCalled();
+    userField(currency(ui), "");
+    expect(submit(ui)).toBeDisabled();
+    await user.click(submit(ui));
+    expect(ui.getByText("Enter the short proceeds currency.")).toBeVisible();
+    expect(createAdjustmentMock).not.toHaveBeenCalled();
+    await user.click(ui.getByRole("button", { name: "Clear all" }));
+    expect(
+      ui.getByRole("checkbox", { name: "Short proceeds" }),
+    ).not.toBeChecked();
+    await user.keyboard("{Escape}");
+    const again = await open();
+    expect(currency(again)).toHaveValue("EUR");
+    expect(amount(again)).toHaveValue("0");
+    await user.click(submit(again));
+    expected(mixed);
+    createAdjustmentMock.mockClear();
+    userField(currency(again), "");
+    await user.click(again.getByRole("checkbox", { name: "Short proceeds" }));
+    expect(again.queryByText("Enter the short proceeds currency.")).toBeNull();
+    await user.click(submit(again));
+    expected(ordinary);
+  });
+  it("keeps an invalid clone amount visible until corrected or disabled", async () => {
+    const user = userEvent.setup();
+    const { ui } = await editor("clone", user, {
+      ...base,
+      shortProceeds: {
+        currency: "USD",
+        amount: { mode: "delta", value: "1_000" },
+      },
+    });
+    expect(amount(ui)).toHaveValue("1_000");
+    expect(ui.getByText("Invalid decimal")).toBeVisible();
+    expect(submit(ui)).toBeDisabled();
+    const enabled = ui.getByRole("checkbox", { name: "Short proceeds" });
+    await user.click(enabled);
+    expect(ui.queryByText("Invalid decimal")).toBeNull();
+    await user.click(enabled);
+    expect(amount(ui)).toHaveValue("1_000");
+    userField(amount(ui), "1000");
+    expect(submit(ui)).toBeEnabled();
+    await user.click(submit(ui));
+    expected({
+      ...base,
+      shortProceeds: {
+        currency: "USD",
+        amount: { mode: "delta", value: "1000" },
+      },
+    });
+  });
+  it.each(["inline", "clone"])(
+    "shows the reported proceeds total after a delta in %s",
+    async (kind) => {
+      const user = userEvent.setup();
+      const body = {
+        ...base,
+        shortProceeds: {
+          currency: "USD",
+          amount: { mode: "delta", value: "-100" },
+        },
+      } as const;
+      const { ui } = await editor(kind, user, body, undefined, [
+        { currency: "USD", amount: "500" },
+      ]);
+      if (kind === "inline") {
+        await user.click(ui.getByLabelText("Short proceeds adjustment mode"));
+        await user.click(screen.getByRole("option", { name: "delta" }));
+        userField(amount(ui), "-100");
+      }
+      createAdjustmentMock.mockResolvedValueOnce(response("-100", "400", body));
+      await user.click(submit(ui));
+      expected(body);
+      expect(ui.getByText("Δ-100 → 400")).toBeVisible();
+      expect(ui.queryByText(/→ -100/)).toBeNull();
+    },
+  );
+  it.each(["inline", "clone"])(
+    "shows accepted results and refusals in %s",
+    async (kind) => {
+      const user = userEvent.setup();
+      const { ui } = await editor(kind, user);
+      createAdjustmentMock.mockResolvedValueOnce(response("20", "120"));
+      await user.click(submit(ui));
+      expect(ui.getByText("Δ20 → 120")).toBeVisible();
+      expect(ui.getByText("Short proceeds USD")).toBeVisible();
+      const clear = {
+        ...base,
+        shortProceeds: {
+          currency: "USD",
+          amount: { mode: "absolute", value: "0" },
+        },
+      } as const;
+      userField(amount(ui), "0");
+      createAdjustmentMock.mockResolvedValueOnce(response("-120", "0", clear));
+      await user.click(submit(ui));
+      expect(ui.getByText("Δ-120 → 0")).toBeVisible();
+      createAdjustmentMock.mockResolvedValueOnce(acceptedAdjustment(clear));
+      await user.click(submit(ui));
+      expect(ui.getByText("Accepted")).toBeVisible();
+      expect(ui.queryByText("Short proceeds USD")).toBeNull();
+      for (const field of ["balance", "held", "incoming"])
+        expect(ui.queryByText(field, { selector: "span" })).toBeNull();
+      for (const rejected of [negativeProceeds("-1"), proceedsWithoutShort]) {
+        const close = rejected === proceedsWithoutShort;
+        if (close) {
+          if (kind === "clone") {
+            await user.click(
+              ui.getByRole("checkbox", { name: "Short proceeds" }),
+            );
+            await user.click(ui.getByRole("checkbox", { name: /^balance$/i }));
+          } else userField(amount(ui), "");
+          userField(
+            ui.getByLabelText(/(Available|balance) adjustment amount/i),
+            "0",
+          );
+        } else userField(amount(ui), "-1");
+        const body: Adjustment["request"] = close
+          ? { ...base, balance: { mode: "absolute", value: "0" } }
+          : {
+              ...base,
+              shortProceeds: {
+                currency: "USD",
+                amount: { mode: "absolute", value: "-1" },
+              },
+            };
+        createAdjustmentMock.mockImplementationOnce(
+          makeApi(async () =>
+            jsonResponse(
+              {
+                adjustment: {
+                  at: "2026-06-24T16:42:00Z",
+                  id: "adj-alpha-10",
+                  request: body,
+                  outcome: { rejected },
+                  account: account.code,
+                  source: "panel",
+                  status: "rejected",
+                },
+              },
+              201,
+            ),
+          ).createAdjustment,
+        );
+        await user.click(submit(ui));
+        expect(createAdjustmentMock).toHaveBeenNthCalledWith(
+          close ? 5 : 4,
+          account.code,
+          body,
+          "reject",
+          "reject",
+        );
+        expect(ui.getByText(rejected.reason)).toBeVisible();
+        expect(ui.getByText(rejected.details)).toBeVisible();
+      }
+      expect(createAdjustmentMock).toHaveBeenCalledTimes(5);
+    },
+  );
+  it.each(["inline", "clone"])(
+    "keeps currency errors final in %s",
+    async (kind) => {
+      const user = userEvent.setup();
+      const { ui, balances, history } = await editor(kind, user);
+      for (const self of [true, false]) {
+        const code = self ? "AAPL" : "GBP";
+        userField(currency(ui), code);
+        const message = self ? selfCurrency : 'asset "GBP" does not exist';
+        createAdjustmentMock.mockImplementationOnce(
+          self ? refuseSelf : missingAsset(code),
+        );
+        await user.click(submit(ui));
+        expect(ui.getByText(message)).toBeVisible();
+        expect(screen.queryByRole("alertdialog")).toBeNull();
+        expected({ ...request, shortProceeds: { ...pair, currency: code } });
+        createAdjustmentMock.mockClear();
+      }
+      expect(balances.reload).not.toHaveBeenCalled();
+      expect(history.reload).not.toHaveBeenCalled();
+    },
+  );
+  it.each([
+    "account",
+    "asset",
+    "currency",
+    "mode",
+    "value",
+    "absence",
+    "addition",
+  ])("reports unknown on substituted %s", async (field) => {
+    const user = userEvent.setup();
+    const { ui, balances, history } = await editor("inline", user);
+    const record = response("20", "120", {
+      ...request,
+      shortProceeds: { currency: "USD", amount: { ...pair.amount } },
+    });
+    const p = record.request.shortProceeds!;
+    switch (field) {
+      case "account":
+        record.account = "other";
+        break;
+      case "asset":
+        record.request.asset = "other";
+        break;
+      case "currency":
+        p.currency = "EUR";
+        record.accepted!.shortProceeds[0].currency = "EUR";
+        break;
+      case "mode":
+        p.amount.mode = "delta";
+        break;
+      case "value":
+        p.amount.value = "120.0";
+        break;
+      case "absence":
+        delete record.request.shortProceeds;
+        record.accepted!.shortProceeds = [];
+        break;
+      case "addition":
+        userField(amount(ui), "");
+        userField(ui.getByLabelText("Available adjustment amount"), "1");
+        break;
+    }
+    createAdjustmentMock.mockResolvedValueOnce(record);
+    await user.click(submit(ui));
+    expect(
+      ui.getByText(/Outcome unknown.*Bucks McMoneyface.*AAPL.*does not match/),
+    ).toBeVisible();
+    expect(ui.queryByText("Δ20 → 120")).toBeNull();
+    for (const mock of [balances.reload, history.reload, createAdjustmentMock])
+      expect(mock).toHaveBeenCalledTimes(1);
+  });
+  it("warns when an ordinary 201 has no decision", async () => {
+    const user = userEvent.setup();
+    const { ui, balances, history } = await editor("inline", user);
+    userField(amount(ui), "");
+    userField(ui.getByLabelText("Available adjustment amount"), "1");
+    const body = {
+      ...base,
+      balance: { mode: "absolute", value: "1" },
+    } as const;
+    createAdjustmentMock.mockResolvedValueOnce({
+      ...acceptedAdjustment(body),
+      accepted: undefined,
+    });
+    await user.click(submit(ui));
+    expected(body);
+    expect(
+      ui.getByText(/Outcome unknown.*Bucks McMoneyface.*AAPL/),
+    ).toBeVisible();
+    for (const mock of [balances.reload, history.reload])
+      expect(mock).toHaveBeenCalledTimes(1);
+  });
+  const path = `/app/api/v1/accounts/${encodeURIComponent(account.code)}/adjustments?missingAccount=reject&missingAsset=reject`;
+  for (const kind of ["inline", "clone", "close"]) {
+    it.each([
+      [
+        `response from ${path} was not valid JSON`,
+        new Response("{", { status: 201 }),
+      ],
+      ["HTTP 503", errorResponse(503, "engine_restarting")],
+      [`network error contacting ${path}: offline`, new Error("offline")],
+    ] as const)(
+      "preserves late %s outside a reopened editor for " + kind,
+      async (diagnostic, reply) => {
+        const user = userEvent.setup();
+        const { ui, open, balances, history } = await editor(kind, user);
+        const sent = "2026-06-24T11:10:01Z";
+        const pending = deferred<Response>();
+        createAdjustmentMock.mockImplementationOnce(
+          makeApi(() => pending.promise).createAdjustment,
+        );
+        vi.setSystemTime(new Date(sent));
+        try {
+          await user.click(submit(ui));
+        } finally {
+          vi.useRealTimers();
+        }
+        if (kind === "close")
+          await user.click(ui.getByRole("button", { name: "Close" }));
+        else if (kind === "inline")
+          fireEvent.keyDown(amount(ui), { key: "Escape" });
+        else await user.keyboard("{Escape}");
+        const reopened = await open();
+        await act(async () => {
+          if (reply instanceof Error) pending.reject(reply);
+          else pending.resolve(reply);
+        });
+        const warning = screen.getByText(/Outcome unknown/);
+        expect(warning).toBeVisible();
+        expect(warning).toHaveTextContent(
+          `Outcome unknown for Bucks McMoneyface / AAPL at ${formatDate(sent)} ${formatTime(sent)} (${diagnostic})`,
+        );
+        expect(reopened.queryByText(/Outcome unknown/)).toBeNull();
+        expected(request);
+        for (const mock of [balances.reload, history.reload])
+          expect(mock).toHaveBeenCalledTimes(1);
+      },
+    );
+  }
+  it.each([false, true])(
+    "replaces the page decision across submissions, late rejection %s",
+    async (late) => {
+      const user = userEvent.setup();
+      const { ui, open } = await editor("inline", user);
+      const sendAt = async (panel: typeof ui, sent: string) => {
+        vi.setSystemTime(new Date(sent));
+        try {
+          await user.click(submit(panel));
+        } finally {
+          vi.useRealTimers();
+        }
+      };
+      const identity = (sent: string) =>
+        `Bucks McMoneyface / AAPL · ${formatDate(sent)} ${formatTime(sent)}`;
+      const first = "2026-06-24T11:10:01Z";
+      const second = "2026-06-24T12:15:02Z";
+      createAdjustmentMock.mockResolvedValueOnce(response("20", "120"));
+      await sendAt(ui, first);
+      fireEvent.keyDown(amount(ui), { key: "Escape" });
+      expect(screen.getByText("Δ20 → 120")).toBeVisible();
+      expect(screen.getByText(identity(first))).toBeVisible();
+
+      const next = await open();
+      await user.click(next.getByRole("button", { name: "Deposit" }));
+      userField(currency(next), "USD");
+      userField(amount(next), "-1");
+      const pending = deferred<Adjustment>();
+      createAdjustmentMock.mockReturnValueOnce(pending.promise);
+      await sendAt(next, second);
+      expect(screen.queryByText("Δ20 → 120")).toBeNull();
+      if (late) fireEvent.keyDown(amount(next), { key: "Escape" });
+      await act(async () =>
+        pending.resolve({
+          ...acceptedAdjustment({
+            ...base,
+            shortProceeds: {
+              currency: "USD",
+              amount: { mode: "absolute", value: "-1" },
+            },
+          }),
+          status: "rejected",
+          accepted: undefined,
+          rejected: negativeProceeds("-1"),
+        }),
+      );
+      if (!late) {
+        expect(
+          next.getByText("short-sale proceeds cannot be negative"),
+        ).toBeVisible();
+        fireEvent.keyDown(amount(next), { key: "Escape" });
+      }
+      expect(
+        screen.getByText("short-sale proceeds cannot be negative"),
+      ).toBeVisible();
+      expect(screen.getByText(identity(second))).toBeVisible();
+      expect(screen.queryByText(identity(first))).toBeNull();
+
+      const third = await open();
+      await user.click(third.getByRole("button", { name: "Deposit" }));
+      userField(currency(third), "USD");
+      userField(amount(third), "120");
+      const last = deferred<Adjustment>();
+      createAdjustmentMock.mockReturnValueOnce(last.promise);
+      await user.click(submit(third));
+      expect(
+        screen.queryByText("short-sale proceeds cannot be negative"),
+      ).toBeNull();
+      await act(async () => last.resolve(response("0", "120")));
+      expect(third.getByText("Δ0 → 120")).toBeVisible();
+      expect(createAdjustmentMock).toHaveBeenCalledTimes(3);
+    },
+  );
+  for (const kind of ["inline", "clone"]) {
+    it.each(["reset", "validation"])(
+      `keeps the page warning after %s and closing the ${kind} editor`,
+      async (action) => {
+        const user = userEvent.setup();
+        const { ui } = await editor(kind, user);
+        createAdjustmentMock.mockRejectedValueOnce(new Error("offline"));
+        await user.click(submit(ui));
+        const warning = /Outcome unknown.*offline/;
+        expect(ui.getByText(warning)).toBeVisible();
+        const clone = kind === "clone";
+        if (action === "reset") {
+          await user.click(
+            ui.getByRole("button", { name: clone ? "Clear all" : "Reset all" }),
+          );
+        } else {
+          if (clone) {
+            userField(ui.getByLabelText("Asset"), "");
+            await user.click(submit(ui));
+          } else {
+            userField(amount(ui), "");
+            fireEvent.keyDown(amount(ui), { key: "Enter" });
+          }
+          const error = ui.getByRole("alert");
+          expect(error).toHaveTextContent(
+            clone ? "Asset is required." : "Enter at least one amount",
+          );
+          await user.click(within(error).getByRole("button"));
+          expect(ui.queryByRole("alert")).toBeNull();
+        }
+        expect(ui.queryByText(warning)).toBeNull();
+        await user.click(ui.getByRole("button", { name: "Cancel" }));
+        const message = screen.getByText(warning);
+        expect(message).toBeVisible();
+        const alert = message.closest<HTMLElement>('[role="alert"]')!;
+        await user.click(within(alert).getByRole("button"));
+        expect(screen.queryByText(warning)).toBeNull();
+        expected(request);
+      },
+    );
+  }
+  it.each(["inline", "clone"])(
+    "shows an unknown outcome once, in the open %s editor and then on the page",
+    async (kind) => {
+      const user = userEvent.setup();
+      const { ui } = await editor(kind, user);
+      createAdjustmentMock.mockRejectedValueOnce(new Error("offline"));
+      await user.click(submit(ui));
+      expect(ui.getByText(/Outcome unknown.*offline/)).toBeVisible();
+      expect(screen.getAllByText(/Outcome unknown/)).toHaveLength(1);
+      await user.click(ui.getByRole("button", { name: "Cancel" }));
+      expect(screen.getAllByText(/Outcome unknown/)).toHaveLength(1);
+      expect(screen.getByText(/Outcome unknown.*offline/)).toBeVisible();
+      expected(request);
+    },
+  );
+  it("moves an unknown outcome to the page when the editor's copy is dismissed", async () => {
+    const user = userEvent.setup();
+    const { ui } = await editor("inline", user);
+    createAdjustmentMock.mockRejectedValueOnce(new Error("offline"));
+    await user.click(submit(ui));
+    await user.click(within(ui.getByRole("alert")).getByRole("button"));
+    expect(ui.queryByRole("alert")).toBeNull();
+    expect(screen.getByText(/Outcome unknown.*offline/)).toBeVisible();
+  });
+  it.each(["inline", "clone"])(
+    "keeps an accepted result through a form error and its dismissal in %s",
+    async (kind) => {
+      const user = userEvent.setup();
+      const { ui } = await editor(kind, user);
+      createAdjustmentMock.mockResolvedValueOnce(response("20", "120"));
+      await user.click(submit(ui));
+      if (kind === "clone") {
+        userField(ui.getByLabelText("Asset"), "");
+        await user.click(submit(ui));
+      } else {
+        userField(amount(ui), "");
+        fireEvent.keyDown(amount(ui), { key: "Enter" });
+      }
+      const error = ui.getByRole("alert");
+      expect(error).toHaveTextContent(
+        kind === "clone" ? "Asset is required." : "Enter at least one amount",
+      );
+      await user.click(within(error).getByRole("button"));
+      expect(ui.queryByRole("alert")).toBeNull();
+      expect(ui.getByText("Δ20 → 120")).toBeVisible();
+      if (kind === "clone") await user.keyboard("{Escape}");
+      else fireEvent.keyDown(amount(ui), { key: "Escape" });
+      expect(screen.getByText("Δ20 → 120")).toBeVisible();
+      expected(request);
+    },
+  );
+  it("refuses spaces in a proceeds amount", async () => {
+    const user = userEvent.setup();
+    const { ui } = await editor("clone", user);
+    await user.clear(amount(ui));
+    await user.type(amount(ui), " 1 20 ");
+    expect(amount(ui)).toHaveValue("120");
+    await user.click(submit(ui));
+    expected(request);
+  });
+  it.each(["422", "accepted"])(
+    "keeps an unknown outcome on the page on retry before %s",
+    async (result) => {
+      const user = userEvent.setup();
+      const { ui } = await editor("inline", user);
+      createAdjustmentMock.mockRejectedValueOnce(new Error("offline"));
+      await user.click(submit(ui));
+      expect(ui.getByText(/Outcome unknown/)).toBeVisible();
+
+      const retry = deferred<Adjustment>();
+      if (result === "422") {
+        userField(currency(ui), "AAPL");
+        createAdjustmentMock.mockImplementationOnce(refuseSelf);
+      } else {
+        createAdjustmentMock.mockReturnValueOnce(retry.promise);
+      }
+      await user.click(submit(ui));
+      expect(ui.queryByText(/Outcome unknown/)).toBeNull();
+      expect(screen.getByText(/Outcome unknown.*offline/)).toBeVisible();
+      if (result === "accepted") {
+        await act(async () => retry.resolve(response("20", "120")));
+        expect(ui.getByText("Δ20 → 120")).toBeVisible();
+      } else {
+        expect(ui.getByText(selfCurrency)).toBeVisible();
+      }
+      expect(screen.getByText(/Outcome unknown.*offline/)).toBeVisible();
+    },
+  );
+  it("dismisses unknown outcomes from two editors independently", async () => {
+    const user = userEvent.setup();
+    const { ui } = await editor("inline", user);
+    createAdjustmentMock.mockRejectedValueOnce(new Error("first failure"));
+    await user.click(submit(ui));
+    fireEvent.keyDown(amount(ui), { key: "Escape" });
+    await user.click(screen.getByRole("button", { name: "History" }));
+    await user.click(
+      screen.getByRole("button", { name: /clone adj-alpha-10/i }),
+    );
+    const dialog = within(screen.getByRole("dialog"));
+    createAdjustmentMock.mockRejectedValueOnce(new Error("second failure"));
+    await user.click(submit(dialog));
+    await user.keyboard("{Escape}");
+
+    const first = /Outcome unknown.*first failure/;
+    const second = /Outcome unknown.*second failure/;
+    const dismiss = async (message: RegExp) => {
+      const alert = screen
+        .getByText(message)
+        .closest<HTMLElement>('[role="alert"]')!;
+      await user.click(within(alert).getByRole("button"));
+    };
+    expect(screen.getByText(first)).toBeVisible();
+    expect(screen.getByText(second)).toBeVisible();
+    await dismiss(first);
+    expect(screen.queryByText(first)).toBeNull();
+    expect(screen.getByText(second)).toBeVisible();
+    await dismiss(second);
+    expect(screen.queryByText(/Outcome unknown/)).toBeNull();
+  });
+  it("keeps a page warning through a later decision", async () => {
+    const user = userEvent.setup();
+    const { ui, open } = await editor("clone", user);
+    createAdjustmentMock.mockRejectedValueOnce(new Error("offline"));
+    await user.click(submit(ui));
+    await user.keyboard("{Escape}");
+    const next = await open();
+    const pending = deferred<Adjustment>();
+    createAdjustmentMock.mockReturnValueOnce(pending.promise);
+    await user.click(submit(next));
+    expect(screen.getByText(/Outcome unknown/)).toBeVisible();
+    await user.keyboard("{Escape}");
+    await act(async () => pending.resolve(response("20", "120")));
+    expect(screen.getByText("Δ20 → 120")).toBeVisible();
+    expect(screen.getByText(/Outcome unknown/)).toBeVisible();
+  });
+  it.each([true, false])(
+    "retains an accepted result after the row is removed, history %s",
+    async (history) => {
+      const user = userEvent.setup();
+      const { ui, balances } = await editor(
+        "inline",
+        user,
+        request,
+        history ? undefined : "adjustments.list.get",
+        [{ currency: "USD", amount: "100" }],
+      );
+      vi.mocked(balances.reload).mockImplementation(() =>
+        useBalancesMock.mockReturnValue(readyPage<Balance>([])),
+      );
+      userField(amount(ui), "0");
+      userField(ui.getByLabelText("Available adjustment amount"), "0");
+      const body = {
+        ...base,
+        balance: { mode: "absolute", value: "0" },
+        shortProceeds: {
+          currency: "USD",
+          amount: { mode: "absolute", value: "0" },
+        },
+      } as const;
+      const record = response("-100", "0", body);
+      record.accepted!.balanceDelta = "5";
+      record.accepted!.balanceResult = "0";
+      createAdjustmentMock.mockResolvedValueOnce(record);
+      await user.click(submit(ui));
+      expect(screen.queryByRole("region", { name: "Adjustment" })).toBeNull();
+      expect(screen.getByText("Δ-100 → 0")).toBeVisible();
+      expected(body);
+    },
+  );
+  it("keeps an ordinary result after pruning and omits the amountless currency", async () => {
+    const user = userEvent.setup();
+    const { ui, balances } = await editor(
+      "inline",
+      user,
+      request,
+      "adjustments.list.get",
+      [],
+    );
+    vi.mocked(balances.reload).mockImplementation(() => {
+      useBalancesMock.mockReturnValue(readyPage<Balance>([]));
+    });
+    userField(amount(ui), "");
+    userField(ui.getByLabelText("Available adjustment amount"), "0");
+    const body = {
+      ...base,
+      balance: { mode: "absolute", value: "0" },
+    } as const;
+    const record = acceptedAdjustment(body);
+    record.accepted = {
+      shortProceeds: [],
+      balanceDelta: "5",
+      balanceResult: "0",
+      heldDelta: "",
+      heldResult: "",
+      incomingDelta: "",
+      incomingResult: "",
+    };
+    createAdjustmentMock.mockResolvedValueOnce(record);
+    await user.click(submit(ui));
+    expected(body);
+    expect(screen.queryByRole("region", { name: "Adjustment" })).toBeNull();
+    expect(screen.getByText("0", { selector: "span.nums" })).toBeVisible();
+  });
+  it("keeps the warning through a failed reload and recovery until dismissal", async () => {
+    const user = userEvent.setup();
+    const { ui, balances, history } = await editor("inline", user);
+    vi.mocked(balances.reload).mockImplementation(() => {
+      useBalancesMock.mockReturnValue({
+        load: { state: "error", data: null, error: "Read failed" },
+        reload: vi.fn(),
+      });
+    });
+    createAdjustmentMock.mockRejectedValueOnce(new Error("offline"));
+    await user.click(submit(ui));
+    expect(await screen.findByText(/Read failed/)).toBeVisible();
+    expect(screen.getByText(/Outcome unknown/)).toBeVisible();
+    useBalancesMock.mockReturnValue(readyPage([balance]));
+    await user.click(screen.getByRole("button", { name: "History" }));
+    await user.click(screen.getByRole("button", { name: "Positions" }));
+    expect(balanceRow()).toBeVisible();
+    const alert = screen
+      .getByText(/Outcome unknown/)
+      .closest<HTMLElement>('[role="alert"]')!;
+    await user.click(within(alert).getByRole("button"));
+    expect(screen.queryByText(/Outcome unknown/)).toBeNull();
+    expected(request);
+    expect(history.reload).toHaveBeenCalledTimes(1);
+  });
+  it.each(["clone", "draft"])(
+    "binds registration consent to the proceeds snapshot in %s",
+    async (kind) => {
+      const user = userEvent.setup();
+      let ui: ReturnType<typeof within>;
+      if (kind === "clone") ({ ui } = await editor(kind, user));
+      else {
+        renderPositions();
+        ui = within(await openDraftPanel(user));
+        userField(ui.getByLabelText("Account"), account.code);
+        userField(ui.getByLabelText("Asset"), "AAPL");
+        await user.click(ui.getByRole("button", { name: "Deposit" }));
+        userField(currency(ui), "USD");
+        userField(amount(ui), "120");
+      }
+      const input = amount(ui);
+      createAdjustmentMock.mockImplementationOnce(missingAsset("AAPL"));
+      await user.click(submit(ui));
+      expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
+      userField(input, "125");
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      expected(request);
+    },
+  );
+  it.each([
+    ["120", "20", "120", "USD Δ20 → 120"],
+    ["0", "-120", "0", "USD Δ-120 → 0"],
+  ])(
+    "shows absolute proceeds %s in history",
+    (value, delta, result, outcome) => {
+      const row = response(delta, result, {
+        ...base,
+        shortProceeds: { currency: "USD", amount: { mode: "absolute", value } },
+      });
+      useAdjustmentsMock.mockReturnValue(readyPage([row]));
+      renderPositions("/positions?tab=history");
+      expect(
+        screen.getByText(`Short proceeds USD absolute ${value}`),
+      ).toBeVisible();
+      expect(screen.getByRole("cell", { name: outcome })).toBeVisible();
+    },
+  );
+  it("shows a dash for no proceeds movements in history", () => {
+    const row = acceptedAdjustment({
+      ...base,
+      shortProceeds: {
+        currency: "USD",
+        amount: { mode: "absolute", value: "0" },
+      },
+    });
+    useAdjustmentsMock.mockReturnValue(readyPage([row]));
+    renderPositions("/positions?tab=history");
+    const headers = screen.getAllByRole("columnheader");
+    const outcome = screen.getByRole("columnheader", { name: "Outcome" });
+    expect(
+      screen.getAllByRole("cell")[headers.indexOf(outcome)],
+    ).toHaveTextContent(/^-$/);
+  });
+  it("shows the asset alone in a refused close in history", () => {
+    const row: Adjustment = {
+      ...acceptedAdjustment({
+        ...base,
+        balance: { mode: "absolute", value: "0" },
+      }),
+      accepted: undefined,
+      status: "rejected",
+      rejected: proceedsWithoutShort,
+    };
+    useAdjustmentsMock.mockReturnValue(readyPage([row]));
+    renderPositions("/positions?tab=history");
+    expect(
+      screen.getByRole("cell", {
+        name: 'short-sale proceeds held without a short position asset "AAPL": available 0, held 0 is not short, but short-sale proceeds remain held',
+      }),
+    ).toBeVisible();
+    expect(screen.getByRole("cell", { name: "balance =0" })).toBeVisible();
+  });
+  it("shows rejection details and the exact entered amount in history", () => {
+    const row: Adjustment = {
+      ...acceptedAdjustment({
+        ...request,
+        shortProceeds: {
+          currency: "USD",
+          amount: { mode: "absolute", value: "-5.00" },
+        },
+      }),
+      accepted: undefined,
+      status: "rejected",
+      rejected: negativeProceeds("-5.00"),
+    };
+    useAdjustmentsMock.mockReturnValue(readyPage([row]));
+    renderPositions("/positions?tab=history");
+    expect(screen.getByText(/USD absolute -5.00/)).toBeVisible();
+    expect(
+      screen.getByText("short-sale proceeds cannot be negative"),
+    ).toBeVisible();
+    expect(screen.getByText(/would be -5\.00$/)).toBeVisible();
+  });
+  it.each(["inline", "clone"])(
+    "keeps a 204 separate and clears an earlier result in %s",
+    async (kind) => {
+      const user = userEvent.setup();
+      const { ui, balances, history } = await editor(kind, user);
+      createAdjustmentMock
+        .mockResolvedValueOnce(response("20", "120"))
+        .mockResolvedValueOnce(null);
+      await user.click(submit(ui));
+      expect(ui.getByText("Δ20 → 120")).toBeVisible();
+      if (kind === "clone") {
+        await user.click(ui.getByRole("checkbox", { name: "Short proceeds" }));
+        await user.click(ui.getByRole("checkbox", { name: /balance bounds/i }));
+        userField(
+          within(ui.getByText("Lower").parentElement!).getByRole("textbox"),
+          "-10",
+        );
+      } else {
+        userField(amount(ui), "");
+        await user.click(
+          ui.getByRole("button", { name: /bounds \(optional\)/i }),
+        );
+        userField(ui.getAllByLabelText("Lower")[0], "-10");
+      }
+      await user.click(submit(ui));
+      expect(createAdjustmentMock).toHaveBeenLastCalledWith(
+        account.code,
+        { ...base, balanceBounds: { lower: "-10" } },
+        "reject",
+        "reject",
+      );
+      expect(ui.queryByText("Δ20 → 120")).toBeNull();
+      expect(ui.queryByRole("alert")).toBeNull();
+      for (const mock of [
+        balances.reload,
+        history.reload,
+        createAdjustmentMock,
+      ])
+        expect(mock).toHaveBeenCalledTimes(2);
+    },
+  );
+  it("shows all bucket currencies in a nonsortable column", () => {
+    useBalancesMock.mockReturnValue(
+      readyPage([
+        {
+          ...balance,
+          shortProceeds: [
+            { currency: "EUR", amount: "80" },
+            { currency: "USD", amount: "100" },
+          ],
+        },
+      ]),
+    );
+    renderPositions();
+    const headers = screen.getAllByRole("columnheader");
+    const header = screen.getByRole("columnheader", { name: "Short proceeds" });
+    expect(within(header).queryByRole("button")).toBeNull();
+    expect(
+      within(balanceRow()).getAllByRole("cell")[headers.indexOf(header)],
+    ).toHaveTextContent("80EUR100USD");
+  });
+  it("appends history CSV columns and shows the echoed pair and reported result", async () => {
+    const user = userEvent.setup();
+    const row = response("-100", "400", {
+      ...base,
+      shortProceeds: {
+        currency: "USD",
+        amount: { mode: "delta", value: "-100.00" },
+      },
+    });
+    useAdjustmentsMock.mockReturnValue(readyPage([row]));
+    fetchAdjustmentsMock.mockResolvedValue({ items: [row], total: 1 });
+    renderPositions("/positions?tab=history");
+    expect(screen.getByText(/Short proceeds USD delta -100.00/)).toBeVisible();
+    expect(screen.getByText(/USD Δ-100 → 400/)).toBeVisible();
+    await user.click(
+      screen.getByRole("button", { name: "Export history CSV" }),
+    );
+    await waitFor(() => expect(URL.createObjectURL).toHaveBeenCalled());
+    const blob = vi.mocked(URL.createObjectURL).mock.calls[0][0] as Blob;
+    const csv = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsText(blob);
+    });
+    const [header, data] = csv.trim().split("\n");
+    expect(header.split(",").slice(-6)).toEqual([
+      "rejected_details",
+      "short_proceeds_currency",
+      "short_proceeds_mode",
+      "short_proceeds_value",
+      "short_proceeds_delta",
+      "short_proceeds_result",
+    ]);
+    expect(data.split(",").slice(-5)).toEqual([
+      "USD",
+      "delta",
+      "-100.00",
+      "-100",
+      "400",
+    ]);
+  });
+});

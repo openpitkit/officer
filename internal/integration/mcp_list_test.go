@@ -33,9 +33,9 @@ import (
 	"go.openpit.dev/officer/framework/backend"
 	"go.openpit.dev/officer/framework/domain"
 	frameworkmcp "go.openpit.dev/officer/framework/mcp"
+	"go.openpit.dev/officer/framework/node"
 	"go.openpit.dev/officer/framework/store"
 	httpx "go.openpit.dev/officer/framework/web/httpapi"
-	"go.openpit.dev/officer/internal/store/sqlite"
 )
 
 func TestListBalancesAccountRestriction(t *testing.T) {
@@ -296,22 +296,17 @@ func TestListToolsSessionContract(t *testing.T) {
 }
 
 func TestListBalancesIncludesClosedAndHeldOnlyRows(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"multi", "single"} {
 		t.Run(mode, func(t *testing.T) {
-			_, session, path := standaloneSession(t, mode)
+			// Seed through the session's own store: a second one on the same
+			// database would compete with its writes for SQLite's file lock.
+			var st store.Store
+			_, session, _ := standaloneSession(t, mode, func(_ context.Context, own store.Store, _ node.Node) error {
+				st = own
+				return nil
+			})
 			ctx := testCtx(t)
-			st, err := sqlite.New(path, domain.DefaultRealm)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() {
-				if err := st.Close(); err != nil {
-					t.Error(err)
-				}
-			}()
-			if err := st.Migrate(ctx); err != nil {
-				t.Fatal(err)
-			}
 			realm, err := st.ForRealm(ctx, domain.DefaultRealm)
 			if err != nil {
 				t.Fatal(err)
@@ -325,18 +320,22 @@ func TestListBalancesIncludesClosedAndHeldOnlyRows(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			for _, asset := range []string{"CASH", "CLOSED", "HELD"} {
+			for _, asset := range []string{"CASH", "CLOSED", "HELD", "SHORT"} {
 				if _, err := realm.CreateAsset(ctx, domain.Asset{Code: asset}); err != nil {
 					t.Fatal(err)
 				}
 			}
+			at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 			values := []domain.Balance{
 				{Account: "default", Asset: "CASH", Available: "17", Held: "0", Incoming: "0"},
 				{Account: "default", Asset: "CLOSED", Available: "0", Held: "0", Incoming: "0", RealizedPnl: "138.66"},
 				{Account: "default", Asset: "HELD", Available: "0", Held: "3", Incoming: "0"},
+				{Account: "default", Asset: "SHORT", Available: "0", Held: "0", Incoming: "0",
+					ShortProceeds: []domain.ShortProceeds{{Currency: "HELD", Amount: "5.00"}, {Currency: "CASH", Amount: "2"}}},
 				{Account: foreign, Asset: "CASH", Available: "1", Held: "0", Incoming: "0"},
 			}
 			for _, b := range values {
+				b.UpdatedAt = at
 				if err := realm.UpsertBalance(ctx, b); err != nil {
 					t.Fatal(err)
 				}
@@ -349,7 +348,7 @@ func TestListBalancesIncludesClosedAndHeldOnlyRows(t *testing.T) {
 			}
 			want := values
 			if mode == "single" {
-				want = values[:3]
+				want = values[:4]
 				denied, _ := callSessionTool(t, session, "list_balances", map[string]any{"account": map[string]any{"fragments": []string{"", foreign, ""}, "anchorStart": true, "anchorEnd": true}})
 				message := textContent(denied.Content)
 				if !denied.IsError || !strings.HasPrefix(message, "validation: single-account mode") || strings.Contains(message, foreign) {
@@ -372,7 +371,7 @@ func TestListBalancesIncludesClosedAndHeldOnlyRows(t *testing.T) {
 					})
 					requireNotToolError(t, res.IsError)
 					var filtered listBalancesWire
-					if err := json.Unmarshal(wire, &filtered); err != nil || filtered.Total != 3 ||
+					if err := json.Unmarshal(wire, &filtered); err != nil || filtered.Total != 4 ||
 						len(filtered.Balances) != 1 || filtered.Balances[0].Account != "default" || filtered.Balances[0].Asset != "CLOSED" {
 						t.Fatalf("account filter %+v page 2 = %s, error %v", match, wire, err)
 					}
@@ -382,7 +381,22 @@ func TestListBalancesIncludesClosedAndHeldOnlyRows(t *testing.T) {
 			if page.Total != len(want) || len(page.Balances) != len(want) {
 				t.Fatalf("page = %s", wire)
 			}
+			var raw struct {
+				Balances []map[string]any `json:"balances"`
+			}
+			if err := json.Unmarshal(wire, &raw); err != nil {
+				t.Fatal(err)
+			}
 			for i, b := range want {
+				bucket := []any{}
+				if b.Asset == "SHORT" {
+					bucket = []any{map[string]any{"currency": "CASH", "amount": "2"}, map[string]any{"currency": "HELD", "amount": "5.00"}}
+				}
+				assertUnvaluedBalance(t, raw.Balances[i], map[string]any{
+					"account": b.Account.String(), "asset": b.Asset, "available": b.Available, "held": b.Held, "incoming": b.Incoming,
+					"averageEntryPrice": "", "realizedPnl": b.RealizedPnl, "realizedPnlHaltReason": "",
+					"accountCurrency": "", "updatedAt": "2026-01-02T03:04:05Z", "shortProceeds": bucket,
+				})
 				r := page.Balances[i]
 				if r.Account != b.Account.String() || r.Asset != b.Asset || r.Available != b.Available || r.Held != b.Held || r.Incoming != b.Incoming || r.RealizedPnl != b.RealizedPnl {
 					t.Fatalf("row %d = %+v, want %+v", i, r, b)

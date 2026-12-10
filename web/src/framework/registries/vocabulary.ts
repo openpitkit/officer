@@ -178,7 +178,10 @@ export const SPOT_FUNDS_LIMIT_MODES = [
 /** The value of the Officer-level spot_funds_limit_mode policy (mirrors
  *  domain.SpotFundsLimitMode): enforce refuses an order the funds cannot
  *  cover, review modes defer the order to an operator, and track_only
- *  accounts without refusing on funds. */
+ *  accounts without refusing on funds. No mode checks the holdings of a sale
+ *  under a position barrier's maxShort, or the funds for the part of a buy
+ *  within the open short that the asset's positive incoming, usually from open
+ *  buys, does not cover yet. */
 export type SpotFundsLimitMode = (typeof SPOT_FUNDS_LIMIT_MODES)[number];
 
 /** True when value is one of SPOT_FUNDS_LIMIT_MODES. */

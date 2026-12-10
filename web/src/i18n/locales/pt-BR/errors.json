@@ -1,5 +1,6 @@
 {
   "currencyChange": {
+    "short_proceeds": "Conta {{account}}: receita de vendas a descoberto de {{asset}} = {{value}} {{currency}}.",
     "halt_missing_fx": "uma cotação de câmbio necessária está indisponível",
     "halt_missing_account_currency": "a moeda da conta não foi definida",
     "halt_missing_initial_pnl": "o valor inicial oficial de P&L está indisponível",

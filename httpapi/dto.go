@@ -102,8 +102,11 @@ type policyOrderSizeValuesDTO struct {
 	MaxNotional string `json:"maxNotional"`
 }
 
+// policyPositionValuesDTO carries the position-specific values of a policy
+// row. The ceilings are exact decimal strings; an unset ceiling is empty.
 type policyPositionValuesDTO struct {
 	MaxPosition string `json:"maxPosition"`
+	MaxShort    string `json:"maxShort"`
 }
 
 // policyPnlBoundsValuesDTO carries the P&L-bounds-specific values of a policy
@@ -235,6 +238,7 @@ func toPolicyRowDTO(row store.PolicyListRow) policyDTO {
 		dto.Mode = &row.Position.Mode
 		dto.Values.Position = &policyPositionValuesDTO{
 			MaxPosition: row.Position.MaxPosition,
+			MaxShort:    row.Position.MaxShort,
 		}
 	case row.SpotFundsPnlBounds != nil:
 		dto.Mode = &row.SpotFundsPnlBounds.Mode

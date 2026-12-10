@@ -244,7 +244,7 @@ func TestListAndDetailResponseBytes(t *testing.T) {
 				`{"kind":"rate_limit","mode":"reject","scope":"broker","account":"","accountGroup":"","asset":"","values":{"rate":{"windowMs":1000,"maxOrders":10}}},` +
 				`{"kind":"order_size_limit","mode":"reject","scope":"broker","account":"","accountGroup":"","asset":"","values":{"orderSize":{"maxQuantity":"10","maxNotional":""}}},` +
 				`{"kind":"order_size_limit","mode":"review_without_hold","scope":"broker","account":"","accountGroup":"","asset":"","values":{"orderSize":{"maxQuantity":"20","maxNotional":""}}},` +
-				`{"kind":"position_limit","mode":"reject","scope":"account_asset","account":"desk","accountGroup":"","asset":"AAPL","values":{"position":{"maxPosition":"30"}}},` +
+				`{"kind":"position_limit","mode":"reject","scope":"account_asset","account":"desk","accountGroup":"","asset":"AAPL","values":{"position":{"maxPosition":"30","maxShort":""}}},` +
 				`{"kind":"spot_funds_pnl_bounds_kill_switch","mode":"reject","scope":"global","account":"","accountGroup":"","asset":"","values":{"spotFundsPnlBounds":{"currency":"USD","lowerBound":"-100","upperBound":""}}},` +
 				`{"kind":"spot_funds_unrealized_pnl_bounds_kill_switch","mode":"reject","scope":"global","account":"","accountGroup":"","asset":"","values":{"spotFundsPnlBounds":{"currency":"USD","lowerBound":"-200","upperBound":""}}},` +
 				`{"kind":"spot_funds_total_pnl_bounds_kill_switch","mode":"reject","scope":"global","account":"","accountGroup":"","asset":"","values":{"spotFundsPnlBounds":{"currency":"USD","lowerBound":"-300","upperBound":""}}},` +

@@ -22,6 +22,7 @@ import { normalizeSigningKeysStatus } from "@/api/client";
 import type {
   BackupArchive,
   FrameworkCredentialStorage,
+  Limit,
   LimitTarget,
   TradingAccessSubject,
   TradingSnapshot,
@@ -48,6 +49,13 @@ describe("currency change diagnostics", () => {
         interpolation: { escapeValue: false },
       });
       const reasons = [
+        {
+          kind: "short_proceeds",
+          account: "default",
+          asset: "AAPL",
+          currency: "EUR",
+          value: "17.000000000000000001",
+        },
         ...[
           "available",
           "held",
@@ -122,6 +130,10 @@ describe("currency change diagnostics", () => {
       expect(decoded.message).not.toContain("undefined");
       expect(decoded.message).toContain("1000.000000000000000001");
       expect(decoded.message).toContain("order-1");
+      const proceeds = decoded.message.split("\n")[1];
+      expect(proceeds).toContain("AAPL");
+      expect(proceeds).toContain("EUR");
+      expect(proceeds).toContain("17.000000000000000001");
       expect(decoded.message).toContain("-10.000000000000000001");
       expect(decoded.message.split("\n")).toHaveLength(reasons.length + 1);
       if (locale === "ru") {
@@ -138,6 +150,36 @@ describe("currency change diagnostics", () => {
       }
     },
   );
+
+  it("formats short proceeds without a translator", async () => {
+    const reasons = [
+      {
+        account: "desk",
+        kind: "short_proceeds",
+        asset: "AAPL",
+        currency: "EUR",
+        value: "9.000000000000000007",
+      },
+    ];
+    const client = createOfficerApi(
+      createApiClient({
+        baseUrl: "/api/v1",
+        fetch: vi
+          .fn()
+          .mockResolvedValue(
+            jsonResponse(
+              { error: { code: "currency_change_blocked", reasons } },
+              409,
+            ),
+          ),
+      }),
+    );
+    await expect(
+      client.setAccountCurrency("desk", "USD", "reject"),
+    ).rejects.toThrow(
+      "Account desk: short proceeds for AAPL = 9.000000000000000007 EUR.",
+    );
+  });
 
   it("formats framework diagnostics in English without a supplied translator", async () => {
     const fetch = vi.fn().mockResolvedValue(
@@ -170,6 +212,23 @@ describe("currency change diagnostics", () => {
   it.each([
     [{ account: "default", kind: "available", value: "1" }],
     [{ account: "default", kind: "unknown_kind" }],
+    [
+      {
+        account: "default",
+        kind: "short_proceeds",
+        asset: "X",
+        currency: "EUR",
+      },
+    ],
+    [{ account: "default", kind: "short_proceeds", asset: "X", value: "1" }],
+    [
+      {
+        account: "default",
+        kind: "short_proceeds",
+        currency: "EUR",
+        value: "1",
+      },
+    ],
     [{ account: "default", kind: "available", asset: "USD", value: 1000 }],
   ])(
     "rejects malformed diagnostic facts instead of guessing their meaning",
@@ -2223,10 +2282,14 @@ describe("balances client", () => {
           {
             account: "desk-alpha",
             asset: "AAPL",
-            available: "10",
+            shortProceeds: [
+              { currency: "EUR", amount: "5.00" },
+              { currency: "USD", amount: "2" },
+            ],
+            available: "-10",
             held: "0",
             incoming: "0",
-            averageEntryPrice: "100",
+            averageEntryPrice: "",
             realizedPnl: "0.000",
             realized_pnl_halt_reason: "missing_cost_basis",
             updatedAt: "2026-06-24T00:00:00Z",
@@ -2260,7 +2323,14 @@ describe("balances client", () => {
         {
           account: "desk-alpha",
           asset: "AAPL",
+          available: "-10",
+          held: "0",
+          incoming: "0",
           realizedPnl: "0.000",
+          shortProceeds: [
+            { currency: "EUR", amount: "5.00" },
+            { currency: "USD", amount: "2" },
+          ],
           realizedPnlHaltReason: "missing_cost_basis",
         },
       ],
@@ -2271,10 +2341,21 @@ describe("balances client", () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       jsonResponse({
         balances: [
-          { account: "desk-alpha", asset: "AAPL", unrealizedPnl: "12.50" },
+          {
+            account: "desk-alpha",
+            asset: "AAPL",
+            shortProceeds: [],
+            available: "5",
+            held: "0",
+            incoming: "0",
+            averageEntryPrice: "100",
+            accountCurrency: "USD",
+            unrealizedPnl: "12.50",
+          },
           {
             account: "desk-alpha",
             asset: "MSFT",
+            shortProceeds: [],
             unrealizedPnlHaltReason: "missing_fx",
           },
         ],
@@ -2292,14 +2373,14 @@ describe("balances client", () => {
   it("normalizes omitted unrealized P&L fields to empty strings", async () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       jsonResponse({
-        balances: [{ account: "desk-alpha", asset: "USD" }],
+        balances: [{ account: "desk-alpha", asset: "USD", shortProceeds: [] }],
         total: 1,
       }),
     );
 
     const result = await fetchBalancesPage();
     expect(result.items).toMatchObject([
-      { unrealizedPnl: "", unrealizedPnlHaltReason: "" },
+      { shortProceeds: [], unrealizedPnl: "", unrealizedPnlHaltReason: "" },
     ]);
   });
 
@@ -2309,6 +2390,7 @@ describe("balances client", () => {
         balance: {
           account: "desk-alpha",
           asset: "USD",
+          shortProceeds: [],
           available: "1000",
           held: "0",
           incoming: "0",
@@ -2344,6 +2426,25 @@ describe("balances client", () => {
       asset: "USD",
       realizedPnl: "-12.50",
     });
+  });
+
+  const entry = { currency: "USD", amount: "1" };
+  it.each([
+    { shortProceeds: undefined },
+    { shortProceeds: null },
+    { shortProceeds: {} },
+    { shortProceeds: 3 },
+    { shortProceeds: [null] },
+    { shortProceeds: [{ ...entry, currency: "" }] },
+    { shortProceeds: [{ ...entry, currency: 1 }] },
+    { shortProceeds: [{ ...entry, amount: "" }] },
+    { shortProceeds: [{ ...entry, amount: 1 }] },
+    { shortProceeds: [entry, entry] },
+  ])("rejects invalid short proceeds %j", async (row) => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      jsonResponse({ balances: [row], total: 1 }),
+    );
+    await expect(fetchBalancesPage()).rejects.toBeInstanceOf(ApiError);
   });
 });
 
@@ -2848,6 +2949,33 @@ describe("limits client", () => {
       },
       "Position ceiling is missing from the API response",
     ],
+    [
+      "maxShort",
+      {
+        positionLimit: {
+          mode: "reject",
+          scope: "account_asset",
+          account: "desk-alpha",
+          asset: "AAPL",
+          maxPosition: "10",
+        },
+      },
+      "Short position ceiling is missing from the API response",
+    ],
+    [
+      "either ceiling",
+      {
+        positionLimit: {
+          mode: "reject",
+          scope: "account_asset",
+          account: "desk-alpha",
+          asset: "AAPL",
+          maxPosition: "",
+          maxShort: "",
+        },
+      },
+      "Position limit has neither ceiling in the API response",
+    ],
   ])(
     "rejects a position PUT answer without %s",
     async (_field, body, message) => {
@@ -2877,6 +3005,16 @@ describe("limits client", () => {
       "maxPosition",
       { position: {} },
       "Position ceiling is missing from the API response",
+    ],
+    [
+      "maxShort",
+      { position: { maxPosition: "10" } },
+      "Short position ceiling is missing from the API response",
+    ],
+    [
+      "either ceiling",
+      { position: { maxPosition: "", maxShort: "" } },
+      "Position limit has neither ceiling in the API response",
     ],
   ])(
     "rejects a position policy row without %s",
@@ -2924,7 +3062,7 @@ describe("limits client", () => {
     });
   });
 
-  it("upserts a position ceiling with the exact string and review mode", async () => {
+  it("upserts position ceilings with the exact strings and review mode", async () => {
     vi.mocked(fetch).mockResolvedValue(
       jsonResponse({
         positionLimit: {
@@ -2933,6 +3071,7 @@ describe("limits client", () => {
           account: "desk-alpha",
           asset: "AAPL",
           maxPosition: "10.00000001",
+          maxShort: "0.5",
         },
       }),
     );
@@ -2945,7 +3084,7 @@ describe("limits client", () => {
         account: "desk-alpha",
         accountGroup: "",
         asset: "AAPL",
-        values: { max_position: "+10.000000010" },
+        values: { max_position: "+10.000000010", max_short: ".50" },
       },
       "reject",
       "reject",
@@ -2960,6 +3099,7 @@ describe("limits client", () => {
           account: "desk-alpha",
           asset: "AAPL",
           maxPosition: "+10.000000010",
+          maxShort: ".50",
           mode: "review_with_hold",
         }),
       }),
@@ -2971,8 +3111,51 @@ describe("limits client", () => {
       account: "desk-alpha",
       accountGroup: "",
       asset: "AAPL",
-      values: { max_position: "10.00000001" },
+      values: { max_position: "10.00000001", max_short: "0.5" },
     });
+  });
+
+  it.each([
+    [{ max_position: "7" }, { maxPosition: "7", maxShort: "" }],
+    [{ max_short: "0" }, { maxPosition: "", maxShort: "0" }],
+  ])("sends the unset ceiling of %j empty", async (values, body) => {
+    vi.mocked(fetch).mockImplementation(async () =>
+      jsonResponse({
+        positionLimit: {
+          mode: "reject",
+          scope: "account_asset",
+          account: "desk-alpha",
+          asset: "AAPL",
+          ...body,
+        },
+      }),
+    );
+    const limit: Limit = {
+      policy: "position_limit",
+      mode: "reject",
+      scope: "account_asset",
+      account: "desk-alpha",
+      accountGroup: "",
+      asset: "AAPL",
+      values,
+    };
+    const { addLimit, putLimit } = api();
+    for (const write of [addLimit, putLimit]) {
+      const stored = await write(limit, "reject", "reject");
+      expect(stored.values).toEqual({
+        max_position: body.maxPosition,
+        max_short: body.maxShort,
+      });
+      expect(
+        JSON.parse(String(vi.mocked(fetch).mock.lastCall?.[1]?.body)),
+      ).toEqual({
+        scope: "account_asset",
+        account: "desk-alpha",
+        asset: "AAPL",
+        ...body,
+        mode: "reject",
+      });
+    }
   });
 
   it("reads a position review row and serializes its policy, mode and sort filters", async () => {
@@ -2985,7 +3168,7 @@ describe("limits client", () => {
             scope: "account_asset",
             account: "desk-alpha",
             asset: "AAPL",
-            values: { position: { maxPosition: "10.00000001" } },
+            values: { position: { maxPosition: "10.00000001", maxShort: "" } },
           },
         ],
         total: 1,
@@ -3016,7 +3199,7 @@ describe("limits client", () => {
         account: "desk-alpha",
         accountGroup: "",
         asset: "AAPL",
-        values: { max_position: "10.00000001" },
+        values: { max_position: "10.00000001", max_short: "" },
       },
     ]);
   });
@@ -3042,7 +3225,8 @@ describe("limits client", () => {
               scope: "account_asset",
               account: "desk-alpha",
               asset: "AAPL",
-              maxPosition: "0",
+              maxPosition: "",
+              maxShort: "0",
             },
           ],
           spotFundsPnlBoundsLimits: [
@@ -3072,7 +3256,7 @@ describe("limits client", () => {
         account: "desk-alpha",
         accountGroup: "",
         asset: "AAPL",
-        values: { max_position: "0" },
+        values: { max_position: "", max_short: "0" },
       },
       expect.objectContaining({
         policy: "spot_funds_pnl_bounds_kill_switch",
@@ -4003,6 +4187,7 @@ describe("append-only list clients", () => {
               },
               outcome: {
                 accepted: {
+                  shortProceeds: [],
                   realizedPnlResult: { delta: "-12.50", result: "-12.50" },
                   RealizedPnlHaltReason: "arithmetic_overflow",
                 },
@@ -4216,7 +4401,13 @@ describe("append-only list clients", () => {
           source: "panel",
           status: "accepted",
           request: body,
-          outcome: { accepted: { balanceDelta: "-25", balanceResult: "75" } },
+          outcome: {
+            accepted: {
+              shortProceeds: [],
+              balanceDelta: "-25",
+              balanceResult: "75",
+            },
+          },
         },
       }),
     );
@@ -7479,4 +7670,201 @@ describe("access error decode", () => {
     ).rejects.toMatchObject({ name: "AbortError" });
     expect(onUnauthorized).not.toHaveBeenCalled();
   });
+});
+
+describe("short proceeds contracts", () => {
+  const amount = { mode: "delta", value: "-100.000000000000000001" } as const;
+  const pair = { currency: "USD", amount };
+  const request = {
+    asset: "AAPL",
+    type: "correction",
+    shortProceeds: pair,
+  } as const;
+  const result = {
+    currency: "USD",
+    delta: "-100.000000000000000001",
+    result: "399.999999999999999999",
+  };
+  const accepted = {
+    shortProceeds: [result],
+    balanceDelta: "",
+    balanceResult: "",
+    heldDelta: "",
+    heldResult: "",
+    incomingDelta: "",
+    incomingResult: "",
+    realizedPnlResult: { delta: "", result: "" },
+  };
+  const noMovement = { ...accepted, shortProceeds: [] };
+  const rejected = {
+    code: "invalid_field_value",
+    reason: "negative",
+    details: "proceeds in USD",
+  };
+  const record = {
+    id: "bTPCI0mScLDNfIJsSjo-QA",
+    at: "2026-06-24T16:42:00Z",
+    account: "desk",
+    source: "api",
+    request: {
+      asset: "AAPL",
+      type: "correction",
+      shortProceeds: {
+        currency: "USD",
+        amount: { mode: "delta", value: "-100.000000000000000001" },
+      },
+    },
+    status: "accepted",
+    outcome: { accepted },
+  };
+  const ordinary = {
+    asset: "AAPL",
+    type: "correction",
+    balance: { mode: "delta", value: "1" },
+  } as const;
+  const balance = { ...noMovement, balanceDelta: "1", balanceResult: "-4" };
+  it.each(["POST", "account", "global"])(
+    "checks %s responses",
+    async (method) => {
+      const client = api();
+      async function read(
+        row: unknown,
+        body: typeof request | typeof ordinary = request,
+      ) {
+        vi.mocked(fetch).mockResolvedValueOnce(
+          method === "POST"
+            ? jsonResponse({ adjustment: row }, 201)
+            : jsonResponse({ adjustments: [row], total: 1 }),
+        );
+        if (method === "POST")
+          return client.createAdjustment("desk", body, "reject", "reject");
+        if (method === "account")
+          return (await client.fetchAccountAdjustments("desk"))[0];
+        return (await client.fetchAdjustmentsPage({})).items[0];
+      }
+      expect(await read(record)).toMatchObject({
+        id: record.id,
+        at: record.at,
+        request,
+        accepted: { shortProceeds: [result] },
+      });
+      expect(
+        await read({ ...record, outcome: { accepted: noMovement } }),
+      ).toMatchObject({ accepted: { shortProceeds: [] } });
+      expect(
+        await read({ ...record, status: "rejected", outcome: { rejected } }),
+      ).toMatchObject({ rejected });
+      const plain = {
+        ...record,
+        request: ordinary,
+        outcome: { accepted: balance },
+      };
+      expect(await read(plain, ordinary)).toMatchObject({
+        request: ordinary,
+        accepted: { balanceResult: "-4" },
+      });
+      for (const row of [
+        { ...plain, outcome: {} },
+        {
+          ...plain,
+          status: "rejected",
+          outcome: { accepted: balance, rejected },
+        },
+      ]) {
+        if (method === "POST") {
+          await expect(read(row, ordinary)).rejects.toBeInstanceOf(ApiError);
+        } else {
+          expect(await read(row, ordinary)).toMatchObject({
+            request: ordinary,
+            status: row.status,
+          });
+        }
+      }
+      if (method === "POST") {
+        await expect(
+          read({ ...plain, status: "rejected" }, ordinary),
+        ).rejects.toBeInstanceOf(ApiError);
+      }
+      for (const shortProceeds of [
+        null,
+        1,
+        "",
+        [],
+        {},
+        { Currency: "USD", amount },
+        { currency: "", amount },
+        { currency: 2, amount },
+        { currency: "USD", amount: null },
+        ...[
+          {},
+          { mode: "set", value: "1" },
+          { mode: "absolute", value: "" },
+          { mode: "delta", value: 0 },
+          { mode: "delta", Value: "1" },
+        ].map((amount) => ({ currency: "USD", amount })),
+      ]) {
+        await expect(
+          read({
+            ...record,
+            request: { ...request, shortProceeds },
+            outcome: { accepted: noMovement },
+          }),
+        ).rejects.toBeInstanceOf(ApiError);
+      }
+      for (const shortProceeds of [
+        undefined,
+        null,
+        {},
+        1,
+        [null],
+        [result, result],
+        [{ ...result, currency: "EUR" }],
+        [{ ...result, delta: "" }],
+        [{ ...result, result: 3 }],
+        [{ ...result, result: "" }],
+        [{ ...result, delta: 0 }],
+        [{ ...result, currency: "" }],
+      ]) {
+        await expect(
+          read({
+            ...record,
+            outcome: { accepted: { ...accepted, shortProceeds } },
+          }),
+        ).rejects.toBeInstanceOf(ApiError);
+      }
+      for (const bad of [
+        { request: ordinary },
+        { outcome: {} },
+        { outcome: { accepted, rejected } },
+        { outcome: { accepted, rejected: "broken" } },
+        { status: "rejected", outcome: { accepted: [], rejected } },
+        { outcome: { accepted, rejected: null } },
+        { status: "rejected", outcome: { accepted: null, rejected } },
+        { outcome: { rejected } },
+        { status: "rejected" },
+        { status: "rejected", outcome: {} },
+        { outcome: { accepted: { ...accepted, realizedPnlResult: "0" } } },
+      ]) {
+        await expect(read({ ...record, ...bad })).rejects.toBeInstanceOf(
+          ApiError,
+        );
+      }
+      for (const bad of [
+        { code: undefined },
+        { reason: undefined },
+        { code: 1 },
+        { reason: null },
+        { details: 5 },
+      ]) {
+        await expect(
+          read({
+            ...record,
+            request: ordinary,
+            status: "rejected",
+            outcome: { rejected: { ...rejected, ...bad } },
+          }),
+        ).rejects.toBeInstanceOf(ApiError);
+      }
+    },
+  );
 });

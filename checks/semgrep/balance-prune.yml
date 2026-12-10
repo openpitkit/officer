@@ -1,0 +1,39 @@
+# Copyright The Pit Project Owners. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Please see https://officer.openpit.dev and the OWNERS file for details.
+
+rules:
+  - id: balance-prune
+    message: Prune balances only through the proceeds guard.
+    severity: ERROR
+    languages: [go]
+    paths:
+      exclude: ["/checks/semgrep/testdata/**"]
+    patterns:
+      - pattern-not-inside: |
+          func ($R *realmStore) DeleteBalance(...) error { ... }
+      - pattern-not-inside: |
+          func ($R *restoreTx) prunePositions(...) error { ... }
+      # A Go whitespace escape immediately before DELETE (e.g. "\nDELETE")
+      # can hide the leading word boundary.
+      - pattern-either:
+          - patterns:
+              - pattern-regex: &deletion '(?i)\bdelete(?:\s|\\[ntr])+from(?:\s|\\[ntr])+(?:(?:main|\\?"main\\?"|`main`|\[main\])(?:\s|\\[ntr])*\.(?:\s|\\[ntr])*)?(?:\\?"|[`\[])?balance\b'
+              - pattern-not-inside: |
+                  func pruneEmptySettlementBalanceTx(...) error { ... }
+          - patterns:
+              - pattern-regex: *deletion
+              - pattern-not-regex: '(?is)\btx\.ExecContext\(\s*ctx,\s*`\s*delete\s+from\s+balance\s+where\s+account_id = \? AND asset_id = \?\s+AND NOT EXISTS \(SELECT 1 FROM balance_short_proceeds p\s+WHERE p.account_id = balance.account_id AND p.asset_id = balance.asset_id\)\s*`,\s*accountID,\s*assetID,\s*\)'

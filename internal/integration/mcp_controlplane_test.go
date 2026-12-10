@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -954,6 +955,87 @@ func TestApplyAdjustmentBoundsOnControlPlane(t *testing.T) {
 	}
 }
 
+func TestApplyAdjustmentRefusesShortProceeds(t *testing.T) {
+	ctx := systemCtx()
+	n, r := newLocalNode(t)
+	service := newOfficerService(t, n, nil, nil)
+	src := enabledControlPlaneSource{frameworkmcp.SourceFor(service)}
+	_, err := service.CreateAccount(ctx, domain.Account{Code: "desk-1", Currency: "USD"}, domain.MissingAssetCreate)
+	must(t, "account", err)
+	for _, code := range []string{"EUR", "GBP"} {
+		_, err := service.CreateAsset(ctx, domain.Asset{Code: code})
+		must(t, "asset", err)
+	}
+	must(t, "track", n.SetSpotFundsLimitMode(ctx, node.NewMutationKey(), domain.SpotFundsLimitModeTrackOnly, auth.SystemCaller()))
+	rec, err := service.ApplyAdjustment(ctx, "desk-1", "", domain.AdjustmentRequest{Type: domain.AdjustmentTypeCorrection, Asset: "USD", Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "-5"}, ShortProceeds: &domain.ShortProceedsAdjustment{Currency: "EUR", Amount: domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "10"}}}, domain.MissingAccountReject, domain.MissingAssetReject)
+	if err != nil || rec.Accepted == nil {
+		t.Fatalf("seed short %+v %v", rec, err)
+	}
+	before := deskBalance(t, service, "USD")
+	if before.Available != "-5" || !reflect.DeepEqual(before.ShortProceeds, []domain.ShortProceeds{{Currency: "EUR", Amount: "10"}}) {
+		t.Fatalf("short seed %+v", before)
+	}
+	audit, err := r.ListAudit(ctx, 100)
+	must(t, "audit", err)
+	for _, tc := range []struct{ currency, mode, value string }{
+		{"GBP", "absolute", "1"}, {"EUR", "delta", "1"}, {"EUR", "delta", "-1"}, {"EUR", "absolute", "0"}, {"EUR", "delta", "0"}, {"EUR", "absolute", "10"}, {"MISSING", "delta", "1"},
+	} {
+		for _, mixed := range []bool{false, true} {
+			req := map[string]any{"asset": "USD", "type": "correction", "shortProceeds": map[string]any{"currency": tc.currency, "amount": map[string]any{"mode": tc.mode, "value": tc.value}}}
+			if mixed {
+				req["balance"] = map[string]any{"mode": "delta", "value": "-1"}
+			}
+			res := callTool[map[string]any](t, src, "apply_adjustment", map[string]any{"account": "desk-1", "missingAccount": "create", "missingAsset": "create", "adjustment": req})
+			requireLooseningRefused(t, fmt.Sprint(req), res)
+		}
+	}
+	for _, c := range []string{"NEW", "MISSING"} {
+		req := map[string]any{"type": "correction", "asset": "NEW", "shortProceeds": map[string]any{"currency": c, "amount": map[string]any{"mode": "absolute", "value": "1"}}}
+		res := callTool[map[string]any](t, src, "apply_adjustment", map[string]any{"account": "absent", "missingAccount": "create", "missingAsset": "create", "adjustment": req})
+		if c == "NEW" {
+			if text := textContent(res.Content); !strings.HasPrefix(text, "validation:") {
+				t.Fatalf("self currency: %s", text)
+			}
+		} else {
+			requireLooseningRefused(t, "create", res)
+		}
+	}
+	if _, ok, err := r.GetAccount(ctx, "absent"); ok || err != nil {
+		t.Fatalf("registered account %v %v", ok, err)
+	}
+	for _, c := range []string{"NEW", "MISSING"} {
+		if _, ok, err := r.GetAsset(ctx, c); ok || err != nil {
+			t.Fatalf("registered %s %v %v", c, ok, err)
+		}
+	}
+	if got := deskBalance(t, service, "USD"); !reflect.DeepEqual(got, before) {
+		t.Fatalf("balance changed: %+v", got)
+	}
+	if rows, err := r.ListAudit(ctx, 100); err != nil || !reflect.DeepEqual(rows, audit) {
+		t.Fatalf("audit changed %v %v", rows, err)
+	}
+	if rows, err := r.ListAdjustments(ctx, "desk-1", "", 10); err != nil || len(rows) != 1 {
+		t.Fatalf("history %v %v", rows, err)
+	}
+	for _, step := range []struct {
+		null bool
+		want string
+	}{{true, "-6"}, {false, "-7"}} {
+		req := map[string]any{"type": "correction", "asset": "USD", "balance": map[string]any{"mode": "delta", "value": "-1"}}
+		if step.null {
+			req["shortProceeds"] = nil
+		}
+		record, _ := appliedAsListed(t, service, src, "desk-1", req)
+		if accepted := record.Outcome.Accepted; accepted == nil || accepted.BalanceResult != step.want || record.Request.ShortProceeds != nil {
+			t.Fatalf("want balance result %s without proceeds request, got %+v, %+v", step.want, accepted, record.Request)
+		}
+		got, ok, err := r.GetBalance(ctx, "desk-1", "USD")
+		if err != nil || !ok || got.Available != step.want || !reflect.DeepEqual(got.ShortProceeds, before.ShortProceeds) {
+			t.Fatalf("want stored %s with EUR 10, got %+v: %v", step.want, got, err)
+		}
+	}
+}
+
 // TestApplyAdjustmentRefusalsOnControlPlane drives apply_adjustment through the
 // control-plane Source into a local service, on the balance of the account's
 // currency USD the service funded, as an agent only lowers that one. The
@@ -1186,10 +1268,10 @@ func TestApplyAdjustmentRefusesPositionAndBooksOnControlPlane(t *testing.T) {
 				step.name, text, step.refusal)
 		}
 	}
-	if got := deskBalance(t, service, "USD"); got != usd {
+	if got := deskBalance(t, service, "USD"); !reflect.DeepEqual(got, usd) {
 		t.Fatalf("USD balance after the refusals = %+v, want %+v unchanged", got, usd)
 	}
-	if got := deskBalance(t, service, "AAPL"); got != aapl {
+	if got := deskBalance(t, service, "AAPL"); !reflect.DeepEqual(got, aapl) {
 		t.Fatalf("AAPL balance after the refusals = %+v, want %+v unchanged", got, aapl)
 	}
 	listed, err := service.ListAdjustments(ctx, "desk-1", "", 10)

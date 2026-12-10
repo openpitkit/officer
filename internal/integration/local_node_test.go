@@ -97,6 +97,7 @@ func startLocalNode(
 		st,
 		build,
 		onFatal,
+		node.WithBalanceSeedCheck(engine.CheckBalanceSeed),
 	)
 	if err != nil {
 		_ = st.Close()
@@ -187,14 +188,21 @@ func TestLocalNode_RestoreBackupNarrowedGeneralSettingsWithTradingConnection(t *
 
 func requireSpotBalance(t *testing.T, n node.Node, asset, available, held, incoming string) {
 	t.Helper()
-	rows, err := n.ListBalances(systemCtx(), "desk", asset)
+	requireAccountSpotBalance(t, n, "desk", asset, available, held, incoming)
+}
+
+func requireAccountSpotBalance(t *testing.T, n node.Node, account domain.AccountID, asset, available, held, incoming string) {
+	t.Helper()
+	rows, err := n.ListBalances(systemCtx(), account, asset)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) == 0 && available == "0" && held == "0" && incoming == "0" {
+	free, onHold, pending := number(t, available), number(t, held), number(t, incoming)
+	if len(rows) == 0 && free.IsZero() && onHold.IsZero() && pending.IsZero() {
 		return
 	}
-	if len(rows) != 1 || rows[0].Available != available || rows[0].Held != held || rows[0].Incoming != incoming {
+	if len(rows) != 1 || !number(t, rows[0].Available).Equal(free) ||
+		!number(t, rows[0].Held).Equal(onHold) || !number(t, rows[0].Incoming).Equal(pending) {
 		t.Fatalf("%s balance = %+v, want available=%s held=%s incoming=%s", asset, rows, available, held, incoming)
 	}
 }

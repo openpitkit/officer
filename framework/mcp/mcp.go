@@ -115,6 +115,8 @@ type Source interface {
 	// price or a realized P&L other than the current one, or that carries a
 	// realized P&L while the position's P&L calculation is halted, and the
 	// registration of an account or an asset that does not exist yet.
+	// A tighten-only caller sending a structurally valid shortProceeds object
+	// gets domain.ErrLoosening. A null field counts as absent.
 	ApplyAdjustment(
 		ctx context.Context,
 		account domain.AccountID,
@@ -231,10 +233,11 @@ type Source interface {
 		write domain.LimitWrite,
 		missing domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy,
 	) (domain.LimitOrderSize, error)
-	// PutPositionLimit validates and writes the barrier with the given intent;
-	// write, missing and the returned barrier follow PutRateLimit.
-	// A tighten-only caller (an agent) is
-	// refused with domain.ErrLoosening a ceiling above the one it replaces.
+	// PutPositionLimit validates and writes the whole barrier, both ceilings,
+	// with the given intent; write, missing and the returned barrier follow
+	// PutRateLimit. A tighten-only caller (an agent) is refused with
+	// domain.ErrLoosening a ceiling above or without the one it replaces, and
+	// any MaxShort where the replaced barrier has none.
 	PutPositionLimit(
 		ctx context.Context,
 		limit domain.LimitPosition,

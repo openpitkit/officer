@@ -19,6 +19,7 @@
 // authoritative; these only catch obvious mistakes before a request goes out
 // and drive the form hints. They must not diverge from the contract.
 
+import { isBuiltInPolicyField } from "@/api/builtInPolicies";
 import { isSpotFundsPnlPolicy } from "@/api/spotFundsPnlPolicies";
 import type { Limit } from "@/api/types";
 import {
@@ -36,6 +37,7 @@ import {
   isSpotFundsLimitMode,
   limitPolicyHasMode,
 } from "@/framework/registries/vocabulary";
+import { isUnpaddedDecimalString } from "@/lib/numberStep";
 
 const MAX_ACCOUNT_LEN = 64;
 const MAX_ASSET_LEN = 32;
@@ -110,11 +112,6 @@ function validateAccountGroup(group: string): FieldError | null {
   return null;
 }
 
-/** Loose decimal check: optional sign, digits with an optional fraction. */
-function isDecimal(value: string): boolean {
-  return /^[+-]?(\d+\.?\d*|\.\d+)$/.test(value.trim());
-}
-
 /** True when a validated decimal string has at least one non-zero digit. The
  *  sign and decimal point carry no magnitude, so a value is zero iff every
  *  digit is "0". Works on the string directly to avoid float rounding on
@@ -124,7 +121,7 @@ function isZeroDecimal(value: string): boolean {
 }
 
 function isPositiveDecimal(value: string): boolean {
-  if (!isDecimal(value)) {
+  if (!isUnpaddedDecimalString(value)) {
     return false;
   }
   const trimmed = value.trim();
@@ -138,7 +135,7 @@ function isPositiveInteger(value: string): boolean {
 /** Compare two validated decimal strings without parsing to float, so exact
  *  financial values keep full precision. Returns a negative number when
  *  `a < b`, zero when equal, and a positive number when `a > b`. Inputs must
- *  already satisfy {@link isDecimal}. */
+ *  already satisfy {@link isUnpaddedDecimalString}. */
 function compareDecimal(a: string, b: string): number {
   const sign = (value: string): number => {
     const t = value.trim();
@@ -256,15 +253,16 @@ export function validateKindValue(
       }
       return null;
     }
-    case "max_position": {
-      if (!isDecimal(value) || value.trim().startsWith("-")) {
+    case "max_position":
+    case "max_short": {
+      if (!isUnpaddedDecimalString(value) || value.trim().startsWith("-")) {
         return { key: "kind.nonNegativeDecimal", values: { kind } };
       }
       return null;
     }
     case "lower_bound":
     case "upper_bound": {
-      if (!isDecimal(value)) {
+      if (!isUnpaddedDecimalString(value)) {
         return { key: "kind.decimal", values: { kind } };
       }
       return null;
@@ -281,9 +279,15 @@ export function validateKindValue(
 /**
  * Validate a full barrier against the cross-layer vocabulary: policy, scope,
  * the account/asset axes, and the per-policy kind set. Returns the first
- * {@link FieldError}, or null when the barrier is well-formed.
+ * {@link FieldError}, or null when the barrier is well-formed. Only an empty
+ * value is unset; whitespace is refused text. A field of the policy that its
+ * registration hides is accepted only as stored in `source`, the barrier being
+ * edited, and in any spelling, since the server accepted it.
  */
-export function validateLimit(limit: Limit): FieldError | null {
+export function validateLimit(
+  limit: Limit,
+  source: Limit | null = null,
+): FieldError | null {
   if (!isPolicy(limit.policy)) {
     return { key: "limit.unknownPolicy", values: { policy: limit.policy } };
   }
@@ -340,9 +344,7 @@ export function validateLimit(limit: Limit): FieldError | null {
     }
   }
 
-  const kinds = Object.keys(limit.values).filter(
-    (k) => limit.values[k].trim().length > 0,
-  );
+  const kinds = Object.keys(limit.values).filter((k) => limit.values[k] !== "");
 
   if (policy === "rate_limit") {
     if (!kinds.includes("max_orders") || !kinds.includes("window")) {
@@ -369,11 +371,8 @@ export function validateLimit(limit: Limit): FieldError | null {
       return { key: "limit.orderSizeSettlementNoQuantity" };
     }
   } else if (policy === "position_limit") {
-    if (!kinds.includes("max_position")) {
-      return {
-        key: "limit.positionRequires",
-        values: { policy, kind: "max_position" },
-      };
+    if (!kinds.includes("max_position") && !kinds.includes("max_short")) {
+      return { key: "limit.positionRequires" };
     }
   } else if (isSpotFundsPnl) {
     if ((limit.values.currency ?? "").trim() === "") {
@@ -385,12 +384,20 @@ export function validateLimit(limit: Limit): FieldError | null {
       return { key: "limit.pnlRequires", values: { policy } };
     }
   } else if (policy === SPOT_FUNDS_LIMIT_MODE_POLICY) {
-    if (!kinds.includes("mode")) {
+    if ((limit.values.mode ?? "").trim() === "") {
       return { key: "limit.modeRequired" };
     }
   }
 
+  const registered = getPolicyKinds(policy);
   for (const kind of kinds) {
+    if (
+      source?.values[kind] === limit.values[kind] &&
+      isBuiltInPolicyField(policy, kind) &&
+      !registered.some((spec) => spec.kind === kind)
+    ) {
+      continue;
+    }
     const err = validateKindValue(policy, kind, limit.values[kind]);
     if (err) {
       return err;
@@ -398,7 +405,8 @@ export function validateLimit(limit: Limit): FieldError | null {
   }
 
   // pnl: when both bounds are present, lower <= upper. Compared as exact
-  // decimal strings so high-precision bounds keep full precision.
+  // decimal strings so high-precision bounds keep full precision. A hidden
+  // bound in a spelling the panel cannot compare is left to the server.
   if (
     isSpotFundsPnl &&
     kinds.includes("lower_bound") &&
@@ -406,7 +414,11 @@ export function validateLimit(limit: Limit): FieldError | null {
   ) {
     const lower = limit.values["lower_bound"];
     const upper = limit.values["upper_bound"];
-    if (compareDecimal(lower, upper) > 0) {
+    if (
+      isUnpaddedDecimalString(lower) &&
+      isUnpaddedDecimalString(upper) &&
+      compareDecimal(lower, upper) > 0
+    ) {
       return { key: "limit.pnlBoundOrder" };
     }
   }

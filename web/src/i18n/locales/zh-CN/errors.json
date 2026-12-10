@@ -1,5 +1,6 @@
 {
   "currencyChange": {
+    "short_proceeds": "账户 {{account}}：{{asset}} 的卖空所得为 {{value}} {{currency}}。",
     "halt_missing_fx": "所需的汇率报价不可用",
     "halt_missing_account_currency": "未设置账户货币",
     "halt_missing_initial_pnl": "权威的初始 P&L 值不可用",

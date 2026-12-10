@@ -68,8 +68,34 @@ func (r *memoryRealm) ReplaceTestExecutionPolicy(context.Context, domain.Externa
 	return domain.TestExecutionPolicyState{}, domain.TestExecutionPolicyState{}, errors.New("memory store: test execution policy is not implemented")
 }
 
+// Tests can wait for actual contention while a transaction is parked.
+type memoryRealmMutex struct {
+	sync.RWMutex
+	contended chan<- struct{}
+}
+
+func (m *memoryRealmMutex) Lock() {
+	if m.contended != nil {
+		if m.TryLock() {
+			return
+		}
+		m.contended <- struct{}{}
+	}
+	m.RWMutex.Lock()
+}
+
+func (m *memoryRealmMutex) RLock() {
+	if m.contended != nil {
+		if m.TryRLock() {
+			return
+		}
+		m.contended <- struct{}{}
+	}
+	m.RWMutex.RLock()
+}
+
 type memoryRealm struct {
-	mu    sync.RWMutex
+	mu    memoryRealmMutex
 	store *memoryStore
 
 	nextID uint64

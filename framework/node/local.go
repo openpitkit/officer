@@ -75,6 +75,7 @@ func (e *engineRebuildError) Unwrap() error {
 // window is open, new mutating requests are rejected rather than queued behind
 // the rebuild.
 type localNode struct {
+	checkBalanceSeed        backup.BalanceSeedCheck
 	engineMu                sync.RWMutex
 	engine                  engine.Engine
 	build                   engine.BuildFunc
@@ -363,51 +364,68 @@ func (n *localNode) loadSnapshot(
 }
 
 func (n *localNode) loadSnapshotForActivation(ctx context.Context, activate domain.AccountID) (engine.Snapshot, domain.AuditDetail, error) {
+	snap, err := n.loadFullSnapshot(ctx)
+	if err != nil {
+		return engine.Snapshot{}, domain.AuditDetail{}, err
+	}
+	snap = activeSnapshot(snap, snap.Accounts, activate)
+	barriers := len(snap.RateLimits) + len(snap.OrderSizeLimits) + len(snap.PositionLimits) + len(snap.SpotFundsPnlBoundsLimits)
+	counts := domain.NewAuditDetail(domain.AuditDetailHydrate, domain.AuditDetailParams{
+		"assets":   strconv.Itoa(len(snap.Assets)),
+		"accounts": strconv.Itoa(len(snap.Accounts)),
+		"barriers": strconv.Itoa(barriers),
+		"groups":   strconv.Itoa(len(snap.Groups)),
+		"balances": strconv.Itoa(len(snap.Balances)),
+	})
+	return snap, counts, nil
+}
+
+func (n *localNode) loadFullSnapshot(ctx context.Context) (engine.Snapshot, error) {
 	assets, err := n.realm.ListAssets(ctx)
 	if err != nil {
-		return engine.Snapshot{}, domain.AuditDetail{}, fmt.Errorf("load assets for build: %w", err)
+		return engine.Snapshot{}, fmt.Errorf("load assets for build: %w", err)
 	}
 	accounts, err := n.realm.ListAccounts(ctx)
 	if err != nil {
-		return engine.Snapshot{}, domain.AuditDetail{}, fmt.Errorf("load accounts for build: %w", err)
+		return engine.Snapshot{}, fmt.Errorf("load accounts for build: %w", err)
 	}
 	rateLimits, err := n.realm.ListRateLimits(ctx, "")
 	if err != nil {
-		return engine.Snapshot{}, domain.AuditDetail{}, fmt.Errorf("load rate limits for build: %w", err)
+		return engine.Snapshot{}, fmt.Errorf("load rate limits for build: %w", err)
 	}
 	orderSizeLimits, err := n.realm.ListOrderSizeLimits(ctx, "")
 	if err != nil {
-		return engine.Snapshot{}, domain.AuditDetail{}, fmt.Errorf("load order-size limits for build: %w", err)
+		return engine.Snapshot{}, fmt.Errorf("load order-size limits for build: %w", err)
 	}
 	positionLimits, err := n.realm.ListPositionLimits(ctx, "")
 	if err != nil {
-		return engine.Snapshot{}, domain.AuditDetail{}, fmt.Errorf("load position limits for build: %w", err)
+		return engine.Snapshot{}, fmt.Errorf("load position limits for build: %w", err)
 	}
 	spotFundsPnlBoundsLimits, err := n.realm.ListSpotFundsPnlBoundsLimits(ctx, "")
 	if err != nil {
-		return engine.Snapshot{}, domain.AuditDetail{}, fmt.Errorf(
+		return engine.Snapshot{}, fmt.Errorf(
 			"load spot funds pnl-bounds limits for build: %w", err,
 		)
 	}
 	groups, err := n.realm.ListGroups(ctx)
 	if err != nil {
-		return engine.Snapshot{}, domain.AuditDetail{}, fmt.Errorf("load groups for build: %w", err)
+		return engine.Snapshot{}, fmt.Errorf("load groups for build: %w", err)
 	}
 	if defaultGroup, ok, err := n.realm.GetGroup(ctx, ""); err != nil {
-		return engine.Snapshot{}, domain.AuditDetail{}, fmt.Errorf("load default group for build: %w", err)
+		return engine.Snapshot{}, fmt.Errorf("load default group for build: %w", err)
 	} else if ok {
 		groups = append(groups, defaultGroup)
 	}
 	balances, err := n.realm.ListBalances(ctx, "", "")
 	if err != nil {
-		return engine.Snapshot{}, domain.AuditDetail{}, fmt.Errorf("load balances for build: %w", err)
+		return engine.Snapshot{}, fmt.Errorf("load balances for build: %w", err)
 	}
 	spotFundsLimitMode, err := n.storedSpotFundsLimitMode(ctx)
 	if err != nil {
-		return engine.Snapshot{}, domain.AuditDetail{}, fmt.Errorf("load spot funds limit mode for build: %w", err)
+		return engine.Snapshot{}, fmt.Errorf("load spot funds limit mode for build: %w", err)
 	}
 
-	snap := engine.Snapshot{
+	return engine.Snapshot{
 		Assets:                   assets,
 		Accounts:                 accounts,
 		RateLimits:               rateLimits,
@@ -417,17 +435,7 @@ func (n *localNode) loadSnapshotForActivation(ctx context.Context, activate doma
 		Groups:                   groups,
 		Balances:                 balances,
 		SpotFundsLimitMode:       spotFundsLimitMode,
-	}
-	snap = activeSnapshot(snap, accounts, activate)
-	barriers := len(snap.RateLimits) + len(snap.OrderSizeLimits) + len(snap.PositionLimits) + len(snap.SpotFundsPnlBoundsLimits)
-	counts := domain.NewAuditDetail(domain.AuditDetailHydrate, domain.AuditDetailParams{
-		"assets":   strconv.Itoa(len(assets)),
-		"accounts": strconv.Itoa(len(snap.Accounts)),
-		"barriers": strconv.Itoa(barriers),
-		"groups":   strconv.Itoa(len(groups)),
-		"balances": strconv.Itoa(len(snap.Balances)),
-	})
-	return snap, counts, nil
+	}, nil
 }
 
 func activeSnapshot(snap engine.Snapshot, accounts []domain.Account, activate domain.AccountID) engine.Snapshot {
@@ -532,10 +540,6 @@ func (n *localNode) ExportBackup(
 	return archive, nil
 }
 
-// RestoreBackup imports a portable archive and publishes every runtime delta
-// the engine can express through its synchronized online surfaces. A replacement
-// engine is built only for an SDK lifecycle gap or for recovery after a partial
-// online mutation.
 func effectiveRestoreScope(
 	requested backup.Scope,
 	available []backup.Section,
@@ -560,6 +564,12 @@ func effectiveRestoreScope(
 	return scope
 }
 
+// RestoreBackup imports an archive and publishes the committed runtime delta.
+// A change to active short-sale proceeds rebuilds the engine. Tighten-only
+// callers cannot make this change if any rate limit existed before restore.
+// Rebuilding resets all windows, replaces live averages with stored values,
+// loses halted averages, can latch a cleared P&L breach again and can resume
+// halted P&L on a closed position in another account.
 func (n *localNode) RestoreBackup(
 	ctx context.Context, _ MutationKey,
 	archive backup.Archive,
@@ -674,6 +684,7 @@ func (n *localNode) RestoreBackup(
 	effectiveOpts := opts
 	effectiveOpts.Scope = normalizedScope
 	effectiveOpts.OnlineCaller = &caller
+	effectiveOpts.CheckBalanceSeed = n.checkBalanceSeed
 	if n.accountMode != nil {
 		effectiveOpts.CurrentDefault = n.accountMode.Current()
 	}
@@ -1217,6 +1228,7 @@ func (n *localNode) rollbackStore(
 	// The rollback restores the prior state through the same trading checks,
 	// so it needs the caller's provider capability lookup too.
 	_, restoreErr := n.realm.RestoreBackup(ctx, rollback, backup.RestoreOptions{
+		CheckBalanceSeed:                  n.checkBalanceSeed,
 		Scope:                             scope,
 		Mode:                              backup.RestoreModeReplaceAll,
 		TradingProviderRequiresFeeAccount: tradingProviderRequiresFeeAccount,
@@ -1230,4 +1242,27 @@ func (n *localNode) rollbackStore(
 	// The prior scoped store state is restored, but the forward commit makes
 	// this a post-commit failure rather than a caller fault.
 	return internalPostCommitNodeMutationError(err)
+}
+
+// WithBalanceSeedCheck installs check for the node's forward and compensating
+// restores, overriding any caller-supplied opts.CheckBalanceSeed.
+// NewLocalNode rejects a nil check.
+//
+// Restores that write balances or change account status require the check.
+// The check runs synchronously inside the restore transaction, which holds
+// SQLite's single connection. The check must use only its arguments and
+// must never call the store or a running engine.
+// SDK refusal is a validation error. A missing or failed check is internal.
+//
+// A direct online restore changing active short-sale proceeds also
+// requires the check for every remaining active balance, even untouched
+// ones. Status changes require the check even for an empty set.
+func WithBalanceSeedCheck(check backup.BalanceSeedCheck) LocalOption {
+	return func(n *localNode) error {
+		if check == nil {
+			return errors.New("nil balance seed check")
+		}
+		n.checkBalanceSeed = check
+		return nil
+	}
 }

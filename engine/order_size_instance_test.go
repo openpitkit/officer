@@ -435,7 +435,7 @@ func newOrderSizeInstanceNode(t *testing.T) (node.Node, domain.Caller, *int) {
 		func(snap fwengine.Snapshot) (fwengine.Engine, error) {
 			builds++
 			return build(snap)
-		}, func(err error) { t.Errorf("unexpected fatal shutdown: %v", err) })
+		}, func(err error) { t.Errorf("unexpected fatal shutdown: %v", err) }, node.WithBalanceSeedCheck(CheckBalanceSeed))
 	if err != nil {
 		t.Fatal(err)
 	}

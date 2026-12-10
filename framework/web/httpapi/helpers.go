@@ -227,6 +227,7 @@ func unknownJSONPointer(raw []byte, dst any, field string) string {
 // jsonPointerFrame is one open object or array while typeErrorPointer walks
 // the tokens of a request body; current names the child being read.
 type jsonPointerFrame struct {
+	keys      []string
 	object    bool
 	expectKey bool
 	index     int
@@ -250,6 +251,22 @@ func (f *jsonPointerFrame) current() string {
 // for a value that is not found at the offset, and for a pointer beyond the
 // bounds of unknownJSONPointer.
 func typeErrorPointer(raw []byte, offset int64) string {
+	pointer, err := walkBody(raw, offset)
+	if err != nil {
+		return ""
+	}
+	return pointer
+}
+
+// CheckUniqueMembers rejects repeated object keys before the decoded
+// values can be used. The decoder merges objects even across case variants.
+func CheckUniqueMembers(raw json.RawMessage) error {
+	_, err := walkBody(raw, 0)
+	return err
+}
+
+// A positive offset locates a type error. Zero checks the entire body.
+func walkBody(raw []byte, offset int64) (string, error) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	var stack []jsonPointerFrame
@@ -266,15 +283,26 @@ func typeErrorPointer(raw []byte, offset int64) string {
 	}
 	for {
 		token, err := decoder.Token()
+		if err == io.EOF {
+			return "", nil
+		}
 		if err != nil {
-			return ""
+			return "", err
 		}
 		delim, isDelim := token.(json.Delim)
 		if len(stack) > 0 && !isDelim {
 			if top := &stack[len(stack)-1]; top.object && top.expectKey {
 				key, ok := token.(string)
 				if !ok {
-					return ""
+					return "", nil
+				}
+				if offset == 0 {
+					for _, prior := range top.keys {
+						if strings.EqualFold(prior, key) {
+							return "", domain.NewValidationError("", "duplicate_member", "repeated JSON member: "+key)
+						}
+					}
+					top.keys = append(top.keys, key)
 				}
 				top.key, top.expectKey = key, false
 				continue
@@ -282,7 +310,7 @@ func typeErrorPointer(raw []byte, offset int64) string {
 		}
 		if isDelim && (delim == ']' || delim == '}') {
 			if len(stack) == 0 {
-				return ""
+				return "", nil
 			}
 			stack = stack[:len(stack)-1]
 			valueEnded()
@@ -290,7 +318,7 @@ func typeErrorPointer(raw []byte, offset int64) string {
 		}
 		if decoder.InputOffset() == offset {
 			if len(stack) == 0 || len(stack) > maxJSONPointerDepth {
-				return ""
+				return "", nil
 			}
 			segments := make([]string, len(stack))
 			for index := range stack {
@@ -298,9 +326,9 @@ func typeErrorPointer(raw []byte, offset int64) string {
 			}
 			pointer := jsonPointerSegments(segments)
 			if len(pointer) > maxJSONPointerBytes {
-				return ""
+				return "", nil
 			}
-			return pointer
+			return pointer, nil
 		}
 		if isDelim {
 			stack = append(stack, jsonPointerFrame{object: delim == '{', expectKey: delim == '{'})

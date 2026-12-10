@@ -45,6 +45,7 @@
   "balances": {
     "sectionLabel": "余额",
     "columns": {
+      "shortProceeds": "卖空所得",
       "account": "账户",
       "asset": "资产",
       "available": "可用",
@@ -56,6 +57,7 @@
       "adjust": "调整"
     },
     "columnDescriptions": {
+      "shortProceeds": "各货币的卖空所得与可用资金分开记录。",
       "account": "可用、冻结和待入账余额所属的账户。",
       "asset": "三项余额均以此资产为单位。",
       "available": "当前可用的资产数量。",
@@ -99,6 +101,11 @@
     "assetAriaLabel": "新建调整的资产"
   },
   "panel": {
+    "proceedsCurrency": "卖空所得货币",
+    "currencyRequired": "请输入卖空所得货币。",
+    "unknown": "未知",
+    "mismatch": "返回的调整与请求不符",
+    "uncertain": "{{time}} 提交的 {{account}} / {{asset}} 调整结果未知（{{message}}）。请在重新提交前查看历史记录。",
     "open": "调整",
     "openAriaLabel": "打开 {{account}} {{asset}} 的调整面板",
     "openAriaLabelUnnamed": "打开 {{asset}} 的调整面板",

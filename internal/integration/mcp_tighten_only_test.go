@@ -57,11 +57,17 @@ var tightenOnlyClassification = map[string]tightenOnlyEntry{
 	},
 	"add_limit": {
 		reason: "The core refuses a duplicate key, a new barrier looser than the one it " +
-			"overrides, and the first order-size barrier while a rate-limit barrier " +
-			"is configured, as its engine rebuild resets every rate window " +
-			"(framework/node/local_limits.go: checkLimitWrite, guardTightenOnlyOrderSize, " +
-			"guardTightenOnlySpotFundsPnlBounds).",
-		proof: TestUpdateLimitUnrealizedAndTotalPnlBoundsOnControlPlane,
+			"overrides, a new position barrier with maxShort, as it replaces the check " +
+			"of the asset's holdings, and the first order-size barrier while a rate-limit " +
+			"barrier is configured, as its engine rebuild resets every rate window " +
+			"(framework/node/local_limits.go: checkLimitWrite, PutPositionLimit, " +
+			"guardTightenOnlyOrderSize, guardTightenOnlySpotFundsPnlBounds; " +
+			"framework/domain/limits.go: LimitPosition.NoLooserThan).",
+		proof: func(t *testing.T) {
+			t.Parallel()
+			t.Run("P&L bounds", TestUpdateLimitUnrealizedAndTotalPnlBoundsOnControlPlane)
+			t.Run("short ceiling", TestAddLimitRefusesShortCeiling)
+		},
 	},
 	"update_limit": {
 		reason: "The core requires an existing key and refuses a barrier looser than " +
@@ -75,6 +81,7 @@ var tightenOnlyClassification = map[string]tightenOnlyEntry{
 			t.Parallel()
 			t.Run("rate limit", TestUpdateLimitRateOnControlPlane)
 			t.Run("position limit", TestUpdateLimitPositionRefusesLooseningOnControlPlane)
+			t.Run("short ceiling", TestUpdateLimitShortCeiling)
 			t.Run("spot funds limit mode", TestUpdateLimitSpotFundsLimitModeRefusesLooseningOnControlPlane)
 		},
 	},
@@ -116,7 +123,7 @@ var tightenOnlyClassification = map[string]tightenOnlyEntry{
 	},
 	"apply_adjustment": {
 		reason: "An agent may only lower the balance, held or incoming of the " +
-			"account's own currency: the core refuses another asset, a raise, an " +
+			"account's own currency: the core refuses short proceeds, another asset, a raise, an " +
 			"average entry price or a realized P&L other than the stored one, an " +
 			"account or asset the adjustment would create, and an id in the trading " +
 			"runtime's namespace (framework/node/local_adjustments.go: " +
@@ -125,6 +132,7 @@ var tightenOnlyClassification = map[string]tightenOnlyEntry{
 			"AdjustmentIDOutsideTradingRuntime).",
 		proof: func(t *testing.T) {
 			t.Parallel()
+			t.Run("short proceeds", TestApplyAdjustmentRefusesShortProceeds)
 			t.Run("raising delta", TestApplyAdjustmentOnlyLowersOnControlPlane)
 			t.Run("position, average entry price and realized P&L",
 				TestApplyAdjustmentRefusesPositionAndBooksOnControlPlane)

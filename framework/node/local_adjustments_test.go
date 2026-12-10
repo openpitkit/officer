@@ -20,6 +20,8 @@ package node
 import (
 	"context"
 	"errors"
+	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -29,6 +31,7 @@ import (
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/engine"
 	"go.openpit.dev/officer/framework/store"
+	"go.openpit.dev/officer/internal/store/storetest"
 )
 
 type panicAccountAdjustmentRecordRealm struct {
@@ -46,7 +49,7 @@ func TestLocalNode_ApplyAdjustmentHonorsSuppliedExternalID(t *testing.T) {
 	t.Parallel()
 	eng := newFakeEngine()
 	eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{
-		BalanceResult: "100",
+		BalanceDelta: "100", BalanceResult: "100",
 	}
 	n, st := newTestNode(t, eng)
 	ctx := context.Background()
@@ -82,6 +85,7 @@ func TestLocalNode_ApplyAdjustmentHonorsSuppliedExternalID(t *testing.T) {
 	}
 }
 
+// An empty per-request result for a zero balance delta records nothing.
 func TestLocalNode_ApplyAdjustmentNoChangeDoesNotPersist(t *testing.T) {
 	t.Parallel()
 	eng := newFakeEngine()
@@ -139,7 +143,7 @@ func TestLocalNode_ApplyAdjustmentRefusesMissingOrUnknownType(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			eng := newFakeEngine()
-			eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{BalanceResult: "110"}
+			eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{BalanceDelta: "100", BalanceResult: "100"}
 			n, st := newTestNode(t, eng)
 			ctx := context.Background()
 
@@ -197,7 +201,7 @@ func TestLocalNode_ApplyAdjustmentRefusesMissingOrUnknownType(t *testing.T) {
 func TestLocalNode_ApplyAdjustmentAuditCarriesTypeAndSuppliedID(t *testing.T) {
 	t.Parallel()
 	eng := newFakeEngine()
-	eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{BalanceResult: "-1"}
+	eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{BalanceDelta: "-1", BalanceResult: "-1"}
 	n, st := newTestNode(t, eng)
 	ctx := context.Background()
 	seedTestAccount(t, st, "acc-1")
@@ -211,6 +215,7 @@ func TestLocalNode_ApplyAdjustmentAuditCarriesTypeAndSuppliedID(t *testing.T) {
 		}, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("ApplyAdjustment(venue fee): %v", err)
 	}
+	eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{BalanceDelta: "5", BalanceResult: "4"}
 	if _, err := n.ApplyAdjustment(ctx, NewMutationKey(), "acc-1", domain.ExternalID(""),
 		domain.AdjustmentRequest{
 			Type:    domain.AdjustmentTypeDeposit,
@@ -270,8 +275,7 @@ func TestLocalNode_ApplyAdjustmentDoesNotInventRealizedPnl(t *testing.T) {
 	t.Parallel()
 	eng := newFakeEngine()
 	eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{
-		BalanceResult: "1", AverageEntryPrice: "99",
-		RealizedPnlHaltReason: domain.PnlHaltReasonMissingInitialPnl,
+		BalanceDelta: "1", BalanceResult: "1", AverageEntryPrice: "99",
 	}
 	n, st := newTestNode(t, eng)
 	ctx := context.Background()
@@ -293,8 +297,8 @@ func TestLocalNode_ApplyAdjustmentDoesNotInventRealizedPnl(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("GetBalance: ok=%v err=%v", ok, err)
 	}
-	if stored.RealizedPnlHaltReason != domain.PnlHaltReasonMissingInitialPnl {
-		t.Fatalf("stored halt = %q, want missing_initial_pnl", stored.RealizedPnlHaltReason)
+	if stored.RealizedPnlHaltReason != "" {
+		t.Fatalf("stored halt = %q, want unset", stored.RealizedPnlHaltReason)
 	}
 	if stored.RealizedPnl != "" {
 		t.Fatalf("stored realized pnl = %q, want unset", stored.RealizedPnl)
@@ -303,78 +307,18 @@ func TestLocalNode_ApplyAdjustmentDoesNotInventRealizedPnl(t *testing.T) {
 
 func TestLocalNode_AdjustedBalanceKeepsRealizedPnlState(t *testing.T) {
 	t.Parallel()
-	tests := []struct {
-		name       string
-		previous   *domain.Balance
-		outcome    domain.AdjustmentOutcomeAccepted
-		wantPnl    string
-		wantReason domain.PnlHaltReason
-	}{
-		{
-			name:    "new balance keeps pnl unset",
-			outcome: domain.AdjustmentOutcomeAccepted{BalanceResult: "1"},
-		},
-		{
-			name: "explicit zero is authoritative",
-			outcome: domain.AdjustmentOutcomeAccepted{
-				BalanceResult: "1", RealizedPnlResult: "0",
-			},
-			wantPnl: "0",
-		},
-		{
-			name: "omission preserves numeric pnl",
-			previous: &domain.Balance{
-				Available: "1", RealizedPnl: "7.5",
-			},
-			outcome: domain.AdjustmentOutcomeAccepted{BalanceResult: "2"},
-			wantPnl: "7.5",
-		},
-		{
-			name: "omission preserves pnl halt",
-			previous: &domain.Balance{
-				Available:             "1",
-				RealizedPnlHaltReason: domain.PnlHaltReasonMissingFx,
-			},
-			outcome:    domain.AdjustmentOutcomeAccepted{BalanceResult: "2"},
-			wantReason: domain.PnlHaltReasonMissingFx,
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			t.Parallel()
-			eng := newFakeEngine()
-			n, st := newTestNode(t, eng)
-			ctx := context.Background()
-			seedTestAccount(t, st, "acc-1")
-			if test.previous != nil {
-				previous := *test.previous
-				previous.Account = "acc-1"
-				previous.Asset = "USD"
-				if err := st.UpsertBalance(ctx, previous); err != nil {
-					t.Fatalf("UpsertBalance: %v", err)
-				}
-			}
-
-			balance, err := n.adjustedBalance(ctx, "acc-1", "USD", test.outcome)
-			if err != nil {
-				t.Fatalf("adjustedBalance: %v", err)
-			}
-			if balance.RealizedPnl != test.wantPnl ||
-				balance.RealizedPnlHaltReason != test.wantReason {
-				t.Fatalf(
-					"realized pnl state = %q/%q, want %q/%q",
-					balance.RealizedPnl,
-					balance.RealizedPnlHaltReason,
-					test.wantPnl,
-					test.wantReason,
-				)
-			}
-		})
-	}
+	storetest.CheckAdjustmentPnl(t, func(t *testing.T) store.RealmStore {
+		r := newMemoryStore("node.db").realm
+		seedTestAccount(t, r, "acc-1")
+		createCurrencyAssets(t, r, "AAPL")
+		if _, ok, err := r.GetAsset(t.Context(), "AAPL"); err != nil || !ok {
+			t.Fatalf("AAPL asset: ok=%v err=%v", ok, err)
+		}
+		return r
+	})
 }
 
 // balanceReadChainProbeRealm records balance reads during adjustment processing.
-// The read happens exactly once in the chain's Begin step.
 type balanceReadChainProbeRealm struct {
 	store.RealmStore
 	reads int
@@ -393,8 +337,7 @@ func TestLocalNode_ApplyAdjustmentDoesNotReplayStoredRealizedPnl(t *testing.T) {
 	t.Parallel()
 	eng := newFakeEngine()
 	eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{
-		BalanceResult: "1", AverageEntryPrice: "101",
-		RealizedPnlHaltReason: domain.PnlHaltReasonMissingInitialPnl,
+		BalanceDelta: "0", BalanceResult: "1", AverageEntryPrice: "101",
 	}
 	var probe *balanceReadChainProbeRealm
 	st := newRealmWrapStore(newMemoryStore("node.db"), func(r store.RealmStore) store.RealmStore {
@@ -427,11 +370,8 @@ func TestLocalNode_ApplyAdjustmentDoesNotReplayStoredRealizedPnl(t *testing.T) {
 		t.Fatalf("ApplyAdjustment: %v", err)
 	}
 
-	if probe.reads == 0 {
-		t.Fatal("no balance read recorded for adjustment persistence")
-	}
-	if probe.reads != 1 {
-		t.Fatalf("balance reads = %d, want 1", probe.reads)
+	if probe.reads != 0 {
+		t.Fatalf("balance reads = %d, want 0", probe.reads)
 	}
 	if len(eng.adjustmentCalls) != 1 || eng.adjustmentCalls[0].req.RealizedPnl != "" {
 		t.Fatalf("engine adjustment calls = %+v, want caller's empty realized PnL",
@@ -458,8 +398,18 @@ func TestLocalNode_ApplyAdjustmentDoesNotReplayStoredRealizedPnl(t *testing.T) {
 			records[0].Request.AverageEntryPrice)
 	}
 	if records[0].Accepted == nil ||
-		records[0].Accepted.RealizedPnlHaltReason != domain.PnlHaltReasonMissingInitialPnl {
-		t.Fatalf("accepted outcome = %+v, want SDK missing_initial_pnl halt", records[0].Accepted)
+		records[0].Accepted.RealizedPnlHaltReason != "" || records[0].Accepted.RealizedPnlResult != "" {
+		t.Fatalf("accepted outcome = %+v, want no realized P&L change", records[0].Accepted)
+	}
+	eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{AverageEntryPrice: "102"}
+	_, err = n.ApplyAdjustment(ctx, NewMutationKey(), "acc-1", "", domain.AdjustmentRequest{
+		Type: domain.AdjustmentTypeCorrection, Asset: "USD", AverageEntryPrice: "102",
+	}, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
+	if err != nil || probe.reads != 1 {
+		t.Fatalf("average-only reads = %d, want 1, err = %v", probe.reads, err)
+	}
+	if b, ok, err := probe.RealmStore.GetBalance(ctx, "acc-1", "USD"); err != nil || !ok || b.AverageEntryPrice != "102" {
+		t.Fatalf("average-only balance = %+v, want average 102, ok=%v err=%v", b, ok, err)
 	}
 }
 
@@ -467,7 +417,7 @@ func TestLocalNode_SetBalanceRealizedPnlPersistsAdjustmentRecord(t *testing.T) {
 	t.Parallel()
 	eng := newFakeEngine()
 	eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{
-		RealizedPnlDelta:  "-12.5",
+		RealizedPnlDelta:  "-12.50",
 		RealizedPnlResult: "-12.50",
 	}
 	n, st := newTestNode(t, eng)
@@ -504,8 +454,8 @@ func TestLocalNode_SetBalanceRealizedPnlPersistsAdjustmentRecord(t *testing.T) {
 	}
 	// The recorded values are the engine outcome, without Officer recomputing it.
 	if records[0].Accepted.RealizedPnlResult != "-12.50" ||
-		records[0].Accepted.RealizedPnlDelta != "-12.5" {
-		t.Fatalf("accepted outcome = %+v, want result -12.50 delta -12.5",
+		records[0].Accepted.RealizedPnlDelta != "-12.50" {
+		t.Fatalf("accepted outcome = %+v, want result -12.50 delta -12.50",
 			records[0].Accepted)
 	}
 	stored, ok, err := st.GetBalance(ctx, "acc-1", "USD")
@@ -562,7 +512,7 @@ func TestLocalNode_SetBalanceRealizedPnlClearsOnlyPositionHalt(t *testing.T) {
 	t.Parallel()
 	eng := newFakeEngine()
 	eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{
-		RealizedPnlDelta:  "6",
+		RealizedPnlDelta:  "5",
 		RealizedPnlResult: "5",
 	}
 	n, st := newTestNode(t, eng)
@@ -576,7 +526,6 @@ func TestLocalNode_SetBalanceRealizedPnlClearsOnlyPositionHalt(t *testing.T) {
 	if err := st.UpsertBalance(ctx, domain.Balance{
 		Account:               "acc-1",
 		Asset:                 "USD",
-		RealizedPnl:           "-1",
 		RealizedPnlHaltReason: domain.PnlHaltReasonMissingCostBasis,
 	}); err != nil {
 		t.Fatalf("UpsertBalance: %v", err)
@@ -597,6 +546,10 @@ func TestLocalNode_SetBalanceRealizedPnlClearsOnlyPositionHalt(t *testing.T) {
 			"balance halt = %q, want cleared",
 			balance.RealizedPnlHaltReason,
 		)
+	}
+	stored, ok, err := st.GetBalance(ctx, "acc-1", "USD")
+	if err != nil || !ok || stored.RealizedPnl != "5" || stored.RealizedPnlHaltReason != "" {
+		t.Fatalf("stored position P&L = %q/%q ok=%v err=%v, want 5 without halt", stored.RealizedPnl, stored.RealizedPnlHaltReason, ok, err)
 	}
 	account, ok, err := st.GetAccount(ctx, "acc-1")
 	if err != nil || !ok {
@@ -625,6 +578,7 @@ func TestLocalNode_RealizedPnlPersistenceUsesOneWriterPerRequest(t *testing.T) {
 
 	eng := newFakeEngine()
 	eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{
+		BalanceDelta:      "10",
 		BalanceResult:     "10",
 		RealizedPnlDelta:  "99",
 		RealizedPnlResult: "99",
@@ -635,10 +589,11 @@ func TestLocalNode_RealizedPnlPersistenceUsesOneWriterPerRequest(t *testing.T) {
 
 	rec, err := n.ApplyAdjustment(ctx, NewMutationKey(), "acc-1", domain.ExternalID(""),
 		domain.AdjustmentRequest{
-			Type:        domain.AdjustmentTypeCorrection,
-			Asset:       "USD",
-			RealizedPnl: "-12.50",
-			Balance:     &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "10"},
+			Type:              domain.AdjustmentTypeCorrection,
+			Asset:             "USD",
+			RealizedPnl:       "099",
+			AverageEntryPrice: "088",
+			Balance:           &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "10"},
 		}, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	if err != nil {
 		t.Fatalf("ApplyAdjustment: %v", err)
@@ -654,8 +609,8 @@ func TestLocalNode_RealizedPnlPersistenceUsesOneWriterPerRequest(t *testing.T) {
 		t.Fatalf("recorded persistence calls = %d, want 1", len(probe.records))
 	}
 	combined := probe.records[0]
-	if combined.UpsertBalance == nil || combined.UpsertBalance.RealizedPnl != "99" {
-		t.Fatalf("combined adjustment upsert = %+v, want engine realized_pnl 99", combined.UpsertBalance)
+	if combined.Adjustment.Accepted == nil || combined.Adjustment.Accepted.RealizedPnlResult != "99" {
+		t.Fatalf("combined adjustment upsert = %+v, want engine realized_pnl 99", combined.Adjustment.Accepted)
 	}
 	stored, ok, err := n.realm.GetBalance(ctx, "acc-1", "USD")
 	if err != nil {
@@ -704,57 +659,15 @@ func TestLocalNode_RealizedPnlPersistenceUsesOneWriterPerRequest(t *testing.T) {
 	if len(probe.records) != 3 {
 		t.Fatalf("recorded persistence calls = %d, want combined/create/delete", len(probe.records))
 	}
-	if probe.records[1].UpsertBalance == nil || probe.records[1].UpsertBalance.RealizedPnl != "5.25" {
-		t.Fatalf("realized-only create persistence = %+v, want engine balance snapshot", probe.records[1])
+	if probe.records[1].Adjustment.Accepted == nil || probe.records[1].Adjustment.Accepted.RealizedPnlResult != "5.25" {
+		t.Fatalf("realized-only create persistence = %+v, want accepted realized P&L result 5.25", probe.records[1])
 	}
-	if probe.records[2].DeleteBalance == nil || probe.records[2].UpsertBalance != nil {
+	if probe.records[2].Adjustment.Accepted == nil || probe.records[2].Adjustment.Accepted.RealizedPnlResult != "0" {
 		t.Fatalf("realized-only delete persistence = %+v, want engine-driven delete", probe.records[2])
 	}
 }
 
-func TestBalanceIsEmptyRequiresEveryEconomicValueToBeZero(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name    string
-		balance domain.Balance
-		want    bool
-	}{
-		{name: "unset", balance: domain.Balance{}, want: true},
-		{name: "exact zero pnl", balance: domain.Balance{RealizedPnl: "0"}, want: true},
-		{name: "halt without economic values", balance: domain.Balance{
-			RealizedPnlHaltReason: domain.PnlHaltReasonMissingFx,
-		}, want: true},
-		{name: "historical pnl under halt", balance: domain.Balance{
-			RealizedPnl: "2", RealizedPnlHaltReason: domain.PnlHaltReasonMissingFx,
-		}, want: true},
-		{name: "available", balance: domain.Balance{Available: "1"}},
-		{name: "held", balance: domain.Balance{Held: "-1"}},
-		{name: "incoming", balance: domain.Balance{Incoming: "0.1"}},
-		{name: "realized pnl", balance: domain.Balance{RealizedPnl: "-0.1"}},
-		{
-			name: "halt does not hide available",
-			balance: domain.Balance{
-				Available:             "1",
-				RealizedPnlHaltReason: domain.PnlHaltReasonMissingFx,
-			},
-		},
-		{
-			name:    "average entry price",
-			balance: domain.Balance{AverageEntryPrice: "10"},
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			t.Parallel()
-			if got := balanceIsEmpty(test.balance); got != test.want {
-				t.Fatalf("balanceIsEmpty(%+v) = %v, want %v", test.balance, got, test.want)
-			}
-		})
-	}
-}
-
-// TestLocalNode_ApplyAdjustmentNoEngineChangePersistsNothing asserts that an
-// absent engine outcome is authoritative even when the request carried PnL.
+// An empty per-request result records nothing even with requested realized P&L.
 func TestLocalNode_ApplyAdjustmentNoEngineChangePersistsNothing(t *testing.T) {
 	t.Parallel()
 	var probe *accountAdjustmentRecordProbeRealm
@@ -787,8 +700,7 @@ func TestLocalNode_ApplyAdjustmentNoEngineChangePersistsNothing(t *testing.T) {
 		t.Fatalf("no-outcome adjustment persisted %+v, want nothing", probe.records)
 	}
 
-	// A pure no-op (engine nets no change, no realized P&L) still returns
-	// ErrNoChange and records nothing further.
+	// The same empty result without requested realized P&L also records nothing.
 	before := len(probe.records)
 	_, err = n.ApplyAdjustment(ctx, NewMutationKey(), "acc-1", domain.ExternalID(""),
 		domain.AdjustmentRequest{
@@ -802,6 +714,188 @@ func TestLocalNode_ApplyAdjustmentNoEngineChangePersistsNothing(t *testing.T) {
 	if len(probe.records) != before {
 		t.Fatalf("pure no-op recorded %d extra persistence calls, want 0",
 			len(probe.records)-before)
+	}
+}
+
+type deleteCurrencyRealm struct {
+	store.RealmStore
+	afterRead func()
+}
+
+func (r *deleteCurrencyRealm) GetAsset(ctx context.Context, code string) (domain.Asset, bool, error) {
+	a, ok, err := r.RealmStore.GetAsset(ctx, code)
+	if code == "EUR" && r.afterRead != nil {
+		f := r.afterRead
+		r.afterRead = nil
+		f()
+	}
+	return a, ok, err
+}
+
+func TestAdjustmentDeletedCurrency(t *testing.T) {
+	ctx := t.Context()
+	eng := newFakeEngine()
+	n, st := newTestNode(t, eng)
+	n.realm = &deleteCurrencyRealm{RealmStore: st, afterRead: func() {
+		if err := n.DeleteAsset(ctx, NewMutationKey(), "EUR", false, testCaller); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	_, err := n.ApplyAdjustment(ctx, NewMutationKey(), "desk", "", domain.AdjustmentRequest{Type: domain.AdjustmentTypeCorrection, Asset: "NEW", ShortProceeds: &domain.ShortProceedsAdjustment{Currency: "EUR", Amount: domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "1"}}}, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
+	if !errors.Is(err, domain.ErrAssetMissing) || !strings.Contains(err.Error(), "EUR") || len(eng.adjustmentCalls) != 0 {
+		t.Fatalf("deleted currency: %v calls %v", err, eng.adjustmentCalls)
+	}
+	if _, ok, err := st.GetAsset(ctx, "NEW"); err != nil || !ok {
+		t.Fatalf("base asset %v %v", ok, err)
+	}
+	if _, ok, err := st.GetAccount(ctx, "desk"); err != nil || !ok {
+		t.Fatalf("account %v %v", ok, err)
+	}
+	if rows, err := st.ListAdjustments(ctx, "desk", "", 10); err != nil || len(rows) != 0 {
+		t.Fatalf("history %v %v", rows, err)
+	}
+	audit, err := st.ListAudit(ctx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var account, asset bool
+	for _, row := range audit {
+		if row.Action == domain.AuditActionAdjustment {
+			t.Fatal("adjustment audited")
+		}
+		if row.Action == domain.AuditActionCreateAsset && row.Asset == "NEW" {
+			asset = true
+		}
+		if row.Action == domain.AuditActionCreateAccount && row.Account == "desk" {
+			account = true
+		}
+	}
+	if !account || !asset {
+		t.Fatalf("missing registration audit: %+v", audit)
+	}
+}
+
+func TestAdjustmentProceedsLane(t *testing.T) {
+	for _, kind := range []string{"alias", "zero", "omitted", "mixed", "no entry", "average absolute", "average delta"} {
+		t.Run(kind, func(t *testing.T) {
+			ctx := t.Context()
+			eng := newFakeEngine()
+			var fatal error
+			st := newMemoryStore("node.db")
+			if err := st.Migrate(ctx); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = st.Close() })
+			n := newTestNodeWithStore(t, st, eng, func(err error) { fatal = err })
+			seedTestAccount(t, n.realm, "desk")
+			req := domain.AdjustmentRequest{Type: domain.AdjustmentTypeCorrection, Asset: "AAPL", ShortProceeds: &domain.ShortProceedsAdjustment{Currency: "USD", Amount: domain.AdjustmentAmount{Mode: domain.AdjustmentModeDelta, Value: "0"}}}
+			eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{}
+			if !strings.HasPrefix(kind, "average") {
+				storetest.PutProceeds(t, n.realm, "desk", domain.Balance{Available: "-2"})
+			}
+			switch kind {
+			case "alias":
+				eng.resolverMu.Lock()
+				eng.assetResolverIDs["USD"] = eng.assetResolverIDs["AAPL"]
+				eng.resolverMu.Unlock()
+			case "zero":
+				eng.adjustmentAccepted.ShortProceeds = []domain.ShortProceedsOutcome{{Currency: "USD", Delta: "0", Absolute: "7"}}
+			case "mixed":
+				req.Balance = &domain.AdjustmentAmount{Mode: domain.AdjustmentModeDelta, Value: "0"}
+				eng.adjustmentAccepted.BalanceDelta = "0"
+				eng.adjustmentAccepted.BalanceResult = "-2"
+			case "no entry":
+				eng.adjustmentBatchResults = []engine.AdjustmentResult{}
+			case "average absolute", "average delta":
+				req.AverageEntryPrice = "5"
+				eng.adjustmentAccepted.ShortProceeds = []domain.ShortProceedsOutcome{{Currency: "USD", Delta: "0", Absolute: "0"}}
+				if kind == "average absolute" {
+					req.ShortProceeds.Amount.Mode = domain.AdjustmentModeAbsolute
+				}
+			}
+			want := *eng.adjustmentAccepted
+			want.ShortProceeds = slices.Clone(want.ShortProceeds)
+			before, err := n.realm.ListAudit(ctx, 20)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec, err := n.ApplyAdjustment(ctx, NewMutationKey(), "desk", "", req, domain.MissingAccountReject, testCaller, domain.MissingAssetReject)
+			switch kind {
+			case "alias":
+				if !errors.Is(err, domain.ErrInvalid) || len(eng.adjustmentCalls) != 0 {
+					t.Fatalf("resolved alias: %v calls %v", err, eng.adjustmentCalls)
+				}
+				if rows, e := n.realm.ListAdjustments(ctx, "desk", "", 10); e != nil || len(rows) != 0 {
+					t.Fatalf("history %v %v", rows, e)
+				}
+				if rows, e := n.realm.ListAudit(ctx, 20); e != nil || !reflect.DeepEqual(before, rows) {
+					t.Fatalf("audit changed %v %v", rows, e)
+				}
+			case "no entry":
+				if err == nil || fatal == nil || !strings.Contains(err.Error(), "adjustment result count 0") {
+					t.Fatalf("missing outcome: %v fatal %v", err, fatal)
+				}
+			default:
+				if err != nil || rec.Accepted == nil || !reflect.DeepEqual(rec.Accepted, &want) {
+					t.Fatalf("accepted proceeds: got %+v want %+v: %v", rec.Accepted, want, err)
+				}
+			}
+			if !strings.HasPrefix(kind, "average") {
+				b := storetest.CheckProceeds(t, n.realm, "desk", storetest.ProceedsPair())
+				if b.Available != "-2" {
+					t.Fatalf("available %s", b.Available)
+				}
+			}
+		})
+	}
+}
+
+func TestLocalNode_ApplyAdjustmentBoundsResultCount(t *testing.T) {
+	delta := &domain.AdjustmentAmount{Mode: domain.AdjustmentModeDelta, Value: "1"}
+	for _, tc := range []struct {
+		name         string
+		kind         domain.AdjustmentType
+		count        int
+		bounds       *domain.AdjustmentBounds
+		balance      *domain.AdjustmentAmount
+		wantNoChange bool
+	}{
+		{name: "empty", kind: domain.AdjustmentTypeCorrection, wantNoChange: true},
+		{name: "bounds", kind: domain.AdjustmentTypeCorrection, bounds: &domain.AdjustmentBounds{Lower: "0"}, wantNoChange: true},
+		{name: "bounds/2", kind: domain.AdjustmentTypeCorrection, bounds: &domain.AdjustmentBounds{Lower: "0"}, count: 2, wantNoChange: false},
+		{name: "mixed", kind: domain.AdjustmentTypeCorrection, bounds: &domain.AdjustmentBounds{Lower: "0"}, balance: delta, wantNoChange: false},
+		{name: "deposit/0", kind: domain.AdjustmentTypeDeposit, balance: delta, wantNoChange: false},
+		{name: "deposit/2", kind: domain.AdjustmentTypeDeposit, balance: delta, count: 2, wantNoChange: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			eng := newFakeEngine()
+			eng.adjustmentBatchResults = make([]engine.AdjustmentResult, tc.count)
+			st := newMemoryStore("node.db")
+			if err := st.Migrate(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = st.Close() })
+			var fatal error
+			n := newTestNodeWithStore(t, st, eng, func(err error) { fatal = err })
+			seedTestAccount(t, n.realm, "acc-1")
+			req := domain.AdjustmentRequest{
+				Type: tc.kind, Asset: "USD",
+				BalanceBounds: tc.bounds, Balance: tc.balance,
+			}
+			_, err := n.ApplyAdjustment(t.Context(), NewMutationKey(), "acc-1", "", req,
+				domain.MissingAccountReject, testCaller, domain.MissingAssetCreate)
+			if tc.wantNoChange {
+				if !errors.Is(err, domain.ErrNoChange) || fatal != nil {
+					t.Fatalf("no values: error %v, fatal %v, want ErrNoChange without fatal", err, fatal)
+				}
+				return
+			}
+			want := fmt.Sprintf("adjustment result count %d, want 1", tc.count)
+			if err == nil || errors.Is(err, domain.ErrNoChange) || !strings.Contains(err.Error(), want) ||
+				fatal == nil || !strings.Contains(fatal.Error(), want) {
+				t.Fatalf("wrong result count: error %v, fatal %v, want %q", err, fatal, want)
+			}
+		})
 	}
 }
 
@@ -929,7 +1023,7 @@ func TestLocalNode_ApplyAdjustmentRecoveredPersistencePanicFatals(t *testing.T) 
 func TestLocalNode_ApplyAdjustmentGeneratesExternalIDWhenAbsent(t *testing.T) {
 	t.Parallel()
 	eng := newFakeEngine()
-	eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{BalanceResult: "100"}
+	eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{BalanceDelta: "100", BalanceResult: "100"}
 	n, st := newTestNode(t, eng)
 	ctx := context.Background()
 	seedTestAccount(t, st, "acc-1")
@@ -1011,7 +1105,7 @@ func TestLocalNode_ApplyAdjustmentAutoCreatesUnknownAccount(t *testing.T) {
 	// Enforce the resolver so an adjustment to an unknown account would error
 	// unless the auto-create publishes the account before the lane starts.
 	eng.enforceResolver = true
-	eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{BalanceResult: "100"}
+	eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{BalanceDelta: "100", BalanceResult: "100"}
 	n, st := newTestNode(t, eng)
 	ctx := context.Background()
 
@@ -1140,7 +1234,7 @@ func TestLocalNode_ApplyAdjustmentRejectsMalformedAccountID(t *testing.T) {
 func TestLocalNode_ApplyAdjustmentAutoCreatesUnknownAsset(t *testing.T) {
 	t.Parallel()
 	eng := newFakeEngine()
-	eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{BalanceResult: "100"}
+	eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{BalanceDelta: "100", BalanceResult: "100"}
 	n, st := newTestNode(t, eng)
 	ctx := context.Background()
 	seedTestAccount(t, st, "acc-1")
@@ -1259,12 +1353,12 @@ func TestLocalNode_ApplyAdjustmentRejectsMalformedAsset(t *testing.T) {
 	}
 }
 
-// TestLocalNode_ApplyAdjustmentPersistsEngineRealizedPnl checks that Officer
-// never replaces the engine outcome with the requested value.
-func TestLocalNode_ApplyAdjustmentPersistsEngineRealizedPnl(t *testing.T) {
+// The synthetic delta makes accumulation yield 97 instead of the reported 99.
+func TestLocalNode_ApplyAdjustmentPersistsEngineRealizedPnlSyntheticDelta(t *testing.T) {
 	t.Parallel()
 	eng := newFakeEngine()
 	eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{
+		BalanceDelta:      "5",
 		BalanceResult:     "10",
 		RealizedPnlDelta:  "99",
 		RealizedPnlResult: "99",
@@ -1283,8 +1377,8 @@ func TestLocalNode_ApplyAdjustmentPersistsEngineRealizedPnl(t *testing.T) {
 		domain.AdjustmentRequest{
 			Type:              domain.AdjustmentTypeCorrection,
 			Asset:             "USD",
-			AverageEntryPrice: "77",
-			RealizedPnl:       "-12.5",
+			AverageEntryPrice: "088",
+			RealizedPnl:       "099",
 			Balance:           &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "10"},
 		}, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	if err != nil {
@@ -1312,13 +1406,14 @@ func TestLocalNode_ApplyAdjustmentPersistsEngineRealizedPnl(t *testing.T) {
 }
 
 // TestLocalNode_ApplyAdjustmentPersistsEngineRealizedPnlAbsolute checks that
-// Officer stores the engine absolute instead of accumulating its delta.
+// Officer persists the engine absolute and records its signed delta.
 func TestLocalNode_ApplyAdjustmentPersistsEngineRealizedPnlAbsolute(t *testing.T) {
 	t.Parallel()
 	eng := newFakeEngine()
 	eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{
+		BalanceDelta:      "5",
 		BalanceResult:     "10",
-		RealizedPnlDelta:  "3",
+		RealizedPnlDelta:  "92",
 		RealizedPnlResult: "99",
 	}
 	n, st := newTestNode(t, eng)
@@ -1332,9 +1427,10 @@ func TestLocalNode_ApplyAdjustmentPersistsEngineRealizedPnlAbsolute(t *testing.T
 
 	rec, err := n.ApplyAdjustment(ctx, NewMutationKey(), "acc-1", domain.ExternalID(""),
 		domain.AdjustmentRequest{
-			Type:    domain.AdjustmentTypeCorrection,
-			Asset:   "USD",
-			Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "10"},
+			Type:        domain.AdjustmentTypeCorrection,
+			Asset:       "USD",
+			Balance:     &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "10"},
+			RealizedPnl: "099",
 		}, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	if err != nil {
 		t.Fatalf("ApplyAdjustment: %v", err)
@@ -1346,8 +1442,8 @@ func TestLocalNode_ApplyAdjustmentPersistsEngineRealizedPnlAbsolute(t *testing.T
 		t.Fatalf("realized pnl result = %q, want engine 99",
 			rec.Accepted.RealizedPnlResult)
 	}
-	if rec.Accepted.RealizedPnlDelta != "3" {
-		t.Fatalf("realized pnl delta = %q, want engine delta 3", rec.Accepted.RealizedPnlDelta)
+	if rec.Accepted.RealizedPnlDelta != "92" {
+		t.Fatalf("realized pnl delta = %q, want engine delta 92", rec.Accepted.RealizedPnlDelta)
 	}
 	stored, ok, err := st.GetBalance(ctx, "acc-1", "USD")
 	if err != nil || !ok {
@@ -1399,7 +1495,7 @@ func TestLocalNode_ApplyAdjustmentMirrorsEngineAccountBlock(t *testing.T) {
 	t.Parallel()
 	eng := newFakeEngine()
 	eng.adjustmentBatchResults = []engine.AdjustmentResult{{
-		Accepted: &domain.AdjustmentOutcomeAccepted{RealizedPnlResult: "-500"},
+		Accepted: &domain.AdjustmentOutcomeAccepted{RealizedPnlDelta: "-500", RealizedPnlResult: "-500"},
 		AccountBlocks: []domain.AccountBlock{{
 			Account: "acc-1",
 			Policy:  domain.PolicySpotFundsPnlBoundsKillSwitch,
@@ -1480,7 +1576,7 @@ func TestLocalNode_ApplyAdjustmentMirrorsBlockWithoutOutcome(t *testing.T) {
 func TestLocalNode_ApplyAdjustmentWithoutBlocksLeavesBlockState(t *testing.T) {
 	t.Parallel()
 	eng := newFakeEngine()
-	eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{BalanceResult: "100"}
+	eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{BalanceDelta: "100", BalanceResult: "100"}
 	n, st := newTestNode(t, eng)
 	ctx := context.Background()
 	seedTestAccount(t, st, "acc-1")
@@ -1509,5 +1605,23 @@ func TestLocalNode_ApplyAdjustmentWithoutBlocksLeavesBlockState(t *testing.T) {
 	}
 	if len(rows) != 0 {
 		t.Fatalf("block audit rows = %+v, want none", rows)
+	}
+}
+
+func TestFakeAdjustmentValidatesOutcome(t *testing.T) {
+	eng := newFakeEngine()
+	req := domain.AdjustmentRequest{Asset: "USD", Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "1"}}
+	for _, tc := range []struct {
+		got  domain.AdjustmentOutcomeAccepted
+		want string
+	}{
+		{domain.AdjustmentOutcomeAccepted{BalanceResult: "1"}, "balance result and delta"},
+		{domain.AdjustmentOutcomeAccepted{}, "balance outcome presence"},
+	} {
+		eng.adjustmentAccepted = &tc.got
+		_, _, err := eng.materializeFakeAccountAdjustmentBatch("desk", []domain.AdjustmentRequest{req})
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("fake adjustment: %v, want %s", err, tc.want)
+		}
 	}
 }

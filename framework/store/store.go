@@ -114,19 +114,11 @@ type EventAttestor func(
 	ctx context.Context, event domain.OrderEvent,
 ) (domain.EventAttestation, bool, error)
 
-// BalanceKey addresses one balance snapshot by account and asset.
-type BalanceKey struct {
-	Account domain.AccountID
-	Asset   string
-}
-
-// AccountAdjustmentPersistence is the atomic persistence command for one
-// engine-applied account adjustment.
+// AccountAdjustmentPersistence records exactly one accepted or rejected
+// outcome. Only an acceptance changes balances, as in RecordAccountAdjustment.
 type AccountAdjustmentPersistence struct {
-	UpsertBalance *domain.Balance
-	DeleteBalance *BalanceKey
-	Adjustment    domain.AccountAdjustmentRecord
-	Audit         AuditEntry
+	Adjustment domain.AccountAdjustmentRecord
+	Audit      AuditEntry
 }
 
 // TextMatcher is a parsed user text pattern. Fragments are literal text
@@ -1454,7 +1446,7 @@ type TradingJournal interface {
 
 	// RecordOrderSettlement persists one fill/settlement atomically in a single
 	// transaction: the optional execution-report identity and all of its event
-	// links, per-asset engine balance snapshots, the optional trade, the
+	// links, per-asset engine results, the optional trade, the
 	// engine-applied account blocks, the optional
 	// lock rewrite, the fill event(s),
 	// and the order status advance commit or roll back together. When AllowedFrom
@@ -1462,6 +1454,9 @@ type TradingJournal interface {
 	// yields domain.ErrConflict with nothing written; otherwise a missing order
 	// yields domain.ErrNotFound. The block-audit row is NOT part of this tx;
 	// callers write it separately after a successful commit.
+	// Apply the operation results as for RecordAccountAdjustment. Reject a
+	// repeated (asset, currency) across all entries before writing any balance.
+	// Unlike adjustments, executions clear the average on a flat balance.
 	RecordOrderSettlement(
 		ctx context.Context, st domain.OrderSettlement,
 	) (domain.ExternalID, error)
@@ -1810,16 +1805,21 @@ type RealmStore interface {
 	// (account, asset) the balance names. An unknown account or asset code is an
 	// error wrapping domain.ErrInvalid. AccountCurrency is read-only and derived
 	// from account settings when the balance is read.
+	// Replace all proceeds, clearing omitted currencies. Each currency must
+	// be nonempty, known and unique, with a positive engine decimal amount.
+	// Keep even a zero balance.
 	UpsertBalance(ctx context.Context, balance domain.Balance) error
 
 	// GetBalance returns the balance for (account, asset). The bool is false when
-	// no row exists.
+	// no row exists. Read proceeds in currency order in the same snapshot.
 	GetBalance(
 		ctx context.Context, account domain.AccountID, asset string,
 	) (domain.Balance, bool, error)
 
 	// ListBalances returns balance rows matching the non-empty filter fields. An
 	// empty account and asset returns every balance.
+	// Read proceeds in currency order in the same snapshot, including
+	// archived accounts. An unreadable stored amount or currency is an error.
 	ListBalances(
 		ctx context.Context, account domain.AccountID, asset string,
 	) ([]domain.Balance, error)
@@ -1835,11 +1835,12 @@ type RealmStore interface {
 	// ListBalanceRows returns balances matching filter, with total count before
 	// paging. It returns filter validation errors, including a denominated range
 	// whose bounds do not name a currency.
+	// Count, page and proceeds (ordered by currency) share one snapshot.
 	ListBalanceRows(
 		ctx context.Context, filter BalanceListFilter,
 	) (BalanceListPage, error)
 
-	// DeleteBalance removes the balance for (account, asset). Returns
+	// DeleteBalance removes the balance and all its proceeds. Returns
 	// domain.ErrNotFound when absent.
 	DeleteBalance(ctx context.Context, account domain.AccountID, asset string) error
 
@@ -1877,11 +1878,16 @@ type RealmStore interface {
 	PutOrderSizeLimit(ctx context.Context, limit domain.LimitOrderSize) error
 
 	// ListPositionLimits returns every position barrier, optionally narrowed to
-	// the given account.
+	// the given account. An unset ceiling is stored as NULL and read as "";
+	// a stored barrier carries at least one ceiling, and an empty stored text or
+	// a ceiling domain.LimitPosition.Validate refuses is an internal error.
 	ListPositionLimits(ctx context.Context, account domain.AccountID) ([]domain.LimitPosition, error)
 
-	// PutPositionLimit upserts a position barrier keyed by (account, asset).
-	// Unknown account or asset codes are an error wrapping domain.ErrInvalid.
+	// PutPositionLimit replaces the whole position barrier keyed by (account,
+	// asset, mode): both ceilings are written, an unset one as NULL, never as
+	// an empty text, so a ceiling the limit leaves unset is removed. A limit
+	// with neither ceiling, and unknown account or asset codes, are an error
+	// wrapping domain.ErrInvalid.
 	PutPositionLimit(ctx context.Context, limit domain.LimitPosition) error
 
 	// ListSpotFundsPnlBoundsLimits returns every SpotFunds self-computed P&L
@@ -1902,8 +1908,15 @@ type RealmStore interface {
 		ctx context.Context, rec domain.AccountAdjustmentRecord,
 	) (domain.AccountAdjustmentRecord, error)
 
-	// RecordAccountAdjustment persists the balance snapshot command, adjustment
-	// record, and audit row in one transaction.
+	// RecordAccountAdjustment writes history and audit in one transaction.
+	// Exactly one of Accepted and Rejected must be set. Rejection writes
+	// only history and audit. In the same transaction apply Adjustment.Accepted
+	// to (Adjustment.Account, Adjustment.Asset). Keep omitted fields, including
+	// the average even when flat. A halt clears realized P&L. Each reported
+	// proceeds currency must be nonempty, known and unique per asset across
+	// the operation. Require a signed delta (zero allowed) and nonnegative
+	// absolute. Replace by absolute, delete at zero and keep unreported
+	// currencies. Prune only if ordinary amounts and proceeds are empty.
 	RecordAccountAdjustment(
 		ctx context.Context, in AccountAdjustmentPersistence,
 	) (domain.AccountAdjustmentRecord, error)
@@ -2234,6 +2247,17 @@ type RealmStore interface {
 	// whether an engine replacement is required; the node classifies and publishes
 	// the committed runtime delta online, setting RestoreSummary.RestartRequired
 	// only if it actually replaces the engine.
+	//
+	// SQL restores that write balances or change account status require
+	// opts.CheckBalanceSeed (backup.BalanceSeedCheck). The check runs
+	// synchronously inside the transaction holding SQLite's single connection.
+	// The check must use only its arguments and must never call the store
+	// or a running engine.
+	// SDK refusal is a validation error. A missing or failed check is internal.
+	//
+	// A direct online restore changing active short-sale proceeds also
+	// requires the check for every remaining active balance, even untouched
+	// ones. Status changes require the check even for an empty set.
 	RestoreBackup(
 		ctx context.Context, archive backup.Archive, opts backup.RestoreOptions,
 	) (backup.RestoreSummary, error)

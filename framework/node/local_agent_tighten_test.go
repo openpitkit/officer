@@ -2063,21 +2063,43 @@ func TestLocalNode_AgentAdjustmentOnlyLowersBalances(t *testing.T) {
 		}
 		unchanged()
 		requireNoAdjustment(t, n, eng)
-		lowering := map[string]domain.AdjustmentRequest{
-			"deltas at or below zero": adjust(
-				"USD", delta("-1"), delta("0"), delta("-20"),
-			),
-			"absolutes at or below the current": adjust(
-				"USD", absolute("99.99"), absolute("10"), absolute("-1"),
-			),
+		lowering := []struct {
+			name    string
+			request domain.AdjustmentRequest
+			outcome domain.AdjustmentOutcomeAccepted
+		}{
+			{
+				"absolutes at or below the current",
+				adjust("USD", absolute("99.99"), absolute("10"), absolute("-1")),
+				domain.AdjustmentOutcomeAccepted{
+					BalanceDelta: "-0.01", BalanceResult: "99.99", HeldDelta: "0", HeldResult: "10",
+					IncomingDelta: "-21", IncomingResult: "-1",
+				},
+			},
+			{
+				"deltas at or below zero",
+				adjust("USD", delta("-1"), delta("0"), delta("-20")),
+				domain.AdjustmentOutcomeAccepted{
+					BalanceDelta: "-1.00", BalanceResult: "98.99", HeldDelta: "0", HeldResult: "10",
+					IncomingDelta: "-20", IncomingResult: "-21",
+				},
+			},
 		}
-		for name, request := range lowering {
+		for _, tc := range lowering {
+			eng.adjustmentAccepted = &tc.outcome
 			rec, err := n.ApplyAdjustment(
-				ctx, NewMutationKey(), "acc", "", request, domain.MissingAccountReject, agentCaller, domain.MissingAssetCreate,
+				ctx, NewMutationKey(), "acc", "", tc.request, domain.MissingAccountReject, agentCaller, domain.MissingAssetCreate,
 			)
 			if err != nil || rec.Accepted == nil {
-				t.Fatalf("ApplyAdjustment(%s) = %+v, %v, want it accepted", name, rec, err)
+				t.Fatalf("ApplyAdjustment(%s) = %+v, %v, want it accepted", tc.name, rec, err)
 			}
+		}
+		history, err := n.realm.ListAdjustments(ctx, "acc", "", 1)
+		if err != nil || len(history) != 1 || history[0].Accepted == nil {
+			t.Fatalf("latest adjustment = %+v, err=%v", history, err)
+		}
+		if got := history[0].Accepted.BalanceDelta; got != "-1.00" {
+			t.Fatalf("recorded balance delta = %q, want -1.00", got)
 		}
 		if len(eng.adjustmentCalls) != len(lowering) {
 			t.Fatalf(
@@ -2140,7 +2162,7 @@ func TestLocalNode_AgentRealizedPnlRefusedOnHaltedPosition(t *testing.T) {
 			t.Parallel()
 			n, _, eng := newFundsNode(t, halted)
 			eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{
-				RealizedPnlDelta: "0", RealizedPnlResult: "-1",
+				RealizedPnlDelta: "-1", RealizedPnlResult: "-1",
 			}
 			rec, err := n.ApplyAdjustment(
 				ctx, NewMutationKey(), "acc", "", restart, domain.MissingAccountReject, caller, domain.MissingAssetCreate,
@@ -2177,17 +2199,23 @@ func TestLocalNode_AgentAdjustmentOnlyOfAccountCurrency(t *testing.T) {
 	}
 	delta := &domain.AdjustmentAmount{Mode: domain.AdjustmentModeDelta, Value: "-1"}
 	absolute := &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "5"}
-	requests := map[string]struct {
+	debit := domain.AdjustmentOutcomeAccepted{BalanceDelta: "-1", BalanceResult: "-1"}
+	requests := []struct {
+		name    string
 		account domain.AccountID
 		request domain.AdjustmentRequest
+		outcome domain.AdjustmentOutcomeAccepted
 	}{
-		"position delta":    {"acc", lower("AAPL", delta, nil)},
-		"position absolute": {"acc", lower("AAPL", absolute, nil)},
-		"position held":     {"acc", lower("AAPL", nil, delta)},
-		"another currency":  {"acc", lower("EUR", delta, nil)},
-		"unknown asset":     {"acc", lower("GOLD", delta, nil)},
-		"no currency":       {"bare", lower("USD", delta, nil)},
-		"group's currency":  {"member", lower("USD", delta, nil)},
+		{"position delta", "acc", lower("AAPL", delta, nil),
+			domain.AdjustmentOutcomeAccepted{BalanceDelta: "-1", BalanceResult: "9", AverageEntryPrice: "150"}},
+		{"position absolute", "acc", lower("AAPL", absolute, nil),
+			domain.AdjustmentOutcomeAccepted{BalanceDelta: "-4", BalanceResult: "5", AverageEntryPrice: "150"}},
+		{"position held", "acc", lower("AAPL", nil, delta),
+			domain.AdjustmentOutcomeAccepted{HeldDelta: "-1", HeldResult: "-1"}},
+		{"another currency", "acc", lower("EUR", delta, nil), debit},
+		{"unknown asset", "acc", lower("GOLD", delta, nil), debit},
+		{"no currency", "bare", lower("USD", delta, nil), debit},
+		{"group's currency", "member", lower("USD", delta, nil), debit},
 	}
 	// newNode gives acc, in USD, funds and a position in AAPL, an asset the
 	// node holds as it holds EUR, and adds the group desk in USD, account bare
@@ -2219,11 +2247,11 @@ func TestLocalNode_AgentAdjustmentOnlyOfAccountCurrency(t *testing.T) {
 		t.Parallel()
 		n, probe, eng := newNode(t)
 		unchanged := refusalKeepsRiskState(t, n, probe)
-		for name, tc := range requests {
+		for _, tc := range requests {
 			_, err := n.ApplyAdjustment(
 				ctx, NewMutationKey(), tc.account, "", tc.request, domain.MissingAccountReject, agentCaller, domain.MissingAssetCreate,
 			)
-			requireLoosening(t, "ApplyAdjustment("+name+")", err)
+			requireLoosening(t, "ApplyAdjustment("+tc.name+")", err)
 		}
 		unchanged()
 		requireNoAdjustment(t, n, eng)
@@ -2232,12 +2260,13 @@ func TestLocalNode_AgentAdjustmentOnlyOfAccountCurrency(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			n, _, eng := newNode(t)
-			for request, tc := range requests {
+			for _, tc := range requests {
+				eng.adjustmentAccepted = &tc.outcome
 				rec, err := n.ApplyAdjustment(
 					ctx, NewMutationKey(), tc.account, "", tc.request, domain.MissingAccountReject, caller, domain.MissingAssetCreate,
 				)
 				if err != nil || rec.Accepted == nil {
-					t.Fatalf("ApplyAdjustment(%s) = %+v, %v, want it accepted", request, rec, err)
+					t.Fatalf("ApplyAdjustment(%s) = %+v, %v, want it accepted", tc.name, rec, err)
 				}
 			}
 			if len(eng.adjustmentCalls) != len(requests) {
@@ -2346,7 +2375,8 @@ func TestLocalNode_AgentAdjustmentOfMissingAssetRefused(t *testing.T) {
 	for name, caller := range operatorCallers {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			n, _, _ := newVaultNode(t)
+			n, _, eng := newVaultNode(t)
+			eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{BalanceDelta: "-1", BalanceResult: "-1"}
 			rec, err := n.ApplyAdjustment(
 				ctx, NewMutationKey(), "vault", "", withdrawal("XAU"), domain.MissingAccountReject, caller, domain.MissingAssetCreate,
 			)
@@ -2397,7 +2427,8 @@ func TestLocalNode_AgentAdjustmentUnderTradingRuntimeIDRefused(t *testing.T) {
 	for name, caller := range operatorCallers {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			n, _, _ := newFundsNode(t, funded)
+			n, _, eng := newFundsNode(t, funded)
+			eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{BalanceDelta: "-1", BalanceResult: "99"}
 			rec, err := n.ApplyAdjustment(
 				ctx, NewMutationKey(), "acc", feeID, withdrawal, domain.MissingAccountReject, caller, domain.MissingAssetCreate,
 			)
@@ -2446,9 +2477,14 @@ func TestLocalNode_AgentAdjustmentKeepsBooks(t *testing.T) {
 		unchanged()
 		requireNoAdjustment(t, n, eng)
 		for name, request := range map[string]domain.AdjustmentRequest{
-			"average entry price": books("1.0", ""),
-			"realized P&L":        books("", "5.00"),
+			"average entry price": books("01", ""),
+			"realized P&L":        books("", "05"),
 		} {
+			eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{AverageEntryPrice: "1"}
+			if request.RealizedPnl != "" {
+				eng.adjustmentAccepted.RealizedPnlDelta = "0"
+				eng.adjustmentAccepted.RealizedPnlResult = "5"
+			}
 			rec, err := n.ApplyAdjustment(
 				ctx, NewMutationKey(), "acc", "", request, domain.MissingAccountReject, agentCaller, domain.MissingAssetCreate,
 			)
@@ -2462,7 +2498,13 @@ func TestLocalNode_AgentAdjustmentKeepsBooks(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			n, _, eng := newFundsNode(t, stored)
-			for request, adjustment := range changed {
+			for _, request := range []string{"average entry price", "realized P&L"} {
+				adjustment := changed[request]
+				eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{AverageEntryPrice: "2"}
+				if adjustment.RealizedPnl != "" {
+					eng.adjustmentAccepted.RealizedPnlDelta = "1"
+					eng.adjustmentAccepted.RealizedPnlResult = "6"
+				}
 				rec, err := n.ApplyAdjustment(
 					ctx, NewMutationKey(), "acc", "", adjustment, domain.MissingAccountReject, caller, domain.MissingAssetCreate,
 				)
@@ -2500,6 +2542,7 @@ func TestLocalNode_AgentAdjustmentDecidedInsideChain(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpsertBalance(USD): %v", err)
 	}
+	eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{BalanceDelta: "-50", BalanceResult: "50"}
 	probe.holdBalanceRead.Store(true)
 	assertAdministrativeStoreWriteSerialized(t, eng, probe, "acc", func() error {
 		_, err := n.ApplyAdjustment(ctx, NewMutationKey(), "acc", "", domain.AdjustmentRequest{
@@ -2700,6 +2743,9 @@ func TestLocalNode_AgentAutoCreateAccountRefused(t *testing.T) {
 				ctx, NewMutationKey(), domain.Account{Code: "acc", Currency: "USD"}, testCaller, domain.MissingAssetCreate,
 			); err != nil {
 				t.Fatalf("CreateAccount(acc): %v", err)
+			}
+			if name == "adjustment" {
+				n.currentEngine().(*fakeEngine).adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{BalanceDelta: "-1", BalanceResult: "-1"}
 			}
 			unchanged := refusalKeepsRiskState(t, n, probe)
 			requireLoosening(t, name+"(ghost)", call(n, "ghost", "MSFT"))

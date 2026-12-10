@@ -45,6 +45,7 @@
   "balances": {
     "sectionLabel": "Saldos",
     "columns": {
+      "shortProceeds": "Receita de vendas a descoberto",
       "account": "Conta",
       "asset": "Ativo",
       "available": "Disponível",
@@ -56,6 +57,7 @@
       "adjust": "Ajuste"
     },
     "columnDescriptions": {
+      "shortProceeds": "A receita de vendas a descoberto em cada moeda fica separada dos recursos disponíveis.",
       "account": "Conta à qual pertencem os saldos disponível, retido e a receber.",
       "asset": "Os três saldos são expressos em unidades deste ativo.",
       "available": "Quantidade do ativo disponível para uso imediato.",
@@ -99,6 +101,11 @@
     "assetAriaLabel": "Ativo do novo ajuste"
   },
   "panel": {
+    "proceedsCurrency": "Moeda da receita de vendas a descoberto",
+    "currencyRequired": "Informe a moeda da receita de vendas a descoberto.",
+    "unknown": "Desconhecido",
+    "mismatch": "O ajuste recebido não corresponde à solicitação",
+    "uncertain": "O resultado do ajuste de {{account}} / {{asset}} de {{time}} é desconhecido ({{message}}). Consulte o histórico antes de reenviar.",
     "open": "Ajuste",
     "openAriaLabel": "Abrir o painel de ajuste de {{account}} {{asset}}",
     "openAriaLabelUnnamed": "Abrir o painel de ajuste de {{asset}}",

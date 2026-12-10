@@ -47,7 +47,7 @@
     "orderSizeUnderlyingNoNotional": "Leave Max notional blank for an underlying asset scope",
     "orderSizeSettlementRequires": "Enter Max notional for a settlement asset scope",
     "orderSizeSettlementNoQuantity": "Leave Max quantity blank for a settlement asset scope",
-    "positionRequires": "Enter Max position for {{policy}}",
+    "positionRequires": "Enter Max position, Max short position, or both for the position limit",
     "pnlCurrencyRequired": "Enter Currency for {{policy}}",
     "pnlRequires": "Enter Lower bound, Upper bound, or both for {{policy}}",
     "pnlBoundOrder": "Lower bound must be less than or equal to Upper bound",

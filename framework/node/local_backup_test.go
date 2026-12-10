@@ -26,6 +26,7 @@ import (
 	"testing"
 	"time"
 
+	pitengine "go.openpit.dev/officer/engine"
 	"go.openpit.dev/officer/framework/backup"
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/engine"
@@ -350,6 +351,10 @@ func TestLocalNode_RestoreBackupPublishesInsertedAccountOnline(t *testing.T) {
 	ctx := context.Background()
 	oldEngine := newFakeEngine()
 	oldEngine.enforceResolver = true
+	oldEngine.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{
+		BalanceDelta: "1", BalanceResult: "1", HeldDelta: "0", HeldResult: "0",
+		IncomingDelta: "0", IncomingResult: "0",
+	}
 	n, st := newTestNode(t, oldEngine)
 	oldSink := oldEngine.MarketDataSink()
 	builds := 0
@@ -363,7 +368,7 @@ func TestLocalNode_RestoreBackupPublishesInsertedAccountOnline(t *testing.T) {
 			Assets:   []backup.Asset{{Code: "restored-asset"}},
 			Accounts: []backup.Account{{Code: "restored"}},
 			Balances: []backup.Balance{{
-				Account: "restored", Asset: "restored-asset", Available: "1",
+				Account: "restored", Asset: "restored-asset", Available: "1", UpdatedAt: backupTestTime(),
 			}},
 		},
 	)
@@ -400,6 +405,7 @@ func TestLocalNode_RestoreBackupPublishesInsertedAccountOnline(t *testing.T) {
 	if rows[0].Action != domain.AuditActionRestoreBackup {
 		t.Fatalf("latest action = %q, want restore_backup", rows[0].Action)
 	}
+	oldEngine.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{BalanceDelta: "1", BalanceResult: "2"}
 	if _, err := n.ApplyAdjustment(
 		ctx, NewMutationKey(),
 		"restored",
@@ -459,6 +465,7 @@ func TestLocalNode_RestoreBackupSettingsOnlyPublishesInsertedAssetOnline(
 	if n.currentMarketDataSink() != oldSink {
 		t.Fatal("settings restore replaced market-data sink")
 	}
+	oldEngine.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{BalanceDelta: "2", BalanceResult: "2"}
 	if _, err := n.ApplyAdjustment(
 		ctx, NewMutationKey(),
 		"restored",
@@ -614,6 +621,7 @@ func TestLocalNode_RestoreBackupAssetOnlyRuntimeDeltaPublishesOnline(
 	if n.currentMarketDataSink() != oldSink {
 		t.Fatal("asset-only runtime restore replaced market-data sink")
 	}
+	oldEngine.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{BalanceDelta: "2", BalanceResult: "2"}
 	if _, err := n.ApplyAdjustment(
 		ctx, NewMutationKey(),
 		"restored",
@@ -700,6 +708,10 @@ func TestLocalNode_RestoreBackupOverwriteUpdatesRuntimeOnline(t *testing.T) {
 		t.Fatalf("PutRateLimit: %v", err)
 	}
 	eng = prepared
+	eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{
+		BalanceDelta: "12", BalanceResult: "12", HeldDelta: "2", HeldResult: "2",
+		IncomingDelta: "1", IncomingResult: "1", RealizedPnlDelta: "4", RealizedPnlResult: "4",
+	}
 	eng.configureCalls = nil
 	sinkBefore := eng.MarketDataSink()
 	builds := 0
@@ -723,7 +735,7 @@ func TestLocalNode_RestoreBackupOverwriteUpdatesRuntimeOnline(t *testing.T) {
 			{Code: "added", GroupCode: "desk", Pnl: "3"},
 		},
 		Balances: []backup.Balance{{
-			Account: "existing", Asset: "USD", Available: "12",
+			Account: "existing", Asset: "USD", Available: "12", UpdatedAt: backupTestTime(),
 			Held: "2", Incoming: "1", RealizedPnl: "4",
 		}},
 		RateLimits: []domain.LimitRate{
@@ -965,27 +977,28 @@ func TestMemoryRealmRestoreDefaultGroupSemantics(t *testing.T) {
 	t.Parallel()
 	realm := newMemoryStore("memory-default-restore.db").realm
 
-	if err := realm.restoreData(backup.Data{}, backup.RestoreModeOverwrite); err != nil {
-		t.Fatal(err)
+	scope := backup.Scope{All: true}
+	restore := func(data backup.Data) {
+		t.Helper()
+		_, err := realm.RestoreBackup(t.Context(), testArchive(scope, data), backup.RestoreOptions{
+			Scope: scope, Mode: backup.RestoreModeOverwrite, CheckBalanceSeed: pitengine.CheckBalanceSeed,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
+	restore(backup.Data{})
 	if _, ok := realm.groups[""]; ok {
 		t.Fatal("empty restore invented an absent default group")
 	}
 
-	if err := realm.restoreData(
-		backup.Data{DefaultGroupCurrency: "USD"},
-		backup.RestoreModeOverwrite,
-	); err != nil {
-		t.Fatal(err)
-	}
+	restore(backup.Data{DefaultGroupCurrency: "USD"})
 	group, ok := realm.groups[""]
 	if !ok || group.Currency != "USD" || group.EngineGroupID != 0 {
 		t.Fatalf("non-empty default restore = %+v ok=%v, want USD with id 0", group, ok)
 	}
 
-	if err := realm.restoreData(backup.Data{}, backup.RestoreModeOverwrite); err != nil {
-		t.Fatal(err)
-	}
+	restore(backup.Data{})
 	group, ok = realm.groups[""]
 	if !ok || group.Currency != "" || group.EngineGroupID != 0 {
 		t.Fatalf("cleared default restore = %+v ok=%v, want retained row with id 0", group, ok)

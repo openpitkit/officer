@@ -396,6 +396,12 @@ func (rt *restoreTx) restoreBalances(ctx context.Context, balances []backup.Bala
 		if err != nil {
 			return err
 		}
+		for _, item := range b.ShortProceeds {
+			if _, err := ResolveAssetID(ctx, rt.tx, item.Currency); err != nil {
+				return fmt.Errorf("store: restore balance %q/%q proceeds currency %q: %w",
+					b.Account, b.Asset, item.Currency, err)
+			}
+		}
 		exists, err := rowExists(
 			ctx, rt.tx,
 			`SELECT 1 FROM balance WHERE account_id = ? AND asset_id = ?`,
@@ -434,6 +440,10 @@ func (rt *restoreTx) restoreBalances(ctx context.Context, balances []backup.Bala
 		); err != nil {
 			return fmt.Errorf("store: restore balance %q/%q: %w", b.Account, b.Asset, err)
 		}
+		if err := ReplaceShortProceeds(ctx, rt.tx, accountID, assetID, b.ShortProceeds); err != nil {
+			return fmt.Errorf("store: restore balance %q/%q proceeds: %w", b.Account, b.Asset, restoreValidationError(err))
+		}
+		rt.writtenBalances[[2]string{b.Account.String(), b.Asset}] = true
 		rt.applyRuntime(backup.SectionPositions, 1)
 	}
 	return nil
@@ -516,8 +526,10 @@ func (rt *restoreTx) restoreLimits(ctx context.Context, data backup.Data) error 
 		}
 		accountID, assetID := ids.Account, ids.Asset
 		applied, err := rt.putLimit(ctx, key, ids,
-			`INSERT INTO limit_position (scope, account_id, asset_id, max_position, mode) VALUES (?, ?, ?, ?, ?)`,
-			[]any{l.Scope, accountID, assetID, l.MaxPosition, l.Mode},
+			`INSERT INTO limit_position (scope, account_id, asset_id, max_position, max_short, mode)
+			 VALUES (?, ?, ?, ?, ?, ?)`,
+			[]any{l.Scope, accountID, assetID,
+				NullableString(l.MaxPosition), NullableString(l.MaxShort), l.Mode},
 		)
 		if err != nil {
 			return err
@@ -1661,7 +1673,7 @@ func validateRestoredAdjustment(rec domain.AccountAdjustmentRecord) error {
 			}
 		}
 	}
-	return nil
+	return restoreValidationError(validateAdjustmentProceeds(rec))
 }
 
 func validateRestoredFill(quantity, price, lock, leaves string, commission *domain.Commission) error {

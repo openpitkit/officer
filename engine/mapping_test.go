@@ -57,6 +57,87 @@ import (
 	"go.openpit.dev/officer/internal/logtest"
 )
 
+func TestMergeAcceptedOutcomesFields(t *testing.T) {
+	// Exercise fields separately because a halt and a P&L result exclude
+	// each other.
+	var zero domain.AdjustmentOutcomeAccepted
+	typ := reflect.TypeOf(zero)
+	for i := range typ.NumField() {
+		field := typ.Field(i)
+		if !field.IsExported() {
+			continue
+		}
+		t.Run(field.Name, func(t *testing.T) {
+			var want domain.AdjustmentOutcomeAccepted
+			value := reflect.ValueOf(&want).Elem().Field(i)
+			switch {
+			case field.Name == "ShortProceeds":
+				want.ShortProceeds = []domain.ShortProceedsOutcome{{Currency: "EUR", Delta: "-2", Absolute: "3"}}
+			case value.Kind() == reflect.String:
+				value.SetString(strconv.Itoa(i + 1))
+			default:
+				t.Fatalf("missing test value for %s", field.Name)
+			}
+			for _, phase := range []string{"current", "next"} {
+				current, next := zero, zero
+				input := want
+				input.ShortProceeds = slices.Clone(want.ShortProceeds)
+				if phase == "current" {
+					current = input
+				} else {
+					next = input
+				}
+				got, err := mergeAcceptedOutcomes(current, next)
+				if err != nil || !reflect.DeepEqual(got, want) {
+					t.Errorf("lost %s %s: %+v, %v", phase, field.Name, got, err)
+					continue
+				}
+				if len(got.ShortProceeds) != 0 {
+					got.ShortProceeds[0].Currency = "USD"
+					if !slices.Equal(input.ShortProceeds, want.ShortProceeds) {
+						t.Errorf("merged proceeds alias %s input", phase)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestMergeAcceptedOutcomesReservation(t *testing.T) {
+	backing := make([]domain.ShortProceedsOutcome, 1)
+	current := domain.AdjustmentOutcomeAccepted{IncomingDelta: "1", ShortProceeds: backing[:0]}
+	eur := domain.ShortProceedsOutcome{Currency: "EUR", Delta: "-2", Absolute: "3"}
+	next := domain.AdjustmentOutcomeAccepted{IncomingDelta: "-1", ShortProceeds: []domain.ShortProceedsOutcome{eur}}
+	got, err := mergeAcceptedOutcomes(current, next)
+	if err != nil || !slices.Equal(got.ShortProceeds, []domain.ShortProceedsOutcome{eur}) {
+		t.Fatalf("reservation proceeds: %+v, %v", got.ShortProceeds, err)
+	}
+	got.ShortProceeds[0].Currency = "USD"
+	if backing[0] != (domain.ShortProceedsOutcome{}) || next.ShortProceeds[0] != eur {
+		t.Errorf("reservation proceeds alias inputs: %v, %v", backing, next.ShortProceeds)
+	}
+}
+
+func TestMergeAcceptedOutcomesProceeds(t *testing.T) {
+	eur := domain.ShortProceedsOutcome{Currency: "EUR", Delta: "-2", Absolute: "3"}
+	usd := domain.ShortProceedsOutcome{Currency: "USD", Delta: "-4", Absolute: "5"}
+	backing := []domain.ShortProceedsOutcome{eur, {}}
+	current := domain.AdjustmentOutcomeAccepted{ShortProceeds: backing[:1]}
+	next := domain.AdjustmentOutcomeAccepted{ShortProceeds: []domain.ShortProceedsOutcome{usd}}
+	got, err := mergeAcceptedOutcomes(current, next)
+	if err != nil || !slices.Equal(got.ShortProceeds, []domain.ShortProceedsOutcome{eur, usd}) {
+		t.Fatalf("merged proceeds: %+v, %v", got.ShortProceeds, err)
+	}
+	got.ShortProceeds[0], got.ShortProceeds[1] = usd, eur
+	if backing[0] != eur || backing[1] != (domain.ShortProceedsOutcome{}) || next.ShortProceeds[0] != usd {
+		t.Errorf("merged proceeds alias inputs: %v, %v", backing, next.ShortProceeds)
+	}
+	next.ShortProceeds[0].Currency = eur.Currency
+	if _, err := mergeAcceptedOutcomes(current, next); err == nil {
+		t.Error("accepted repeated currency across phases")
+	}
+}
+
 func TestMergeBalanceOutcomes_PreservesOrderedPhaseEffects(t *testing.T) {
 	got, err := mergeBalanceOutcomes(
 		[]fwengine.BalanceOutcome{
@@ -223,32 +304,17 @@ func testAdjustmentOutcome(t *testing.T, asset string) accountadjustment.Outcome
 	}
 }
 
-// TestOutcomeAcceptedFromList_DuplicateAssetIsError proves several engine
-// outcomes for one asset surface as an error instead of the last one quietly
-// winning: Officer cannot merge engine numbers it was not given.
-func TestOutcomeAcceptedFromList_DuplicateAssetIsError(t *testing.T) {
-	t.Parallel()
-	_, _, err := outcomeAcceptedFromList(
-		[]accountadjustment.Outcome{
-			testAdjustmentOutcome(t, "USD"),
-			testAdjustmentOutcome(t, "USD"),
-		},
-		"USD",
-		testResolver(),
-	)
-	if err == nil {
-		t.Fatal("want error for several outcomes on one asset, got nil")
-	}
-	if !strings.Contains(err.Error(), "several outcomes") {
-		t.Fatalf("error = %v, want several outcomes", err)
-	}
-}
-
 func TestBalanceOutcomesFromList_ReturnsHumanAssetCode(t *testing.T) {
 	t.Parallel()
 	res := testResolver()
+	usd := testAdjustmentOutcome(t, "USD")
+	amount, err := param.NewPositionSizeFromString("10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	usd.Entry.Balance.Set(accountadjustment.OutcomeAmount{Delta: amount, Absolute: amount})
 	outcomes, err := balanceOutcomesFromList(
-		[]accountadjustment.Outcome{testAdjustmentOutcome(t, "USD")}, res,
+		[]accountadjustment.Outcome{usd}, "BTC", "USD", res,
 	)
 	if err != nil {
 		t.Fatalf("balanceOutcomesFromList: %v", err)
@@ -262,23 +328,133 @@ func TestBalanceOutcomesFromList_ReturnsHumanAssetCode(t *testing.T) {
 	}
 }
 
-// TestOutcomeAcceptedFromList_OtherAssetsAreNotDuplicates keeps the duplicate
-// check scoped to the requested asset.
-func TestOutcomeAcceptedFromList_OtherAssetsAreNotDuplicates(t *testing.T) {
+func TestOrderRejectFrom_PreservesOperatorProceedsText(t *testing.T) {
 	t.Parallel()
-	_, found, err := outcomeAcceptedFromList(
-		[]accountadjustment.Outcome{
-			testAdjustmentOutcome(t, "BTC"),
-			testAdjustmentOutcome(t, "USD"),
-		},
-		"USD",
-		testResolver(),
-	)
-	if err != nil {
-		t.Fatalf("outcomeAcceptedFromList: %v", err)
+	res := testResolver()
+	for _, details := range []string{"awaiting proceeds in 2 days", "awaiting proceeds in 999 days"} {
+		block := reject.New(reject.CodeAccountBlocked, "Engine", details, details, reject.ScopeAccount)
+		got, err := orderRejectFrom(block, res)
+		if err != nil || got.Details != details || got.Reason != details {
+			t.Errorf("operator text %q: got %+v, %v", details, got, err)
+		}
+		cause := reject.NewAccountBlock(block.Code, block.Policy, details, details)
+		blocks, err := executionBlocksFrom([]reject.AccountBlock{cause}, testAccount, res)
+		if err != nil || len(blocks) != 1 || blocks[0].Details != details || blocks[0].Reason != details {
+			t.Errorf("block text %q: got %+v, %v", details, blocks, err)
+		}
 	}
-	if !found {
-		t.Fatal("the USD outcome must be found")
+}
+
+func TestAdjustmentRejectFrom_ResolvesAssetAndCurrencyIDs(t *testing.T) {
+	t.Parallel()
+	r := reject.New(reject.CodeInvalidFieldValue, "SpotFunds", "invalid adjustment",
+		"asset 1: proceeds in 2, currency 5", reject.ScopeAccount)
+	got, err := adjustmentRejectFrom(r, testResolver())
+	if err != nil || got.Details != `asset "AAPL": proceeds in "USD", currency "EUR"` {
+		t.Fatalf("adjustment details %q, %v", got.Details, err)
+	}
+}
+
+func TestAdjustmentOutcomesMatchInOrder(t *testing.T) {
+	t.Parallel()
+	res := testResolver()
+	reqs := []domain.AdjustmentRequest{
+		{Asset: "USD", BalanceBounds: &domain.AdjustmentBounds{Lower: "0"}},
+		{Asset: "USD", AverageEntryPrice: "1"},
+		{Asset: "USD", AverageEntryPrice: "2"},
+	}
+	usd := testAdjustmentOutcome(t, "USD")
+	btc := testAdjustmentOutcome(t, "BTC")
+	priced := usd
+	for i, entry := range []*accountadjustment.Outcome{&usd, &priced} {
+		price, err := param.NewPriceFromString(reqs[i+1].AverageEntryPrice)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entry.Entry.AverageEntryPrice.Set(price)
+	}
+	results, err := adjustmentOutcomes(reqs, []accountadjustment.Outcome{usd, priced}, nil, res)
+	if err != nil || len(results) != 3 || results[0].Accepted != nil ||
+		results[1].Accepted == nil || results[2].Accepted == nil {
+		t.Fatalf("bounds and retained averages: %+v, %v", results, err)
+	}
+	for i, want := range []string{"1", "2"} {
+		requireAveragePrice(t, results[i+1].Accepted.AverageEntryPrice, want)
+	}
+	for name, entries := range map[string][]accountadjustment.Outcome{
+		"missing": nil,
+		"foreign": {btc, usd},
+		"extra":   {usd, usd, usd},
+	} {
+		if _, err := adjustmentOutcomes(reqs, entries, nil, res); err == nil {
+			t.Errorf("accepted %s outcome", name)
+		}
+	}
+}
+
+func TestShortProceedsAdjustmentLists(t *testing.T) {
+	t.Parallel()
+	res := testResolver()
+	rng := rand.New(rand.NewSource(741))
+	currencies := []string{"USD", "EUR", "GBP", "USDT"}
+	foreign := testAdjustmentOutcome(t, "MSFT").Entry.Asset
+	for trial := range 24 {
+		rng.Shuffle(len(currencies), func(i, j int) { currencies[i], currencies[j] = currencies[j], currencies[i] })
+		n := 2 + rng.Intn(len(currencies)-1)
+		reqs := make([]domain.AdjustmentRequest, n)
+		entries := make([]accountadjustment.Outcome, n)
+		want := make([]accountadjustment.OutcomeAmount, n)
+		for i, code := range currencies[:n] {
+			delta := strconv.Itoa(rng.Intn(21) - 10)
+			absolute := strconv.Itoa(10 + rng.Intn(100))
+			reqs[i] = proceedsRequest(code, delta)
+			entries[i] = testAdjustmentOutcome(t, testBase)
+			change, err := param.NewPositionSizeFromString(delta)
+			if err != nil {
+				t.Fatal(err)
+			}
+			amount, err := param.NewPositionSizeFromString(absolute)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want[i] = accountadjustment.OutcomeAmount{Delta: change, Absolute: amount}
+			entries[i].Entry.ShortProceeds.Set(accountadjustment.ShortProceedsOutcome{
+				Currency: testAdjustmentOutcome(t, code).Entry.Asset,
+				Amount:   want[i],
+			})
+		}
+
+		results, err := adjustmentOutcomes(reqs, entries, nil, res)
+		if err != nil || len(results) != n {
+			t.Fatalf("trial %d: %d adjustment results, want %d, error %v", trial, len(results), n, err)
+		}
+		for i, result := range results {
+			if result.Accepted == nil || len(result.Accepted.ShortProceeds) != 1 {
+				t.Fatalf("trial %d adjustment %d: want one movement, got %+v", trial, i, result.Accepted)
+			}
+			got := result.Accepted.ShortProceeds[0]
+			if got.Currency != currencies[i] {
+				t.Fatalf("trial %d adjustment %d: currency %q, want %q", trial, i, got.Currency, currencies[i])
+			}
+			requireSize(t, want[i].Delta, got.Delta)
+			requireSize(t, want[i].Absolute, got.Absolute)
+		}
+
+		i := rng.Intn(n)
+		j := (i + 1) % n
+		removed := slices.Delete(slices.Clone(entries), i, i+1)
+		duplicate := slices.Clone(entries)
+		duplicate[i] = entries[j]
+		other := slices.Clone(entries)
+		other[i].Entry.Asset = foreign
+		entries[i], entries[j] = entries[j], entries[i]
+		for name, damaged := range map[string][]accountadjustment.Outcome{
+			"removed": removed, "duplicate": duplicate, "foreign": other, "reordered": entries,
+		} {
+			if _, err := adjustmentOutcomes(reqs, damaged, nil, res); err == nil {
+				t.Errorf("trial %d: accepted %s adjustment", trial, name)
+			}
+		}
 	}
 }
 
@@ -4028,16 +4204,17 @@ func TestAccountAdjustmentFromRequest_ForwardsRealizedPnl(t *testing.T) {
 	}
 }
 
-func TestBalanceSeedAdjustment_RestoresHaltedRealizedPnl(t *testing.T) {
+func TestBalanceSeedRequests_RestoresHaltedRealizedPnl(t *testing.T) {
 	t.Parallel()
-	adjustment, err := balanceSeedAdjustment(domain.Balance{
+	reqs := balanceSeedRequests(domain.Balance{
 		Asset:                 "BTC",
 		Available:             "1",
 		RealizedPnl:           "1..2",
 		RealizedPnlHaltReason: domain.PnlHaltReasonMissingFx,
-	}, testResolver())
+	})
+	adjustment, err := accountAdjustmentFromRequest(reqs[0], testResolver())
 	if err != nil {
-		t.Fatalf("balanceSeedAdjustment: %v", err)
+		t.Fatalf("balance seed: %v", err)
 	}
 	operation, ok := adjustment.BalanceOperation().Get()
 	if !ok {
@@ -4053,48 +4230,28 @@ func TestBalanceSeedAdjustment_RestoresHaltedRealizedPnl(t *testing.T) {
 	}
 }
 
+var testPnlHaltReasons = map[model.PnlHaltReason]struct {
+	name string
+	want domain.PnlHaltReason
+}{
+	model.PnlHaltReasonMissingFx:              {"missing fx", domain.PnlHaltReasonMissingFx},
+	model.PnlHaltReasonMissingAccountCurrency: {"missing account currency", domain.PnlHaltReasonMissingAccountCurrency},
+	model.PnlHaltReasonMissingInitialPnl:      {"missing initial pnl", domain.PnlHaltReasonMissingInitialPnl},
+	model.PnlHaltReasonMissingCostBasis:       {"missing cost basis", domain.PnlHaltReasonMissingCostBasis},
+	model.PnlHaltReasonArithmeticOverflow:     {"arithmetic overflow", domain.PnlHaltReasonArithmeticOverflow},
+}
+
 func TestPnlHaltReasonFromSDKMapsEveryReason(t *testing.T) {
 	t.Parallel()
-	tests := []struct {
-		name string
-		in   model.PnlHaltReason
-		want domain.PnlHaltReason
-	}{
-		{
-			name: "missing fx",
-			in:   model.PnlHaltReasonMissingFx,
-			want: domain.PnlHaltReasonMissingFx,
-		},
-		{
-			name: "missing account currency",
-			in:   model.PnlHaltReasonMissingAccountCurrency,
-			want: domain.PnlHaltReasonMissingAccountCurrency,
-		},
-		{
-			name: "missing initial pnl",
-			in:   model.PnlHaltReasonMissingInitialPnl,
-			want: domain.PnlHaltReasonMissingInitialPnl,
-		},
-		{
-			name: "missing cost basis",
-			in:   model.PnlHaltReasonMissingCostBasis,
-			want: domain.PnlHaltReasonMissingCostBasis,
-		},
-		{
-			name: "arithmetic overflow",
-			in:   model.PnlHaltReasonArithmeticOverflow,
-			want: domain.PnlHaltReasonArithmeticOverflow,
-		},
-	}
-	for _, test := range tests {
+	for in, test := range testPnlHaltReasons {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := pnlHaltReasonFromSDK(test.in)
+			got, err := pnlHaltReasonFromSDK(in)
 			if err != nil {
-				t.Fatalf("pnlHaltReasonFromSDK(%v): %v", test.in, err)
+				t.Fatalf("pnlHaltReasonFromSDK(%v): %v", in, err)
 			}
 			if got != test.want {
-				t.Fatalf("pnlHaltReasonFromSDK(%v) = %q, want %q", test.in, got, test.want)
+				t.Fatalf("pnlHaltReasonFromSDK(%v) = %q, want %q", in, got, test.want)
 			}
 			if err := domain.ValidatePnlHaltReason(got); err != nil {
 				t.Fatalf("ValidatePnlHaltReason(%q): %v", got, err)

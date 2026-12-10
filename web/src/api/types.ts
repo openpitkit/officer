@@ -268,13 +268,15 @@ export interface SpotFundsPnlBoundsLimit {
   upperBound: string;
 }
 
-/** Stored position ceiling for one account and asset, as an exact decimal. */
+/** Stored position ceilings for one account and asset, as exact decimals; an
+ *  unset ceiling is empty. */
 export interface PositionLimit {
   mode: RuleMode;
   scope: string;
   account: string;
   asset: string;
   maxPosition: string;
+  maxShort: string;
 }
 
 /** Per-policy typed limits returned by the account-state and limit-list APIs.
@@ -340,9 +342,10 @@ export interface PolicySpotFundsLimitModeValues {
   mode: SpotFundsLimitMode;
 }
 
-/** Exact position ceiling in a policy-list row. */
+/** Exact position ceilings in a policy-list row; an unset one is empty. */
 export interface PolicyPositionValues {
   maxPosition: string;
+  maxShort: string;
 }
 
 /** Discriminated value carrier: exactly one member is present per `kind`. */
@@ -407,6 +410,8 @@ export interface BoundsPair {
  *  `incoming` are quantities of `asset`; `averageEntryPrice` and `realizedPnl`
  *  are denominated in `accountCurrency` instead. */
 export interface Balance {
+  /** Short-sale proceeds received in the named currency, kept apart from free money. */
+  shortProceeds: { currency: string; amount: string }[];
   account: string;
   asset: string;
   available: string;
@@ -434,6 +439,8 @@ export interface Balance {
 
 /** The accepted side of a settled adjustment (mirrors adjustmentAcceptedDTO). */
 export interface AdjustmentAccepted {
+  /** Engine movements in the requested currency, empty when none were reported. */
+  shortProceeds: { currency: string; delta: string; result: string }[];
   balanceDelta: string;
   balanceResult: string;
   heldDelta: string;
@@ -441,12 +448,7 @@ export interface AdjustmentAccepted {
   incomingDelta: string;
   incomingResult: string;
   averageEntryPrice?: string;
-  realizedPnlResult?:
-    | string
-    | {
-        delta: string;
-        result: string;
-      };
+  realizedPnlResult?: { delta: string; result: string };
   realizedPnlHaltReason?: string;
 }
 
@@ -470,6 +472,8 @@ export type { RuleMode };
 
 /** The request body captured on an adjustment record. */
 export interface AdjustmentRequest {
+  /** One registered currency and its exact adjustment. */
+  shortProceeds?: { currency: string; amount: AdjustmentAmount };
   id?: string;
   type: AdjustmentType;
   asset: string;

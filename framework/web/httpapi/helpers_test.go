@@ -973,6 +973,8 @@ func TestPathAccountIDDoesNotDecodeChiParamTwice(t *testing.T) {
 func TestWriteErrCurrencyChangeIncludesExactReasons(t *testing.T) {
 	reasons := []domain.CurrencyChangeReason{
 		{Account: "acc-1", Kind: "held", Asset: "USD", Value: "10.000000000000000001"},
+		{Account: "acc-1", Kind: "short_proceeds", Asset: "X", Currency: "EUR", Value: "2.00"},
+		{Account: "acc-1", Kind: "short_proceeds", Asset: "X", Currency: "USD", Value: "5"},
 		{Account: "acc-2", Kind: "active_order", Order: "order-1", Status: "submitted"},
 	}
 	err := domain.CurrencyChangeBlockedError{

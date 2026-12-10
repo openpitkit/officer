@@ -21,12 +21,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"testing"
 	"time"
 
-	"go.openpit.dev/officer/framework/backup"
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/store"
 )
@@ -60,10 +60,16 @@ func TestMemoryRealmListRowsRejectVenueFilter(t *testing.T) {
 }
 
 func (r *memoryRealm) CreateOrder(
-	_ context.Context, order domain.Order,
+	ctx context.Context, order domain.Order,
 ) (domain.Order, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.createOrderLocked(order)
+}
+
+func (r *memoryRealm) createOrderLocked(
+	order domain.Order,
+) (domain.Order, error) {
 	if order.ExternalID.IsZero() {
 		order.ExternalID = r.nextExternalID()
 	} else if _, ok := r.orders[order.ExternalID]; ok {
@@ -319,25 +325,47 @@ func (r *memoryRealm) ExecutionReportExists(
 func (r *memoryRealm) RecordOrderSettlement(
 	ctx context.Context, st domain.OrderSettlement,
 ) (domain.ExternalID, error) {
-	return r.recordOrderSettlement(ctx, st, nil)
+	return r.RecordOrderSettlementWithAttestation(ctx, st, nil)
 }
 
 func (r *memoryRealm) RecordOrderSettlementWithAttestation(
 	ctx context.Context, st domain.OrderSettlement, attest store.EventAttestor,
 ) (domain.ExternalID, error) {
-	snapshot := r.exportData(ctx)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	rollback := r.operationRollback()
 	reportID, err := r.recordOrderSettlement(ctx, st, attest)
 	if err != nil {
-		err = errors.Join(err, r.restoreData(snapshot, backup.RestoreModeOverwrite))
+		rollback()
 	}
 	return reportID, err
+}
+
+// operationRollback captures exactly the state changed by a submission,
+// settlement or adjustment. Callers hold mu through callbacks and rollback.
+// Event, trade, history and audit slices are append-only in these operations.
+func (r *memoryRealm) operationRollback() func() {
+	nextID := r.nextID
+	accounts, balances := maps.Clone(r.accounts), maps.Clone(r.balances)
+	for k, b := range balances {
+		b.ShortProceeds = slices.Clone(b.ShortProceeds)
+		balances[k] = b
+	}
+	orders, reviews := maps.Clone(r.orders), maps.Clone(r.orderReviews)
+	reports, attestations := maps.Clone(r.reports), maps.Clone(r.attestations)
+	events, trades, adjustments, audit := r.events, r.trades, r.adjustments, r.audit
+	return func() {
+		r.nextID = nextID
+		r.accounts, r.balances = accounts, balances
+		r.orders, r.orderReviews = orders, reviews
+		r.reports, r.attestations = reports, attestations
+		r.events, r.trades, r.adjustments, r.audit = events, trades, adjustments, audit
+	}
 }
 
 func (r *memoryRealm) recordOrderSettlement(
 	ctx context.Context, st domain.OrderSettlement, attest store.EventAttestor,
 ) (domain.ExternalID, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
 	if attest != nil && len(st.Events) == 0 {
 		return "", fmt.Errorf(
 			"store: settlement has no event to attest: %w", domain.ErrInvalid,
@@ -392,50 +420,8 @@ func (r *memoryRealm) recordOrderSettlement(
 		}
 		r.accounts[st.Account] = account
 	}
-	for _, balance := range st.Balances {
-		key := balanceKey(st.Account, balance.Asset)
-		current := r.balances[key]
-		current.Account = st.Account
-		current.Asset = balance.Asset
-		if balance.Outcome.BalanceResult != "" {
-			current.Available = balance.Outcome.BalanceResult
-		}
-		if current.Available == "" {
-			current.Available = "0"
-		}
-		if balance.Outcome.HeldResult != "" {
-			current.Held = balance.Outcome.HeldResult
-		}
-		if current.Held == "" {
-			current.Held = "0"
-		}
-		if balance.Outcome.IncomingResult != "" {
-			current.Incoming = balance.Outcome.IncomingResult
-		}
-		if current.Incoming == "" {
-			current.Incoming = "0"
-		}
-		if balance.Outcome.RealizedPnlResult != "" {
-			current.RealizedPnl = balance.Outcome.RealizedPnlResult
-			current.RealizedPnlHaltReason = ""
-		} else if balance.Outcome.RealizedPnlHaltReason != "" {
-			current.RealizedPnlHaltReason = balance.Outcome.RealizedPnlHaltReason
-		}
-		if balance.Outcome.AverageEntryPrice != "" {
-			current.AverageEntryPrice = balance.Outcome.AverageEntryPrice
-		}
-		if decimalZeroOrEmpty(current.Available) &&
-			decimalZeroOrEmpty(current.Held) &&
-			decimalZeroOrEmpty(current.Incoming) {
-			// A closed position has no cost basis; realised PnL remains
-			// independent.
-			current.AverageEntryPrice = ""
-		}
-		if balanceIsEmpty(current) {
-			delete(r.balances, key)
-			continue
-		}
-		r.balances[key] = current
+	if err := r.settleBalances(st.Account, st.Balances, true); err != nil {
+		return "", err
 	}
 	for _, block := range st.Blocks {
 		account, ok := r.accounts[block.Account]
@@ -515,30 +501,33 @@ func (r *memoryRealm) recordOrderSubmission(
 	apply func(domain.Order) (domain.OrderSettlement, error),
 	attest store.EventAttestor,
 ) (domain.Order, error) {
-	snapshot := r.exportData(ctx)
-	order, err := r.CreateOrder(ctx, o)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	rollback := r.operationRollback()
+	order, err := r.createOrderLocked(o)
 	if err != nil {
 		return domain.Order{}, err
 	}
 	if submitted.Order.IsZero() {
 		submitted.Order = order.ExternalID
 	}
-	recordedSubmitted, err := r.AppendOrderEvent(ctx, submitted)
+	recordedSubmitted, err := r.appendOrderEventLocked(submitted)
 	if err != nil {
-		return domain.Order{}, errors.Join(err, r.restoreData(snapshot, backup.RestoreModeOverwrite))
+		rollback()
+		return domain.Order{}, err
 	}
 
 	settlement, err := apply(order)
 	if err != nil {
-		return domain.Order{}, errors.Join(err, r.restoreData(snapshot, backup.RestoreModeOverwrite))
+		rollback()
+		return domain.Order{}, err
 	}
 	// The submitted event is offered to attest only after apply has returned,
 	// as the SQLite store does: the attestor is chosen while apply runs.
-	r.mu.Lock()
 	err = r.attestEventLocked(ctx, recordedSubmitted, attest)
-	r.mu.Unlock()
 	if err != nil {
-		return domain.Order{}, errors.Join(err, r.restoreData(snapshot, backup.RestoreModeOverwrite))
+		rollback()
+		return domain.Order{}, err
 	}
 	if settlement.Order.IsZero() {
 		settlement.Order = order.ExternalID
@@ -547,7 +536,8 @@ func (r *memoryRealm) recordOrderSubmission(
 		settlement.Account = order.Account
 	}
 	if _, err := r.recordOrderSettlement(ctx, settlement, attest); err != nil {
-		return domain.Order{}, errors.Join(err, r.restoreData(snapshot, backup.RestoreModeOverwrite))
+		rollback()
+		return domain.Order{}, err
 	}
 
 	order.Status = settlement.OrderStatus
@@ -587,10 +577,16 @@ func (r *memoryRealm) attestEventLocked(
 }
 
 func (r *memoryRealm) AppendOrderEvent(
-	_ context.Context, event domain.OrderEvent,
+	ctx context.Context, event domain.OrderEvent,
 ) (domain.OrderEvent, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.appendOrderEventLocked(event)
+}
+
+func (r *memoryRealm) appendOrderEventLocked(
+	event domain.OrderEvent,
+) (domain.OrderEvent, error) {
 	if event.ExternalID.IsZero() {
 		event.ExternalID = r.nextExternalID()
 	}
@@ -637,6 +633,8 @@ func (r *memoryRealm) exportEvents() []domain.OrderEvent {
 func (r *memoryRealm) CreateTrade(
 	_ context.Context, trade domain.Trade,
 ) (domain.Trade, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if trade.ExternalID.IsZero() {
 		trade.ExternalID = r.nextExternalID()
 	}
@@ -663,6 +661,8 @@ func (r *memoryRealm) ListTrades(
 func (r *memoryRealm) ListAllTrades(
 	_ context.Context, account domain.AccountID, source domain.Source,
 ) ([]domain.Trade, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	var out []domain.Trade
 	for _, trade := range r.trades {
 		if account != "" && trade.Account != account {
@@ -822,4 +822,90 @@ func TestMemoryRealmRecordOrderSettlementWithAttestationRollsBackOnAttestorError
 	if after.Order.Status != domain.OrderStatusCommitted || len(after.Events) != 0 {
 		t.Fatalf("failed settlement mutated store: %+v", after)
 	}
+}
+
+func decimalZeroOrEmpty(value string) bool {
+	if value == "" {
+		return true
+	}
+	parsed, err := domain.ParseEngineDecimal(value)
+	return err == nil && parsed.IsZero()
+}
+
+func (r *memoryRealm) settleBalances(account domain.AccountID, balances []domain.BalanceSettlement, execution bool) error {
+	if err := domain.ValidateProceedsChanges(balances); err != nil {
+		return err
+	}
+	for _, balance := range balances {
+		key := balanceKey(account, balance.Asset)
+		current := r.balances[key]
+		current.Account = account
+		current.Asset = balance.Asset
+		if balance.Outcome.BalanceResult != "" {
+			current.Available = balance.Outcome.BalanceResult
+		}
+		if current.Available == "" {
+			current.Available = "0"
+		}
+		if balance.Outcome.HeldResult != "" {
+			current.Held = balance.Outcome.HeldResult
+		}
+		if current.Held == "" {
+			current.Held = "0"
+		}
+		if balance.Outcome.IncomingResult != "" {
+			current.Incoming = balance.Outcome.IncomingResult
+		}
+		if current.Incoming == "" {
+			current.Incoming = "0"
+		}
+		if balance.Outcome.RealizedPnlResult != "" {
+			current.RealizedPnl = balance.Outcome.RealizedPnlResult
+			current.RealizedPnlHaltReason = ""
+		}
+		if balance.Outcome.RealizedPnlHaltReason != "" {
+			current.RealizedPnlHaltReason = balance.Outcome.RealizedPnlHaltReason
+		}
+		if balance.Outcome.AverageEntryPrice != "" {
+			current.AverageEntryPrice = balance.Outcome.AverageEntryPrice
+		}
+		if execution && decimalZeroOrEmpty(current.Available) &&
+			decimalZeroOrEmpty(current.Held) &&
+			decimalZeroOrEmpty(current.Incoming) {
+			// A closed position has no cost basis; realised PnL remains
+			// independent.
+			current.AverageEntryPrice = ""
+		}
+		for _, change := range balance.Outcome.ShortProceeds {
+			if _, ok := r.assets[change.Currency]; !ok {
+				return fmt.Errorf("unknown proceeds currency %q: %w", change.Currency, domain.ErrInvalid)
+			}
+			i, found := slices.BinarySearchFunc(current.ShortProceeds, change.Currency,
+				func(p domain.ShortProceeds, code string) int { return compareStrings(p.Currency, code) })
+			if decimalZeroOrEmpty(change.Absolute) {
+				if found {
+					current.ShortProceeds = slices.Delete(current.ShortProceeds, i, i+1)
+				}
+			} else if found {
+				current.ShortProceeds[i].Amount = change.Absolute
+			} else {
+				current.ShortProceeds = slices.Insert(current.ShortProceeds, i,
+					domain.ShortProceeds{Currency: change.Currency, Amount: change.Absolute})
+			}
+		}
+		current.UpdatedAt = time.Now().UTC()
+		if len(current.ShortProceeds) == 0 &&
+			decimalZeroOrEmpty(current.Available) && decimalZeroOrEmpty(current.Held) &&
+			decimalZeroOrEmpty(current.Incoming) &&
+			(current.RealizedPnlHaltReason != "" || decimalZeroOrEmpty(current.RealizedPnl)) &&
+			decimalZeroOrEmpty(current.AverageEntryPrice) {
+			delete(r.balances, key)
+			continue
+		}
+		if current.RealizedPnlHaltReason != "" {
+			current.RealizedPnl = ""
+		}
+		r.balances[key] = current
+	}
+	return nil
 }

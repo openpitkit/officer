@@ -98,12 +98,20 @@ func (r *memoryRealm) CreateAccount(
 func (r *memoryRealm) GetAccount(
 	_ context.Context, code domain.AccountID,
 ) (domain.Account, bool, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	account, ok := r.accounts[code]
 	account = r.accountWithCurrencyCascade(account)
 	return account, ok, nil
 }
 
-func (r *memoryRealm) ListAccounts(context.Context) ([]domain.Account, error) {
+func (r *memoryRealm) ListAccounts(ctx context.Context) ([]domain.Account, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.listAccountsLocked(ctx)
+}
+
+func (r *memoryRealm) listAccountsLocked(context.Context) ([]domain.Account, error) {
 	out := make([]domain.Account, 0, len(r.accounts))
 	for _, account := range r.accounts {
 		out = append(out, r.accountWithCurrencyCascade(account))
@@ -116,8 +124,7 @@ func (r *memoryRealm) ListAccounts(context.Context) ([]domain.Account, error) {
 // to the group when one is given. Pass an empty account for a group row; the
 // default group's empty code matches no grant.
 func (r *memoryRealm) venueAccess(account domain.AccountID, group string) bool {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
+
 	for _, access := range r.tradingAccess {
 		if account != "" && access.Account == account {
 			return true
@@ -132,6 +139,8 @@ func (r *memoryRealm) venueAccess(account domain.AccountID, group string) bool {
 func (r *memoryRealm) ListAccountRows(
 	ctx context.Context, filter store.AccountListFilter,
 ) (store.AccountListPage, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	if err := memoryRestrictionSupported(filter.Restriction); err != nil {
 		return store.AccountListPage{}, err
 	}
@@ -139,7 +148,7 @@ func (r *memoryRealm) ListAccountRows(
 		return store.AccountListPage{}, fmt.Errorf(
 			"memory store: venue filter is not supported: %w", domain.ErrNotImplemented)
 	}
-	accounts, err := r.ListAccounts(ctx)
+	accounts, err := r.listAccountsLocked(ctx)
 	if err != nil {
 		return store.AccountListPage{}, err
 	}
@@ -173,6 +182,8 @@ func (r *memoryRealm) ListAccountRows(
 }
 
 func (r *memoryRealm) SetAccountArchived(_ context.Context, code domain.AccountID, archived bool, _ func(string) (bool, error)) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	account, ok := r.accounts[code]
 	if !ok {
 		return domain.ErrNotFound
@@ -185,6 +196,8 @@ func (r *memoryRealm) SetAccountArchived(_ context.Context, code domain.AccountI
 func (r *memoryRealm) SetAccountBlocked(
 	_ context.Context, code domain.AccountID, blocked bool, reason string,
 ) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	account, ok := r.accounts[code]
 	if !ok {
 		return domain.ErrNotFound
@@ -215,6 +228,8 @@ func (r *memoryRealm) SetAccountBlocked(
 func (r *memoryRealm) SetAccountBlock(
 	_ context.Context, block domain.AccountBlock,
 ) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	account, ok := r.accounts[block.Account]
 	if !ok {
 		return domain.ErrNotFound
@@ -256,6 +271,8 @@ func (r *memoryRealm) SetAccountGroup(
 func (r *memoryRealm) SetAccountCurrency(
 	_ context.Context, code domain.AccountID, currency string,
 ) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	account, ok := r.accounts[code]
 	if !ok {
 		return domain.ErrNotFound
@@ -276,6 +293,8 @@ func (r *memoryRealm) SetAccountPnl(
 	pnl string,
 	haltReason domain.PnlHaltReason,
 ) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	account, ok := r.accounts[code]
 	if !ok {
 		return domain.ErrNotFound
@@ -292,6 +311,8 @@ func (r *memoryRealm) SetAccountPnl(
 func (r *memoryRealm) SetAccountNotes(
 	_ context.Context, code domain.AccountID, notes string,
 ) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	account, ok := r.accounts[code]
 	if !ok {
 		return domain.ErrNotFound
@@ -471,8 +492,18 @@ func (r *memoryRealm) DeleteAccount(
 			pnlBounds++
 		}
 	}
+	balances := 0
+	for key, b := range r.balances {
+		if b.Account == code {
+			balances++
+			if force {
+				delete(r.balances, key)
+			}
+		}
+	}
 	if !force {
 		dependents := memoryDependents([]memoryDependentCount{
+			{kind: "balance", count: balances},
 			{kind: "limit_rate", count: rateLimits},
 			{kind: "limit_order_size", count: orderSizeLimits},
 			{kind: "limit_position", count: positionLimits},

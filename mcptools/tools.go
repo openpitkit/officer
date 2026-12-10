@@ -55,7 +55,7 @@ const getAccountStateToolDescription = "Return the account row and its account-s
 	"risk barriers alongside the realm-wide duplicate order limit. " +
 	"Each barrier has the fields add_limit and update_limit take, " +
 	"the rate window as windowMs in milliseconds. " +
-	limitRuleModeDescription + "Read-only - no secrets, no " +
+	limitRuleModeDescription + positionCeilingsDescription + agentShortCeilingDescription + "Read-only - no secrets, no " +
 	"order-flow control."
 
 const getLimitsToolName = "get_limits"
@@ -63,12 +63,14 @@ const getLimitsToolDescription = "Return the realm-wide duplicate order limit ev
 	"Return risk barriers and P&L-bound currencies for the selected accounts. " +
 	"Each barrier has the fields add_limit and " +
 	"update_limit take, the rate window as windowMs in milliseconds. " +
-	limitRuleModeDescription + "Read-only - no " +
+	limitRuleModeDescription + positionCeilingsDescription + agentShortCeilingDescription + "Read-only - no " +
 	"secrets, no order-flow control."
 
 const limitRuleModeDescription = "Rate, order-size, position and P&L-bound barriers " +
 	"carry read-only mode: reject, review_without_hold or review_with_hold. " +
 	"add_limit and update_limit address only their reject barriers. MCP deletes no barrier. "
+
+const agentShortCeilingDescription = "An agent can only keep or lower a stored maxShort, through update_limit. "
 
 const getOrderToolName = "get_order"
 const getOrderToolDescription = "Return one order addressed by its id: " +
@@ -318,7 +320,7 @@ func RegisterTools(reg *frameworkmcp.ToolRegistry, src frameworkmcp.Source) {
 		applyAdjustmentToolName,
 		"Apply adjustment",
 		applyAdjustmentToolDescription,
-		"Apply a withdrawal, venue fee or correction that lowers the balances of an account's own currency; any other asset, a raise, or a change of the average entry price or realized P&L is refused for an agent.",
+		"Apply a withdrawal, venue fee or correction that lowers the balances of an account's own currency; any other asset, a raise, any shortProceeds object, or a change of the average entry price or realized P&L is refused for an agent.",
 		true,
 		true,
 		true,
@@ -587,10 +589,12 @@ func registerToolWithSchemas[In, Out any](
 }
 
 func restrictAddLimitInputSchema(schema *jsonschema.Schema) {
-	if schema.Properties["mode"] == nil {
-		panic("add_limit input schema is missing the mode property")
+	for _, name := range []string{"mode", "maxShort"} {
+		if schema.Properties[name] == nil {
+			panic(fmt.Errorf("add_limit input schema is missing the %s property", name))
+		}
+		delete(schema.Properties, name)
 	}
-	delete(schema.Properties, "mode")
 
 	policy := schema.Properties["policy"]
 	if policy == nil {

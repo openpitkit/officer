@@ -47,7 +47,7 @@
     "orderSizeUnderlyingNoNotional": "范围为标的资产时，请将“最大名义价值”留空",
     "orderSizeSettlementRequires": "范围为结算资产时，请填写“最大名义价值”",
     "orderSizeSettlementNoQuantity": "范围为结算资产时，请将“最大数量”留空",
-    "positionRequires": "请为 {{policy}} 填写“最大持仓”",
+    "positionRequires": "请为持仓限制填写“最大持仓”和“最大空头持仓”中的至少一项",
     "pnlCurrencyRequired": "请为 {{policy}} 填写“货币”",
     "pnlRequires": "请为 {{policy}} 填写“下限”和“上限”中的至少一项",
     "pnlBoundOrder": "下限须小于或等于上限",

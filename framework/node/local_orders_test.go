@@ -28,7 +28,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	openpit "go.openpit.dev/openpit"
 	"go.openpit.dev/openpit/accountadjustment"
@@ -45,6 +45,8 @@ import (
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/engine"
 	"go.openpit.dev/officer/framework/store"
+	"go.openpit.dev/officer/internal/polltest"
+	"go.openpit.dev/officer/internal/store/storetest"
 )
 
 var fakeOrderAsyncEngines sync.Map
@@ -123,7 +125,7 @@ func (e *verdictAfterReservationEngine) ReservedHeldOrder(
 	order domain.Order, _ asyncengine.OperationResult, held engine.HeldReservation,
 ) (engine.OrderResult, error) {
 	e.heldReservations = append(e.heldReservations, held)
-	return engine.OrderResult{Verdict: e.confirmedVerdict, Lock: held.Lock}, nil
+	return engine.OrderResult{Verdict: e.confirmedVerdict, Lock: held.Lock, Outcomes: e.submitOutcomes}, nil
 }
 
 func (e *verdictAfterReservationEngine) PrepareHeldImmediate(
@@ -935,6 +937,9 @@ func (d *fakeOrderChainDriver) ExecutePreTrade(
 func (d *fakeOrderChainDriver) ExecutePreTradeDryRun(
 	order model.Order,
 ) (*pretrade.DryRunReport, error) {
+	d.owner.stateMu.Lock()
+	d.owner.dryRunCalls++
+	d.owner.stateMu.Unlock()
 	return d.trading.ExecutePreTradeDryRun(order)
 }
 
@@ -1212,6 +1217,17 @@ func (e *fakeEngine) fakeAccountAdjustmentModel(
 		}
 		operation.RealizedPnl = optional.Some(state)
 	}
+	if p := req.ShortProceeds; p != nil {
+		currency, err := e.ResolveAsset(p.Currency)
+		if err != nil {
+			return model.AccountAdjustment{}, err
+		}
+		amount, err := fakeAdjustmentAmount(p.Amount)
+		if err != nil {
+			return model.AccountAdjustment{}, err
+		}
+		operation.ShortProceeds = optional.Some(model.AccountAdjustmentShortProceeds{Currency: currency, Amount: amount})
+	}
 	amounts, err := fakeAdjustmentAmounts(req)
 	if err != nil {
 		return model.AccountAdjustment{}, err
@@ -1438,12 +1454,6 @@ func (e *fakeEngine) recordChainSubmit(o domain.Order) error {
 	e.stateMu.Lock()
 	e.submitCalls = append(e.submitCalls, o)
 	e.stateMu.Unlock()
-	if e.submitEntered != nil {
-		e.submitEntered <- o.Account
-	}
-	if e.submitRelease != nil {
-		<-e.submitRelease
-	}
 	if e.afterSubmitDecision != nil {
 		e.afterSubmitDecision()
 	}
@@ -3940,14 +3950,105 @@ func TestLocalNode_SubmitOrderDuplicateSuppliedIDConflicts(t *testing.T) {
 	}
 }
 
+type parkedSubmissionRealm struct {
+	report   domain.ExternalID
+	settled  chan struct{}
+	complete chan domain.OrderSettlement
+	finish   <-chan struct{}
+	events   []string
+	store.RealmStore
+	mu       sync.Mutex
+	inFlight map[domain.AccountID]int
+	overlap  bool
+	prices   []string
+	entered  chan<- domain.AccountID
+	resume   <-chan struct{}
+}
+
+func (r *parkedSubmissionRealm) recordLaneEvent(event string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.events = append(r.events, event)
+}
+
+func (r *parkedSubmissionRealm) RecordAccountAdjustment(ctx context.Context, in store.AccountAdjustmentPersistence) (domain.AccountAdjustmentRecord, error) {
+	r.recordLaneEvent("adjustment entered")
+	return r.RealmStore.RecordAccountAdjustment(ctx, in)
+}
+
+func (r *parkedSubmissionRealm) RecordOrderSettlement(ctx context.Context, s domain.OrderSettlement) (domain.ExternalID, error) {
+	if r.report == "" || s.Order != r.report {
+		return r.RealmStore.RecordOrderSettlement(ctx, s)
+	}
+	close(r.settled)
+	<-r.resume
+	id, err := r.RealmStore.RecordOrderSettlement(ctx, s)
+	r.recordLaneEvent("settlement returned")
+	return id, err
+}
+
+func (r *parkedSubmissionRealm) GetGroup(ctx context.Context, code string) (domain.AccountGroup, bool, error) {
+	if r.report != "" && code == "empty" {
+		r.recordLaneEvent("group")
+	}
+	return r.RealmStore.GetGroup(ctx, code)
+}
+
+func (r *parkedSubmissionRealm) RecordOrderSubmission(ctx context.Context, o domain.Order, submitted domain.OrderEvent, apply func(domain.Order) (domain.OrderSettlement, error)) (domain.Order, error) {
+	if r.report != "" {
+		r.recordLaneEvent("submission entered")
+		defer r.recordLaneEvent("submission returned")
+		return r.RealmStore.RecordOrderSubmission(ctx, o, submitted, func(order domain.Order) (domain.OrderSettlement, error) {
+			s, err := apply(order)
+			if r.complete != nil {
+				r.complete <- s
+				<-r.finish
+			}
+			return s, err
+		})
+	}
+	r.mu.Lock()
+	r.inFlight[o.Account]++
+	overlap := r.inFlight[o.Account] > 1
+	r.overlap = r.overlap || overlap
+	r.mu.Unlock()
+	r.entered <- o.Account
+	<-r.resume
+	// A second transaction could take the store lock while waiting for the first lane.
+	var order domain.Order
+	var err error
+	if overlap {
+		err = errors.New("overlapping same-account submission")
+	} else {
+		order, err = r.RealmStore.RecordOrderSubmission(ctx, o, submitted, apply)
+	}
+	r.mu.Lock()
+	r.inFlight[o.Account]--
+	if err == nil {
+		r.prices = append(r.prices, order.Price)
+	}
+	r.mu.Unlock()
+	return order, err
+}
+
+// Park inside the account lane but before SQLite's single-writer boundary.
+func parkedSubmissionNode(t *testing.T, eng *fakeEngine, entered chan<- domain.AccountID, resume <-chan struct{}) *localNode {
+	t.Helper()
+	st := newRealmWrapStore(newMemoryStore("node.db"), func(r store.RealmStore) store.RealmStore {
+		return &parkedSubmissionRealm{RealmStore: r, entered: entered, resume: resume, inFlight: make(map[domain.AccountID]int)}
+	})
+	n := newTestNodeWithStore(t, st, eng, failOnFatal(t))
+	t.Cleanup(func() { _ = n.Close() })
+	return n
+}
+
 func TestLocalNode_SubmitOrderDifferentAccountsProceedConcurrently(t *testing.T) {
 	t.Parallel()
 	entered := make(chan domain.AccountID, 2)
 	release := make(chan struct{})
 	eng := newFakeEngine()
-	eng.submitEntered = entered
-	eng.submitRelease = release
-	n, st := newTestNode(t, eng)
+	n := parkedSubmissionNode(t, eng, entered, release)
+	st := n.realm
 	ctx := context.Background()
 	seedTestAccount(t, st, "acc-1")
 	seedTestAccount(t, st, "acc-2")
@@ -3962,12 +4063,20 @@ func TestLocalNode_SubmitOrderDifferentAccountsProceedConcurrently(t *testing.T)
 		errs <- err
 	}
 	errs := make(chan error, 2)
+	first := eng.queueObserver.observeNextEnqueue()
 	go submit("acc-1", errs)
+	firstID := <-first
 	if got := <-entered; got != "acc-1" {
 		t.Fatalf("first entered account = %s, want acc-1", got)
 	}
+	second := eng.queueObserver.observeNextEnqueue()
 	go submit("acc-2", errs)
+	if <-second == firstID {
+		close(release)
+		t.Fatal("two accounts shared one queue")
+	}
 	if got := <-entered; got != "acc-2" {
+		close(release)
 		t.Fatalf("second entered account = %s, want acc-2", got)
 	}
 	close(release)
@@ -3980,58 +4089,74 @@ func TestLocalNode_SubmitOrderDifferentAccountsProceedConcurrently(t *testing.T)
 
 func TestLocalNode_SubmitOrderSameAccountSerializes(t *testing.T) {
 	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		run  func(*testing.T)
+	}{
+		{"two submissions", testTwoSubmissions},
+		{"report then immediate", func(t *testing.T) { testReportLane(t, false, false, false) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) { synctest.Test(t, tc.run) })
+	}
+}
+
+func testTwoSubmissions(t *testing.T) {
 	entered := make(chan domain.AccountID, 2)
 	release := make(chan struct{})
 	eng := newFakeEngine()
-	eng.submitEntered = entered
-	eng.submitRelease = release
-	n, st := newTestNode(t, eng)
+	n := parkedSubmissionNode(t, eng, entered, release)
+	st := n.realm
 	ctx := context.Background()
 	seedTestAccount(t, st, "acc-1")
 
-	submit := func(errs chan<- error) {
+	submit := func(price string, errs chan<- error) {
 		_, err := n.SubmitOrder(ctx, NewMutationKey(), domain.Order{
 			Account:   "acc-1",
 			BaseAsset: "AAPL", QuoteAsset: "USD",
 			Side: domain.OrderSideBuy, AmountKind: domain.OrderAmountKindQuantity,
-			AmountValue: "1", Price: "10",
+			AmountValue: "1", Price: price,
 		}, domain.MissingAccountCreate, testCaller, nil)
 		errs <- err
 	}
 	errs := make(chan error, 2)
-	go submit(errs)
+	first := eng.queueObserver.observeNextEnqueue()
+	go submit("10", errs)
+	firstID := <-first
 	if got := <-entered; got != "acc-1" {
 		t.Fatalf("first entered account = %s, want acc-1", got)
 	}
-	go submit(errs)
-	select {
-	case got := <-entered:
-		t.Fatalf("second same-account SubmitOrder entered early as %s", got)
-	case <-time.After(100 * time.Millisecond):
+	enqueued := eng.queueObserver.observeNextEnqueue()
+	go submit("11", errs)
+	if <-enqueued != firstID {
+		close(release)
+		t.Fatal("same account entered different queues")
 	}
+	// Let the second submit run until it blocks on the account lane.
+	synctest.Wait()
 	close(release)
 	if got := <-entered; got != "acc-1" {
 		t.Fatalf("second entered account = %s, want acc-1", got)
 	}
 	for i := 0; i < 2; i++ {
 		if err := <-errs; err != nil {
-			t.Fatalf("SubmitOrder #%d: %v", i, err)
+			t.Errorf("SubmitOrder #%d: %v", i, err)
 		}
+	}
+	parked := st.(*parkedSubmissionRealm)
+	if parked.overlap || !reflect.DeepEqual(parked.prices, []string{"10", "11"}) {
+		t.Fatalf("same-account submissions overlap=%v recorded=%v", parked.overlap, parked.prices)
 	}
 }
 
 func occupyOrderChainLane(
-	t *testing.T, n *localNode, eng *fakeEngine,
-) (func(), <-chan error) {
+	t *testing.T, n *localNode, eng *fakeEngine, entered <-chan domain.AccountID, release chan struct{},
+) (func(), <-chan error, param.AccountID) {
 	t.Helper()
-	entered := make(chan domain.AccountID, 2)
-	release := make(chan struct{})
-	eng.submitEntered = entered
-	eng.submitRelease = release
 	var releaseOnce sync.Once
 	releaseLane := func() { releaseOnce.Do(func() { close(release) }) }
 	t.Cleanup(releaseLane)
 	result := make(chan error, 1)
+	first := eng.queueObserver.observeNextEnqueue()
 	go func() {
 		_, err := n.SubmitOrder(context.Background(), NewMutationKey(), domain.Order{
 			Account:   "acc-1",
@@ -4042,23 +4167,25 @@ func occupyOrderChainLane(
 		}, domain.MissingAccountCreate, testCaller, nil)
 		result <- err
 	}()
+	firstID := <-first
 	if account := <-entered; account != "acc-1" {
 		t.Fatalf("occupied lane account = %s, want acc-1", account)
 	}
-	return releaseLane, result
+	return releaseLane, result, firstID
 }
 
 func TestLocalNode_SubmitOrderCancellationWhileLaneOccupied(t *testing.T) {
 	t.Parallel()
 	eng := newFakeEngine()
-	n, st := newTestNode(t, eng)
-	seedTestAccount(t, st, "acc-1")
-	release, first := occupyOrderChainLane(t, n, eng)
+	entered := make(chan domain.AccountID, 2)
+	resume := make(chan struct{})
+	n := parkedSubmissionNode(t, eng, entered, resume)
+	seedTestAccount(t, n.realm, "acc-1")
+	release, first, firstID := occupyOrderChainLane(t, n, eng, entered, resume)
 	ctx, cancel := context.WithCancel(context.Background())
-	started := make(chan struct{})
+	enqueued := eng.queueObserver.observeNextEnqueue()
 	result := make(chan error, 1)
 	go func() {
-		close(started)
 		_, err := n.SubmitOrder(ctx, NewMutationKey(), domain.Order{
 			Account:   "acc-1",
 			BaseAsset: "AAPL", QuoteAsset: "USD",
@@ -4068,7 +4195,10 @@ func TestLocalNode_SubmitOrderCancellationWhileLaneOccupied(t *testing.T) {
 		}, domain.MissingAccountCreate, testCaller, nil)
 		result <- err
 	}()
-	<-started
+	if <-enqueued != firstID {
+		cancel()
+		t.Fatal("cancelled request queued outside the occupied lane")
+	}
 	cancel()
 	release()
 	if err := <-first; err != nil {
@@ -4076,6 +4206,9 @@ func TestLocalNode_SubmitOrderCancellationWhileLaneOccupied(t *testing.T) {
 	}
 	if err := <-result; !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled SubmitOrder error = %v, want context.Canceled", err)
+	}
+	if eng.preTradeCalls != 1 {
+		t.Fatalf("pre-trade calls = %d, want only the occupying call", eng.preTradeCalls)
 	}
 	if len(eng.submitCalls) != 1 {
 		t.Fatalf("engine submissions = %d, want only the occupying call", len(eng.submitCalls))
@@ -4085,14 +4218,15 @@ func TestLocalNode_SubmitOrderCancellationWhileLaneOccupied(t *testing.T) {
 func TestLocalNode_SubmitImmediateCancellationWhileLaneOccupied(t *testing.T) {
 	t.Parallel()
 	eng := newFakeEngine()
-	n, st := newTestNode(t, eng)
-	seedTestAccount(t, st, "acc-1")
-	release, first := occupyOrderChainLane(t, n, eng)
+	entered := make(chan domain.AccountID, 2)
+	resume := make(chan struct{})
+	n := parkedSubmissionNode(t, eng, entered, resume)
+	seedTestAccount(t, n.realm, "acc-1")
+	release, first, firstID := occupyOrderChainLane(t, n, eng, entered, resume)
 	ctx, cancel := context.WithCancel(context.Background())
-	started := make(chan struct{})
+	enqueued := eng.queueObserver.observeNextEnqueue()
 	result := make(chan error, 1)
 	go func() {
-		close(started)
 		_, _, err := n.SubmitImmediate(ctx, NewMutationKey(), domain.Order{
 			Account:   "acc-1",
 			BaseAsset: "AAPL", QuoteAsset: "USD",
@@ -4102,7 +4236,10 @@ func TestLocalNode_SubmitImmediateCancellationWhileLaneOccupied(t *testing.T) {
 		}, domain.MissingAccountCreate, testCaller, nil)
 		result <- err
 	}()
-	<-started
+	if <-enqueued != firstID {
+		cancel()
+		t.Fatal("cancelled request queued outside the occupied lane")
+	}
 	cancel()
 	release()
 	if err := <-first; err != nil {
@@ -4110,6 +4247,9 @@ func TestLocalNode_SubmitImmediateCancellationWhileLaneOccupied(t *testing.T) {
 	}
 	if err := <-result; !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled SubmitImmediate error = %v, want context.Canceled", err)
+	}
+	if eng.preTradeCalls != 1 {
+		t.Fatalf("pre-trade calls = %d, want only the occupying call", eng.preTradeCalls)
 	}
 	if len(eng.submitCalls) != 1 {
 		t.Fatalf("engine submissions = %d, want only the occupying call", len(eng.submitCalls))
@@ -4121,12 +4261,11 @@ func TestLocalNode_CheckOrderCancellationWhileLaneOccupied(t *testing.T) {
 	eng := newFakeEngine()
 	n, st := newTestNode(t, eng)
 	seedTestAccount(t, st, "acc-1")
-	release, first := occupyOrderChainLane(t, n, eng)
 	ctx, cancel := context.WithCancel(context.Background())
-	started := make(chan struct{})
-	result := make(chan error, 1)
-	go func() {
-		close(started)
+	defer cancel()
+	order := domain.Order{Account: "acc-1", BaseAsset: "AAPL", QuoteAsset: "USD", Side: domain.OrderSideBuy, AmountKind: domain.OrderAmountKindQuantity, AmountValue: "1", Price: "10"}
+	var result error
+	runCancelledQueuedDecision(t, eng, order, cancel, func() {
 		_, err := n.CheckOrder(ctx, domain.OrderProbe{
 			Account: "acc-1", BaseAsset: "AAPL", QuoteAsset: "USD",
 			Side:        domain.OrderSideBuy,
@@ -4134,19 +4273,13 @@ func TestLocalNode_CheckOrderCancellationWhileLaneOccupied(t *testing.T) {
 			AmountValue: "1", Price: "10",
 		})
 
-		result <- err
-	}()
-	<-started
-	cancel()
-	release()
-	if err := <-first; err != nil {
-		t.Fatalf("occupying SubmitOrder: %v", err)
-	}
-	if err := <-result; !errors.Is(err, context.Canceled) {
+		result = err
+	})
+	if err := result; !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled CheckOrder error = %v, want context.Canceled", err)
 	}
-	if len(eng.checkProbes) != 0 {
-		t.Fatalf("engine dry-runs = %d, want none", len(eng.checkProbes))
+	if eng.dryRunCalls != 0 || len(eng.checkProbes) != 0 {
+		t.Fatalf("engine dry-runs = %d, want none", eng.dryRunCalls)
 	}
 }
 
@@ -4378,3 +4511,185 @@ func TestChainRootCausePreservesNonChainDiagnostics(t *testing.T) {
 // TestLocalNode_ApplyAdjustmentHonorsSuppliedExternalID covers the user-create
 // adjustment path end-to-end: a supplied id is carried onto the record and
 // persisted verbatim; a duplicate surfaces domain.ErrAlreadyExists.
+
+func TestLocalNode_ReportAndImmediateFenceRebuild(t *testing.T) {
+	for _, second := range []bool{false, true} {
+		t.Run(fmt.Sprintf("parkSecond=%v", second), func(t *testing.T) { testReportLane(t, true, second, false) })
+	}
+}
+
+func TestProceedsReportLane(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) { testReportLane(t, false, false, true) })
+}
+
+func testReportLane(t *testing.T, rebuild, parkSecond, proceeds bool) {
+	ctx := context.Background()
+	eng := newFakeEngine()
+	resume, finish := make(chan struct{}), make(chan struct{})
+	n := parkedSubmissionNode(t, eng, nil, resume)
+	r := n.realm.(*parkedSubmissionRealm)
+	var wg sync.WaitGroup
+	release := sync.OnceFunc(func() { close(resume) })
+	complete := sync.OnceFunc(func() { close(finish) })
+	t.Cleanup(func() { release(); complete(); wg.Wait() })
+	var probe rebuildProbe
+	if rebuild {
+		if _, err := n.CreateGroup(ctx, NewMutationKey(), domain.AccountGroup{Code: "empty"}, testCaller, domain.MissingAssetReject); err != nil {
+			t.Fatal(err)
+		}
+		prepareGroupDeleteRebuild(n, &probe, newFakeEngine())
+	}
+	var order domain.Order
+	if proceeds {
+		seedTestAccount(t, r, "acc-1")
+		storetest.PutProceeds(t, r, "acc-1", domain.Balance{Available: "-2", Incoming: "1", Held: "0"})
+		var err error
+		order, err = r.CreateOrder(ctx, domain.Order{
+			Account: "acc-1", Source: domain.SourceAPI, Principal: "operator",
+			BaseAsset: "AAPL", QuoteAsset: "USD", Side: domain.OrderSideBuy,
+			AmountKind: domain.OrderAmountKindQuantity, AmountValue: "1",
+			Leaves: "1", ReservedQuantity: "1", Price: "100", Status: domain.OrderStatusCommitted,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := storetest.CheckProceeds(t, r, order.Account, storetest.ProceedsPair())
+		if b.Available != "-2" || b.Incoming != "1" || order.ReservedQuantity != "1" || order.AmountValue != "1" {
+			t.Fatalf("expected one reserved buy against a two-unit short: %+v %+v", order, b)
+		}
+		eng.execReportOutcomes = proceedsCoverOutcomes()
+		eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{ShortProceeds: []domain.ShortProceedsOutcome{{Currency: "USD", Delta: "1", Absolute: "4.5"}}}
+	} else {
+		order = testOrder(t, r, "acc-1")
+	}
+	r.report, r.settled = order.ExternalID, make(chan struct{})
+	if parkSecond {
+		r.complete, r.finish = make(chan domain.OrderSettlement, 1), finish
+	}
+	start := func(f func() error) <-chan error {
+		result := make(chan error, 1)
+		wg.Go(func() { result <- f() })
+		return result
+	}
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	laneHeld := func() {
+		t.Helper()
+		if n.laneGate.TryLock() {
+			n.laneGate.Unlock()
+			t.Fatal("laneGate released before persistence returned")
+		}
+	}
+	firstID := eng.queueObserver.observeNextEnqueue()
+	first := start(func() error {
+		_, err := n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
+			Account: order.Account, Order: order.ExternalID, BaseAsset: "AAPL", QuoteAsset: "USD", Side: order.Side, FillQuantity: order.AmountValue, FillPrice: order.Price, LockPrice: order.Price, LeavesQuantity: "0", OrderStatus: domain.OrderStatusFilled}, testCaller)
+		return err
+	})
+	select {
+	case <-r.settled:
+	case err := <-first:
+		t.Fatalf("report returned before park %v", err)
+	}
+	var id param.AccountID
+	select {
+	case id = <-firstID:
+	case err := <-first:
+		t.Fatalf("report not queued %v", err)
+	}
+	laneHeld()
+	enqueued := eng.queueObserver.observeNextEnqueue()
+	dequeued := eng.queueObserver.observeNextDequeue()
+	second := start(func() error {
+		if proceeds {
+			_, err := n.ApplyAdjustment(ctx, NewMutationKey(), order.Account, "", domain.AdjustmentRequest{Type: domain.AdjustmentTypeCorrection, Asset: "AAPL", ShortProceeds: &domain.ShortProceedsAdjustment{Currency: "USD", Amount: domain.AdjustmentAmount{Mode: domain.AdjustmentModeDelta, Value: "1"}}}, domain.MissingAccountReject, testCaller, domain.MissingAssetReject)
+			return err
+		}
+		out, _, err := n.SubmitImmediate(ctx, NewMutationKey(), domain.Order{Account: order.Account, BaseAsset: "AAPL", QuoteAsset: "USD", Side: order.Side, AmountKind: domain.OrderAmountKindQuantity, AmountValue: "1", Price: "11"}, domain.MissingAccountReject, testCaller, nil)
+		if err == nil && (out.Verdict != domain.VerdictAccept || out.Status != domain.OrderStatusFilled) {
+			return fmt.Errorf("immediate verdict %s status %s", out.Verdict, out.Status)
+		}
+		return err
+	})
+	select {
+	case next := <-enqueued:
+		if next != id {
+			t.Fatalf("different lanes %s and %s", id, next)
+		}
+	case err := <-second:
+		t.Fatalf("immediate not queued %v", err)
+	}
+	if !rebuild {
+		synctest.Wait()
+		r.mu.Lock()
+		entries := len(r.events)
+		r.mu.Unlock()
+		if entries != 0 || len(dequeued) != 0 {
+			t.Fatalf("immediate ran before report persisted: entries=%d dequeues=%d", entries, len(dequeued))
+		}
+	}
+	if parkSecond {
+		release()
+		check(<-first)
+		select {
+		case s := <-r.complete:
+			if s.OrderStatus != domain.OrderStatusFilled || s.Trade == nil {
+				t.Fatalf("parked before fill %+v", s)
+			}
+		case err := <-second:
+			t.Fatalf("immediate missed park %v", err)
+		}
+		laneHeld()
+	}
+	var deleted <-chan error
+	if rebuild {
+		deleted = start(func() error { return n.DeleteGroup(ctx, NewMutationKey(), "empty", true, testCaller) })
+		polltest.Until(func() bool {
+			select {
+			case err := <-deleted:
+				t.Fatalf("early delete %v", err)
+			default:
+			}
+			return n.restarting.Load()
+		})
+	}
+	release()
+	complete()
+	if !parkSecond {
+		check(<-first)
+	}
+	check(<-second)
+	select {
+	case next := <-dequeued:
+		if next != id {
+			t.Fatalf("wrong dequeue %s", next)
+		}
+	default:
+		t.Fatal("missing immediate dequeue")
+	}
+	want := []string{"settlement returned", "submission entered", "submission returned"}
+	if proceeds {
+		if len(eng.execReportCalls) != 1 || eng.execReportCalls[0].FillQuantity != "1" {
+			t.Fatalf("expected one-unit cover: %+v", eng.execReportCalls)
+		}
+		b := storetest.CheckProceeds(t, r, order.Account, []domain.ShortProceeds{{Currency: "EUR", Amount: "2"}, {Currency: "USD", Amount: "4.5"}})
+		if b.Available != "-1" || b.Incoming != "0" {
+			t.Fatalf("covered position %+v", b)
+		}
+		want = []string{"settlement returned", "adjustment entered"}
+	}
+	if rebuild {
+		check(<-deleted)
+		if probe.builds != 1 {
+			t.Fatalf("rebuild count %d", probe.builds)
+		}
+		want = append(want, "group")
+	}
+	if !reflect.DeepEqual(r.events, want) {
+		t.Fatalf("lane events %v want %v", r.events, want)
+	}
+}

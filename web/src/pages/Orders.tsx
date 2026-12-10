@@ -15,6 +15,7 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import { errMessage, mutationErrorMessage } from "@/lib/mutationError";
 import { useLinkFilters, type LinkFilters } from "@/lib/linkFilters";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
@@ -131,7 +132,7 @@ import {
   isDecimalRangeValid,
   isDecimalString,
   isNonNegativeDecimalString,
-  isOpenQuantityString,
+  isUnpaddedDecimalString,
   subtractDecimalStrings,
 } from "@/lib/numberStep";
 import { shareUrl, textParam } from "@/lib/shareLink";
@@ -373,13 +374,6 @@ interface DetailBanner {
 // Helpers
 // ---------------------------------------------------------------------------
 
-function errMessage(err: unknown): string {
-  if (err instanceof ApiError) {
-    return err.message;
-  }
-  return err instanceof Error ? err.message : String(err);
-}
-
 function providerTitle(
   tradingSnapshot: TradingSnapshot | null,
   providerType: string,
@@ -428,25 +422,6 @@ function venueSendBanner(
       text: t("addOrder.dialog.venue.preTradeRejected"),
     };
   }
-}
-
-function mutationErrorMessage(
-  err: unknown,
-  formatUncertain: (message: string) => string,
-  isDefinitive: (status: number, code: string) => boolean,
-): string {
-  const definitiveServerRefusal =
-    err instanceof ApiError &&
-    err.status !== undefined &&
-    isDefinitive(err.status, err.code);
-  if (definitiveServerRefusal) {
-    return errMessage(err);
-  }
-  return formatUncertain(
-    err instanceof ApiError && err.status !== undefined && err.status >= 500
-      ? `HTTP ${err.status}`
-      : errMessage(err).replace(/[.。]$/, ""),
-  );
 }
 
 /** Order status → badge variant. */
@@ -2276,7 +2251,7 @@ function ExecReportDialog({
       isDecimalString(lockPrice));
   const leavesValid =
     (!requiresLeaves && leavesQuantity === "") ||
-    isOpenQuantityString(leavesQuantity);
+    isUnpaddedDecimalString(leavesQuantity);
   const commissionValid =
     commissionMode === "none" ||
     (commissionAmount.trim() !== "" &&
@@ -3088,7 +3063,8 @@ function OrderDetailDialog({
   // Cancellation leaves are optional and recorded verbatim: an absent value is
   // the request's own shape, a supplied one must survive the report contract.
   const cancelLeavesValid =
-    cancelLeavesQuantity === "" || isOpenQuantityString(cancelLeavesQuantity);
+    cancelLeavesQuantity === "" ||
+    isUnpaddedDecimalString(cancelLeavesQuantity);
 
   const venueOrder = state.phase === "ready" ? state.venueOrder : undefined;
   const review = state.phase === "ready" ? state.review : undefined;

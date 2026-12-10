@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -47,13 +48,27 @@ func (s *valuedBalanceListService) ListBalanceRows(context.Context, store.Balanc
 	return s.page, s.balancesErr
 }
 
+func requireShortBalance(t *testing.T, row map[string]any) {
+	t.Helper()
+	if row["available"] != "-1" || row["held"] != "0" || row["incoming"] != "0" {
+		t.Fatalf("expected short balance: %v", row)
+	}
+}
+
 func TestBalanceUnrealizedWire(t *testing.T) {
-	svc := &valuedBalanceListService{fakeService: &fakeService{}, page: store.BalanceListPage{
-		Rows: []store.BalanceListRow{{
-			Balance: domain.Balance{Account: "acc-1", Asset: "AAPL", AverageEntryPrice: "10", AccountCurrency: "USD"}, UnrealizedPnl: "6",
-		}, {
-			Balance: domain.Balance{Account: "acc-1", Asset: "MSFT", AverageEntryPrice: "10", AccountCurrency: "USD"}, UnrealizedPnlHaltReason: domain.PnlHaltReasonMissingFx,
-		}, {Balance: domain.Balance{Account: "acc-1", Asset: "USD"}}}, Total: 3,
+	items := []domain.ShortProceeds{{Currency: "EUR", Amount: "2.00"}, {Currency: "USD", Amount: "5"}}
+	want := []any{map[string]any{"currency": "EUR", "amount": "2.00"}, map[string]any{"currency": "USD", "amount": "5"}}
+	// One share short at 10 USD, marked at 4 USD: (4 - 10) * -1 = 6.
+	short := domain.Balance{Account: "acc-1", Asset: "AAPL", Available: "-1", Held: "0", Incoming: "0",
+		ShortProceeds: items, AverageEntryPrice: "10", AccountCurrency: "USD"}
+	halted := domain.Balance{Account: "acc-1", Asset: "MSFT", Available: "-1", Held: "0", Incoming: "0",
+		ShortProceeds: items[:1], AverageEntryPrice: "10", AccountCurrency: "USD"}
+	svc := &valuedBalanceListService{fakeService: &fakeService{balanceRealizedPnl: short}, page: store.BalanceListPage{
+		Rows: []store.BalanceListRow{
+			{Balance: short, UnrealizedPnl: "6"},
+			{Balance: halted, UnrealizedPnlHaltReason: domain.PnlHaltReasonMissingFx},
+			{Balance: domain.Balance{Account: "acc-1", Asset: "USD", Available: "9", Held: "0", Incoming: "0"}},
+		}, Total: 3,
 	}}
 	router, err := newRouter(svc)
 	if err != nil {
@@ -74,10 +89,25 @@ func TestBalanceUnrealizedWire(t *testing.T) {
 	if response.Total != 3 || len(response.Balances) != 3 {
 		t.Fatalf("balance page changed: %+v", response)
 	}
+	if expected := map[string]any{
+		"account": "acc-1", "asset": "MSFT", "available": "-1", "held": "0", "incoming": "0",
+		"averageEntryPrice": "10", "realizedPnl": "", "realizedPnlHaltReason": "",
+		"accountCurrency": "USD", "updatedAt": "0001-01-01T00:00:00Z",
+		"shortProceeds":           []any{map[string]any{"currency": "EUR", "amount": "2.00"}},
+		"unrealizedPnlHaltReason": "missing_fx",
+	}; !reflect.DeepEqual(response.Balances[1], expected) {
+		t.Fatalf("halted balance %+v, want %+v", response.Balances[1], expected)
+	}
 	if response.Balances[0]["unrealizedPnl"] != "6" || response.Balances[1]["unrealizedPnlHaltReason"] != "missing_fx" {
 		t.Fatalf("balance valuation wire = %+v", response.Balances)
 	}
 	for i, row := range response.Balances {
+		if i < 2 {
+			requireShortBalance(t, row)
+		}
+		if !reflect.DeepEqual(row["shortProceeds"], [][]any{want, want[:1], {}}[i]) {
+			t.Fatalf("row %d proceeds = %v", i, row)
+		}
 		_, value := row["unrealizedPnl"]
 		_, halt := row["unrealizedPnlHaltReason"]
 		if value != (i == 0) || halt != (i == 1) {
@@ -97,7 +127,8 @@ func TestBalanceUnrealizedWire(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &put); err != nil {
 		t.Fatal(err)
 	}
-	if len(put.Balance) != 10 {
+	requireShortBalance(t, put.Balance)
+	if len(put.Balance) != 11 || !reflect.DeepEqual(put.Balance["shortProceeds"], want) {
 		t.Fatalf("realized PUT shape changed: %+v", put.Balance)
 	}
 	for _, key := range []string{"unrealizedPnl", "unrealizedPnlHaltReason"} {
@@ -473,7 +504,11 @@ func TestSetBalanceRealizedPnl(t *testing.T) {
 	svc := &fakeService{balanceRealizedPnl: domain.Balance{
 		Account:         "acc-1",
 		Asset:           "USD",
+		Available:       "-1",
+		Held:            "0",
+		Incoming:        "0",
 		RealizedPnl:     "-12.50",
+		ShortProceeds:   []domain.ShortProceeds{{Currency: "EUR", Amount: "8.00"}},
 		AccountCurrency: "USD",
 	}}
 	r, err := newRouter(svc)
@@ -501,6 +536,10 @@ func TestSetBalanceRealizedPnl(t *testing.T) {
 	bal, ok := m["balance"].(map[string]any)
 	if !ok {
 		t.Fatalf("response missing balance: %v", m)
+	}
+	requireShortBalance(t, bal)
+	if !reflect.DeepEqual(bal["shortProceeds"], []any{map[string]any{"currency": "EUR", "amount": "8.00"}}) {
+		t.Fatalf("PUT proceeds %v", bal)
 	}
 	if bal["realizedPnl"] != "-12.50" {
 		t.Fatalf("realizedPnl = %v, want -12.50", bal["realizedPnl"])

@@ -118,13 +118,15 @@ type PolicyConfigurationResult struct {
 	AccountBlocks []domain.AccountBlock
 }
 
-// AdjustmentResult is the outcome of one ApplyAccountAdjustment call. Exactly
-// one of Accepted/Rejected is non-nil, mirroring the binding's accept/reject
-// split for a single-asset adjustment.
+// AdjustmentResult corresponds to one requested operation. On success,
+// adapters may omit the result list only when every request is empty or
+// bounds-only. A batch rejection comes with no results.
 type AdjustmentResult struct {
-	// Accepted carries the resulting per-field delta and absolute on accept.
+	// In a successful batch, Accepted holds this request's outcome. If it is
+	// nil in that batch, the request changes no balance or adjustment
+	// (ErrNoChange), but the node still mirrors any batch-level AccountBlocks.
 	Accepted *domain.AdjustmentOutcomeAccepted
-	// Rejected carries the first reject on reject.
+	// Rejected is nil from adapters. The node fills it from a batch rejection.
 	Rejected *domain.AdjustmentOutcomeRejected
 	// AccountBlocks are the blocks the engine latched while committing the
 	// adjustment batch this result belongs to (an out-of-bounds force-set trips
@@ -169,15 +171,9 @@ type OrderResult struct {
 	Held bool
 }
 
-// BalanceOutcome is one per-asset account-adjustment outcome produced by the
-// engine. The asset is carried next to the outcome because the accepted payload
-// intentionally contains only values and deltas.
-//
-// Invariant: the engine emits at most one BalanceOutcome per asset. Downstream
-// persistence keys balance updates by asset on that basis (the node maps these
-// onto domain.BalanceSettlement for the atomic RecordOrderSettlement tx), so
-// duplicate-asset outcomes would double-count realized P&L. Aggregating multiple
-// per-asset outcomes is a deferred outcome-model rework.
+// BalanceOutcome groups an asset's movements, including all reported
+// proceeds currencies. A same-asset instrument may report both ordinary
+// legs separately. Immediate settlement combines phases by asset.
 type BalanceOutcome struct {
 	Asset   string                           `json:"asset"`
 	Outcome domain.AdjustmentOutcomeAccepted `json:"outcome"`
@@ -365,6 +361,11 @@ type AccountChainAdapter interface {
 	AccountAdjustmentModels(
 		[]domain.AdjustmentRequest,
 	) ([]model.AccountAdjustment, error)
+	// AppliedAccountAdjustmentBatch returns one result per request in order on
+	// success and no results with a batch rejection. A successful batch may
+	// return no results only when no request carries a value (empty or
+	// bounds-only operations), which the node treats as no change; the node
+	// treats any other result count as a post-engine failure.
 	AppliedAccountAdjustmentBatch(
 		domain.AccountID,
 		[]domain.AdjustmentRequest,
@@ -538,9 +539,20 @@ type ExecutionReportResult struct {
 
 // BuildFunc builds an engine from a seed snapshot. The local node calls it at
 // construction and for administrative rebuilds. Production wires it to the app
-// engine adapter bound to a runtime-library path. A host replaces it like any
-// other part of the default composition: a SetNodeBuilder call after Register
-// passes its own BuildFunc to node.NewLocalNode.
+// engine adapter bound to a runtime-library path. A host replacing the adapter
+// calls SetNodeBuilder after Register and passes its BuildFunc to
+// node.NewLocalNode with its own backup.BalanceSeedCheck through
+// node.WithBalanceSeedCheck.
+//
+// Restores that write balances or change account status require that check.
+// The check runs synchronously inside the restore transaction, which holds
+// SQLite's single connection. The check must use only its arguments and
+// must never call the store or a running engine.
+// SDK refusal is a validation error. A missing or failed check is internal.
+//
+// A direct online restore changing active short-sale proceeds also
+// requires the check for every remaining active balance, even untouched
+// ones. Status changes require the check even for an empty set.
 type BuildFunc func(snap Snapshot) (Engine, error)
 
 // DictionaryResolver is the optional live dictionary capability of an Engine

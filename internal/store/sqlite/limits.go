@@ -57,7 +57,7 @@ SELECT 'rate_limit' AS kind, lr.scope AS scope,
        ast.code AS asset_code, NULL AS currency_code,
        lr.max_orders AS max_orders, lr.window AS window,
        NULL AS max_quantity, NULL AS max_notional,
-       NULL AS max_position,
+       NULL AS max_position, NULL AS max_short,
 	       NULL AS lower_bound, NULL AS upper_bound,
        lr.mode AS mode,
        'rate_limit:' || lr.id AS stable_id
@@ -70,7 +70,7 @@ SELECT 'order_size_limit' AS kind, los.scope AS scope,
        ast.code AS asset_code, NULL AS currency_code,
        NULL AS max_orders, NULL AS window,
        los.max_quantity AS max_quantity, los.max_notional AS max_notional,
-       NULL AS max_position,
+       NULL AS max_position, NULL AS max_short,
 	       NULL AS lower_bound, NULL AS upper_bound,
        los.mode AS mode,
        'order_size_limit:' || los.id AS stable_id
@@ -83,6 +83,7 @@ SELECT 'position_limit' AS kind, lp.scope AS scope,
        ast.code AS asset_code, NULL AS currency_code,
        NULL AS max_orders, NULL AS window,
        NULL AS max_quantity, NULL AS max_notional, lp.max_position AS max_position,
+       lp.max_short AS max_short,
        NULL AS lower_bound, NULL AS upper_bound, lp.mode AS mode,
        'position_limit:' || lp.id AS stable_id
 FROM limit_position lp
@@ -99,7 +100,7 @@ SELECT CASE lsfpb.axis
        NULL AS asset_code, c.code AS currency_code,
        NULL AS max_orders, NULL AS window,
        NULL AS max_quantity, NULL AS max_notional,
-       NULL AS max_position,
+       NULL AS max_position, NULL AS max_short,
 	       lsfpb.lower_bound AS lower_bound, lsfpb.upper_bound AS upper_bound,
        lsfpb.mode AS mode,
        'spot_funds_pnl_bounds_kill_switch:' || lsfpb.id AS stable_id
@@ -113,7 +114,7 @@ SELECT 'spot_funds_limit_mode' AS kind, 'global' AS scope,
        NULL AS asset_code, NULL AS currency_code,
        NULL AS max_orders, NULL AS window,
        NULL AS max_quantity, NULL AS max_notional,
-       NULL AS max_position,
+       NULL AS max_position, NULL AS max_short,
        NULL AS lower_bound, NULL AS upper_bound,
        COALESCE((SELECT value FROM setting WHERE key = '` + domain.SettingKeySpotFundsLimitMode + `'), 'enforce') AS mode,
        'spot_funds_limit_mode:global' AS stable_id
@@ -151,7 +152,7 @@ func (r *realmStore) ListPolicyRows(
 	queryArgs := append([]any{}, args...)
 	query := `SELECT kind, scope, account_code, account_group_code,
 		       asset_code, currency_code,
-	       max_orders, window, max_quantity, max_notional, max_position,
+	       max_orders, window, max_quantity, max_notional, max_position, max_short,
 	       lower_bound, upper_bound, mode` + from + orderBy
 	if filter.Page.Limit > 0 {
 		query += ` LIMIT ? OFFSET ?`
@@ -284,14 +285,14 @@ func scanPolicyRow(rows *sql.Rows) (fwstore.PolicyListRow, error) {
 		windowStr                     sql.NullString
 		maxQuantity                   sql.NullString
 		maxNotional                   sql.NullString
-		maxPosition                   sql.NullString
+		maxPosition, maxShort         sql.NullString
 		lowerBound, upperBound        sql.NullString
 		mode                          sql.NullString
 	)
 	if err := rows.Scan(
 		&kind, &scope, &accountCode, &accountGroupCode,
 		&assetCode, &currencyCode,
-		&maxOrders, &windowStr, &maxQuantity, &maxNotional, &maxPosition,
+		&maxOrders, &windowStr, &maxQuantity, &maxNotional, &maxPosition, &maxShort,
 		&lowerBound, &upperBound, &mode,
 	); err != nil {
 		return fwstore.PolicyListRow{}, fmt.Errorf("store: scan policy row: %w", err)
@@ -330,11 +331,14 @@ func scanPolicyRow(rows *sql.Rows) (fwstore.PolicyListRow, error) {
 			MaxNotional: maxNotional.String,
 		}
 	case fwstore.PolicyKindPosition:
-		row.Position = &domain.LimitPosition{
+		position, err := relational.DecodePositionLimit(domain.LimitPosition{
 			Mode:  domain.RuleMode(mode.String),
 			Scope: scope, Account: account, Asset: assetCode.String,
-			MaxPosition: maxPosition.String,
+		}, maxPosition, maxShort)
+		if err != nil {
+			return fwstore.PolicyListRow{}, err
 		}
+		row.Position = &position
 	case fwstore.PolicyKindSpotFundsPnlBounds,
 		fwstore.PolicyKindSpotFundsUnrealizedPnlBounds,
 		fwstore.PolicyKindSpotFundsTotalPnlBounds:
@@ -628,45 +632,19 @@ func scanOrderSizeLimit(rows *sql.Rows) (domain.LimitOrderSize, error) {
 	}, nil
 }
 
-// ListPositionLimits returns the position ceilings, optionally narrowed to an
+// ListPositionLimits returns the position barriers, optionally narrowed to an
 // account.
 func (r *realmStore) ListPositionLimits(
 	ctx context.Context, account domain.AccountID,
-) (value []domain.LimitPosition, resultErr error) {
-	q := `SELECT lp.scope, a.code, ast.code, lp.max_position, lp.mode
-FROM limit_position lp
-JOIN account a ON a.id = lp.account_id
-JOIN asset ast ON ast.id = lp.asset_id`
-	args := make([]any, 0, 1)
-	if account != "" {
-		q += ` WHERE a.code = ?`
-		args = append(args, account.String())
-	}
-	q += ` ORDER BY a.code, ast.code, lp.mode`
+) ([]domain.LimitPosition, error) {
 	db, err := r.db()
 	if err != nil {
 		return nil, err
 	}
-	rows, err := db.QueryContext(ctx, q, args...)
-	if err != nil {
-		return nil, fmt.Errorf("store: list position limits: %w", err)
-	}
-	defer func() { resultErr = errors.Join(resultErr, rows.Close()) }()
-	result := make([]domain.LimitPosition, 0)
-	for rows.Next() {
-		var limit domain.LimitPosition
-		if err := rows.Scan(&limit.Scope, &limit.Account, &limit.Asset, &limit.MaxPosition, &limit.Mode); err != nil {
-			return nil, fmt.Errorf("store: scan position limit: %w", err)
-		}
-		result = append(result, limit)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("store: iterate position limits: %w", err)
-	}
-	return result, nil
+	return relational.ListPositionLimits(ctx, db, account)
 }
 
-// PutPositionLimit replaces the ceiling for the account and asset atomically.
+// PutPositionLimit replaces the whole barrier at its key atomically.
 func (r *realmStore) PutPositionLimit(ctx context.Context, limit domain.LimitPosition) error {
 	if err := limit.Validate(); err != nil {
 		return err
@@ -693,9 +671,12 @@ func (r *realmStore) PutPositionLimit(ctx context.Context, limit domain.LimitPos
 			_, err := exec.ExecContext(
 				ctx,
 				`INSERT INTO limit_position
-				 (scope, account_id, asset_id, max_position, mode)
-				 VALUES (?, ?, ?, ?, ?)`,
-				limit.Scope, accountID, assetID, limit.MaxPosition, limit.Mode,
+				 (scope, account_id, asset_id, max_position, max_short, mode)
+				 VALUES (?, ?, ?, ?, ?, ?)`,
+				limit.Scope, accountID, assetID,
+				relational.NullableString(limit.MaxPosition),
+				relational.NullableString(limit.MaxShort),
+				limit.Mode,
 			)
 			return err
 		},
