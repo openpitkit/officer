@@ -43,8 +43,6 @@ const AGENT_TOKEN =
 const API_TOKEN = "pit_api_Lm4Ts9Qa2Xc7Vn1Bk6Hd3Wy8Pe5Rz0Gu2Jf7Os4Ni9w";
 const NEW_API_TOKEN = "pit_api_Rb3Ny8Kq1Wd6Tm4Hx9Lc2Vp7Gz5Fs0Je3Ua8Ok1Mi6Q";
 const DOTS = "*".repeat(16);
-// Letters and hyphens only: a URL never percent-encodes them, so a password
-// that reached the URL would show there as written.
 const CURRENT = " the panel password in force ";
 const NEW_PASSWORD = "a-new-panel-password-8";
 const REFUSAL = "password must be at least 12 characters";
@@ -100,6 +98,26 @@ function renderSection(
 
 function requests(fetchMock: ReturnType<typeof serving>) {
   return fetchMock.mock.calls.map(([url, init]) => `${init.method} ${url}`);
+}
+
+async function refuseAndCorrect(
+  user: ReturnType<typeof userEvent.setup>,
+  submit: HTMLElement,
+  fetchMock: ReturnType<typeof serving>,
+  request: string,
+) {
+  for (const label of ["New panel password", "Repeat the new password"]) {
+    const field = screen.getByLabelText(label);
+    expect(submit).toBeEnabled();
+    await user.click(field);
+    await user.paste(" bad");
+    expect(submit).toBeDisabled();
+    await user.click(submit);
+    expect(requests(fetchMock)).not.toContain(request);
+    await user.click(field);
+    await user.paste(NEW_PASSWORD);
+    expect(submit).toBeEnabled();
+  }
 }
 
 function sentBody(fetchMock: ReturnType<typeof serving>, request: string) {
@@ -201,7 +219,12 @@ describe("AccessSection", () => {
       );
       expect(turnOn()).toBeDisabled();
       await chooseToken(user);
-      expect(turnOn()).toBeEnabled();
+      await refuseAndCorrect(
+        user,
+        turnOn(),
+        fetchMock,
+        `PUT ${API}/access/mode`,
+      );
       await user.click(turnOn());
 
       expect(sentBody(fetchMock, `PUT ${API}/access/mode`)).toEqual({
@@ -642,9 +665,16 @@ describe("AccessSection", () => {
         );
 
         const dialog = await fillChange(user);
-        await user.click(
-          within(dialog).getByRole("button", { name: "Change the password" }),
+        const submit = within(dialog).getByRole("button", {
+          name: "Change the password",
+        });
+        await refuseAndCorrect(
+          user,
+          submit,
+          fetchMock,
+          `PUT ${API}/access/password`,
         );
+        await user.click(submit);
 
         expect(sentBody(fetchMock, `PUT ${API}/access/password`)).toEqual({
           currentPassword: CURRENT,

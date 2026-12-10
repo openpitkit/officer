@@ -28,7 +28,7 @@ export function useGroupCodeSuggestions(
   const { fetchGroups } = useOfficerApi();
   const can = useCan();
   return useCodeSuggestions(
-    query.trim(),
+    query,
     enabled && can("groups.list.get"),
     fetchGroups,
   );

@@ -56,8 +56,8 @@
   },
   "password": {
     "mismatch": "As senhas não coincidem.",
-    "min_length": "Curta demais: {{length}} de {{min}} caracteres.",
-    "max_length": "Longa demais: {{length}} caracteres, no máximo {{max}}.",
+    "min_length": "No mínimo {{min}} caracteres.",
+    "max_length": "No máximo {{max}} caracteres.",
     "letter": "Inclua uma letra.",
     "digit": "Inclua um dígito.",
     "whitespace": "Não use espaços em branco.",

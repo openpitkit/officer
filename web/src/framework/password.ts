@@ -18,13 +18,15 @@
 export const PASSWORD_MIN_LENGTH = 12;
 export const PASSWORD_MAX_LENGTH = 256;
 
-export function passwordLength(password: string): number {
+function passwordLength(password: string): number {
   return Array.from(password).length;
 }
 
-export function passwordLengthAllowed(password: string): boolean {
-  const length = passwordLength(password);
-  return length >= PASSWORD_MIN_LENGTH && length <= PASSWORD_MAX_LENGTH;
+// Match Go's simple lowercase without expansions or contextual final sigma.
+function simpleLower(value: string): string {
+  return Array.from(value, (char) => Array.from(char.toLowerCase())[0]).join(
+    "",
+  );
 }
 
 function adjacent(a: string, b: string): boolean {
@@ -53,7 +55,7 @@ export function passwordIssues(
   if (length > PASSWORD_MAX_LENGTH) return ["max_length"];
   const issues: PasswordIssue[] = [];
   if (/\p{White_Space}/u.test(value)) issues.push("whitespace");
-  const lower = value.toLowerCase();
+  const lower = simpleLower(value);
   const chars = Array.from(lower);
   if (
     chars.every((c) => c === chars[0]) ||
@@ -63,7 +65,7 @@ export function passwordIssues(
     issues.push("sequence");
   if (!/\p{Letter}/u.test(value)) issues.push("letter");
   if (!/\p{Decimal_Number}/u.test(value)) issues.push("digit");
-  if (identities.some((id) => id !== "" && lower.includes(id.toLowerCase())))
+  if (identities.some((id) => id !== "" && lower.includes(simpleLower(id))))
     issues.push("identity");
   return issues;
 }

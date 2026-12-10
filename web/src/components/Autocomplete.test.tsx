@@ -108,6 +108,34 @@ describe("Autocomplete", () => {
     expect(screen.queryByRole("option")).not.toBeInTheDocument();
   });
 
+  it.each([
+    [true, "mouse", "desk"],
+    [false, "mouse", "desk "],
+    [true, "Enter", "desk"],
+    [false, "Enter", "desk "],
+  ] as const)(
+    "uses trim=%s for both callbacks on %s",
+    async (trim, via, expected) => {
+      const user = userEvent.setup();
+      const onChange = vi.fn();
+      const onSuggestionSelect = vi.fn();
+      render(
+        <Autocomplete
+          trim={trim}
+          value="de"
+          suggestions={["desk "]}
+          onChange={onChange}
+          onSuggestionSelect={onSuggestionSelect}
+        />,
+      );
+      await user.click(screen.getByRole("combobox"));
+      if (via === "mouse") await user.click(screen.getByRole("option"));
+      else await user.keyboard("{Enter}");
+      expect(onChange).toHaveBeenCalledExactlyOnceWith(expected);
+      expect(onSuggestionSelect).toHaveBeenCalledExactlyOnceWith(expected);
+    },
+  );
+
   it("selects a suggestion clicked while the field has focus", async () => {
     const user = userEvent.setup();
     render(<Harness />);

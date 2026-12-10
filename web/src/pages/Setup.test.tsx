@@ -1095,7 +1095,22 @@ describe("Setup", () => {
       const user = userEvent.setup();
       renderSetup({ step: "access" });
 
-      await finishWithToken(user);
+      await heading(TITLES.access);
+      await enterPassword(user);
+      for (const label of ["New panel password", "Repeat the new password"]) {
+        const field = screen.getByLabelText(label);
+        expect(next("Finish setup")).toBeEnabled();
+        await user.click(field);
+        await user.paste(" bad");
+        expect(next("Finish setup")).toBeDisabled();
+        await user.click(next("Finish setup"));
+        expect(completeSetup).not.toHaveBeenCalled();
+        await user.click(field);
+        await user.paste(PASSWORD);
+        expect(next("Finish setup")).toBeEnabled();
+      }
+      await user.click(next("Finish setup"));
+      await heading(TITLES.agent);
 
       expect(completeSetup).toHaveBeenCalledWith(expect.anything(), {
         access: "token",

@@ -134,7 +134,7 @@ import {
 } from "@/components/ui/table";
 import { knownPageCount } from "@/lib/tablePagination";
 import { usePersistentPageSize } from "@/lib/tablePageSize";
-import { absoluteAppUrl, shareUrl } from "@/lib/shareLink";
+import { absoluteAppUrl, shareUrl, textParam } from "@/lib/shareLink";
 import { ACTIVE_STATUS_QUERY } from "@/lib/orderStatus";
 import {
   DEFAULT_SEARCH_DEBOUNCE_MS,
@@ -615,7 +615,7 @@ function balanceRangesFromParams(params: URLSearchParams): BalanceRangeDrafts {
         mode: mode as RangeFilterMode,
         min: params.get(`${key}Min`) ?? "",
         max: params.get(`${key}Max`) ?? "",
-        currency: params.get(`${key}Currency`) ?? "",
+        currency: textParam(params, `${key}Currency`) ?? "",
       };
       ranges[key] =
         isDenominatedRangeKey(key) && needsCurrency(true, draft)
@@ -3447,10 +3447,12 @@ export function Positions() {
   // While accounts are hidden the account and group filters stay empty, so no
   // request, export or share link from this page carries either.
   const initialAccount = showsAccounts
-    ? globalAccountFilter.account || searchParams.get("account") || ""
+    ? globalAccountFilter.account || textParam(searchParams, "account") || ""
     : "";
-  const initialGroup = showsAccounts ? (searchParams.get("group") ?? "") : "";
-  const initialAsset = searchParams.get("asset") ?? "";
+  const initialGroup = showsAccounts
+    ? (textParam(searchParams, "group") ?? "")
+    : "";
+  const initialAsset = textParam(searchParams, "asset") ?? "";
   const initialTab: PositionsTab =
     searchParams.get("tab") === "history" ? "history" : "positions";
 
@@ -3485,12 +3487,10 @@ export function Positions() {
   });
   const typeFilter = ADJUSTMENT_TYPES.find((type) => type === typeParam);
   const unknownTypeParam = typeParam !== "" && typeFilter === undefined;
-  const [historyExternalId, setHistoryExternalId] = useState(
-    searchParams.get("id") ?? "",
-  );
-  const [appliedHistoryExternalId, setAppliedHistoryExternalId] = useState(
-    searchParams.get("id") ?? "",
-  );
+  const initialId = textParam(searchParams, "id") ?? "";
+  const [historyExternalId, setHistoryExternalId] = useState(initialId);
+  const [appliedHistoryExternalId, setAppliedHistoryExternalId] =
+    useState(initialId);
   const [historyStatusFilter, setHistoryStatusFilter] = useState<
     Adjustment["status"] | "__all__"
   >(() => {
@@ -3918,17 +3918,16 @@ export function Positions() {
     field: "account" | "group" | "asset",
     value: string,
   ) => {
-    const nextValue = value.trim();
     if (field === "account") {
-      setAccountDraft(nextValue);
-      setAccountFilter(nextValue);
+      setAccountDraft(value);
+      setAccountFilter(value);
       resetHistoryPage();
     } else if (field === "group") {
-      setGroupDraft(nextValue);
-      setGroupFilter(nextValue);
+      setGroupDraft(value);
+      setGroupFilter(value);
     } else {
-      setAssetDraft(nextValue);
-      setAssetFilter(nextValue);
+      setAssetDraft(value);
+      setAssetFilter(value);
       resetHistoryPage();
     }
     setBalancePage(0);
@@ -4406,7 +4405,7 @@ export function Positions() {
               style={{ width: "100%" }}
               onChange={setHistoryExternalId}
               onOpen={(value) => {
-                setAppliedHistoryExternalId(value.trim());
+                setAppliedHistoryExternalId(value);
                 resetHistoryPage();
               }}
             />
@@ -4439,7 +4438,7 @@ export function Positions() {
             placeholder={t("accounts:createAccount.codeLabel")}
             suggestions={visibleAccountSuggestions}
             onChange={(value) => {
-              if (accountGlobalLocked && value.trim() === "") {
+              if (accountGlobalLocked && value === "") {
                 globalAccountFilter.clear();
               }
               setAccountDraft(value);

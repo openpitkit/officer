@@ -19,7 +19,6 @@ import { useState, type ComponentProps } from "react";
 
 import { RevealButton } from "@/components/RevealButton";
 import { Textarea } from "@/components/ui/textarea";
-import { SecretMask } from "@/components/SecretMask";
 
 /**
  * A masked multiline secret field with a Show/Hide toggle, without autofill or
@@ -28,22 +27,26 @@ import { SecretMask } from "@/components/SecretMask";
 export function SecretTextarea(
   props: Omit<
     ComponentProps<typeof Textarea>,
-    "rows" | "className" | "autoComplete" | "autoCorrect" | "spellCheck"
+    | "masked"
+    | "rows"
+    | "className"
+    | "autoComplete"
+    | "autoCorrect"
+    | "spellCheck"
   >,
 ) {
   const [shown, setShown] = useState(false);
   return (
     <div className="flex items-start gap-2">
-      <SecretMask masked={!shown && props.value !== ""} multiline>
-        <Textarea
-          {...props}
-          rows={5}
-          className="min-w-0 flex-1 resize-none font-mono text-xs"
-          autoComplete="off"
-          autoCorrect="off"
-          spellCheck={false}
-        />
-      </SecretMask>
+      <Textarea
+        {...props}
+        masked={!shown}
+        rows={5}
+        className="min-w-0 flex-1 resize-none font-mono text-xs"
+        autoComplete="off"
+        autoCorrect="off"
+        spellCheck={false}
+      />
       <RevealButton
         shown={shown}
         onToggle={() => setShown(!shown)}

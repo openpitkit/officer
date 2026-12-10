@@ -56,12 +56,12 @@
   },
   "password": {
     "mismatch": "Las contraseñas no coinciden.",
-    "min_length": "Demasiado corta: {{length}} de {{min}} caracteres.",
-    "max_length": "Demasiado larga: {{length}} caracteres, como máximo {{max}}.",
-    "letter": "Incluye una letra.",
-    "digit": "Incluye un dígito.",
+    "min_length": "Al menos {{min}} caracteres.",
+    "max_length": "Como máximo {{max}} caracteres.",
+    "letter": "Incluya una letra.",
+    "digit": "Incluya un dígito.",
     "whitespace": "No se admiten espacios en blanco.",
-    "sequence": "Evita repetir un carácter o usar una secuencia simple.",
-    "identity": "No incluyas tu usuario ni tu correo electrónico."
+    "sequence": "Evite repetir un carácter o usar una secuencia simple.",
+    "identity": "No incluya su nombre de usuario ni su correo electrónico."
   }
 }

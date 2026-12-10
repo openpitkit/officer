@@ -246,8 +246,8 @@ describe("PasswordRecovery", () => {
 
         expect(passwordField()).toHaveAccessibleDescription(
           password.length === 257
-            ? "Too long: 257 characters, at most 256."
-            : "Too short: 7 of 12 characters.",
+            ? "At most 256 characters."
+            : "At least 12 characters.",
         );
         expect(passwordField()).toHaveAttribute("aria-invalid", "true");
         expect(passwordField()).toHaveFocus();
@@ -255,6 +255,40 @@ describe("PasswordRecovery", () => {
         expect(fetchMock).not.toHaveBeenCalled();
       },
     );
+
+    it("blocks only pending refusals, including edits to both fields", async () => {
+      const user = userEvent.setup();
+      const { fetchMock } = renderRecovery(
+        () => new Response(null, { status: 204 }),
+      );
+      const submit = screen.getByRole("button", {
+        name: "Set the new password",
+      });
+      await user.type(codeField(), CODE);
+      await user.type(passwordField(), PASSWORD);
+      await user.type(repeatField(), PASSWORD);
+      for (const field of [passwordField(), repeatField()]) {
+        expect(submit).toBeEnabled();
+        await user.click(field);
+        await user.paste(" bad");
+        expect(submit).toBeDisabled();
+        await user.click(submit);
+        expect(fetchMock).not.toHaveBeenCalled();
+        await user.click(field);
+        await user.paste(PASSWORD);
+        expect(submit).toBeEnabled();
+      }
+      for (const field of [passwordField(), repeatField()]) {
+        await user.click(field);
+        await user.paste(" bad");
+      }
+      await user.paste(PASSWORD);
+      expect(submit).toBeDisabled();
+      await user.click(passwordField());
+      await user.paste(PASSWORD);
+      await user.click(submit);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
 
     it("refuses passwords that differ until the repeat matches", async () => {
       const user = userEvent.setup();

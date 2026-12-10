@@ -224,7 +224,7 @@ describe("AccessModePanel", () => {
 
     await user.type(passwordField(), "short");
     expect(passwordField()).toHaveAccessibleDescription(
-      "Too short: 5 of 12 characters.",
+      "At least 12 characters.",
     );
     expect(passwordField()).toHaveAttribute("aria-invalid", "true");
 
@@ -259,7 +259,7 @@ describe("AccessModePanel", () => {
     await user.paste(long);
 
     expect(passwordField()).toHaveAccessibleDescription(
-      "Too long: 257 characters, at most 256.",
+      "At most 256 characters.",
     );
     expect(onPasswordChange).toHaveBeenLastCalledWith(null);
   });
@@ -290,17 +290,43 @@ describe("AccessModePanel", () => {
     expect(passwordField()).toHaveValue("CDEF-GHJK-MNPQ-RSTV-WXY8");
   });
 
-  it("generates a new random password on every click", async () => {
+  it("invalidates either refused field until corrected or generated", async () => {
+    const user = userEvent.setup();
+    const { onPasswordChange } = renderPanel();
+    const valid = "a-new-password-7";
+    await user.type(passwordField(), valid);
+    await user.type(repeatField(), valid);
+    for (const field of [passwordField(), repeatField()]) {
+      expect(onPasswordChange).toHaveBeenLastCalledWith(valid);
+      await user.click(field);
+      await user.paste(" bad");
+      expect(onPasswordChange).toHaveBeenLastCalledWith(null);
+      expect(field).toHaveValue("");
+      await user.paste(valid);
+      expect(onPasswordChange).toHaveBeenLastCalledWith(valid);
+    }
+    await user.paste(" bad");
+    randomBytes(Array.from({ length: 20 }, (_, i) => i));
+    await user.click(screen.getByRole("button", { name: "Generate" }));
+    expect(repeatField()).not.toHaveAttribute("aria-invalid");
+    expect(onPasswordChange).toHaveBeenLastCalledWith(
+      expect.stringMatching(GENERATED),
+    );
+  });
+
+  it("retries a digit-only draw and generates a new password on each click", async () => {
     const user = userEvent.setup();
     renderPanel();
-    const spy = vi.spyOn(crypto, "getRandomValues");
+    const spy = randomBytes(Array(20).fill(0));
+    randomBytes(Array.from({ length: 20 }, (_, i) => i));
+    randomBytes(Array.from({ length: 20 }, (_, i) => 19 - i));
 
     await user.click(screen.getByRole("button", { name: "Generate" }));
     const first = (passwordField() as HTMLInputElement).value;
     await user.click(screen.getByRole("button", { name: "Generate" }));
     const second = (passwordField() as HTMLInputElement).value;
 
-    expect(spy).toHaveBeenCalledTimes(2);
+    expect(spy).toHaveBeenCalledTimes(3);
     expect(first).toMatch(GENERATED);
     expect(second).toMatch(GENERATED);
     expect(second).not.toBe(first);
@@ -348,7 +374,7 @@ describe("AccessModePanel", () => {
     await user.type(passwordField(), "a");
 
     expect(passwordField()).toHaveAccessibleDescription(
-      "Too short: 1 of 12 characters.",
+      "At least 12 characters.",
     );
   });
 

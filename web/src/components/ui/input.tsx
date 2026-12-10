@@ -19,6 +19,7 @@ import { forwardRef, type InputHTMLAttributes } from "react";
 
 import { cn } from "@/lib/utils";
 
+import { SecretMask } from "./secret-mask";
 import { useTextDraft } from "./useTextDraft";
 
 export type TextInputProps = Omit<
@@ -36,10 +37,14 @@ type RawInputProps = InputHTMLAttributes<HTMLInputElement> & {
   onValueChange?: never;
 };
 
-const Input = forwardRef<HTMLInputElement, TextInputProps | RawInputProps>(
+const Input = forwardRef<
+  HTMLInputElement,
+  (TextInputProps | RawInputProps) & { masked?: boolean }
+>(
   (
     {
       className,
+      masked,
       type = "text",
       trim,
       value,
@@ -55,7 +60,7 @@ const Input = forwardRef<HTMLInputElement, TextInputProps | RawInputProps>(
       trim,
       onValueChange,
     );
-    return (
+    const field = (
       <input
         ref={ref}
         type={type}
@@ -80,6 +85,11 @@ const Input = forwardRef<HTMLInputElement, TextInputProps | RawInputProps>(
         )}
         {...props}
       />
+    );
+    return masked === undefined ? (
+      field
+    ) : (
+      <SecretMask masked={masked && draft.value !== ""}>{field}</SecretMask>
     );
   },
 );

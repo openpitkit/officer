@@ -56,8 +56,8 @@
   },
   "password": {
     "mismatch": "The passwords do not match.",
-    "min_length": "Too short: {{length}} of {{min}} characters.",
-    "max_length": "Too long: {{length}} characters, at most {{max}}.",
+    "min_length": "At least {{min}} characters.",
+    "max_length": "At most {{max}} characters.",
     "letter": "Use a letter.",
     "digit": "Use a digit.",
     "whitespace": "Spaces and other whitespace are not allowed.",

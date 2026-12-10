@@ -56,8 +56,8 @@
   },
   "password": {
     "mismatch": "两次输入的密码不一致。",
-    "min_length": "过短：{{length}}/{{min}} 个字符。",
-    "max_length": "过长：{{length}} 个字符，最多 {{max}} 个。",
+    "min_length": "至少 {{min}} 个字符。",
+    "max_length": "最多 {{max}} 个字符。",
     "letter": "请包含至少一个字母。",
     "digit": "请包含至少一个数字。",
     "whitespace": "不能包含空白字符。",

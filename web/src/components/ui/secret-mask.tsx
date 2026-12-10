@@ -17,6 +17,7 @@
 
 import type { ReactNode } from "react";
 
+import { SECRET_MASK } from "@/lib/secretMask";
 import { cn } from "@/lib/utils";
 
 /** The native control keeps its real selection, autofill and paste behavior. */
@@ -46,7 +47,7 @@ export function SecretMask({
             multiline ? "top-2" : "top-1/2 -translate-y-1/2",
           )}
         >
-          ****************
+          {SECRET_MASK}
         </span>
       )}
     </div>

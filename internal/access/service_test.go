@@ -306,31 +306,16 @@ func TestMalformedStoredHashIsRefused(t *testing.T) {
 	}
 }
 
-func TestPasswordLengthIsCountedInCodePoints(t *testing.T) {
+func TestSwitchToTokenPasswordValidation(t *testing.T) {
 	t.Parallel()
-	const twoByte = string(rune(0xe9)) // one code point, two UTF-8 bytes
 	for name, tc := range map[string]struct {
 		password   string
 		constraint string
 	}{
-		"11 characters":               {strings.Repeat("a", 10) + "1", "min_length"},
-		"12 characters":               {strings.Repeat("a", 11) + "1", ""},
-		"256 characters":              {strings.Repeat("a", 255) + "1", ""},
-		"257 characters":              {strings.Repeat("a", 256) + "1", "max_length"},
-		"11 characters with accents":  {strings.Repeat(twoByte, 10) + "1", "min_length"},
-		"12 characters with accents":  {strings.Repeat(twoByte, 11) + "1", ""},
-		"256 characters with accents": {strings.Repeat(twoByte, 255) + "1", ""},
-		"leading space":               {" " + firstPassword, "whitespace"},
-		"trailing space":              {firstPassword + " ", "whitespace"},
-		"embedded space":              {"ab12345 cd67890", "whitespace"},
-		"unicode whitespace":          {"ab12345\u2003cd67890", "whitespace"},
-		"identical":                   {"aaaaaaaaaaaa", "sequence"},
-		"letters in order":            {"abcdefghijkl", "sequence"},
-		"digits in order":             {"123456789012", "sequence"},
-		"descending":                  {"987654321098", "sequence"},
-		"no letters":                  {"776655443322", "letter"},
-		"no digits":                   {"CorrectHorseBattery", "digit"},
-		"Unicode letters and digits":  {"Πρόσβαση-Γη٣", ""},
+		"12 code points": {strings.Repeat("é", 11) + "1", ""},
+		"too short":      {strings.Repeat("é", 10) + "1", "min_length"},
+		"whitespace":     {firstPassword + " ", "whitespace"},
+		"sequence":       {"789ABCDEFGHİ", "sequence"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

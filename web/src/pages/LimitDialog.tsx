@@ -638,9 +638,6 @@ export function LimitDialog({
                           onChange={(v) =>
                             setForm((prev) => ({ ...prev, account: v }))
                           }
-                          onSuggestionSelect={(account) =>
-                            setForm((prev) => ({ ...prev, account }))
-                          }
                           onClear={() =>
                             setForm((prev) => ({ ...prev, account: "" }))
                           }

@@ -15,14 +15,13 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-import { useState, type ComponentProps } from "react";
+import { useEffect, useState, type ComponentProps } from "react";
 import { useTranslation } from "react-i18next";
 
 import { RevealButton } from "@/components/RevealButton";
 import {
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
-  passwordLength,
   passwordIssues,
 } from "@/framework/password";
 
@@ -41,6 +40,7 @@ export function PasswordPairFields({
   revealed,
   check = password.value !== "",
   identities,
+  onRefusalChange,
   verbatim = true,
 }: {
   password: PasswordField;
@@ -48,64 +48,76 @@ export function PasswordPairFields({
   disabled: boolean;
   revealed?: boolean;
   identities?: readonly string[];
+  /** A refused edit blocks submission until that field is corrected. */
+  onRefusalChange?: (pending: boolean) => void;
   check?: boolean;
   verbatim?: boolean;
 }) {
   const { t } = useTranslation("validation");
   const [shown, setShown] = useState(false);
   const type = (revealed ?? shown) ? "text" : "password";
-  const [refused, setRefused] = useState<string | null>(null);
+  const [passwordRefused, setPasswordRefused] = useState(false);
+  const [repeatRefused, setRepeatRefused] = useState(false);
+  const pending = passwordRefused || repeatRefused;
+  useEffect(() => {
+    onRefusalChange?.(pending);
+  }, [onRefusalChange, pending]);
+
+  // Generate replaces the pair without an input event.
+  if (passwordRefused && password.value !== "") setPasswordRefused(false);
+  if (repeatRefused && repeat.value !== "") setRepeatRefused(false);
   const issues = check ? passwordIssues(password.value, identities) : [];
   const reasons = issues
     .map((issue) =>
       t(`password.${issue}`, {
-        length: passwordLength(password.value),
         min: PASSWORD_MIN_LENGTH,
         max: PASSWORD_MAX_LENGTH,
       }),
     )
     .join(" ");
   function edit(field: PasswordField, value: string) {
-    if (/\p{White_Space}/u.test(value)) {
-      setRefused(field.id);
-      return;
-    }
-    setRefused(null);
-    field.onChange(value);
+    const refused = /\p{White_Space}/u.test(value);
+    if (field === password) setPasswordRefused(refused);
+    else setRepeatRefused(refused);
+    field.onChange(refused ? "" : value);
   }
   return (
-    <div className="grid gap-3 sm:grid-cols-2">
-      <TextField
-        {...password}
-        onChange={(value) => edit(password, value)}
-        error={
-          refused === password.id
-            ? t("password.whitespace")
-            : (password.error ?? (reasons || undefined))
-        }
-        trim={false}
-        type={type}
-        autoComplete="new-password"
-        verbatim={verbatim}
-        disabled={disabled}
-      />
-      <TextField
-        {...repeat}
-        onChange={(value) => edit(repeat, value)}
-        error={refused === repeat.id ? t("password.whitespace") : repeat.error}
-        trim={false}
-        type={type}
-        autoComplete="new-password"
-        verbatim={verbatim}
-        disabled={disabled}
-      />
-      {revealed === undefined && (
-        <RevealButton
-          shown={shown}
-          onToggle={() => setShown(!shown)}
+    <div className="flex flex-col gap-y-3">
+      <div className="grid items-start gap-3 sm:grid-cols-2">
+        <TextField
+          {...password}
+          onChange={(value) => edit(password, value)}
+          error={
+            passwordRefused
+              ? t("password.whitespace")
+              : (password.error ?? (reasons || undefined))
+          }
+          trim={false}
+          type={type}
+          autoComplete="new-password"
+          verbatim={verbatim}
           disabled={disabled}
-          variant="ghost"
         />
+        <TextField
+          {...repeat}
+          onChange={(value) => edit(repeat, value)}
+          error={repeatRefused ? t("password.whitespace") : repeat.error}
+          trim={false}
+          type={type}
+          autoComplete="new-password"
+          verbatim={verbatim}
+          disabled={disabled}
+        />
+      </div>
+      {revealed === undefined && (
+        <div className="flex flex-wrap items-center gap-2">
+          <RevealButton
+            shown={shown}
+            onToggle={() => setShown(!shown)}
+            disabled={disabled}
+            variant="ghost"
+          />
+        </div>
       )}
     </div>
   );

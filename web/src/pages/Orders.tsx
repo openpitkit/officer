@@ -129,7 +129,7 @@ import {
   isOpenQuantityString,
   subtractDecimalStrings,
 } from "@/lib/numberStep";
-import { shareUrl } from "@/lib/shareLink";
+import { shareUrl, textParam } from "@/lib/shareLink";
 import { sortDirection } from "@/lib/sortDirection";
 import { useAssetCodeSuggestions } from "@/lib/useAssetCodeSuggestions";
 import { cn } from "@/lib/utils";
@@ -4767,11 +4767,10 @@ const NUMBER_FILTER_MODES: RangeFilterMode[] = [
 ];
 const TIME_FILTER_MODES: RangeFilterMode[] = ["after", "before", "between"];
 function normalizeSourceFilter(value: string): Source | undefined {
-  const trimmed = value.trim();
-  if (trimmed === "" || trimmed === "_all") {
+  if (value === "" || value === "_all") {
     return undefined;
   }
-  return trimmed as Source;
+  return value as Source;
 }
 
 function rangeModeFromParams(
@@ -4784,11 +4783,6 @@ function rangeModeFromParams(
   return modes.includes(value as RangeFilterMode)
     ? (value as RangeFilterMode)
     : fallback;
-}
-
-function trimmedOrUndefined(value: string): string | undefined {
-  const trimmed = value.trim();
-  return trimmed === "" ? undefined : trimmed;
 }
 
 function appendShareParam(
@@ -5176,18 +5170,19 @@ export function Orders() {
       : "orders";
   const [selectedTab, setTab] = useState<TabId>(initialTab);
   const tab = tabAllowed[selectedTab] ? selectedTab : initialTab;
-  const initialBaseAsset = params.get("baseAsset") ?? "";
+  const initialBaseAsset = textParam(params, "baseAsset") ?? "";
   // While accounts are hidden the account filter stays empty, so no request,
   // export or share link from this page carries an account.
   const initialAccount = showsAccounts
-    ? globalAccountFilter.account || params.get("account") || ""
+    ? globalAccountFilter.account || textParam(params, "account") || ""
     : "";
   const initialVenue = normalizeVenueFilterValue(params.get("venue") ?? "");
 
   // Filter state - seeded from URL on mount
   const [orderAccount, setOrderAccount] = useState(initialAccount);
   const [orderAccountDraft, setOrderAccountDraft] = useState(initialAccount);
-  const [orderSource, setOrderSource] = useState(params.get("source") ?? "");
+  const initialSource = textParam(params, "source") ?? "";
+  const [orderSource, setOrderSource] = useState(initialSource);
   const [orderVenue, setOrderVenue] = useState(initialVenue);
   const [orderSide, setOrderSide] = useState<"all" | OrderSide>(
     params.get("side") === "buy" || params.get("side") === "sell"
@@ -5205,12 +5200,10 @@ export function Orders() {
   const [orderBaseAsset, setOrderBaseAsset] = useState(initialBaseAsset);
   const [orderBaseAssetDraft, setOrderBaseAssetDraft] =
     useState(initialBaseAsset);
-  const [orderQuoteAsset, setOrderQuoteAsset] = useState(
-    params.get("quoteAsset") ?? "",
-  );
-  const [orderQuoteAssetDraft, setOrderQuoteAssetDraft] = useState(
-    params.get("quoteAsset") ?? "",
-  );
+  const initialQuoteAsset = textParam(params, "quoteAsset") ?? "";
+  const [orderQuoteAsset, setOrderQuoteAsset] = useState(initialQuoteAsset);
+  const [orderQuoteAssetDraft, setOrderQuoteAssetDraft] =
+    useState(initialQuoteAsset);
   const [orderAmountMode, setOrderAmountMode] = useState<RangeFilterMode>(
     rangeModeFromParams(params, "amountMode"),
   );
@@ -5245,13 +5238,11 @@ export function Orders() {
 
   const [tradeAccount, setTradeAccount] = useState(initialAccount);
   const [tradeAccountDraft, setTradeAccountDraft] = useState(initialAccount);
-  const [tradeExternalId, setTradeExternalId] = useState(
-    params.get("id") ?? "",
-  );
-  const [appliedTradeExternalId, setAppliedTradeExternalId] = useState(
-    params.get("id") ?? "",
-  );
-  const [tradeSource, setTradeSource] = useState(params.get("source") ?? "");
+  const initialId = textParam(params, "id") ?? "";
+  const [tradeExternalId, setTradeExternalId] = useState(initialId);
+  const [appliedTradeExternalId, setAppliedTradeExternalId] =
+    useState(initialId);
+  const [tradeSource, setTradeSource] = useState(initialSource);
   const [tradeVenue, setTradeVenue] = useState(initialVenue);
   const [tradeSide, setTradeSide] = useState<"all" | OrderSide>(
     params.get("side") === "buy" || params.get("side") === "sell"
@@ -5261,12 +5252,9 @@ export function Orders() {
   const [tradeBaseAsset, setTradeBaseAsset] = useState(initialBaseAsset);
   const [tradeBaseAssetDraft, setTradeBaseAssetDraft] =
     useState(initialBaseAsset);
-  const [tradeQuoteAsset, setTradeQuoteAsset] = useState(
-    params.get("quoteAsset") ?? "",
-  );
-  const [tradeQuoteAssetDraft, setTradeQuoteAssetDraft] = useState(
-    params.get("quoteAsset") ?? "",
-  );
+  const [tradeQuoteAsset, setTradeQuoteAsset] = useState(initialQuoteAsset);
+  const [tradeQuoteAssetDraft, setTradeQuoteAssetDraft] =
+    useState(initialQuoteAsset);
   const [tradeAtMode, setTradeAtMode] = useState<RangeFilterMode>(
     rangeModeFromParams(params, "atMode", TIME_FILTER_MODES, "after"),
   );
@@ -5582,16 +5570,15 @@ export function Orders() {
     field: "account" | "baseAsset" | "quoteAsset",
     value: string,
   ) {
-    const nextValue = value.trim();
     if (field === "account") {
-      setOrderAccountDraft(nextValue);
-      setOrderAccount(nextValue);
+      setOrderAccountDraft(value);
+      setOrderAccount(value);
     } else if (field === "baseAsset") {
-      setOrderBaseAssetDraft(nextValue);
-      setOrderBaseAsset(nextValue);
+      setOrderBaseAssetDraft(value);
+      setOrderBaseAsset(value);
     } else {
-      setOrderQuoteAssetDraft(nextValue);
-      setOrderQuoteAsset(nextValue);
+      setOrderQuoteAssetDraft(value);
+      setOrderQuoteAsset(value);
     }
     setOrderPage(0);
   }
@@ -5600,16 +5587,15 @@ export function Orders() {
     field: "account" | "baseAsset" | "quoteAsset",
     value: string,
   ) {
-    const nextValue = value.trim();
     if (field === "account") {
-      setTradeAccountDraft(nextValue);
-      setTradeAccount(nextValue);
+      setTradeAccountDraft(value);
+      setTradeAccount(value);
     } else if (field === "baseAsset") {
-      setTradeBaseAssetDraft(nextValue);
-      setTradeBaseAsset(nextValue);
+      setTradeBaseAssetDraft(value);
+      setTradeBaseAsset(value);
     } else {
-      setTradeQuoteAssetDraft(nextValue);
-      setTradeQuoteAsset(nextValue);
+      setTradeQuoteAssetDraft(value);
+      setTradeQuoteAsset(value);
     }
     resetTradePage();
   }
@@ -5649,13 +5635,11 @@ export function Orders() {
     if (orderStatuses.length > 0) {
       filter.status = orderStatuses.join(",");
     }
-    const baseAsset = trimmedOrUndefined(orderBaseAsset);
-    if (baseAsset !== undefined) {
-      filter.baseAsset = baseAsset;
+    if (orderBaseAsset !== "") {
+      filter.baseAsset = orderBaseAsset;
     }
-    const quoteAsset = trimmedOrUndefined(orderQuoteAsset);
-    if (quoteAsset !== undefined) {
-      filter.quoteAsset = quoteAsset;
+    if (orderQuoteAsset !== "") {
+      filter.quoteAsset = orderQuoteAsset;
     }
     addAmountRange(
       filter,
@@ -5715,13 +5699,11 @@ export function Orders() {
     if (tradeSide !== "all") {
       filter.side = tradeSide;
     }
-    const baseAsset = trimmedOrUndefined(tradeBaseAsset);
-    if (baseAsset !== undefined) {
-      filter.baseAsset = baseAsset;
+    if (tradeBaseAsset !== "") {
+      filter.baseAsset = tradeBaseAsset;
     }
-    const quoteAsset = trimmedOrUndefined(tradeQuoteAsset);
-    if (quoteAsset !== undefined) {
-      filter.quoteAsset = quoteAsset;
+    if (tradeQuoteAsset !== "") {
+      filter.quoteAsset = tradeQuoteAsset;
     }
     const tradeAtFrom = dateTimeFilter(debouncedTradeAtMin);
     const tradeAtTo = dateTimeFilter(debouncedTradeAtMax);
@@ -5810,7 +5792,7 @@ export function Orders() {
     [],
   );
   const visibleAccountSuggestions =
-    accountSuggestionQuery.trim() === "" ? [] : allAccountSuggestions;
+    accountSuggestionQuery === "" ? [] : allAccountSuggestions;
   const orderAccountGlobalToggle = useGlobalAccountToggle(
     orderAccountDraft,
     visibleAccountSuggestions,
@@ -5831,14 +5813,13 @@ export function Orders() {
   );
 
   useEffect(() => {
-    const query = accountSuggestionQuery.trim();
-    if (query === "" || !canListAccounts) {
+    if (accountSuggestionQuery === "" || !canListAccounts) {
       return;
     }
     const controller = new AbortController();
     fetchAccounts(
       {
-        code: query,
+        code: accountSuggestionQuery,
         codeMatch: "starts_with",
         limit: AUTOCOMPLETE_SUGGESTION_LIMIT,
         sort: "code",
@@ -6038,9 +6019,7 @@ export function Orders() {
 
   // When the active tab is filtered to a single account, opening "Add order"
   // pre-fills that account; with no account filter, the form opens blank.
-  const activeAccountFilter = (
-    tab === "orders" ? orderAccount : tradeAccount
-  ).trim();
+  const activeAccountFilter = tab === "orders" ? orderAccount : tradeAccount;
   const activeAccountGlobalLocked =
     globalAccountFilter.account !== "" &&
     activeAccountFilter === globalAccountFilter.account;
@@ -6556,11 +6535,10 @@ export function Orders() {
     setSubmitOpen(true);
   }
 
-  async function openOrderById(value: string) {
+  async function openOrderById(externalId: string) {
     if (lookupBusy) {
       return;
     }
-    const externalId = value.trim();
     if (!externalId) {
       return;
     }
@@ -6780,7 +6758,7 @@ export function Orders() {
                     openLabel={tc("exactLookup.open")}
                     onChange={setTradeExternalId}
                     onOpen={(value) => {
-                      setAppliedTradeExternalId(value.trim());
+                      setAppliedTradeExternalId(value);
                       resetTradePage();
                     }}
                     style={{ width: "100%" }}
@@ -6801,7 +6779,7 @@ export function Orders() {
                       onChange={(value) => {
                         if (
                           orderAccount === globalAccountFilter.account &&
-                          value.trim() === ""
+                          value === ""
                         ) {
                           globalAccountFilter.clear();
                         }
@@ -6947,7 +6925,7 @@ export function Orders() {
                       onChange={(value) => {
                         if (
                           tradeAccount === globalAccountFilter.account &&
-                          value.trim() === ""
+                          value === ""
                         ) {
                           globalAccountFilter.clear();
                         }

@@ -18,6 +18,7 @@
 package domain
 
 import (
+	"fmt"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -35,10 +36,12 @@ const (
 func ValidateNewPassword(password string, identities ...string) error {
 	length := utf8.RuneCountInString(password)
 	if length < MinPasswordRunes {
-		return NewValidationError("/password", "min_length", "password must be at least 12 characters")
+		return NewValidationError("/password", "min_length",
+			fmt.Sprintf("password must be at least %d characters", MinPasswordRunes))
 	}
 	if length > MaxPasswordRunes {
-		return NewValidationError("/password", "max_length", "password must be at most 256 characters")
+		return NewValidationError("/password", "max_length",
+			fmt.Sprintf("password must be at most %d characters", MaxPasswordRunes))
 	}
 	var letter, digit bool
 	for _, r := range password {

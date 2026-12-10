@@ -52,9 +52,10 @@ Fix a finding by changing the code, or by narrowing the rule if the finding
 turns out to be a rule bug - never by loosening what the rule means.
 
 `shared-panel-text-controls` requires panel text entry through shared controls.
-Callers choose `trim` explicitly. A control keeps the raw draft until blur
-while publishing the chosen value. Checkboxes, radios and file pickers do
-not accept text.
+The rule covers JSX, React `createElement` calls and editable elements across
+`web/src`. Callers choose `trim` explicitly. A control keeps the raw draft
+until blur while publishing the chosen value. Checkboxes, radios and file
+pickers do not accept text.
 
 `shared-panel-decimal-input` requires decimal fields to use `NumberStepper`.
 Raw `Input` and `input` controls with `inputMode="decimal"` bypass its typed

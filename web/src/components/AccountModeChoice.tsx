@@ -100,8 +100,7 @@ function choiceRequest(
       ? { mode: "single", account: accounts.data[0].code }
       : null;
   }
-  const account = picked.trim();
-  return account === "" ? null : { mode: "single", account };
+  return picked === "" ? null : { mode: "single", account: picked };
 }
 
 function isStored(request: AccountModeRequest, state: AccountModeState) {
@@ -170,7 +169,7 @@ export function AccountModeChoice({
   const { features } = state;
   const [choice, setChoice] = useState<AccountMode | null>(state.mode);
   const [picked, setPicked] = useState(
-    state.mode === "single" ? state.account : "",
+    state.mode === "single" ? state.account.trim() : "",
   );
   const [accounts, setAccounts] = useState<LoadState<Account[]>>(LOADING);
   const [accountsAttempt, setAccountsAttempt] = useState(0);

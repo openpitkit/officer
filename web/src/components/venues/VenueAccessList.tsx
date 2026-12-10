@@ -86,7 +86,7 @@ export function VenueAccessList({
   const [pageSize, setPageSize] = usePersistentPageSize(PAGE_SIZE_STORAGE_KEY);
 
   const groupCount = grants.filter((grant) => grant.accountGroup !== "").length;
-  const query = code.trim().toLowerCase();
+  const query = code.toLowerCase();
   const filtered = grants.filter(
     (grant) =>
       isOfKind(grant, kind) && grantCode(grant).toLowerCase().includes(query),

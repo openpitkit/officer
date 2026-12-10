@@ -392,9 +392,10 @@ describe("StorageSection", () => {
       within(dialog).getByRole("button", { name: "Regenerate" }),
     );
 
-    expect(
-      await within(row("Agent token · MCP")).findByText(DOTS),
-    ).toBeInTheDocument();
+    const agent = within(row("Agent token · MCP"));
+    expect(await agent.findByText(DOTS)).toBeInTheDocument();
+    await user.click(agent.getByRole("button", { name: "Show" }));
+    expect(await agent.findByText(NEW_AGENT_TOKEN)).toBeInTheDocument();
     expect(
       fetchMock.mock.calls.filter(
         ([url, init]) =>

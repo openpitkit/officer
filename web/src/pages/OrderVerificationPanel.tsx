@@ -924,14 +924,13 @@ function VerifyEnvelopeMode(): ReactElement {
 
   async function runVerify() {
     setResult(null);
-    const trimmed = envelope.trim();
-    if (!trimmed) {
+    if (!envelope) {
       setVerifyState({ phase: "error", message: t("verify.pasteEmpty") });
       return;
     }
     setVerifyState({ phase: "verifying" });
     try {
-      const envJson = new TextDecoder().decode(base64urlToBytes(trimmed));
+      const envJson = new TextDecoder().decode(base64urlToBytes(envelope));
       const env = JSON.parse(envJson) as {
         alg?: string;
         signature?: string;
@@ -987,7 +986,7 @@ function VerifyEnvelopeMode(): ReactElement {
     <div className="flex flex-col gap-y-3">
       <LedgerBlock label={t("paste.label")} note={t("paste.note")}>
         <Textarea
-          trim={false}
+          trim={true}
           value={envelope}
           spellCheck={false}
           rows={4}

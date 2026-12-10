@@ -20,6 +20,7 @@ import {
   accessTokenPrefix,
   type AccessTokenKind,
 } from "@/api/access";
+import { SECRET_MASK } from "@/lib/secretMask";
 
 /**
  * A constant mask that reveals no part of the token.
@@ -34,5 +35,5 @@ export function maskAccessToken(kind: AccessTokenKind, token: string): string {
       `${kind} token carries none of ${ACCESS_TOKEN_PREFIXES[kind].join(", ")}`,
     );
   }
-  return "*".repeat(16);
+  return SECRET_MASK;
 }

@@ -21,6 +21,8 @@ import { createRef } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { PasswordPairFields } from "@/components/PasswordPairFields";
+import i18n from "@/i18n";
+import { LOCALE_CODES } from "@/i18n/locales";
 
 describe("PasswordPairFields", () => {
   it.each([
@@ -47,8 +49,69 @@ describe("PasswordPairFields", () => {
         "Spaces and other whitespace are not allowed.",
       );
     }
-    expect(onChange).not.toHaveBeenCalled();
+    expect(onChange.mock.calls).toEqual([[""], [""]]);
   });
+
+  it.each(["Password", "Repeat"])(
+    "clears a refused %s paste when the parent replaces the pair",
+    async (label) => {
+      const user = userEvent.setup();
+      const onRefusalChange = vi.fn();
+      const onChange = vi.fn();
+      const pair = (value: string) => (
+        <PasswordPairFields
+          password={{ id: "password", label: "Password", value, onChange }}
+          repeat={{ id: "repeat", label: "Repeat", value, onChange }}
+          disabled={false}
+          onRefusalChange={onRefusalChange}
+        />
+      );
+      const { rerender } = render(pair(""));
+      await user.click(screen.getByLabelText(label));
+      await user.paste("has space");
+      expect(onRefusalChange).toHaveBeenLastCalledWith(true);
+      rerender(pair("GeneratedPass7"));
+      expect(onRefusalChange).toHaveBeenLastCalledWith(false);
+    },
+  );
+
+  it.each(LOCALE_CODES)("hides length but shows bounds in %s", (locale) => {
+    const values = { min: 137, max: 824, length: 569 };
+    for (const bound of ["min", "max"] as const) {
+      const message = i18n.t(`validation:password.${bound}_length`, {
+        lng: locale,
+        fallbackLng: false,
+        ...values,
+      });
+      expect(message).toContain(String(values[bound]));
+      expect(message).not.toContain(String(values.length));
+    }
+  });
+
+  it.each([
+    ["short", "At least 12 characters."],
+    ["a".repeat(257), "At most 256 characters."],
+    ["776655443322", "Use a letter."],
+    ["CorrectHorseBattery", "Use a digit."],
+    ["789abcdefghi", "Avoid repeated characters and simple sequences."],
+    ["Door7-ANNETTE", "Do not include your login or email."],
+  ])("describes %s both hidden and shown", async (value, message) => {
+    const onChange = vi.fn();
+    render(
+      <PasswordPairFields
+        password={{ id: "password", label: "Password", value, onChange }}
+        repeat={{ id: "repeat", label: "Repeat", value: "", onChange }}
+        identities={["Annette"]}
+        disabled={false}
+      />,
+    );
+    const field = screen.getByLabelText("Password");
+    expect(field).toHaveAccessibleDescription(message);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Show" }));
+    expect(field).toHaveAttribute("type", "text");
+    expect(field).toHaveAccessibleDescription(message);
+  });
+
   it("keeps each field's focus, refusal and edits separate", async () => {
     const user = userEvent.setup();
     const passwordRef = createRef<HTMLInputElement>();

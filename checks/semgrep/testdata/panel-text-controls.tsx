@@ -17,6 +17,8 @@
 
 function controls(value, onChange) {
   // ruleid: shared-panel-text-controls
+  const stillText = <input contentEditable={false} />;
+  // ruleid: shared-panel-text-controls
   const raw = <input value={value} onChange={onChange} />;
   // ruleid: shared-panel-text-controls
   const password = <input type="password" />;
@@ -28,6 +30,39 @@ function controls(value, onChange) {
   const toggle = <input type="checkbox" />;
   // ok: shared-panel-text-controls
   const file = <input type="file" />;
+  // ok: shared-panel-text-controls
+  const radio = <input type="radio" />;
+  // ruleid: shared-panel-text-controls
+  const factory = createElement("input", { value, onChange });
+  // ruleid: shared-panel-text-controls
+  const qualified = React.createElement("textarea", { value });
+  // ruleid: shared-panel-text-controls
+  const editor = createElement("div", { contentEditable: true });
+  // ruleid: shared-panel-text-controls
+  const qualifiedEditor = React.createElement("div", { contentEditable: true });
+  // ok: shared-panel-text-controls
+  const disabled = createElement("div", { contentEditable: false });
+  // ok: shared-panel-text-controls
+  const locked = React.createElement("div", { contentEditable: "false" });
+  // ruleid: shared-panel-text-controls
+  const editable = <div contentEditable>{value}</div>;
+  // ruleid: shared-panel-text-controls
+  const explicit = <div contentEditable={true} />;
+  // ruleid: shared-panel-text-controls
+  const conditional = <span contentEditable={enabled}>{value}</span>;
+  // ok: shared-panel-text-controls
+  const fixed = <div contentEditable={false}>{value}</div>;
+  // ok: shared-panel-text-controls
+  const readOnly = <div contentEditable="false" />;
+  // ok: shared-panel-text-controls
+  const copy = document.createElement("textarea");
+  copy.setAttribute("readonly", "");
+  // ok: shared-panel-text-controls
+  const check = createElement("input", { type: "checkbox" });
+  // ok: shared-panel-text-controls
+  const pick = React.createElement("input", { type: "file" });
+  // ok: shared-panel-text-controls
+  const choice = React.createElement("input", { type: "radio" });
   // ok: shared-panel-text-controls
   const field = <TextField trim={true} value={value} onChange={onChange} />;
 }

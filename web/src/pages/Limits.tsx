@@ -112,7 +112,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { accountScope } from "@/lib/accountScope";
-import { absoluteAppUrl } from "@/lib/shareLink";
+import { absoluteAppUrl, textParam } from "@/lib/shareLink";
 import { sortDirection } from "@/lib/sortDirection";
 import { knownPageCount } from "@/lib/tablePagination";
 import { usePersistentPageSize } from "@/lib/tablePageSize";
@@ -595,12 +595,12 @@ export function Limits() {
   // While accounts are hidden the account and group filters stay empty, so no
   // request, share link or suggestion fetch from this page carries either.
   const initialAccount = showsAccounts
-    ? globalAccountFilter.account || searchParams.get("account") || ""
+    ? globalAccountFilter.account || textParam(searchParams, "account") || ""
     : "";
   const initialAccountGroup = showsAccounts
-    ? (searchParams.get("accountGroup") ?? "")
+    ? (textParam(searchParams, "accountGroup") ?? "")
     : "";
-  const initialAsset = searchParams.get("asset") ?? "";
+  const initialAsset = textParam(searchParams, "asset") ?? "";
 
   const [accountFilter, setAccountFilter] = useState(initialAccount);
   const [accountGroupFilter, setAccountGroupFilter] =
@@ -866,13 +866,12 @@ export function Limits() {
     setPage(0);
   };
   const applyIdentityField = (field: "account" | "asset", value: string) => {
-    const nextValue = value.trim();
     if (field === "account") {
-      setAccountDraft(nextValue);
-      setAccountFilter(nextValue);
+      setAccountDraft(value);
+      setAccountFilter(value);
     } else {
-      setAssetDraft(nextValue);
-      setAssetFilter(nextValue);
+      setAssetDraft(value);
+      setAssetFilter(value);
     }
     setPage(0);
   };
@@ -983,7 +982,7 @@ export function Limits() {
             placeholder={t("accounts:createAccount.codeLabel")}
             suggestions={visibleAccountSuggestions}
             onChange={(value) => {
-              if (accountGlobalLocked && value.trim() === "") {
+              if (accountGlobalLocked && value === "") {
                 globalAccountFilter.clear();
               }
               setAccountDraft(value);

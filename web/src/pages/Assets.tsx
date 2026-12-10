@@ -95,7 +95,7 @@ import {
   DEFAULT_SEARCH_DEBOUNCE_MS,
   useDebouncedValue,
 } from "@/lib/useDebounce";
-import { absoluteAppUrl, shareUrl } from "@/lib/shareLink";
+import { absoluteAppUrl, shareUrl, textParam } from "@/lib/shareLink";
 import { sortDirection } from "@/lib/sortDirection";
 import { knownPageCount } from "@/lib/tablePagination";
 import { usePersistentPageSize } from "@/lib/tablePageSize";
@@ -1347,20 +1347,20 @@ export function Assets() {
   // A shared deep link (?class=<code>) seeds the initial exact-class filter,
   // matching the "filter by class" action; the operator owns it thereafter.
   const [selectedClass, setSelectedClass] = useState<string | null>(() =>
-    seedAssets ? searchParams.get("class") : null,
+    seedAssets ? textParam(searchParams, "class") : null,
   );
   const [selectedAsset, setSelectedAsset] = useState<string | null>(() =>
-    seedAssets ? searchParams.get("asset") : null,
+    seedAssets ? textParam(searchParams, "asset") : null,
   );
   const [search, setSearch] = useState(
-    seedAssets ? (searchParams.get("code") ?? "") : "",
+    seedAssets ? (textParam(searchParams, "code") ?? "") : "",
   );
   const debouncedSearch = useDebouncedValue(search, DEFAULT_SEARCH_DEBOUNCE_MS);
   const [classSearch, setClassSearch] = useState(
     seedClasses
-      ? (searchParams.get("code") ?? "")
+      ? (textParam(searchParams, "code") ?? "")
       : tabAllowed.classes
-        ? (searchParams.get("classSearch") ?? "")
+        ? (textParam(searchParams, "classSearch") ?? "")
         : "",
   );
   const debouncedClassSearch = useDebouncedValue(
@@ -1448,7 +1448,7 @@ export function Assets() {
   const assetSuggestions = useAssetCodeSuggestions(assetFilterValue, true);
 
   useEffect(() => {
-    const query = (selectedClass ?? debouncedClassSearch).trim();
+    const query = selectedClass ?? debouncedClassSearch;
     if (!tabAllowed.classes || query === "") {
       return;
     }

@@ -163,7 +163,7 @@ import type { DensityMode } from "@/theme/display-context";
 import { operatorOptions } from "@/lib/dataControlLabels";
 import { isNonNegativeIntegerRangeValid } from "@/lib/numberStep";
 import { knownPageCount } from "@/lib/tablePagination";
-import { absoluteAppUrl, shareUrl } from "@/lib/shareLink";
+import { absoluteAppUrl, shareUrl, textParam } from "@/lib/shareLink";
 import { sortDirection } from "@/lib/sortDirection";
 import { auditDetailText } from "@/i18n/auditDetail";
 import { codeLabel, sourceLabel } from "@/i18n/codeLabel";
@@ -334,8 +334,8 @@ function sortFromParams(
 function advancedFromParams(params: URLSearchParams): AdvancedListFilters {
   const positionMode = countModeFromParam(params.get("positionCountMode"));
   const accountMode = countModeFromParam(params.get("accountCountMode"));
-  const notes = params.get("notes") ?? "";
-  const blockReason = params.get("blockReason") ?? "";
+  const notes = textParam(params, "notes") ?? "";
+  const blockReason = textParam(params, "blockReason") ?? "";
   return {
     venue: normalizeVenueFilterValue(params.get("venue") ?? ""),
     positionMode,
@@ -403,14 +403,14 @@ function appendAdvancedParams(
       query.set("accountCountMax", accountMax);
     }
   }
-  const notes = trimmedOrUndefined(filters.notes);
+  const notes = filters.notes || undefined;
   if (entity === "groups" && notes !== undefined) {
     query.set("notes", notes);
     if (filters.notesMatch !== "contains") {
       query.set("notesMatch", filters.notesMatch);
     }
   }
-  const blockReason = trimmedOrUndefined(filters.blockReason);
+  const blockReason = filters.blockReason || undefined;
   if (blockReason !== undefined) {
     query.set("blockReason", blockReason);
     if (filters.blockReasonMatch !== "contains") {
@@ -661,7 +661,7 @@ function advancedFilterSummary(
       }),
     });
   }
-  const notes = trimmedOrUndefined(filters.notes);
+  const notes = filters.notes || undefined;
   if (includeNotes && notes !== undefined) {
     out.push({
       field: "notes",
@@ -672,7 +672,7 @@ function advancedFilterSummary(
       }),
     });
   }
-  const blockReason = trimmedOrUndefined(filters.blockReason);
+  const blockReason = filters.blockReason || undefined;
   if (blockReason !== undefined) {
     out.push({
       field: "blockReason",
@@ -777,7 +777,7 @@ function ListFilters({
     onGroupSearch !== undefined;
   const active =
     code !== "" ||
-    (groupActive ?? (groupSearch?.trim() ?? "") !== "") ||
+    (groupActive ?? (groupSearch ?? "") !== "") ||
     status !== "all" ||
     advancedSummary.length > 0;
   const statusOptions = [
@@ -3806,11 +3806,11 @@ export function Accounts() {
   // The legacy `?group=<code>` link seeds the exact-group filter on the accounts
   // tab, matching the "filter by group" action.
   const [selectedGroupCode, setSelectedGroupCode] = useState<string | null>(
-    () => (seedAccounts ? searchParams.get("group") : null),
+    () => (seedAccounts ? textParam(searchParams, "group") : null),
   );
   const [accountCode, setAccountCode] = useState(
     seedAccounts
-      ? globalAccountFilter.account || searchParams.get("code") || ""
+      ? globalAccountFilter.account || textParam(searchParams, "code") || ""
       : "",
   );
   const [accountCodeMatch, setAccountCodeMatch] = useState<TextMatchMode>(() =>
@@ -3841,7 +3841,7 @@ export function Accounts() {
   const [accountGroupSearch, setAccountGroupSearch] = useState("");
   const accountGroupSearchRef = useRef(accountGroupSearch);
   const [groupCode, setGroupCode] = useState(
-    seedGroups ? (searchParams.get("code") ?? "") : "",
+    seedGroups ? (textParam(searchParams, "code") ?? "") : "",
   );
   const [groupCodeMatch, setGroupCodeMatch] = useState<TextMatchMode>(() =>
     seedGroups ? textMatchFromParams(searchParams) : "contains",
@@ -3984,9 +3984,9 @@ export function Accounts() {
   }, [tabAllowed.groups, debouncedGroupCode, fetchGroups]);
 
   const accountFilters = useMemo<AccountListFilters>(() => {
-    const blockReason = trimmedOrUndefined(accountAdvanced.blockReason);
+    const blockReason = accountAdvanced.blockReason || undefined;
     const filters: AccountListFilters = {
-      code: trimmedOrUndefined(debouncedAccountCode),
+      code: debouncedAccountCode || undefined,
       codeMatch: accountCodeMatch,
       status: accountStatus,
       ...positionCountQuery(accountAdvanced),
@@ -4010,10 +4010,10 @@ export function Accounts() {
     selectedGroupCode,
   ]);
   const groupFilters = useMemo<GroupListFilters>(() => {
-    const notes = trimmedOrUndefined(groupAdvanced.notes);
-    const blockReason = trimmedOrUndefined(groupAdvanced.blockReason);
+    const notes = groupAdvanced.notes || undefined;
+    const blockReason = groupAdvanced.blockReason || undefined;
     const filters: GroupListFilters = {
-      code: trimmedOrUndefined(debouncedGroupCode),
+      code: debouncedGroupCode || undefined,
       codeMatch: groupCodeMatch,
       status: groupStatus,
       ...positionCountQuery(groupAdvanced),
@@ -4150,9 +4150,8 @@ export function Accounts() {
   // tab's link is the one surfaced in the filter bar.
   const accountShareHref = useMemo(() => {
     const query = new URLSearchParams();
-    const codeValue = trimmedOrUndefined(accountCode);
-    if (codeValue !== undefined) {
-      query.set("code", codeValue);
+    if (accountCode !== "") {
+      query.set("code", accountCode);
       if (accountCodeMatch !== "contains") {
         query.set("codeMatch", accountCodeMatch);
       }
@@ -4205,9 +4204,8 @@ export function Accounts() {
   const groupShareHref = useMemo(() => {
     const query = new URLSearchParams();
     query.set("tab", "groups");
-    const codeValue = trimmedOrUndefined(groupCode);
-    if (codeValue !== undefined) {
-      query.set("code", codeValue);
+    if (groupCode !== "") {
+      query.set("code", groupCode);
       if (groupCodeMatch !== "contains") {
         query.set("codeMatch", groupCodeMatch);
       }
@@ -4611,7 +4609,7 @@ export function Accounts() {
             shareHref={accountShareHref}
             onClearAll={clearAccountFilters}
             onCode={(value) => {
-              if (accountGlobalLocked && value.trim() === "") {
+              if (accountGlobalLocked && value === "") {
                 globalAccountFilter.clear();
               }
               setAccountCode(value);
@@ -4622,12 +4620,11 @@ export function Accounts() {
               setAccountPage(0);
             }}
             onGroupSearch={(value) => {
-              const trimmed = value.trim();
               setSelectedGroupCode(
-                trimmed !== "" &&
-                  trimmed !== DEFAULT_GROUP_CODE &&
-                  accountGroupSuggestions.includes(trimmed)
-                  ? trimmed
+                value !== "" &&
+                  value !== DEFAULT_GROUP_CODE &&
+                  accountGroupSuggestions.includes(value)
+                  ? value
                   : null,
               );
               accountGroupSearchRef.current = value;

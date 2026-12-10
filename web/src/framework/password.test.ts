@@ -16,32 +16,17 @@
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
 import { describe, expect, it } from "vitest";
+import cases from "../../../framework/domain/testdata/passwords.json";
 import { passwordIssues } from "./password";
 
+// Parity covers this Unicode sample. Runtime Unicode versions can differ.
 describe("new password constraints", () => {
-  it.each([
-    ["a".repeat(10) + "1", "min_length"],
-    ["a".repeat(256) + "1", "max_length"],
-    [" ab12345678cd", "whitespace"],
-    ["ab12345 cd67890", "whitespace"],
-    ["ab12345678cd\u2003", "whitespace"],
-    ["aaaaaaaaaaaa", "sequence"],
-    ["abcdefghijkl", "sequence"],
-    ["123456789012", "sequence"],
-    ["987654321098", "sequence"],
-    ["776655443322", "letter"],
-    ["CorrectHorseBattery", "digit"],
-    ["Door7-ANNETTE", "identity"],
-    ["Door7-name@EXAMPLE.org", "identity"],
-  ])("rejects %s with %s", (value, issue) => {
-    expect(passwordIssues(value, ["Annette", "name@example.org"])[0]).toBe(
-      issue,
-    );
-  });
-  it.each(["a".repeat(11) + "1", "a".repeat(255) + "1", "Πρόσβαση-Γη٣"])(
-    "accepts %s",
-    (value) => {
-      expect(passwordIssues(value)).toEqual([]);
+  it.each(cases)(
+    "checks $password against $identities",
+    ({ password, identities, constraint }) => {
+      const issues = passwordIssues(password, identities);
+      if (constraint === "") expect(issues).toEqual([]);
+      else expect(issues[0]).toBe(constraint);
     },
   );
 });

@@ -16,13 +16,43 @@
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
 import { useState } from "react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import { SecretTextarea } from "@/components/SecretTextarea";
 
 describe("SecretTextarea", () => {
+  it("masks a space-only draft until cleared or blurred and masks again after Hide", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(
+      <SecretTextarea
+        trim={true}
+        aria-label="API key"
+        value=""
+        onValueChange={onChange}
+      />,
+    );
+    const field = screen.getByLabelText("API key");
+    const mask = "*".repeat(16);
+    await user.type(field, "  ");
+    expect(onChange).toHaveBeenLastCalledWith("");
+    expect(field).toHaveValue("  ");
+    expect(screen.getByText(mask)).toBeInTheDocument();
+    await user.clear(field);
+    expect(screen.queryByText(mask)).toBeNull();
+    await user.type(field, " ");
+    await user.tab();
+    expect(field).toHaveValue("");
+    expect(screen.queryByText(mask)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Show" }));
+    await user.type(field, "   ");
+    expect(screen.queryByText(mask)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Hide" }));
+    expect(screen.getByText(mask)).toBeInTheDocument();
+  });
+
   it("preserves multiline key text and disables autofill and spell checking", () => {
     const pem =
       "-----BEGIN PRIVATE KEY-----\nsecret\n-----END PRIVATE KEY-----";

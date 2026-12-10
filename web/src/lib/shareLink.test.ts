@@ -17,9 +17,18 @@
 
 import { describe, expect, it } from "vitest";
 
-import { absoluteAppUrl, shareUrl } from "@/lib/shareLink";
+import { absoluteAppUrl, shareUrl, textParam } from "@/lib/shareLink";
 
 describe("shareLink", () => {
+  it.each([
+    ["", null],
+    ["group=", ""],
+    ["group=++", ""],
+    ["group=+desk+alpha+", "desk alpha"],
+  ] as const)("reads the group filter from %j", (query, expected) => {
+    expect(textParam(new URLSearchParams(query), "group")).toBe(expected);
+  });
+
   it("resolves in-app paths against the current origin", () => {
     expect(absoluteAppUrl("/accounts?code=desk")).toBe(
       `${window.location.origin}/accounts?code=desk`,

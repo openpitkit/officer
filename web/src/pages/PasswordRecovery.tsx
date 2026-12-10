@@ -177,6 +177,7 @@ function PasswordResetStep({
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
   const [repeat, setRepeat] = useState("");
+  const [editRefused, setEditRefused] = useState(false);
   // True once the input checks stopped a submit: their reasons then follow the
   // fields as they change, until an attempt reaches the server.
   const [checking, setChecking] = useState(false);
@@ -206,7 +207,7 @@ function PasswordResetStep({
 
   const reset = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (resetting) {
+    if (resetting || editRefused) {
       return;
     }
     setCodeError(undefined);
@@ -273,6 +274,7 @@ function PasswordResetStep({
         />
         <PasswordPairFields
           check={checking}
+          onRefusalChange={setEditRefused}
           password={{
             ref: passwordField,
             id: "recovery-password",
@@ -295,7 +297,11 @@ function PasswordResetStep({
           disabled={resetting}
         />
         {error !== null && <ErrorBanner message={error} />}
-        <Button type="submit" className="w-full" disabled={resetting}>
+        <Button
+          type="submit"
+          className="w-full"
+          disabled={resetting || editRefused}
+        >
           {t("recovery.reset.submit")}
         </Button>
       </form>

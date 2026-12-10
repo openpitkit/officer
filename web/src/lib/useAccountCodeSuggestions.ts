@@ -36,7 +36,7 @@ export function useAccountCodeSuggestions(
     [fetchAccounts],
   );
   return useCodeSuggestions(
-    query.trim(),
+    query,
     enabled && can("accounts.list.get"),
     activeOnly ? fetchActive : fetchAccounts,
   );

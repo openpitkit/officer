@@ -17,7 +17,6 @@
 
 import type { InputHTMLAttributes, ReactNode, Ref } from "react";
 
-import { SecretMask } from "@/components/SecretMask";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
@@ -64,11 +63,13 @@ export function TextField({
   action?: ReactNode;
 }) {
   const errorId = `${id}-error`;
-  const field = (
+  const password = type === "password";
+  const input = (
     <Input
       ref={ref}
       id={id}
       type={type}
+      masked={password || verbatim ? password : undefined}
       value={value}
       placeholder={placeholder}
       autoComplete={autoComplete}
@@ -87,14 +88,6 @@ export function TextField({
       required={required}
     />
   );
-  const input =
-    type === "password" || verbatim ? (
-      <SecretMask masked={type === "password" && value !== ""}>
-        {field}
-      </SecretMask>
-    ) : (
-      field
-    );
   return (
     <div className="flex flex-col gap-y-2">
       <Label htmlFor={id}>{label}</Label>

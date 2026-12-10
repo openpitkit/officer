@@ -151,9 +151,10 @@ const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
     }, [value, suggestions]);
 
     function select(suggestion: string) {
-      onChange(trim ? suggestion.trim() : suggestion);
+      const selected = trim ? suggestion.trim() : suggestion;
+      onChange(selected);
       draft.finish();
-      onSuggestionSelect?.(suggestion);
+      onSuggestionSelect?.(selected);
       setOpen(false);
       setActiveIndex(-1);
     }

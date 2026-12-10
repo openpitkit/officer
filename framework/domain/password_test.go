@@ -18,20 +18,48 @@
 package domain_test
 
 import (
+	"encoding/json"
+	"os"
+	"strings"
 	"testing"
 
 	"go.openpit.dev/officer/framework/domain"
 )
 
-func TestNewPasswordIdentity(t *testing.T) {
+func TestNewPassword(t *testing.T) {
 	t.Parallel()
-	for _, password := range []string{"Door7-ANNETTE", "Door7-name@EXAMPLE.org"} {
-		err := domain.ValidateNewPassword(password, "Annette", "name@example.org")
-		if domain.ValidationConstraint(err) != "identity" || domain.ValidationPointer(err) != "/password" {
-			t.Errorf("wrong identity rejection: %v", err)
+	data, err := os.ReadFile("testdata/passwords.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Password   string
+		Identities []string
+		Constraint string
+	}
+	if err := json.Unmarshal(data, &cases); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range cases {
+		err := domain.ValidateNewPassword(tc.Password, tc.Identities...)
+		if tc.Constraint == "" {
+			if err != nil {
+				t.Errorf("%q: %v", tc.Password, err)
+			}
+		} else if domain.ValidationConstraint(err) != tc.Constraint || domain.ValidationPointer(err) != "/password" {
+			t.Errorf("%q: got %v, want %s at /password", tc.Password, err, tc.Constraint)
 		}
 	}
-	if err := domain.ValidateNewPassword("Door7-Annette", "", "another"); err != nil {
-		t.Errorf("unrelated identity: %v", err)
+}
+
+func TestPasswordLengthMessages(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ password, message string }{
+		{"short", "password must be at least 12 characters"},
+		{strings.Repeat("x", 257), "password must be at most 256 characters"},
+	} {
+		if err := domain.ValidateNewPassword(tc.password); err == nil || err.Error() != tc.message {
+			t.Errorf("got %v, want %q", err, tc.message)
+		}
 	}
 }

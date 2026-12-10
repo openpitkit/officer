@@ -72,7 +72,7 @@ import { operatorOptions } from "@/lib/dataControlLabels";
 import { auditDetailText } from "@/i18n/auditDetail";
 import { sourceLabel } from "@/i18n/codeLabel";
 import { formatDateTime } from "@/i18n/format";
-import { shareUrl } from "@/lib/shareLink";
+import { shareUrl, textParam } from "@/lib/shareLink";
 import { usePersistentPageSize } from "@/lib/tablePageSize";
 import {
   DEFAULT_SEARCH_DEBOUNCE_MS,
@@ -137,7 +137,7 @@ function AuditTable({
   const { t: tc } = useTranslation();
   const { showsAccounts } = accountScope();
   const rowRefs = useRef(new Map<string, HTMLTableRowElement>());
-  const exactExternalId = activeExternalId?.trim() ?? "";
+  const exactExternalId = activeExternalId ?? "";
   useEffect(() => {
     if (exactExternalId === "") {
       return;
@@ -397,22 +397,21 @@ export function Audit() {
   // Seed filter state from URL so dashboard activity links and per-account
   // quick-links land here pre-filtered. While accounts are hidden the account
   // and group filters stay empty, so no request or share link carries one.
-  const [externalId, setExternalId] = useState(params.get("id") ?? "");
-  const [appliedExternalId, setAppliedExternalId] = useState(
-    params.get("id") ?? "",
-  );
+  const initialId = textParam(params, "id") ?? "";
+  const [externalId, setExternalId] = useState(initialId);
+  const [appliedExternalId, setAppliedExternalId] = useState(initialId);
   const [account, setAccount] = useState(
     showsAccounts
-      ? globalAccountFilter.account || params.get("account") || ""
+      ? globalAccountFilter.account || textParam(params, "account") || ""
       : "",
   );
-  const [asset, setAsset] = useState(params.get("asset") ?? "");
+  const [asset, setAsset] = useState(textParam(params, "asset") ?? "");
   // Exact account-group code; block-details deep links land here.
   const [group, setGroup] = useState(
-    showsAccounts ? (params.get("group") ?? "") : "",
+    showsAccounts ? (textParam(params, "group") ?? "") : "",
   );
-  const [actor, setActor] = useState(params.get("actor") ?? "");
-  const [source, setSource] = useState(params.get("source") ?? "");
+  const [actor, setActor] = useState(textParam(params, "actor") ?? "");
+  const [source, setSource] = useState(textParam(params, "source") ?? "");
   const [atMode, setAtMode] = useState(params.get("atMode") ?? "after");
   const [atMin, setAtMin] = useState(params.get("atMin") ?? "");
   const [atMax, setAtMax] = useState(params.get("atMax") ?? "");
@@ -728,7 +727,7 @@ export function Audit() {
                     label={tc("fields.account")}
                     value={account}
                     onChange={(value) => {
-                      if (accountGlobalLocked && value.trim() === "") {
+                      if (accountGlobalLocked && value === "") {
                         globalAccountFilter.clear();
                       }
                       setAccount(value);
@@ -874,7 +873,7 @@ export function Audit() {
                   openLabel={tc("exactLookup.open")}
                   onChange={setExternalId}
                   onOpen={(value) => {
-                    setAppliedExternalId(value.trim());
+                    setAppliedExternalId(value);
                     resetPage();
                   }}
                   style={{ width: "100%" }}

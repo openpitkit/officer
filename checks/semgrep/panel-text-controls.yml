@@ -25,16 +25,36 @@ rules:
           - pattern: <input ... />
           - pattern: <textarea ... />
           - pattern: <textarea ...>...</textarea>
+          - pattern: createElement("input", ...)
+          - pattern: createElement("textarea", ...)
+          - pattern: React.createElement("input", ...)
+          - pattern: React.createElement("textarea", ...)
+          - patterns:
+              - pattern-either:
+                  - pattern: 'createElement($EL, { ..., contentEditable: $VALUE, ... }, ...)'
+                  - pattern: 'React.createElement($EL, { ..., contentEditable: $VALUE, ... }, ...)'
+                  - pattern: <$EL ... contentEditable ... />
+                  - pattern: <$EL ... contentEditable ...>...</$EL>
+                  - pattern: <$EL ... contentEditable=$VALUE ... />
+                  - pattern: <$EL ... contentEditable=$VALUE ...>...</$EL>
+              - pattern-not: '$FACTORY($EL, { ..., contentEditable: false, ... }, ...)'
+              - pattern-not: '$FACTORY($EL, { ..., contentEditable: "false", ... }, ...)'
+              - pattern-not: <$EL ... contentEditable={false} ... />
+              - pattern-not: <$EL ... contentEditable={false} ...>...</$EL>
+              - pattern-not: <$EL ... contentEditable="false" ... />
+              - pattern-not: <$EL ... contentEditable="false" ...>...</$EL>
       - pattern-not: <input ... type="checkbox" ... />
       - pattern-not: <input ... type="radio" ... />
       - pattern-not: <input ... type="file" ... />
+      - pattern-not: '$FACTORY("input", { ..., type: "checkbox", ... }, ...)'
+      - pattern-not: '$FACTORY("input", { ..., type: "radio", ... }, ...)'
+      - pattern-not: '$FACTORY("input", { ..., type: "file", ... }, ...)'
     paths:
-      include:
-        - "/web/src/pages/**"
-        - "/web/src/components/**"
+      include: ["/web/src/**"]
       exclude:
         - "/web/src/components/ui/input.tsx"
         - "/web/src/components/ui/textarea.tsx"
         - "/web/src/components/Autocomplete.tsx"
         - "/web/src/components/CopyableSnippet.tsx"
-        - "**/*.test.tsx"
+        - "/web/src/**/*.test.ts"
+        - "/web/src/**/*.test.tsx"

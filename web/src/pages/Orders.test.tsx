@@ -8383,7 +8383,17 @@ describe("Orders account surfaces with accounts shown", () => {
   it.each(["orders", "trades"])(
     "carries the %s account filter into suggestions and the share link",
     async (tab) => {
-      renderOrders(`/orders?tab=${tab}&account=desk-alpha`);
+      renderOrders(
+        `/orders?tab=${tab}&account=+desk-alpha+&baseAsset=+EUR+&quoteAsset=+USD+&id=+fill-7+`,
+      );
+      for (const filters of [lastOrderFilters(), lastTradeFilters()]) {
+        expect(filters).toMatchObject({
+          account: "desk-alpha",
+          baseAsset: "EUR",
+          quoteAsset: "USD",
+        });
+      }
+      expect(lastTradeFilters()?.id).toBe("fill-7");
 
       await waitFor(() =>
         expect(fetchAccountsMock).toHaveBeenCalledWith(
@@ -8396,6 +8406,21 @@ describe("Orders account surfaces with accounts shown", () => {
       );
     },
   );
+
+  it("omits whitespace-only URL filters on both tabs", () => {
+    renderOrders(
+      "/orders?tab=trades&account=++&id=++&baseAsset=++&quoteAsset=++",
+    );
+    for (const filters of [lastOrderFilters(), lastTradeFilters()]) {
+      expect(filters?.account).toBeUndefined();
+      expect(filters?.baseAsset).toBeUndefined();
+      expect(filters?.quoteAsset).toBeUndefined();
+    }
+    expect(lastTradeFilters()?.id).toBeUndefined();
+    const link = shareLinkParams(filterSetShare("link"));
+    for (const key of ["account", "id", "baseAsset", "quoteAsset"])
+      expect(link.has(key)).toBe(false);
+  });
 
   it("names the account in the timeline block banner", async () => {
     const user = userEvent.setup();
