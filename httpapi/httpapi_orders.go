@@ -175,12 +175,9 @@ func handleGetOrder(svc backend.ControlPlane) http.HandlerFunc {
 // handleGetOrderEventReproduction handles GET
 // /api/v1/orders/{id}/events/{eventId}/reproduction. It returns the
 // controller-facing reproduction bundle for one order-history event's
-// attestation: byte-for-byte what a robot / AI agent received from the live APIs
-// for the request that produced this event, assembled from persisted state
-// through the SAME serializers the live endpoints use plus the same signing code
-// (DecodeEnvelope / CanonicalBytes) so the panel can never drift from real API
-// output. Nothing is re-issued or re-signed. Only public artifacts are exposed;
-// private key material never appears.
+// attestation. The envelope, canonical approval and signature retain their exact
+// bytes. The response is reconstructed from recorded state. Nothing is re-issued
+// or re-signed. Only public artifacts are exposed.
 //
 // It shares the order-read auth seam: the request reaches here only through the
 // same middleware/authorizer as GET /orders/{id}, and GetOrder enforces whatever
@@ -228,11 +225,10 @@ func handleGetOrderEventReproduction(svc backend.ControlPlane) http.HandlerFunc 
 }
 
 // buildEventReproduction assembles the reproduction bundle for one event. It
-// reuses the live serializers for byte-identity: toOrderEventDTO for the event,
-// toEventAttestationDTO for the attestation metadata, and a reconstructed
-// type-specific response DTO that reproduces the exact live API response
-// (envelope verbatim). The bound request and the canonical signed bytes and
-// base64 signature are recovered from the persisted envelope with the same
+// reuses the live serializers for the event and attestation metadata. The
+// type-specific response is reconstructed from recorded state with the envelope
+// verbatim. The canonical approval and signature retain their exact bytes,
+// recovered from the persisted envelope with the same
 // signing code that produced it (DecodeEnvelope + CanonicalBytes). The public
 // key is resolved rotation-safe by the attestation's keyId. No re-issue or
 // re-sign occurs.

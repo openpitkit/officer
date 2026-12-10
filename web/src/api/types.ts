@@ -1511,9 +1511,8 @@ export interface EventReproductionESign {
 }
 
 /** The controller-facing reproduction bundle for one order-history event's
- *  attestation: byte-for-byte what a robot / AI agent received from the live APIs
- *  for the request that produced this event. Signed artifacts (signedEnvelope,
- *  canonicalApproval, signature, publicKey.key) are verbatim server output and
+ *  attestation. The response is reconstructed from recorded state. The envelope,
+ *  canonicalApproval and signature retain their exact bytes and
  *  must never be re-serialized client-side. */
 export interface EventReproduction {
   /** The trading request the attestation binds; empty when unattested. */

@@ -91,3 +91,17 @@ tighten-only rights it is refused if any rate limit was stored before. See
   `backuprestore.FirstPartyOptions` installs a check that builds an isolated
   OpenPit instance for a non-empty set. See
   [Development](docs/development.md).
+- `RealmStore` implements an atomic `RotateSigningKey` and the journal reads
+  `GetOrderState` and `GetOrderWithSubmitMode`. Execution report attestors
+  receive `ReportOrder` and `Mode` instead of the full order history. Custom
+  signers prepare one signing identity per operation with `Prepare`. See
+  [Signing and journal contracts](docs/development.md#signing-and-journal-contracts).
+- Panel library: replace `createOrder` with `submitOrder`, pass the submission
+  mode explicitly and load details by ID. Key generation and import return key
+  metadata only; `exportPublicKey` exports the active key.
+- The panel library now rejects incomplete execution receipts, inconsistent
+  account blocks and adjustment outcomes, and unknown record sources. Supply
+  required flags as JSON booleans: a missing flag no longer reads as false for
+  stale quotes, trading permissions, signing or account blocks.
+- Event reproduction includes only the blocks from the attested result. Keep
+  the live execution report response for per-asset balance changes.

@@ -689,10 +689,9 @@ type attestationBlockDTO struct {
 }
 
 // eventReproductionDTO is the controller-facing reproduction bundle for a single
-// order-history event's attestation: byte-for-byte what a robot / AI agent
-// received from the live APIs for the request that produced this event, assembled
-// from persisted state through the SAME serializers the live endpoints use so it
-// can never drift from real API output.
+// order-history event's attestation. The envelope, canonical approval and
+// signature retain their exact bytes. The response is reconstructed from
+// recorded state, omitting unsigned outcomes.
 //
 // A field is null when the event carries no persisted attestation envelope:
 // attestation, request, response, canonicalApproval and publicKey are then all
@@ -712,10 +711,8 @@ type eventReproductionDTO struct {
 	// the decoded envelope; null when the event has no attestation or the
 	// envelope cannot be decoded.
 	Request *eventReproductionRequestDTO `json:"request"`
-	// Response is the exact type-specific API response the robot received for this
-	// request, reconstructed from persisted state through the SAME serializer
-	// (envelope verbatim); null when the event has no attestation or the envelope
-	// cannot be decoded.
+	// Response carries the reconstructed facet with the recorded envelope.
+	// It is null when that facet cannot be reconstructed.
 	Response *eventReproductionResponseDTO `json:"response"`
 	// CanonicalApproval is the exact signed bytes as a string: the attestation
 	// payload in its canonical signed form, byte-identical to what was signed.
@@ -735,9 +732,8 @@ type eventReproductionDTO struct {
 	Reason string `json:"reason"`
 }
 
-// eventReproductionResponseDTO is the exact type-specific API response the robot
-// received for the attested request, reconstructed through the same serializers;
-// reviewConfirm is the exception and carries only the signed decision.
+// eventReproductionResponseDTO carries the recorded result. Execution reports
+// omit per-asset outcomes. Review confirm and force carry only the decision.
 // Exactly one facet is populated, matching the request type. The populated
 // facet carries the persisted envelope verbatim.
 type eventReproductionResponseDTO struct {

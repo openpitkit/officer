@@ -196,8 +196,9 @@ The four setup routes take no credentials in `setup`:
 - `GET /setup` - `200` `{step, encryptionDeclinedAt}`; `step` starts at
   `welcome` and is one of `welcome`, `accounts`, `encryption`, `signing` or
   `access`. `encryptionDeclinedAt` is the first refusal's time in RFC 3339 UTC,
-  or `null` before one. Account mode, sealing and signing are read through
-  their own routes.
+  or `null` before one. Account mode, funds limit mode, sealing and signing
+  are read through their own routes. The funds choice is stored as a policy.
+  It has no separate setup bookmark.
 - `PUT /setup/progress` - `{step}`, one of those five values; `204`. It saves
   a position, including the same one again, without checking step order or
   earlier decisions. Another value answers `422` `validation`.
@@ -698,6 +699,32 @@ It records a `duplicate_order` rejection and an audit entry before reserving
 any funds. Dry runs preview the decision without counting as attempts. Drop
 copies record external events and neither count nor trigger this check.
 
+## Signing keys and event verification
+
+`GET /signing/config` returns the boolean `noESign`. Read the current setting
+separately from the algorithm recorded with an event. Turning signing off
+does not change past events. `GET /signing/keys` lists public metadata in
+`keys`. Generating or importing a key returns `{key}` with that metadata.
+It retires the previous private key in the same transaction. An order
+operation already prepared with the previous key keeps that identity.
+
+To verify a signed event, use the public key for its recorded ID from
+`GET /signing/keys/{keyId}/public?format=raw-base64`. Check that the key ID
+and algorithm agree across the attestation, envelope and approval. Verify
+the Ed25519 signature over the exact approval bytes. An unsigned envelope
+has algorithm `none`, no signature and no signing key.
+
+`GET /orders/{id}/events/{eventId}/reproduction` preserves the recorded
+attestation even when its envelope cannot be decoded or its identity differs.
+In that case `reason` explains the failure and the response omits verification
+material. A recorded `signed` flag alone does not establish a valid signature.
+
+Reproduction reconstructs the attested part of the response. For an
+execution report it preserves the recorded blocks and returns an empty
+`outcomes` array. Per-asset balance changes are outside the attestation.
+Keep the live response for reconciliation. Review confirmation and force
+reproduce only the decision. Alert failures are omitted for all events.
+
 ## Order submission
 
 Mode `immediate` books the fill at the order's own `price`. An order without
@@ -725,6 +752,12 @@ Check returns `verdict` (`accept`, `review` or `reject`) and any marks.
 `passed` is true on accept and review. `held` is true only when this review
 would hold funds on a permitted submission with the same risk result. The check
 creates no order and reserves nothing. Submission runs its own risk check.
+
+A reservation has one settlement price in the Spot Funds policy group.
+Officer uses that price for the order's `displayPrice` and reports it as
+`wouldDisplayPrice` on a successful check that would reserve funds. A review
+without a hold has no lock price. A missing or duplicate price in a reservation
+is an error. Prices from other policy groups cannot replace it.
 A disabled or unauthorized MCP `submit_order` creates no order.
 
 `GET /orders/{id}` includes `review` only while waiting: `held`, `marks`, the last

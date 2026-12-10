@@ -82,6 +82,37 @@ A remote implementation must return the original result for a repeat and
 refuse a key reused for a different operation. The built-in in-process node
 accepts the key and executes the command directly.
 
+### Signing and journal contracts
+
+Implement `RotateSigningKey` on the realm store. In one transaction retire
+the old private material, retain the public keys for verification and insert
+the new identity. A failed insert must leave the previous key usable. Treat
+a duplicate key ID as `domain.ErrAlreadyExists` and reject an invalid
+Ed25519 identity with `domain.ErrInvalid` before retiring the active key.
+The realm store no longer exposes separate key replacement and retirement.
+
+A custom `framework/signing.Service` implements `Prepare`. Return a
+`PreparedSigner` for one order operation. Bind its algorithm, key ID and
+signing function to the same decision. The node prepares it before changing
+the order. The callback runs inside the journal transaction and may sign
+several events, including an immediate order and its fill. It must use the
+prepared identity without querying the store. A later rotation affects the
+next operation. An unsigned operation requires explicit eSign-off, algorithm
+`none` and an empty key ID.
+
+Implement `store.TradingJournal.GetOrderState` as a bounded read of the
+persisted order row. Omit derived commission subtotals and avoid loading
+events or trades. Implement `GetOrderWithSubmitMode` to read that row and
+the first submit attestation's mode in journal order in one snapshot.
+Return an empty mode only when there is no submit attestation. Reports on
+ordinary orders require a recorded mode. Drop-copy reports stay unattested.
+For execution reports, an `OrderAttestorFactory` receives `ReportOrder` and
+`Mode`. Shortcuts and review decisions receive the full `Recorded` history.
+
+The local control plane reads the row directly for scope checks. A remote
+node or a host wrapper owns its access checks and serves these reads via
+its existing `Node.GetOrder` protocol. Both paths propagate read failures.
+
 ### Composing your own Officer
 
 `Register` fills a builder with the default composition: the SQLite store, one
@@ -336,6 +367,12 @@ binary built over the placeholder has no `index.html` to serve, and `serve`
 fails when it builds the SPA handler at startup.
 
 ## Frontend
+
+Call `submitOrder` with an explicit mode and missing-account policy. It
+returns the order ID with the approval or, for drop-copy, the status.
+Load the recorded order separately with `fetchOrderDetail`. A failed
+detail request does not undo submission. The client preserves the ID so
+the operator can retry the read without resubmitting.
 
 `just ensure-node` installs the Node.js version `CI_NODE` pins in
 `.github/ci-versions.env` into `.tmp/node`. Every recipe that runs node, npm or

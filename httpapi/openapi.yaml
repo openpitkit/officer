@@ -2983,14 +2983,13 @@ paths:
           type: string
     get:
       operationId: getOrderEventReproduction
-      summary: Reproduce, byte-for-byte, what a robot received for this event
+      summary: Reconstruct the response and reproduce signed artifacts for this event
       description: >
         Returns the controller-facing reproduction bundle for one order-history
-        event's attestation: byte-for-byte what a robot or AI agent received from
-        the live APIs for the request that produced this event, assembled from
-        persisted state through the same serializers the live endpoints use so it
-        can never drift from real API output. Nothing is re-issued or re-signed,
-        and only public artifacts appear. Shares the order-read authorization: a
+        event's attestation. The envelope, canonical approval and signature retain
+        their exact bytes. The response is reconstructed from recorded state;
+        unsigned outcomes are omitted. Nothing is re-issued or re-signed, and
+        only public artifacts appear. Shares the order-read authorization: a
         controller cannot reproduce an event they could not already read.
       tags: [orders]
       responses:
@@ -9361,7 +9360,7 @@ components:
           description: >
             Human-readable pre-trade lock price derived by restoring the opaque
             SDK lock. The current Spot Funds lock contract contains exactly one
-            price; an unexpected count is logged as an engine/adapter bug. The
+            price; an unexpected count fails the read as an engine/adapter error. The
             raw lock blob is never exposed.
         dropCopy:
           type: boolean
@@ -12156,12 +12155,14 @@ components:
     EventReproductionResponse:
       type: object
       description: >
-        The type-specific live API response the robot received for the attested
-        request, omitting alertFailure because the alert outcome is not signed.
+        The response reconstructed from the recorded event. Unsigned alert
+        outcomes are omitted. An execution report preserves the recorded blocks
+        and returns an empty outcomes array because per-asset balance changes
+        are outside the attestation.
         Exactly one facet is populated, matching the request type; the envelope
         is carried verbatim in the response's
         `signedApproval` or `signedAttestation` field.
-        reviewConfirm and reviewForce are exceptions: like submitResponse they
+        Like submitResponse, reviewConfirm and reviewForce
         reproduce the signed decision, carrying neither order nor venueSend, because
         the order and venue outcome are not signed by the decision.
         GET /orders/{id} is authoritative for the current order state.
@@ -12188,11 +12189,9 @@ components:
       required: [requestType, event, attestation, request, response, canonicalApproval, publicKey, eSign, signature, reason]
       description: >
         The controller-facing reproduction bundle for a single order-history
-        event's attestation: what a robot or AI agent received from the live APIs
-        for the request that produced this event, omitting the unsigned
-        alertFailure outcome and assembled from persisted state through the same
-        serializers the live endpoints use so it
-        can never drift from real API output. Only public artifacts appear;
+        event's attestation. The envelope, canonical approval and signature retain
+        their exact bytes. The response is reconstructed from recorded state,
+        omitting the unsigned alertFailure outcome. Only public artifacts appear;
         private key material never does. `attestation`, `request`, `response`,
         `canonicalApproval` and `publicKey` are `null` when the event carries no
         persisted attestation envelope, and `reason` then explains why. When the
@@ -12232,8 +12231,8 @@ components:
             - type: "null"
         response:
           description: >
-            The exact type-specific API response the robot received for this
-            request (envelope verbatim), or `null` when the event has no
+            The reconstructed response with its original envelope, or
+            `null` when the event has no
             attestation, the persisted envelope cannot be decoded, the
             attestation request type is unsupported, or an execution-report
             attestation has no persisted execution report payload.
