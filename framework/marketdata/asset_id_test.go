@@ -18,6 +18,7 @@
 package marketdata
 
 import (
+	"encoding/json"
 	"testing"
 
 	"go.openpit.dev/officer/framework/domain"
@@ -52,6 +53,27 @@ func testMarketDataInstrumentsWithAssetIDs(
 		withIDs[index] = testMarketDataInstrumentWithAssetIDs(withIDs[index])
 	}
 	return withIDs
+}
+
+func TestRemoteInstrumentPreservesSubscriptionAndInverse(t *testing.T) {
+	t.Parallel()
+	instrument := domain.MarketDataInstrument{
+		ExternalSymbol: "pair", BaseAsset: "BTC", QuoteAsset: "USD",
+		BaseAssetID: 9007199254740993, QuoteAssetID: 42, Enabled: true,
+	}
+	wire, err := json.Marshal(instrument)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded domain.MarketDataInstrument
+	if err := json.Unmarshal(wire, &decoded); err != nil || decoded != instrument {
+		t.Fatalf("instrument round trip: %+v, %v", decoded, err)
+	}
+	key := quoteInstrumentKey{base: instrument.BaseAssetID, quote: instrument.QuoteAssetID}
+	subs := subscriptionsFor([]domain.MarketDataInstrument{decoded}, map[quoteInstrumentKey]struct{}{key: {}})
+	if len(subs) != 1 || !subs[0].SyntheticInverse || subs[0].Base != key.base || subs[0].Quote != key.quote {
+		t.Fatalf("subscriptions = %+v", subs)
+	}
 }
 
 func TestMarketDataRuntimeIdentityUsesEngineAssetIDs(t *testing.T) {

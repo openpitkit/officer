@@ -54,9 +54,9 @@ func (id EngineAccountID) Uint64() uint64 { return uint64(id) }
 
 // EngineAssetID is Officer's internal surrogate for a single asset. It is the
 // asset row's surrogate id, rendered in decimal string form and handed to the
-// engine as an ordinary opaque param.Asset that the engine never interprets. It
-// is internal: it is never the public handle and never leaves the store on the
-// wire. Zero means "unassigned".
+// engine as an ordinary opaque param.Asset that the engine never interprets.
+// Trusted node clients receive it with market-data instruments. Public APIs
+// address assets by code. Zero means "unassigned".
 type EngineAssetID uint64
 
 // Uint64 returns the raw engine asset id.

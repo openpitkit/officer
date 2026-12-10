@@ -568,12 +568,10 @@ type MarketDataInstrument struct {
 	BaseAsset string
 	// QuoteAsset is the code of the instrument settlement asset (e.g. "USD").
 	QuoteAsset string
-	// BaseAssetID is the underlying asset row's stable internal identifier. It
-	// is never serialized on the wire (json:"-").
-	BaseAssetID EngineAssetID `json:"-"`
-	// QuoteAssetID is the settlement asset row's stable internal identifier. It
-	// is never serialized on the wire (json:"-").
-	QuoteAssetID EngineAssetID `json:"-"`
+	// BaseAssetID and QuoteAssetID are resolved from the asset codes on read.
+	// Node clients need both identifiers to subscribe and plan inverse quotes.
+	BaseAssetID  EngineAssetID
+	QuoteAssetID EngineAssetID
 	// ManualPrice is the operator-set mark price as an exact decimal string;
 	// empty when none. It applies only to bring-your-own (manual) instruments:
 	// the operator sets it once and the manager pushes it into the engine as a

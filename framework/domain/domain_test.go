@@ -38,6 +38,22 @@ import (
 	"go.openpit.dev/openpit/param"
 )
 
+func TestBalanceJSONPreservesCurrencyAndExactAmounts(t *testing.T) {
+	t.Parallel()
+	want := domain.Balance{
+		Account: "desk", Asset: "BTC", AccountCurrency: "EUR",
+		RealizedPnl: "-0.00000000000000000000000001", AverageEntryPrice: "9007199254740993.99",
+	}
+	data, err := json.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got domain.Balance
+	if err := json.Unmarshal(data, &got); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("balance round trip: %+v, %v", got, err)
+	}
+}
+
 func TestExecutionReportRequestFromInputOmitsInternalSettlementContext(t *testing.T) {
 	t.Parallel()
 
