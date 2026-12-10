@@ -50,7 +50,12 @@ func newFakeStore() *fakeStore {
 	return &fakeStore{keys: map[string]domain.SigningKey{}, config: map[string]string{}}
 }
 
-func (f *fakeStore) UpsertSigningKey(_ context.Context, key domain.SigningKey) error {
+func (f *fakeStore) RotateSigningKey(_ context.Context, key domain.SigningKey) error {
+	for id, k := range f.keys {
+		k.Active = false
+		k.PrivateKey = nil
+		f.keys[id] = k
+	}
 	f.keys[key.KeyID] = key
 	return nil
 }
@@ -67,14 +72,6 @@ func (f *fakeStore) GetActiveSigningKey(ctx context.Context) (domain.SigningKey,
 	return domain.SigningKey{}, false, nil
 }
 
-func (f *fakeStore) GetSigningKey(_ context.Context, keyID string) (domain.SigningKey, error) {
-	k, ok := f.keys[keyID]
-	if !ok {
-		return domain.SigningKey{}, domain.ErrNotFound
-	}
-	return k, nil
-}
-
 func (f *fakeStore) ListSigningKeys(_ context.Context) ([]domain.SigningKey, error) {
 	out := make([]domain.SigningKey, 0, len(f.keys))
 	for _, k := range f.keys {
@@ -82,14 +79,6 @@ func (f *fakeStore) ListSigningKeys(_ context.Context) ([]domain.SigningKey, err
 		out = append(out, k)
 	}
 	return out, nil
-}
-
-func (f *fakeStore) DeactivateAllSigningKeys(_ context.Context) error {
-	for id, k := range f.keys {
-		k.Active = false
-		f.keys[id] = k
-	}
-	return nil
 }
 
 func (f *fakeStore) GetSetting(_ context.Context, key string) (string, bool, error) {
@@ -900,4 +889,127 @@ func internalFailureAnswer(err error) bool {
 	}
 	public := httpx.DescribeErr(err)
 	return public.Status == http.StatusInternalServerError && public.Code == "internal"
+}
+
+func TestEnvelopeIdentityMustMatchPayload(t *testing.T) {
+	svc, _ := newServiceWithKey(t)
+	ctx := t.Context()
+	payload := samplePayload()
+	token, err := svc.Sign(ctx, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := fwsigning.DecodeEnvelope(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []func(*fwsigning.Envelope){
+		func(e *fwsigning.Envelope) { e.KeyID = "another-key" },
+		func(e *fwsigning.Envelope) { e.Alg = fwsigning.AlgNone },
+		func(e *fwsigning.Envelope) { e.Signature = "" },
+		func(e *fwsigning.Envelope) {
+			e.Alg, e.Approval.Alg = fwsigning.AlgNone, fwsigning.AlgNone
+			e.KeyID, e.Approval.KeyID = "", ""
+		},
+	} {
+		bad := env
+		change(&bad)
+		token, err := fwsigning.BuildEnvelope(bad)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fwsigning.DecodeEnvelope(token); !errors.Is(err, domain.ErrInvalid) {
+			t.Fatalf("inconsistent identity accepted: %v", err)
+		}
+	}
+}
+
+func TestInvalidPersistedSigningState(t *testing.T) {
+	svc, st := newServiceWithKey(t)
+	ctx := t.Context()
+	st.config[domain.SettingKeyNoESign] = "unknown"
+	if _, err := svc.NoESign(ctx); !internalFailureAnswer(err) {
+		t.Fatalf("invalid signing flag: %v", err)
+	}
+	first, _, _ := st.GetActiveSigningKey(ctx)
+	first.PublicKey = make([]byte, ed25519.PublicKeySize)
+	st.keys[first.KeyID] = first
+	if err := svc.Reload(ctx); !internalFailureAnswer(err) {
+		t.Fatalf("mismatched public and private keys: %v", err)
+	}
+	if _, err := svc.Sign(ctx, samplePayload()); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("stale key after failed reload: %v", err)
+	}
+	first.Active, first.PublicKey = false, []byte{1}
+	st.keys[first.KeyID] = first
+	if _, err := svc.PublicKeyByID(ctx, first.KeyID, FormatRawBase64); !internalFailureAnswer(err) {
+		t.Fatalf("invalid public key length: %v", err)
+	}
+}
+
+func TestPreparedOperationKeepsOneIdentityAcrossRotation(t *testing.T) {
+	svc, _ := newServiceWithKey(t)
+	ctx := t.Context()
+	first, err := svc.Prepare(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := svc.GenerateKey(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := svc.Prepare(ctx)
+	if err != nil || second.KeyID == first.KeyID || second.KeyID != next.KeyID {
+		t.Fatalf("new operation after rotation uses key %q, err=%v", second.KeyID, err)
+	}
+	if err := svc.SetNoESign(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	unsigned, err := svc.Prepare(ctx)
+	if err != nil || unsigned.KeyID != "" || unsigned.Alg != fwsigning.AlgNone {
+		t.Fatalf("unsigned operation identity = %q, err=%v", unsigned.KeyID, err)
+	}
+	for _, op := range []fwsigning.PreparedSigner{first, second, unsigned} {
+		p := samplePayload()
+		token, err := op.Sign(ctx, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := svc.Verify(ctx, token, expectFor(p))
+		if err != nil || got.Payload.KeyID != op.KeyID || got.Payload.Alg != op.Alg {
+			t.Fatalf("prepared identity changed, key=%q alg=%q err=%v", got.Payload.KeyID, got.Payload.Alg, err)
+		}
+	}
+}
+
+// lockCheckingStore observes the lock at the setting read boundary.
+type lockCheckingStore struct {
+	*fakeStore
+	service *Service
+	locked  bool
+}
+
+func (s *lockCheckingStore) GetSetting(ctx context.Context, key string) (string, bool, error) {
+	s.locked = !s.service.mu.TryLock()
+	if !s.locked {
+		s.service.mu.Unlock()
+	}
+	return s.fakeStore.GetSetting(ctx, key)
+}
+
+func TestPrepareLocksSettingAndIdentity(t *testing.T) {
+	svc, st := newServiceWithKey(t)
+	observed := &lockCheckingStore{fakeStore: st, service: svc}
+	svc.store = observed
+	for _, off := range []bool{false, true} {
+		if err := svc.SetNoESign(t.Context(), off); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.Prepare(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if !observed.locked {
+			t.Fatal("setting read must hold the identity lock")
+		}
+	}
 }

@@ -47,6 +47,7 @@ import (
 	"go.openpit.dev/officer/internal/logtest"
 	"go.openpit.dev/officer/internal/store/relational"
 	"go.openpit.dev/officer/internal/store/storetest"
+	"go.openpit.dev/officer/signing"
 )
 
 func TestRestoreRequiresAuditConnector(t *testing.T) {
@@ -553,12 +554,12 @@ func TestBackupExportPreservesCredentialFormAndExcludesSigningPrivateKey(t *test
 				Active:     true,
 			}
 			if test.sealed {
-				if err := rs.UpsertSigningKey(ctx, signingKey); err != nil {
-					t.Fatalf("UpsertSigningKey: %v", err)
+				if err := rs.RotateSigningKey(ctx, signingKey); err != nil {
+					t.Fatalf("RotateSigningKey: %v", err)
 				}
 			} else {
 				// A clear row seeded directly must still stay out of the archive.
-				seedClearSigningKey(t, ctx, rs, signingKey)
+				seedStoredSigningKey(t, ctx, rs, signingKey)
 			}
 			credentials := []byte(`{"token":"archive-secret"}`)
 			instance, err := rs.CreateMarketDataInstance(ctx, domain.MarketDataInstance{
@@ -957,7 +958,7 @@ func TestBackupRestoreSigningKeyIsVerifyOnlyAndInactive(t *testing.T) {
 	seed := bytes.Repeat([]byte{0x29}, ed25519.SeedSize)
 	privateKey := ed25519.NewKeyFromSeed(seed)
 	publicKey := privateKey.Public().(ed25519.PublicKey)
-	if err := src.UpsertSigningKey(ctx, domain.SigningKey{
+	if err := src.RotateSigningKey(ctx, domain.SigningKey{
 		CreatedAt:  time.Now().UTC(),
 		KeyID:      "verify-only-key",
 		Alg:        fwsigning.AlgEd25519,
@@ -965,7 +966,7 @@ func TestBackupRestoreSigningKeyIsVerifyOnlyAndInactive(t *testing.T) {
 		PublicKey:  publicKey,
 		Active:     true,
 	}); err != nil {
-		t.Fatalf("UpsertSigningKey: %v", err)
+		t.Fatalf("RotateSigningKey: %v", err)
 	}
 	archive, err := src.ExportBackup(ctx, backup.Scope{All: true})
 	if err != nil {
@@ -1060,12 +1061,12 @@ func TestBackupRestoreSelfPreservesActiveSigningKey(t *testing.T) {
 			seed := bytes.Repeat([]byte{0x2c}, ed25519.SeedSize)
 			privateKey := ed25519.NewKeyFromSeed(seed)
 			publicKey := privateKey.Public().(ed25519.PublicKey)
-			if err := rs.UpsertSigningKey(ctx, domain.SigningKey{
+			if err := rs.RotateSigningKey(ctx, domain.SigningKey{
 				CreatedAt: time.Now().UTC(),
 				KeyID:     "self-key", Alg: fwsigning.AlgEd25519,
 				PrivateKey: seed, PublicKey: publicKey, Active: true,
 			}); err != nil {
-				t.Fatalf("UpsertSigningKey: %v", err)
+				t.Fatalf("RotateSigningKey: %v", err)
 			}
 			archive, err := rs.ExportBackup(ctx, backup.Scope{
 				Sections: []backup.Section{backup.SectionGeneralSettings},
@@ -1109,11 +1110,11 @@ func TestBackupRestoreKeepsTargetActiveWhenArchiveAddsActiveKey(t *testing.T) {
 	_, rs := newTestStore(t, WithMasterKey(mustStoreMasterKey(t, 0x33)))
 	target := signingKeyForBackup(t, "existing-active", 0x31, true)
 	seed := bytes.Repeat([]byte{0x31}, ed25519.SeedSize)
-	if err := rs.UpsertSigningKey(ctx, domain.SigningKey{
+	if err := rs.RotateSigningKey(ctx, domain.SigningKey{
 		CreatedAt: target.CreatedAt, KeyID: target.KeyID, Alg: target.Alg,
 		PrivateKey: seed, PublicKey: target.PublicKey, Active: true,
 	}); err != nil {
-		t.Fatalf("UpsertSigningKey: %v", err)
+		t.Fatalf("RotateSigningKey: %v", err)
 	}
 	archive := backup.NewArchive(
 		time.Now(), "test", backup.RealmLabel{Code: "source"},
@@ -1145,12 +1146,12 @@ func TestBackupRestoreRejectsSigningKeyIdentityConflict(t *testing.T) {
 	_, rs := newTestStore(t, WithMasterKey(mustStoreMasterKey(t, 0x43)))
 	target := signingKeyForBackup(t, "shared-id", 0x41, true)
 	seed := bytes.Repeat([]byte{0x41}, ed25519.SeedSize)
-	if err := rs.UpsertSigningKey(ctx, domain.SigningKey{
+	if err := rs.RotateSigningKey(ctx, domain.SigningKey{
 		CreatedAt: time.Now().UTC(),
 		KeyID:     target.KeyID, Alg: target.Alg, PrivateKey: seed,
 		PublicKey: target.PublicKey, Active: true,
 	}); err != nil {
-		t.Fatalf("UpsertSigningKey: %v", err)
+		t.Fatalf("RotateSigningKey: %v", err)
 	}
 	conflict := signingKeyForBackup(t, target.KeyID, 0x42, false)
 	archive := backup.NewArchive(
@@ -2445,10 +2446,13 @@ func TestBackupRestoreOverwriteUpdatesExisting(t *testing.T) {
 	}
 }
 
-func TestBackupRestoreReplaceAllPrunesActivityBeforeSigningKeys(t *testing.T) {
+func TestBackupRestoreReplaceAllPrunesActivityKeepsSigningKeys(t *testing.T) {
 	t.Parallel()
 	ctx, rs := seedOrderFixtures(t)
 	seedSigningKey(t, ctx, rs, "key-prune")
+	if err := rs.RotateSigningKey(ctx, rotationKey("key-active", 7)); err != nil {
+		t.Fatal(err)
+	}
 	order, err := rs.CreateOrder(ctx, sampleOrder())
 	if err != nil {
 		t.Fatalf("CreateOrder: %v", err)
@@ -2499,8 +2503,8 @@ func TestBackupRestoreReplaceAllPrunesActivityBeforeSigningKeys(t *testing.T) {
 	if _, err := rs.GetOrder(ctx, order.ExternalID); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("GetOrder after restore = %v, want ErrNotFound", err)
 	}
-	if _, err := rs.GetSigningKey(ctx, "key-prune"); !errors.Is(err, domain.ErrNotFound) {
-		t.Fatalf("GetSigningKey after restore = %v, want ErrNotFound", err)
+	if _, err := rs.GetSigningKey(ctx, "key-prune"); err != nil {
+		t.Fatalf("GetSigningKey after restore: %v", err)
 	}
 }
 
@@ -6295,5 +6299,96 @@ func TestBackupActivityDecimals(t *testing.T) {
 	// Adjustments restore before orders. Both sentinels must roll back.
 	if !reflect.DeepEqual(before, snapshotBackupData(t, ctx, rs)) {
 		t.Fatal("activity changed after failed restore")
+	}
+}
+
+func TestBackupRestoreKeepsActiveSigningKeyForPreparedReports(t *testing.T) {
+	t.Parallel()
+	for _, rotate := range []bool{false, true} {
+		t.Run(fmt.Sprintf("rotate_%t", rotate), func(t *testing.T) {
+			t.Parallel()
+			ctx, rs := seedOrderFixtures(t)
+			old := rotationKey("archive-key", 1)
+			if err := rs.RotateSigningKey(ctx, old); err != nil {
+				t.Fatal(err)
+			}
+			archive := backup.NewArchive(time.Now().UTC(), "test", backup.RealmLabel{Code: string(domain.DefaultRealm)},
+				backup.Scope{Sections: []backup.Section{backup.SectionGeneralSettings}},
+				backup.Data{SigningKeys: []backup.SigningKey{{KeyID: old.KeyID, Alg: old.Alg, PublicKey: old.PublicKey, CreatedAt: old.CreatedAt, Active: true}}}, backup.CredentialFormPlaintext)
+			if err := rs.RotateSigningKey(ctx, rotationKey("retired-key", 2)); err != nil {
+				t.Fatal(err)
+			}
+			active := rotationKey("current-key", 3)
+			if err := rs.RotateSigningKey(ctx, active); err != nil {
+				t.Fatal(err)
+			}
+			order, err := rs.CreateOrder(ctx, sampleOrder())
+			if err != nil {
+				t.Fatal(err)
+			}
+			signer, err := signing.New(ctx, rs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := signer.SetNoESign(ctx, false); err != nil {
+				t.Fatal(err)
+			}
+			prepare := func() fwstore.EventAttestor {
+				key, err := signer.Prepare(ctx)
+				if err != nil || key.KeyID != active.KeyID {
+					t.Fatalf("prepared key %q: %v", key.KeyID, err)
+				}
+				return func(ctx context.Context, event domain.OrderEvent) (domain.EventAttestation, bool, error) {
+					envelope, err := key.Sign(ctx, domain.ApprovalPayload{Version: 1, RequestType: string(domain.AttestationRequestExecutionReport), Mode: "hold", OrderExternalID: string(order.ExternalID), EventExternalID: string(event.ExternalID)})
+					if err != nil {
+						return domain.EventAttestation{}, false, err
+					}
+					return domain.EventAttestation{KeyID: key.KeyID, Alg: key.Alg, SignedEnvelope: envelope, RequestType: domain.AttestationRequestExecutionReport, Mode: "hold", IssuedAt: "2026-06-26T10:00:00Z"}, true, nil
+				}
+			}
+			before := prepare()
+			preparedKey := active
+			if rotate {
+				active = rotationKey("rotated-key", 4)
+				if err := rs.RotateSigningKey(ctx, active); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := rs.RestoreBackup(ctx, archive, backup.RestoreOptions{Scope: backup.Scope{Sections: []backup.Section{backup.SectionGeneralSettings}}, Mode: backup.RestoreModeReplaceAll}); err != nil {
+				t.Fatal(err)
+			}
+			got, found, err := rs.GetActiveSigningKey(ctx)
+			if err != nil || !found || !reflect.DeepEqual(got, active) {
+				t.Fatalf("active key changed: %+v, %v, %v", got, found, err)
+			}
+			if _, err := rs.GetSigningKey(ctx, "retired-key"); err != nil {
+				t.Fatalf("retired key: %v", err)
+			}
+			restored, err := rs.GetSigningKey(ctx, old.KeyID)
+			if err != nil || restored.Active || len(restored.PrivateKey) != 0 {
+				t.Fatalf("archive key: %+v, %v", restored, err)
+			}
+			if _, err := rs.GetSigningKey(ctx, preparedKey.KeyID); err != nil {
+				t.Fatalf("prepared signing identity: %v", err)
+			}
+			for i := 0; i < 2; i++ {
+				attest := before
+				if i == 1 {
+					if err := signer.Reload(ctx); err != nil {
+						t.Fatal(err)
+					}
+					attest = prepare()
+				}
+				id := domain.ExternalID(fmt.Sprintf("report-%d", i))
+				_, err := rs.RecordOrderSettlementWithAttestation(ctx, domain.OrderSettlement{
+					ReportID: &id, Account: order.Account, Order: order.ExternalID, OrderStatus: domain.OrderStatusPartiallyFilled,
+					Events: []domain.OrderEvent{{Order: order.ExternalID, Type: domain.OrderEventFill, Source: domain.SourceAPI,
+						Payload: domain.OrderEventPayload{ExecutionReport: &domain.ExecutionReportRequest{}}}},
+				}, attest)
+				if err != nil {
+					t.Fatalf("record prepared report %d: %v", i, err)
+				}
+			}
+		})
 	}
 }

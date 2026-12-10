@@ -75,6 +75,17 @@ func (s *fakeSigner) PublicKeyByID(_ context.Context, keyID, _ string) (string, 
 
 func (s *fakeSigner) Fingerprint([]byte) string { return "fp" }
 
+func (s *fakeSigner) Prepare(ctx context.Context) (fwsigning.PreparedSigner, error) {
+	off, err := s.NoESign(ctx)
+	if err != nil {
+		return fwsigning.PreparedSigner{}, err
+	}
+	if off {
+		return fwsigning.PreparedSigner{Alg: fwsigning.AlgNone, Sign: s.SignNone}, nil
+	}
+	return fwsigning.PreparedSigner{Alg: fwsigning.AlgEd25519, KeyID: "key-1", Sign: s.Sign}, nil
+}
+
 func (s *fakeSigner) Sign(_ context.Context, payload domain.ApprovalPayload) (string, error) {
 	if s.signErr != nil {
 		return "", s.signErr

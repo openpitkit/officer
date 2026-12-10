@@ -36,8 +36,8 @@ func TestServiceOrUnavailableReturnsNilSafeService(t *testing.T) {
 	if _, err := service.GenerateKey(context.Background()); !errors.Is(err, ErrNotConfigured) {
 		t.Fatalf("GenerateKey = %v, want ErrNotConfigured", err)
 	}
-	if _, err := service.Sign(t.Context(), domain.ApprovalPayload{}); !errors.Is(err, ErrNotConfigured) {
-		t.Fatalf("Sign = %v, want ErrNotConfigured", err)
+	if _, err := service.Prepare(t.Context()); !errors.Is(err, ErrNotConfigured) {
+		t.Fatalf("Prepare = %v, want ErrNotConfigured", err)
 	}
 	if _, err := service.NoESign(context.Background()); !errors.Is(err, ErrNotConfigured) {
 		t.Fatalf("NoESign = %v, want ErrNotConfigured", err)

@@ -170,31 +170,8 @@ func recordedSubmitMode(detail domain.OrderDetail) (string, error) {
 	return "", missingAttestationError(domain.AttestationRequestSubmit)
 }
 
-func signingMode(
-	ctx context.Context, signer fwsigning.Service,
-) (bool, string, error) {
-	off, err := signer.NoESign(ctx)
-	if err != nil {
-		return false, "", err
-	}
-	if off {
-		return true, "", nil
-	}
-	keys, err := signer.ListKeys(ctx)
-	if err != nil {
-		return false, "", err
-	}
-	keyID := activeKeyID(keys)
-	if keyID == "" {
-		return false, "", fmt.Errorf("signing: no active key: %w", domain.ErrNotFound)
-	}
-	return false, keyID, nil
-}
-
 func eventAttestor(
-	signer fwsigning.Service,
-	off bool,
-	keyID string,
+	prepared fwsigning.PreparedSigner,
 	requestType domain.AttestationRequestType,
 	build eventPayloadBuilder,
 ) store.EventAttestor {
@@ -211,16 +188,8 @@ func eventAttestor(
 		}
 		payload.RequestType = string(actualRequestType)
 		payload.EventExternalID = event.ExternalID.String()
-		var envelope string
-		if off {
-			payload.KeyID = ""
-			payload.Alg = fwsigning.AlgNone
-			envelope, err = signer.SignNone(ctx, payload)
-		} else {
-			payload.KeyID = keyID
-			payload.Alg = fwsigning.AlgEd25519
-			envelope, err = signer.Sign(ctx, payload)
-		}
+		payload.KeyID, payload.Alg = prepared.KeyID, prepared.Alg
+		envelope, err := prepared.Sign(ctx, payload)
 		if err != nil {
 			return domain.EventAttestation{}, false, err
 		}
@@ -228,11 +197,10 @@ func eventAttestor(
 			SignedEnvelope: envelope,
 			KeyID:          payload.KeyID,
 			Alg:            payload.Alg,
-			RequestType:    requestType,
+			RequestType:    actualRequestType,
 			Mode:           payload.Mode,
 			IssuedAt:       payload.IssuedAt,
 		}
-		att.RequestType = actualRequestType
 		return att, true, nil
 	}
 }
@@ -1192,16 +1160,6 @@ func newNonce() (string, error) {
 		return "", fmt.Errorf("backend: generate approval nonce: %w", err)
 	}
 	return base64.RawURLEncoding.EncodeToString(buf[:]), nil
-}
-
-// activeKeyID returns the active key id from a key list, or empty when none.
-func activeKeyID(keys []domain.SigningKey) string {
-	for _, k := range keys {
-		if k.Active {
-			return k.KeyID
-		}
-	}
-	return ""
 }
 
 func firstReject(rejects []domain.OrderReject) domain.OrderReject {

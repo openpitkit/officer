@@ -534,10 +534,6 @@ func restoreBalance(
 func (r *memoryRealm) restoreSigningKeys(
 	keys []backup.SigningKey, mode backup.RestoreMode,
 ) {
-	target := r.signingKeys
-	if mode == backup.RestoreModeReplaceAll {
-		target = make(map[string]domain.SigningKey, len(keys))
-	}
 	for _, key := range keys {
 		existing, exists := r.signingKeys[key.KeyID]
 		if exists && mode == backup.RestoreModeInsertMissing {
@@ -547,10 +543,10 @@ func (r *memoryRealm) restoreSigningKeys(
 			existing.CreatedAt = key.CreatedAt
 			existing.Alg = key.Alg
 			existing.PublicKey = append([]byte(nil), key.PublicKey...)
-			target[key.KeyID] = existing
+			r.signingKeys[key.KeyID] = existing
 			continue
 		}
-		target[key.KeyID] = domain.SigningKey{
+		r.signingKeys[key.KeyID] = domain.SigningKey{
 			CreatedAt:  key.CreatedAt,
 			KeyID:      key.KeyID,
 			Alg:        key.Alg,
@@ -559,7 +555,6 @@ func (r *memoryRealm) restoreSigningKeys(
 			Active:     false,
 		}
 	}
-	r.signingKeys = target
 }
 
 func (r *memoryRealm) sectionCount(_ context.Context, section backup.Section) int {
@@ -1251,12 +1246,13 @@ func TestLocalNodeRestoreRollbackPreservesActiveSigningPrivateMaterial(t *testin
 		t.Fatalf("ForRealm: %v", err)
 	}
 	privateKey := bytes.Repeat([]byte{0x51}, 32)
-	publicKey := bytes.Repeat([]byte{0x52}, 32)
-	if err := realm.UpsertSigningKey(ctx, domain.SigningKey{
-		KeyID: "target-active", Alg: "ed25519", PrivateKey: privateKey,
+	publicKey := ed25519.NewKeyFromSeed(privateKey).Public().(ed25519.PublicKey)
+	if err := realm.RotateSigningKey(ctx, domain.SigningKey{
+		CreatedAt: time.Now().UTC(),
+		KeyID:     "target-active", Alg: "ed25519", PrivateKey: privateKey,
 		PublicKey: publicKey, Active: true,
 	}); err != nil {
-		t.Fatalf("UpsertSigningKey: %v", err)
+		t.Fatalf("RotateSigningKey: %v", err)
 	}
 	wrapped := newRealmWrapStore(real, func(inner store.RealmStore) store.RealmStore {
 		return &failRestoreAuditRealm{RealmStore: inner}
@@ -1284,12 +1280,20 @@ func TestLocalNodeRestoreRollbackPreservesActiveSigningPrivateMaterial(t *testin
 		!bytes.Equal(active.PrivateKey, privateKey) {
 		t.Fatalf("active key after rollback = %+v, want byte-exact target material", active)
 	}
-	if _, err := realm.GetSigningKey(ctx, "incoming"); !errors.Is(err, domain.ErrNotFound) {
-		t.Fatalf("incoming signing key: got %v, want domain.ErrNotFound after rollback", err)
+	incoming, err := realm.GetSigningKey(ctx, "incoming")
+	if err != nil || incoming.Active || len(incoming.PrivateKey) != 0 {
+		t.Fatalf("incoming signing key = %+v, %v, want inactive public identity", incoming, err)
 	}
 }
 
-func TestLocalNodeRestoreRollbackRefusesAfterReplaceAllPrunesSigningKey(t *testing.T) {
+// A host's realm store may lose a key that the rollback archive cannot restore.
+type lostSigningKeyRealm struct{ failRestoreAuditRealm }
+
+func (*lostSigningKeyRealm) ListSigningKeys(context.Context) ([]domain.SigningKey, error) {
+	return nil, nil
+}
+
+func TestLocalNodeRestoreRollbackRefusesWithoutSigningKey(t *testing.T) {
 	ctx := context.Background()
 	real := newMemoryStore("restore-signing-rollback-prune.db")
 	realm, err := real.ForRealm(ctx, domain.DefaultRealm)
@@ -1297,18 +1301,19 @@ func TestLocalNodeRestoreRollbackRefusesAfterReplaceAllPrunesSigningKey(t *testi
 		t.Fatalf("ForRealm: %v", err)
 	}
 	privateKey := bytes.Repeat([]byte{0x61}, 32)
-	if err := realm.UpsertSigningKey(ctx, domain.SigningKey{
+	if err := realm.RotateSigningKey(ctx, domain.SigningKey{
+		CreatedAt:  time.Now().UTC(),
 		KeyID:      "target-active",
 		Alg:        "ed25519",
 		PrivateKey: privateKey,
-		PublicKey:  bytes.Repeat([]byte{0x62}, 32),
+		PublicKey:  ed25519.NewKeyFromSeed(privateKey).Public().(ed25519.PublicKey),
 		Active:     true,
 	}); err != nil {
-		t.Fatalf("UpsertSigningKey: %v", err)
+		t.Fatalf("RotateSigningKey: %v", err)
 	}
 
 	wrapped := newRealmWrapStore(real, func(inner store.RealmStore) store.RealmStore {
-		return &failRestoreAuditRealm{RealmStore: inner}
+		return &lostSigningKeyRealm{failRestoreAuditRealm{RealmStore: inner}}
 	})
 	engine := newFakeEngine()
 	n := newTestNodeWithStore(t, wrapped, engine, failOnFatal(t))
@@ -1354,9 +1359,6 @@ func TestLocalNodeRestoreRollbackRefusesAfterReplaceAllPrunesSigningKey(t *testi
 		t.Fatal("engine stopped for non-runtime failed restore")
 	}
 
-	if key, err := realm.GetSigningKey(ctx, "target-active"); !errors.Is(err, domain.ErrNotFound) {
-		t.Fatalf("target signing key = %+v, got %v, want domain.ErrNotFound", key, err)
-	}
 	incoming, err := realm.GetSigningKey(ctx, "incoming")
 	if err != nil {
 		t.Fatalf("incoming signing key missing after refused rollback: %v", err)

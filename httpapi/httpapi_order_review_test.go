@@ -341,7 +341,7 @@ func TestOrderReviewRESTSubmitSendAndCheck(t *testing.T) {
 
 func restReviewDetail(t *testing.T) domain.OrderDetail {
 	t.Helper()
-	token, err := fwsigning.BuildEnvelope(fwsigning.Envelope{Approval: domain.ApprovalPayload{Reviews: restReviewMarks(), Verdict: domain.VerdictReview}})
+	token, err := fwsigning.BuildEnvelope(fwsigning.Envelope{Alg: fwsigning.AlgNone, Approval: domain.ApprovalPayload{Alg: fwsigning.AlgNone, Reviews: restReviewMarks(), Verdict: domain.VerdictReview}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2186,9 +2186,11 @@ type RealmStore interface {
 
 	// --- Signing keys and config (key_id is the key's own UUID handle) ---
 
-	// UpsertSigningKey inserts or replaces a signing key row, sealing PrivateKey
-	// when a master key is configured and storing it as is without one.
-	UpsertSigningKey(ctx context.Context, key domain.SigningKey) error
+	// RotateSigningKey inserts a fresh active key and destroys the previous
+	// private material in the same transaction. A malformed key returns
+	// domain.ErrInvalid and a reused ID returns domain.ErrAlreadyExists.
+	// On failure the previous identity remains available.
+	RotateSigningKey(ctx context.Context, key domain.SigningKey) error
 
 	// GetActiveSigningKey returns the currently active key with PrivateKey
 	// populated. The bool is false when no active key exists.
@@ -2201,9 +2203,6 @@ type RealmStore interface {
 	// ListSigningKeys returns all keys ordered by created_at DESC. PrivateKey is
 	// NOT populated; use GetSigningKey/GetActiveSigningKey for private-key access.
 	ListSigningKeys(ctx context.Context) ([]domain.SigningKey, error)
-
-	// DeactivateAllSigningKeys sets active=0 for every signing key.
-	DeactivateAllSigningKeys(ctx context.Context) error
 
 	// --- Realm settings ---
 

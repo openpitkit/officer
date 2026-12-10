@@ -61,7 +61,12 @@ func newReproSigningStore() *reproSigningStore {
 	}
 }
 
-func (s *reproSigningStore) UpsertSigningKey(_ context.Context, key domain.SigningKey) error {
+func (s *reproSigningStore) RotateSigningKey(_ context.Context, key domain.SigningKey) error {
+	for id, k := range s.keys {
+		k.Active = false
+		k.PrivateKey = nil
+		s.keys[id] = k
+	}
 	s.keys[key.KeyID] = key
 	return nil
 }
@@ -75,14 +80,6 @@ func (s *reproSigningStore) GetActiveSigningKey(_ context.Context) (domain.Signi
 	return domain.SigningKey{}, false, nil
 }
 
-func (s *reproSigningStore) GetSigningKey(_ context.Context, keyID string) (domain.SigningKey, error) {
-	k, ok := s.keys[keyID]
-	if !ok {
-		return domain.SigningKey{}, domain.ErrNotFound
-	}
-	return k, nil
-}
-
 func (s *reproSigningStore) ListSigningKeys(_ context.Context) ([]domain.SigningKey, error) {
 	out := make([]domain.SigningKey, 0, len(s.keys))
 	for _, k := range s.keys {
@@ -90,14 +87,6 @@ func (s *reproSigningStore) ListSigningKeys(_ context.Context) ([]domain.Signing
 		out = append(out, k)
 	}
 	return out, nil
-}
-
-func (s *reproSigningStore) DeactivateAllSigningKeys(_ context.Context) error {
-	for id, k := range s.keys {
-		k.Active = false
-		s.keys[id] = k
-	}
-	return nil
 }
 
 func (s *reproSigningStore) GetSetting(_ context.Context, key string) (string, bool, error) {
@@ -851,9 +840,17 @@ type reproRecordingSigner struct {
 	signed []domain.ApprovalPayload
 }
 
-func (s *reproRecordingSigner) Sign(ctx context.Context, payload domain.ApprovalPayload) (string, error) {
-	s.signed = append(s.signed, payload)
-	return s.Service.Sign(ctx, payload)
+func (s *reproRecordingSigner) Prepare(ctx context.Context) (fwsigning.PreparedSigner, error) {
+	prepared, err := s.Service.Prepare(ctx)
+	if err != nil {
+		return fwsigning.PreparedSigner{}, err
+	}
+	sign := prepared.Sign
+	prepared.Sign = func(ctx context.Context, payload domain.ApprovalPayload) (string, error) {
+		s.signed = append(s.signed, payload)
+		return sign(ctx, payload)
+	}
+	return prepared, nil
 }
 
 func TestImmediateSettlementRejectsMissingPersistenceOrderStatus(t *testing.T) {
@@ -947,15 +944,39 @@ func TestOrderReproduction_ImmediateExecutionReport(t *testing.T) {
 	}
 }
 
+func reviewToken(t *testing.T, payload domain.ApprovalPayload, alg string) (string, string) {
+	t.Helper()
+	if alg == fwsigning.AlgNone {
+		token, err := appsigning.SignNone(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return token, ""
+	}
+	signer, err := appsigning.New(t.Context(), newReproSigningStore())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := signer.GenerateKey(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	token, err := signer.Sign(t.Context(), payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, err := signer.ActivePublicKey(t.Context(), appsigning.FormatPEMPKCS8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return token, pub
+}
+
 func TestOrderReproduction_ReviewSubmit(t *testing.T) {
 	id := extID("repro-review-submit")
 	payload := reproPayload(id)
 	payload.Verdict = domain.VerdictReview
 	payload.Reviews = restReviewMarks()
-	token, err := fwsigning.BuildEnvelope(fwsigning.Envelope{Approval: payload})
-	if err != nil {
-		t.Fatal(err)
-	}
+	token, _ := reviewToken(t, payload, fwsigning.AlgNone)
 	detail := reproDetail(id, attestationFromToken(t, token))
 	router, err := newRouter(&fakeService{orderDetail: detail})
 	if err != nil {
@@ -981,16 +1002,12 @@ func TestOrderReproduction_ReviewForce(t *testing.T) {
 			payload.RequestType = string(domain.AttestationRequestReviewForce)
 			payload.Verdict = domain.VerdictAccept
 			payload.Result = nil
-			token, err := fwsigning.BuildEnvelope(fwsigning.Envelope{Approval: payload})
-			if err != nil {
-				t.Fatal(err)
-			}
+			token, pub := reviewToken(t, payload, alg)
 			att := attestationFromToken(t, token)
-			att.Alg, att.KeyID = alg, "recorded-key"
 			detail := reproDetail(id, att)
 			detail.Order.Status = domain.OrderStatusFilled
 			detail.Order.Account, detail.DisplayPrice = "renamed", "150.25"
-			router, err := newRouter(&fakeService{orderDetail: detail})
+			router, err := newRouter(&fakeService{orderDetail: detail, publicKeysByID: map[string]string{att.KeyID: pub}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1025,12 +1042,8 @@ func TestOrderReproduction_ReviewConfirm(t *testing.T) {
 						{Code: "rate", Scope: "account", Policy: "rate", Reason: "too frequent", Details: "second"},
 					}
 				}
-				token, err := fwsigning.BuildEnvelope(fwsigning.Envelope{Approval: payload})
-				if err != nil {
-					t.Fatal(err)
-				}
+				token, _ := reviewToken(t, payload, alg)
 				att := attestationFromToken(t, token)
-				att.Alg, att.KeyID = alg, "recorded-key"
 				detail := reproDetail(id, att)
 				// Later account renames, fills and fees must not rewrite the decision.
 				detail.Order.Account, detail.Order.Status, detail.Order.Leaves = "renamed", domain.OrderStatusFilled, "0"
@@ -1459,5 +1472,21 @@ func assertNoPrivateKeyBytes(t *testing.T, body string, st *reproSigningStore) {
 				t.Fatalf("response leaked private key material (%d-byte seed)", len(k.PrivateKey))
 			}
 		}
+	}
+}
+
+func TestReproductionDoesNotMixAttestationAndEnvelopeIdentities(t *testing.T) {
+	id := extID("repro-identity")
+	token, pub := reviewToken(t, reproPayload(id), fwsigning.AlgEd25519)
+	att := attestationFromToken(t, token)
+	svc := &fakeService{publicKeysByID: map[string]string{att.KeyID: pub}}
+	att.KeyID = "different-key"
+	bundle, err := buildEventReproduction(t.Context(), svc, reproDetail(id, att), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bundle.Reason == "" || bundle.CanonicalApproval != nil || bundle.PublicKey != nil ||
+		bundle.Request != nil || bundle.Response != nil || bundle.Signature != "" || svc.keyByIDLast != "" {
+		t.Fatal("reproduction combined different signing identities")
 	}
 }

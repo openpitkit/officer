@@ -15,10 +15,6 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-// Signing-group tests: key upsert/get/list round-trips addressed by the UUID
-// key_id, byte-exact private/public BLOB round-trip, active switching and
-// DeactivateAll, and the listing's private-material redaction.
-
 package sqlite
 
 import (
@@ -33,26 +29,40 @@ import (
 
 	"go.openpit.dev/officer/framework/domain"
 	fwsigning "go.openpit.dev/officer/framework/signing"
+	fwstore "go.openpit.dev/officer/framework/store"
 	"go.openpit.dev/officer/signing"
 )
 
-func TestSigningKeyUpsertGetList(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	_, rs := newTestStore(t, WithMasterKey(mustStoreMasterKey(t, 0x81)))
-
-	priv := []byte{0x01, 0x02, 0x03, 0x04, 0x05}
-	pub := []byte{0xaa, 0xbb, 0xcc}
-	key := domain.SigningKey{
-		CreatedAt:  time.Now().UTC().Truncate(time.Nanosecond),
-		KeyID:      "key-uuid-1",
-		Alg:        "ed25519",
-		PublicKey:  pub,
-		PrivateKey: priv,
-		Active:     true,
+func rotationKey(id string, seedByte byte) domain.SigningKey {
+	seed := bytes.Repeat([]byte{seedByte}, ed25519.SeedSize)
+	return domain.SigningKey{
+		CreatedAt: time.Now().UTC(), KeyID: id, Alg: fwsigning.AlgEd25519, Active: true,
+		PrivateKey: seed, PublicKey: ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey),
 	}
-	if err := rs.UpsertSigningKey(ctx, key); err != nil {
-		t.Fatalf("UpsertSigningKey: %v", err)
+}
+
+// seedSigningRow creates states that cannot be reached by normal rotation,
+// such as verification-only records and a damaged store with two active keys.
+func seedSigningRow(t *testing.T, ctx context.Context, rs fwstore.RealmStore, key domain.SigningKey) {
+	t.Helper()
+	sealed, err := rs.(*realmStore).store.sealValue(
+		signingKeyTable, signingPrivateKeyColumn, key.KeyID, key.PrivateKey,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key.PrivateKey = sealed
+	seedStoredSigningKey(t, ctx, rs, key)
+}
+
+func TestSigningKeyRotateGetList(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	_, rs := newTestStore(t, WithMasterKey(mustStoreMasterKey(t, 0x81)))
+	key := rotationKey("key-uuid-1", 1)
+	priv, pub := key.PrivateKey, key.PublicKey
+	if err := rs.RotateSigningKey(ctx, key); err != nil {
+		t.Fatal(err)
 	}
 
 	// GetSigningKey returns the key with both BLOBs byte-exact.
@@ -103,74 +113,54 @@ func TestSigningKeyUpsertGetList(t *testing.T) {
 	}
 }
 
-func TestSigningKeyActiveSwitchingAndDeactivateAll(t *testing.T) {
+func TestSigningRotationRejectsInvalidOrReusedIdentity(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
+	ctx := t.Context()
 	_, rs := newTestStore(t, WithMasterKey(mustStoreMasterKey(t, 0x82)))
-
-	// First key is active.
-	k1 := domain.SigningKey{
-		CreatedAt: time.Now().UTC(),
-		KeyID:     "k1", Alg: "ed25519", PublicKey: []byte{1}, PrivateKey: []byte{1}, Active: true,
+	first, next := rotationKey("first", 1), rotationKey("next", 2)
+	if err := rs.RotateSigningKey(ctx, first); err != nil {
+		t.Fatal(err)
 	}
-	if err := rs.UpsertSigningKey(ctx, k1); err != nil {
-		t.Fatalf("UpsertSigningKey(k1): %v", err)
+	assertActive := func(want domain.SigningKey) {
+		t.Helper()
+		got, found, err := rs.GetActiveSigningKey(ctx)
+		if err != nil || !found || got.KeyID != want.KeyID ||
+			!bytes.Equal(got.PrivateKey, want.PrivateKey) || !bytes.Equal(got.PublicKey, want.PublicKey) {
+			t.Fatalf("expected unchanged active key %q: found=%v err=%v", want.KeyID, found, err)
+		}
 	}
-
-	// Caller-driven rotation: deactivate all, then insert the new active key. This
-	// mirrors the signing service's storeNewActive discipline.
-	if err := rs.DeactivateAllSigningKeys(ctx); err != nil {
-		t.Fatalf("DeactivateAllSigningKeys: %v", err)
+	for name, invalidate := range map[string]func(*domain.SigningKey){
+		"inactive":         func(k *domain.SigningKey) { k.Active = false },
+		"empty ID":         func(k *domain.SigningKey) { k.KeyID = "" },
+		"algorithm":        func(k *domain.SigningKey) { k.Alg = fwsigning.AlgNone },
+		"short seed":       func(k *domain.SigningKey) { k.PrivateKey = k.PrivateKey[:1] },
+		"wrong public key": func(k *domain.SigningKey) { k.PublicKey = first.PublicKey },
+	} {
+		t.Run(name, func(t *testing.T) {
+			key := next
+			invalidate(&key)
+			if err := rs.RotateSigningKey(ctx, key); !errors.Is(err, domain.ErrInvalid) {
+				t.Fatalf("invalid key: %v", err)
+			}
+		})
+		assertActive(first)
 	}
-	k2 := domain.SigningKey{
-		CreatedAt: time.Now().UTC(),
-		KeyID:     "k2", Alg: "ed25519", PublicKey: []byte{2}, PrivateKey: []byte{2}, Active: true,
+	assertDuplicateRejected := func() {
+		t.Helper()
+		if err := rs.RotateSigningKey(ctx, rotationKey(first.KeyID, 3)); !errors.Is(err, domain.ErrAlreadyExists) {
+			t.Fatalf("reused signing key ID: %v", err)
+		}
 	}
-	if err := rs.UpsertSigningKey(ctx, k2); err != nil {
-		t.Fatalf("UpsertSigningKey(k2): %v", err)
+	assertDuplicateRejected()
+	assertActive(first)
+	if err := rs.RotateSigningKey(ctx, next); err != nil {
+		t.Fatal(err)
 	}
-
-	// Exactly k2 is active now.
-	active, ok, err := rs.GetActiveSigningKey(ctx)
-	if err != nil || !ok {
-		t.Fatalf("GetActiveSigningKey: ok=%v err=%v", ok, err)
-	}
-	if active.KeyID != "k2" {
-		t.Fatalf("active key = %q, want k2", active.KeyID)
-	}
-
-	// k1 survives as an inactive key (connectors verify in-flight envelopes).
-	got1, err := rs.GetSigningKey(ctx, "k1")
-	if err != nil {
-		t.Fatalf("GetSigningKey(k1): %v", err)
-	}
-	if got1.Active {
-		t.Fatal("k1 should be inactive after rotation")
-	}
-
-	// DeactivateAll leaves no active key.
-	if err := rs.DeactivateAllSigningKeys(ctx); err != nil {
-		t.Fatalf("DeactivateAllSigningKeys (second): %v", err)
-	}
-	if _, ok, err := rs.GetActiveSigningKey(ctx); err != nil || ok {
-		t.Fatalf("GetActiveSigningKey after DeactivateAll: ok=%v err=%v, want ok=false", ok, err)
-	}
-
-	// An upsert by an existing key_id replaces in place (no duplicate row).
-	k2.PrivateKey = []byte{9, 9}
-	if err := rs.UpsertSigningKey(ctx, k2); err != nil {
-		t.Fatalf("UpsertSigningKey(k2 replace): %v", err)
-	}
-	list, err := rs.ListSigningKeys(ctx)
-	if err != nil {
-		t.Fatalf("ListSigningKeys: %v", err)
-	}
-	if len(list) != 2 {
-		t.Fatalf("ListSigningKeys len = %d, want 2 (replace, not insert)", len(list))
-	}
-	got2, _ := rs.GetSigningKey(ctx, "k2")
-	if !bytes.Equal(got2.PrivateKey, []byte{9, 9}) {
-		t.Fatalf("k2 private key after replace = %v, want [9 9]", got2.PrivateKey)
+	assertDuplicateRejected()
+	assertActive(next)
+	old, err := rs.GetSigningKey(ctx, first.KeyID)
+	if err != nil || old.Active || len(old.PrivateKey) != 0 || !bytes.Equal(old.PublicKey, first.PublicKey) {
+		t.Fatalf("retired identity changed: %v", err)
 	}
 }
 
@@ -275,16 +265,10 @@ func TestSigningKeyRotationErasesRetiredPrivateMaterial(t *testing.T) {
 					t.Fatalf("Verify new signature: signed=%v err=%v", result.Signed, err)
 				}
 			}
-			if err := rs.DeactivateAllSigningKeys(ctx); err != nil {
-				t.Fatalf("final DeactivateAllSigningKeys: %v", err)
-			}
-			verifyOnly, err := rs.GetSigningKey(ctx, active.KeyID)
-			if err != nil {
-				t.Fatalf("GetSigningKey(final): %v", err)
-			}
-			verifyOnly.Active = true
-			if err := rs.UpsertSigningKey(ctx, verifyOnly); err != nil {
-				t.Fatalf("activate verification-only key: %v", err)
+			// Simulate a damaged store that promotes a retired public key.
+			if _, err := st.(*sqliteStore).currentDB().ExecContext(ctx,
+				"UPDATE signing_key SET active = (key_id = ?)", first.KeyID); err != nil {
+				t.Fatal(err)
 			}
 			if _, err := signing.New(ctx, rs); !errors.Is(err, signing.ErrNoPrivateMaterial) {
 				t.Fatalf("verification-only active startup: %v, want ErrNoPrivateMaterial", err)
@@ -293,7 +277,57 @@ func TestSigningKeyRotationErasesRetiredPrivateMaterial(t *testing.T) {
 	}
 }
 
-func TestDeactivateAllSigningKeysRollsBack(t *testing.T) {
+func TestSigningRotationRollsBackWhenInsertFails(t *testing.T) {
+	t.Parallel()
+	for _, sealed := range []bool{false, true} {
+		name := "plaintext"
+		if sealed {
+			name = "sealed"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var opts []Option
+			if sealed {
+				opts = append(opts, WithMasterKey(mustStoreMasterKey(t, 0x87)))
+			}
+			st, realm := newTestStore(t, opts...)
+			ctx := t.Context()
+			svc, err := signing.New(ctx, realm)
+			if err != nil {
+				t.Fatal(err)
+			}
+			first, err := svc.GenerateKey(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			db := st.(*sqliteStore).currentDB()
+			if _, err := db.ExecContext(ctx, `CREATE TRIGGER fail_rotation BEFORE INSERT ON signing_key
+				WHEN NOT EXISTS (SELECT 1 FROM signing_key WHERE active = 1)
+				BEGIN SELECT RAISE(ABORT, 'forced rotation failure'); END`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := svc.GenerateKey(ctx); err == nil || !strings.Contains(err.Error(), "forced rotation failure") {
+				t.Fatalf("rotation error = %v", err)
+			}
+			reopened, err := signing.New(ctx, realm)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, signer := range []*signing.Service{svc, reopened} {
+				token, err := signer.Sign(ctx, domain.ApprovalPayload{Version: 1})
+				if err != nil {
+					t.Fatal(err)
+				}
+				env, err := fwsigning.DecodeEnvelope(token)
+				if err != nil || env.KeyID != first.KeyID {
+					t.Fatalf("signing identity after rollback = %q, err = %v", env.KeyID, err)
+				}
+			}
+		})
+	}
+}
+
+func TestSigningRotationRollsBackWhenRetirementFails(t *testing.T) {
 	t.Parallel()
 	for _, sealed := range []bool{false, true} {
 		name := "plaintext"
@@ -308,16 +342,15 @@ func TestDeactivateAllSigningKeysRollsBack(t *testing.T) {
 				opts = append(opts, WithMasterKey(mustStoreMasterKey(t, 0x86)))
 			}
 			st, rs := newTestStore(t, opts...)
-			keys := []domain.SigningKey{
-				{KeyID: "first", Alg: "ed25519", PrivateKey: []byte{1}, PublicKey: []byte{2}, Active: true, CreatedAt: time.Now().UTC()},
-				{KeyID: "second", Alg: "ed25519", PrivateKey: []byte{3}, PublicKey: []byte{4}, Active: true, CreatedAt: time.Now().UTC()},
-			}
+			keys := []domain.SigningKey{rotationKey("first", 1), rotationKey("second", 2)}
 			for _, key := range keys {
-				if err := rs.UpsertSigningKey(ctx, key); err != nil {
-					t.Fatalf("UpsertSigningKey: %v", err)
-				}
+				seedSigningRow(t, ctx, rs, key)
 			}
+			next := rotationKey("next", 3)
 			db := st.(*sqliteStore).currentDB()
+			if _, _, err := rs.GetActiveSigningKey(ctx); err == nil {
+				t.Fatal("ambiguous active identity accepted")
+			}
 			// Fail only after another row was retired, regardless of row order.
 			if _, err := db.ExecContext(ctx, `CREATE TRIGGER fail_retirement
 				BEFORE UPDATE ON signing_key
@@ -325,9 +358,9 @@ func TestDeactivateAllSigningKeysRollsBack(t *testing.T) {
 				BEGIN SELECT RAISE(ABORT, 'forced retirement failure'); END`); err != nil {
 				t.Fatalf("create retirement failure trigger: %v", err)
 			}
-			if err := rs.DeactivateAllSigningKeys(ctx); err == nil ||
+			if err := rs.RotateSigningKey(ctx, next); err == nil ||
 				!strings.Contains(err.Error(), "forced retirement failure") {
-				t.Fatalf("DeactivateAllSigningKeys: %v, want forced retirement failure", err)
+				t.Fatalf("RotateSigningKey: %v, want forced retirement failure", err)
 			}
 			for _, key := range keys {
 				got, err := rs.GetSigningKey(ctx, key.KeyID)
@@ -344,8 +377,8 @@ func TestDeactivateAllSigningKeysRollsBack(t *testing.T) {
 			if _, err := db.ExecContext(ctx, `DROP TRIGGER fail_retirement`); err != nil {
 				t.Fatalf("drop retirement failure trigger: %v", err)
 			}
-			if err := rs.DeactivateAllSigningKeys(ctx); err != nil {
-				t.Fatalf("DeactivateAllSigningKeys after rollback: %v", err)
+			if err := rs.RotateSigningKey(ctx, next); err != nil {
+				t.Fatalf("RotateSigningKey after rollback: %v", err)
 			}
 			for _, key := range keys {
 				got, err := rs.GetSigningKey(ctx, key.KeyID)
@@ -354,24 +387,21 @@ func TestDeactivateAllSigningKeysRollsBack(t *testing.T) {
 						got.Active, len(got.PrivateKey), err)
 				}
 			}
-			if err := rs.DeactivateAllSigningKeys(ctx); err != nil {
-				t.Fatalf("DeactivateAllSigningKeys with no active keys: %v", err)
-			}
 		})
 	}
 }
 
-func TestUpsertSigningKeyRejectsZeroCreatedAt(t *testing.T) {
+func TestRotateSigningKeyRejectsZeroCreatedAt(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	_, rs := newTestStore(t, WithMasterKey(mustStoreMasterKey(t, 0x83)))
-	err := rs.UpsertSigningKey(ctx, domain.SigningKey{
-		KeyID: "k1", Alg: "ed25519", PublicKey: []byte{1}, PrivateKey: []byte{1}, Active: true,
-	})
+	key := rotationKey("k1", 1)
+	key.CreatedAt = time.Time{}
+	err := rs.RotateSigningKey(ctx, key)
 	if !errors.Is(err, domain.ErrInvalid) {
-		t.Fatalf("UpsertSigningKey(zero CreatedAt) = %v, want ErrInvalid", err)
+		t.Fatalf("RotateSigningKey(zero CreatedAt) = %v, want ErrInvalid", err)
 	}
 	if want := "signing key time is required"; !strings.Contains(err.Error(), want) {
-		t.Fatalf("UpsertSigningKey error = %q, want it to contain %q", err, want)
+		t.Fatalf("RotateSigningKey error = %q, want it to contain %q", err, want)
 	}
 }

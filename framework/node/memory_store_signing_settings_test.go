@@ -18,13 +18,36 @@
 package node
 
 import (
+	"bytes"
 	"context"
+	"crypto/ed25519"
+	"errors"
 	"fmt"
+	"slices"
+	"sort"
+	"testing"
+	"time"
 
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/internal/signingkey"
 )
 
-func (r *memoryRealm) UpsertSigningKey(_ context.Context, key domain.SigningKey) error {
+func (r *memoryRealm) RotateSigningKey(_ context.Context, key domain.SigningKey) error {
+	if _, err := signingkey.ActivePrivateKey(key); err != nil || key.CreatedAt.IsZero() {
+		return domain.ErrInvalid
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.signingKeys[key.KeyID]; ok {
+		return domain.ErrAlreadyExists
+	}
+	for id, k := range r.signingKeys {
+		k.Active = false
+		k.PrivateKey = nil
+		r.signingKeys[id] = k
+	}
+	key.PrivateKey = slices.Clone(key.PrivateKey)
+	key.PublicKey = slices.Clone(key.PublicKey)
 	r.signingKeys[key.KeyID] = key
 	return nil
 }
@@ -32,8 +55,12 @@ func (r *memoryRealm) UpsertSigningKey(_ context.Context, key domain.SigningKey)
 func (r *memoryRealm) GetActiveSigningKey(
 	context.Context,
 ) (domain.SigningKey, bool, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	for _, key := range r.signingKeys {
 		if key.Active {
+			key.PrivateKey = slices.Clone(key.PrivateKey)
+			key.PublicKey = slices.Clone(key.PublicKey)
 			return key, true, nil
 		}
 	}
@@ -43,28 +70,28 @@ func (r *memoryRealm) GetActiveSigningKey(
 func (r *memoryRealm) GetSigningKey(
 	_ context.Context, keyID string,
 ) (domain.SigningKey, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	key, ok := r.signingKeys[keyID]
 	if !ok {
 		return domain.SigningKey{}, domain.ErrNotFound
 	}
+	key.PrivateKey = slices.Clone(key.PrivateKey)
+	key.PublicKey = slices.Clone(key.PublicKey)
 	return key, nil
 }
 
 func (r *memoryRealm) ListSigningKeys(context.Context) ([]domain.SigningKey, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	out := make([]domain.SigningKey, 0, len(r.signingKeys))
 	for _, key := range r.signingKeys {
 		key.PrivateKey = nil
+		key.PublicKey = slices.Clone(key.PublicKey)
 		out = append(out, key)
 	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
 	return out, nil
-}
-
-func (r *memoryRealm) DeactivateAllSigningKeys(context.Context) error {
-	for id, key := range r.signingKeys {
-		key.Active = false
-		r.signingKeys[id] = key
-	}
-	return nil
 }
 
 func (r *memoryRealm) GetSetting(
@@ -100,4 +127,49 @@ func (r *memoryRealm) SetMcpAccess(
 ) error {
 	r.mcpAccess[command] = enabled
 	return nil
+}
+
+func TestMemorySigningKeyContract(t *testing.T) {
+	r := newMemoryStore("node.db").realm
+	ctx := context.Background()
+	makeKey := func(id string, seed byte) domain.SigningKey {
+		material := bytes.Repeat([]byte{seed}, ed25519.SeedSize)
+		return domain.SigningKey{KeyID: id, Alg: "ed25519", Active: true, CreatedAt: time.Now().UTC(), PrivateKey: material, PublicKey: ed25519.NewKeyFromSeed(material).Public().(ed25519.PublicKey)}
+	}
+	original := makeKey("first", 1)
+	if err := r.RotateSigningKey(ctx, original); err != nil {
+		t.Fatal(err)
+	}
+	bad := makeKey("bad", 2)
+	bad.PublicKey = original.PublicKey
+	if err := r.RotateSigningKey(ctx, bad); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("malformed key: %v", err)
+	}
+	if err := r.RotateSigningKey(ctx, original); !errors.Is(err, domain.ErrAlreadyExists) {
+		t.Fatalf("reused ID: %v", err)
+	}
+	got, found, err := r.GetActiveSigningKey(ctx)
+	if err != nil || !found || got.KeyID != original.KeyID {
+		t.Fatalf("previous key lost: %+v, %v", got, err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- r.RotateSigningKey(ctx, makeKey("second", 2)) }()
+	for i := 0; i < 10; i++ {
+		if _, _, err := r.GetActiveSigningKey(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.GetSigningKey(ctx, original.KeyID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.ListSigningKeys(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	old, err := r.GetSigningKey(ctx, original.KeyID)
+	if err != nil || old.Active || len(old.PrivateKey) != 0 {
+		t.Fatalf("retired key: %+v, %v", old, err)
+	}
 }

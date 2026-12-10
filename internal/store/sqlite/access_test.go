@@ -524,7 +524,7 @@ func TestAccessSealingExistingDatabaseSealsAndCountsAccessCredentials(t *testing
 	}
 	// Six stored secrets hold a value: the three access credentials, the
 	// signing private material, and the market-data and trading credentials.
-	seedClearSigningKey(t, ctx, realm, domain.SigningKey{
+	seedStoredSigningKey(t, ctx, realm, domain.SigningKey{
 		CreatedAt: time.Now().UTC(),
 		KeyID:     "clear-signing-key", Alg: "ed25519",
 		PrivateKey: []byte("clear-signing-private"), PublicKey: []byte("public"),
@@ -545,12 +545,10 @@ func TestAccessSealingExistingDatabaseSealsAndCountsAccessCredentials(t *testing
 		t.Fatalf("CreateTradingConnection(credentialed): %v", err)
 	}
 	// Their empty forms are sealed as well but hold nothing.
-	if err := realm.UpsertSigningKey(ctx, domain.SigningKey{
+	seedSigningRow(t, ctx, realm, domain.SigningKey{
 		CreatedAt: time.Now().UTC(),
 		KeyID:     "verify-only-key", Alg: "ed25519", PublicKey: []byte("public"),
-	}); err != nil {
-		t.Fatalf("UpsertSigningKey(verify-only): %v", err)
-	}
+	})
 	if _, err := realm.CreateMarketDataInstance(ctx, domain.MarketDataInstance{
 		Provider: domain.MarketDataProviderBYO, Label: "credential-free-feed",
 	}); err != nil {

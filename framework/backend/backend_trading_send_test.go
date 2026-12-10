@@ -220,10 +220,8 @@ type paperSendTestSigner struct {
 	reviewTokens map[string]domain.ApprovalPayload
 }
 
-func (*paperSendTestSigner) NoESign(context.Context) (bool, error) { return false, nil }
-
-func (*paperSendTestSigner) ListKeys(context.Context) ([]domain.SigningKey, error) {
-	return []domain.SigningKey{{KeyID: "paper-key", Active: true}}, nil
+func (s *paperSendTestSigner) Prepare(context.Context) (fwsigning.PreparedSigner, error) {
+	return fwsigning.PreparedSigner{Alg: fwsigning.AlgEd25519, KeyID: "paper-key", Sign: s.Sign}, nil
 }
 
 func (s *paperSendTestSigner) Sign(_ context.Context, payload domain.ApprovalPayload) (string, error) {

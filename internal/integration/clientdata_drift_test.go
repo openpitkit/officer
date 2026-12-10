@@ -1985,13 +1985,14 @@ func seedClientDataDriftRealm(
 	ed25519Key := ed25519.NewKeyFromSeed(signingKeySeed)
 	signingKeyPublic := ed25519Key.Public().(ed25519.PublicKey)
 	// The realm stays unsealed so archived credentials compare byte-exact.
-	// Archives never carry private signing material, so the key is verify-only.
-	must(t, "UpsertSigningKey", rs.UpsertSigningKey(ctx, domain.SigningKey{
-		CreatedAt: time.Date(2026, 7, 8, 10, 0, 0, 0, time.UTC),
-		KeyID:     "key-sentinel-1",
-		Alg:       "ed25519",
-		PublicKey: signingKeyPublic,
-		Active:    true,
+	// Export must strip the active seed from the archive.
+	must(t, "RotateSigningKey", rs.RotateSigningKey(ctx, domain.SigningKey{
+		PrivateKey: signingKeySeed,
+		CreatedAt:  time.Date(2026, 7, 8, 10, 0, 0, 0, time.UTC),
+		KeyID:      "key-sentinel-1",
+		Alg:        "ed25519",
+		PublicKey:  signingKeyPublic,
+		Active:     true,
 	}))
 	must(t, "PutEventAttestation", rs.PutEventAttestation(
 		ctx, event.ExternalID, domain.EventAttestation{
@@ -2175,7 +2176,7 @@ func seedClientDataDriftRealm(
 		VenueAccount:  "venue-account-sentinel",
 		Route:         `{"strategy":"sentinel"}`,
 		ClientOrderID: "client-order-sentinel",
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatalf("CreateVenueOrder: %v", err)
 	}
 	must(t, "MarkVenueOrderSendAttempted", rs.MarkVenueOrderSendAttempted(

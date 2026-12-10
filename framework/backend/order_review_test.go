@@ -36,7 +36,7 @@ import (
 
 func reviewViewDetail(t *testing.T) domain.OrderDetail {
 	t.Helper()
-	token, err := fwsigning.BuildEnvelope(fwsigning.Envelope{Approval: domain.ApprovalPayload{
+	token, err := fwsigning.BuildEnvelope(fwsigning.Envelope{Alg: fwsigning.AlgNone, Approval: domain.ApprovalPayload{Alg: fwsigning.AlgNone,
 		Verdict: domain.VerdictReview,
 		Reviews: []domain.ReviewMark{{
 			OrderReject: domain.OrderReject{Code: "size", Scope: "order", Policy: "size", Reason: "review size", Details: "limit"},
@@ -175,7 +175,7 @@ func TestOrderReviewViewInvalidApproval(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			detail := reviewViewDetail(t)
-			token, err := fwsigning.BuildEnvelope(fwsigning.Envelope{Approval: domain.ApprovalPayload{
+			token, err := fwsigning.BuildEnvelope(fwsigning.Envelope{Alg: fwsigning.AlgNone, Approval: domain.ApprovalPayload{Alg: fwsigning.AlgNone,
 				Verdict: tc.verdict, Reviews: tc.reviews,
 			}})
 			if err != nil {

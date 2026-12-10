@@ -20,9 +20,8 @@
 // its own UUID key_id (the handle it carries into approval envelopes), so the
 // surrogate id never crosses the interface boundary here either. The private key
 // is sealed when the store has a sealer, while the public key is always stored
-// verbatim. Active-key semantics are caller-driven: the signing service
-// retires every active key, then upserts one with Active set. Retirement clears
-// private material while keeping the public key for historical verification.
+// verbatim. Rotation retires the previous private material and installs a new
+// key in one transaction. Historical public keys stay available for verification.
 
 package sqlite
 
@@ -34,6 +33,7 @@ import (
 	"time"
 
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/internal/signingkey"
 	"go.openpit.dev/officer/internal/store/relational"
 )
 
@@ -46,65 +46,36 @@ const signingKeySelect = `
 SELECT key_id, alg, private_key, public_key, created_at, active
 FROM signing_key`
 
-// UpsertSigningKey inserts or replaces a signing key row, keyed by its UUID
-// key_id. The private key is sealed when configured, the public key is stored
-// verbatim, and the active flag is persisted exactly as supplied. Active-key
-// switching is the caller's responsibility (it deactivates all then upserts one
-// as active).
-func (r *realmStore) UpsertSigningKey(
-	ctx context.Context, key domain.SigningKey,
-) error {
-	privateKey, err := r.store.sealValue(
-		signingKeyTable, signingPrivateKeyColumn, key.KeyID, key.PrivateKey,
-	)
-	if err != nil {
-		return err
-	}
-	if err := relational.RequireAt("signing key", key.CreatedAt); err != nil {
-		return err
-	}
-	db, err := r.db()
-	if err != nil {
-		return err
-	}
-	if _, err := db.ExecContext(
-		ctx,
-		`INSERT INTO signing_key
-		 (key_id, alg, private_key, public_key, created_at, active)
-		 VALUES (?, ?, ?, ?, ?, ?)
-		 ON CONFLICT(key_id) DO UPDATE SET
-		   alg         = excluded.alg,
-		   private_key = excluded.private_key,
-		   public_key  = excluded.public_key,
-		   created_at  = excluded.created_at,
-		   active      = excluded.active`,
-		key.KeyID, key.Alg, privateKey, key.PublicKey,
-		relational.TimeString(key.CreatedAt), key.Active,
-	); err != nil {
-		return fmt.Errorf("store: upsert signing key: %w", err)
-	}
-	return nil
-}
+const insertSigningKey = `INSERT INTO signing_key
+	(key_id, alg, private_key, public_key, created_at, active)
+	VALUES (?, ?, ?, ?, ?, ?)`
 
 // GetActiveSigningKey returns the single active key with PrivateKey populated.
-// The bool is false when no key is active. Only one key is active at a time by
-// the caller's discipline; LIMIT 1 guards against a stray duplicate.
+// An ambiguous active key set is a store error.
 func (r *realmStore) GetActiveSigningKey(
 	ctx context.Context,
-) (domain.SigningKey, bool, error) {
+) (result domain.SigningKey, found bool, resultErr error) {
 	db, err := r.db()
 	if err != nil {
 		return domain.SigningKey{}, false, err
 	}
-	row := db.QueryRowContext(
-		ctx, signingKeySelect+` WHERE active = 1 LIMIT 1`,
-	)
-	key, err := scanSigningKeyRow(row, r.store)
-	if errors.Is(err, sql.ErrNoRows) {
-		return domain.SigningKey{}, false, nil
-	}
+	rows, err := db.QueryContext(ctx, signingKeySelect+` WHERE active = 1 LIMIT 2`)
 	if err != nil {
 		return domain.SigningKey{}, false, fmt.Errorf("store: get active signing key: %w", err)
+	}
+	defer func() { resultErr = errors.Join(resultErr, rows.Close()) }()
+	if !rows.Next() {
+		return domain.SigningKey{}, false, rows.Err()
+	}
+	key, err := scanSigningKeyRow(rows, r.store)
+	if err != nil {
+		return domain.SigningKey{}, false, fmt.Errorf("store: get active signing key: %w", err)
+	}
+	if rows.Next() {
+		return domain.SigningKey{}, false, errors.New("store: multiple active signing keys")
+	}
+	if err := rows.Err(); err != nil {
+		return domain.SigningKey{}, false, err
 	}
 	return key, true, nil
 }
@@ -163,20 +134,42 @@ func (r *realmStore) ListSigningKeys(ctx context.Context) (result []domain.Signi
 	return keys, nil
 }
 
-// DeactivateAllSigningKeys atomically clears the private material and active
-// flag of every active signing key, preserving public material and metadata.
-// It is a no-op when there are no active keys (or no keys at all).
-func (r *realmStore) DeactivateAllSigningKeys(ctx context.Context) (err error) {
+// RotateSigningKey never overwrites an earlier signing identity, even when the
+// input ID collides with the key being retired.
+func (r *realmStore) RotateSigningKey(ctx context.Context, key domain.SigningKey) (err error) {
+	if _, err := signingkey.ActivePrivateKey(key); err != nil {
+		return fmt.Errorf("store: rotate signing key: %v: %w", err, domain.ErrInvalid)
+	}
+	if err := relational.RequireAt("signing key", key.CreatedAt); err != nil {
+		return err
+	}
+	privateKey, err := r.store.sealValue(signingKeyTable, signingPrivateKeyColumn, key.KeyID, key.PrivateKey)
+	if err != nil {
+		return err
+	}
 	db, err := r.db()
 	if err != nil {
 		return err
 	}
 	tx, err := beginTx(ctx, db, nil)
 	if err != nil {
-		return fmt.Errorf("store: begin deactivate signing keys: %w", err)
+		return fmt.Errorf("store: begin signing key rotation: %w", err)
 	}
 	defer rollbackTransaction(ctx, &err, tx)
+	if err := r.retireSigningKeys(ctx, tx); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, insertSigningKey, key.KeyID, key.Alg, privateKey,
+		key.PublicKey, relational.TimeString(key.CreatedAt), key.Active); err != nil {
+		if isSQLiteUnique(err) {
+			return fmt.Errorf("signing key %q: %w", key.KeyID, domain.ErrAlreadyExists)
+		}
+		return fmt.Errorf("store: insert active signing key: %w", err)
+	}
+	return tx.Commit()
+}
 
+func (r *realmStore) retireSigningKeys(ctx context.Context, tx *sql.Tx) (err error) {
 	rows, err := tx.QueryContext(ctx, `SELECT key_id FROM signing_key WHERE active = 1`)
 	if err != nil {
 		return fmt.Errorf("store: read active signing keys: %w", err)
@@ -211,16 +204,13 @@ func (r *realmStore) DeactivateAllSigningKeys(ctx context.Context) (err error) {
 			return fmt.Errorf("store: deactivate signing keys: %w", err)
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("store: commit deactivate signing keys: %w", err)
-	}
 	return nil
 }
 
 // scanSigningKeyRow scans one private-material-bearing key projection from a
 // single row, decoding the created_at timestamp and opening the private key
 // when the store has a sealer.
-func scanSigningKeyRow(row *sql.Row, store *sqliteStore) (domain.SigningKey, error) {
+func scanSigningKeyRow(row sqlScanner, store *sqliteStore) (domain.SigningKey, error) {
 	var (
 		key                         domain.SigningKey
 		storedPrivateKey, publicKey []byte

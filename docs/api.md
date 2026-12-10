@@ -771,6 +771,11 @@ the review alert and its lifecycle.
 
 ## Backups
 
+Restoring an archive preserves the installation's active signing key and its
+private material. Imported keys are inactive public identities. All existing
+signing identities are retained, including retired keys omitted from the archive.
+A failed restore can leave its imported public identities behind.
+
 A release build copies the database before a migration. `GET
 /database/pre-migration-backups` lists these raw SQLite copies; `POST
 /database/pre-migration-backups/{id}/download` downloads one and `DELETE

@@ -104,7 +104,7 @@ func (n *linkBeforeReportNode) ApplyExecutionReport(
 ) (node.ExecutionReportOutcome, error) {
 	if _, err := n.realm.CreateVenueOrder(ctx, domain.VenueOrder{
 		Order: in.Order, Connection: n.connection, ClientOrderID: "client-order-1", Route: "{}",
-	}); err != nil {
+	}, nil); err != nil {
 		return node.ExecutionReportOutcome{}, err
 	}
 	return n.Node.ApplyExecutionReport(ctx, mutationKey, in, caller)

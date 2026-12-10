@@ -623,10 +623,9 @@ func (rt *restoreTx) pruneMarketData(ctx context.Context, data backup.Data) erro
 	return nil
 }
 
-// pruneGeneralSettings deletes the MCP access overrides, realm setting entries
-// and signing keys the archive omits. Signing keys referenced by a surviving
-// order approval are kept (the RESTRICT foreign key forbids dropping a key in
-// use); such a key is still in the archive whenever the order it signs is.
+// pruneGeneralSettings deletes the scheduled jobs, MCP access overrides and
+// realm setting entries the archive omits. Signing keys are never deleted: an
+// operation prepared before the restore may still record its signature.
 func (rt *restoreTx) pruneGeneralSettings(ctx context.Context, data backup.Data) error {
 	if err := rt.pruneSchedulerJobs(ctx, data.ScheduledJobs); err != nil {
 		return err
@@ -669,35 +668,6 @@ func (rt *restoreTx) pruneGeneralSettings(ctx context.Context, data backup.Data)
 		}
 	}
 
-	keepKeys := make(map[string]bool, len(data.SigningKeys))
-	for _, key := range data.SigningKeys {
-		keepKeys[key.KeyID] = true
-	}
-	keyIDs, err := ScanStrings(rt.tx.QueryContext(ctx, `SELECT key_id FROM signing_key`))
-	if err != nil {
-		return fmt.Errorf("store: prune signing keys: %w", err)
-	}
-	for _, keyID := range keyIDs {
-		if keepKeys[keyID] {
-			continue
-		}
-		referenced, err := rowExists(
-			ctx, rt.tx, `SELECT 1 FROM event_attestation ea
-			 JOIN signing_key sk ON sk.id = ea.signing_key_id
-			 WHERE sk.key_id = ?`, keyID,
-		)
-		if err != nil {
-			return err
-		}
-		if referenced {
-			continue
-		}
-		if _, err := rt.tx.ExecContext(
-			ctx, `DELETE FROM signing_key WHERE key_id = ?`, keyID,
-		); err != nil {
-			return fmt.Errorf("store: prune signing key %q: %w", keyID, err)
-		}
-	}
 	return nil
 }
 

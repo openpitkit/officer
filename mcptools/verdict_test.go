@@ -310,7 +310,7 @@ func TestCheckOrderReview(t *testing.T) {
 
 func reviewToolDetail(t *testing.T) domain.OrderDetail {
 	t.Helper()
-	token, err := fwsigning.BuildEnvelope(fwsigning.Envelope{Approval: domain.ApprovalPayload{
+	token, err := fwsigning.BuildEnvelope(fwsigning.Envelope{Alg: fwsigning.AlgNone, Approval: domain.ApprovalPayload{Alg: fwsigning.AlgNone,
 		Verdict: domain.VerdictReview, Reviews: reviewToolMarks(),
 	}})
 	if err != nil {
@@ -422,7 +422,7 @@ func TestGetOrderWithoutReview(t *testing.T) {
 
 func TestGetOrderReviewForceApproval(t *testing.T) {
 	detail := reviewToolDetail(t)
-	token, err := fwsigning.BuildEnvelope(fwsigning.Envelope{Approval: domain.ApprovalPayload{
+	token, err := fwsigning.BuildEnvelope(fwsigning.Envelope{Alg: fwsigning.AlgNone, Approval: domain.ApprovalPayload{Alg: fwsigning.AlgNone,
 		Verdict: domain.VerdictAccept, RequestType: string(domain.AttestationRequestReviewForce),
 	}})
 	if err != nil {
@@ -464,7 +464,7 @@ func TestGetOrderReviewApproval(t *testing.T) {
 			at := time.Date(2026, 11, 19, 10, 20, 30, 0, time.UTC)
 			detail.Events[0].At = at
 			for i, verdict := range tc.confirm {
-				token, err := fwsigning.BuildEnvelope(fwsigning.Envelope{Approval: domain.ApprovalPayload{Verdict: verdict}})
+				token, err := fwsigning.BuildEnvelope(fwsigning.Envelope{Alg: fwsigning.AlgNone, Approval: domain.ApprovalPayload{Alg: fwsigning.AlgNone, Verdict: verdict}})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -538,13 +538,13 @@ func TestGetOrderApprovalFallback(t *testing.T) {
 }
 
 func TestGetOrderApprovalIgnoresExecutionReport(t *testing.T) {
-	submitEnvelope, err := fwsigning.BuildEnvelope(fwsigning.Envelope{Approval: domain.ApprovalPayload{
+	submitEnvelope, err := fwsigning.BuildEnvelope(fwsigning.Envelope{Alg: fwsigning.AlgNone, Approval: domain.ApprovalPayload{Alg: fwsigning.AlgNone,
 		Verdict: domain.VerdictAccept, RequestType: string(domain.AttestationRequestSubmit), Mode: domain.SubmitModeHold,
 	}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	reportEnvelope, err := fwsigning.BuildEnvelope(fwsigning.Envelope{Approval: domain.ApprovalPayload{
+	reportEnvelope, err := fwsigning.BuildEnvelope(fwsigning.Envelope{Alg: fwsigning.AlgNone, Approval: domain.ApprovalPayload{Alg: fwsigning.AlgNone,
 		Verdict: domain.VerdictAccept, RequestType: string(domain.AttestationRequestExecutionReport), Mode: domain.SubmitModeHold,
 	}})
 	if err != nil {

@@ -72,16 +72,21 @@ func NewOrderAttestor(signer fwsigning.Service) node.OrderAttestorFactory {
 			}
 			approvalRef = bound.ApprovalID
 		}
-		off, keyID, err := signingMode(ctx, signer)
+		prepared, err := signer.Prepare(ctx)
 		if err != nil {
 			return nil, err
+		}
+		unsigned := prepared.Alg == fwsigning.AlgNone && prepared.KeyID == ""
+		signed := prepared.Alg == fwsigning.AlgEd25519 && prepared.KeyID != ""
+		if prepared.Sign == nil || (!unsigned && !signed) {
+			return nil, fmt.Errorf("attestation: invalid signing identity")
 		}
 		approvalID, err := newNonce()
 		if err != nil {
 			return nil, err
 		}
 		return func(order domain.Order, decision node.OrderDecision) store.EventAttestor {
-			return eventAttestor(signer, off, keyID, op.RequestType,
+			return eventAttestor(prepared, op.RequestType,
 				func(event domain.OrderEvent) (domain.ApprovalPayload, bool, error) {
 					o := orderForEvent(order, order.Account, event, op.Caller)
 					switch op.RequestType {

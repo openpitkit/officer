@@ -48,17 +48,10 @@ func TestSecretColumnsSealedRoundTrip(t *testing.T) {
 	key := mustStoreMasterKey(t, 0x11)
 	_, rs := newTestStore(t, WithMasterKey(key))
 
-	privateKey := []byte("signing-private-plaintext")
-	signingKey := domain.SigningKey{
-		CreatedAt:  time.Now().UTC(),
-		KeyID:      "sealed-key",
-		Alg:        "ed25519",
-		PrivateKey: privateKey,
-		PublicKey:  []byte("public"),
-		Active:     true,
-	}
-	if err := rs.UpsertSigningKey(ctx, signingKey); err != nil {
-		t.Fatalf("UpsertSigningKey: %v", err)
+	signingKey := rotationKey("sealed-key", 1)
+	privateKey := signingKey.PrivateKey
+	if err := rs.RotateSigningKey(ctx, signingKey); err != nil {
+		t.Fatalf("RotateSigningKey: %v", err)
 	}
 
 	credentials := `{"token":"market-data-plaintext"}`
@@ -144,7 +137,7 @@ func TestSecretColumnsPlaintextRoundTripWithoutSealer(t *testing.T) {
 	_, rs := newTestStore(t)
 
 	seed := []byte("plaintext-signing-seed-32-bytes!")
-	if err := rs.UpsertSigningKey(ctx, domain.SigningKey{
+	if err := rs.RotateSigningKey(ctx, domain.SigningKey{
 		CreatedAt:  time.Now().UTC(),
 		KeyID:      "plaintext-key",
 		Alg:        "ed25519",
@@ -152,7 +145,7 @@ func TestSecretColumnsPlaintextRoundTripWithoutSealer(t *testing.T) {
 		PublicKey:  ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey),
 		Active:     true,
 	}); err != nil {
-		t.Fatalf("UpsertSigningKey without a sealer: %v", err)
+		t.Fatalf("RotateSigningKey without a sealer: %v", err)
 	}
 	credentials := `{"token":"plaintext-credentials"}`
 	instance, err := rs.CreateMarketDataInstance(ctx, domain.MarketDataInstance{
@@ -198,15 +191,10 @@ func TestSecretColumnRejectsDifferentMasterKey(t *testing.T) {
 	ctx := context.Background()
 	firstKey := mustStoreMasterKey(t, 0x21)
 	store, rs := newTestStore(t, WithMasterKey(firstKey))
-	privateKey := []byte("private-key-must-not-be-returned")
-	if err := rs.UpsertSigningKey(ctx, domain.SigningKey{
-		CreatedAt:  time.Now().UTC(),
-		KeyID:      "wrong-key-test",
-		Alg:        "ed25519",
-		PrivateKey: privateKey,
-		PublicKey:  []byte("public"),
-	}); err != nil {
-		t.Fatalf("UpsertSigningKey: %v", err)
+	key := rotationKey("wrong-key-test", 2)
+	privateKey := key.PrivateKey
+	if err := rs.RotateSigningKey(ctx, key); err != nil {
+		t.Fatal(err)
 	}
 
 	secondKey := mustStoreMasterKey(t, 0x22)
@@ -328,21 +316,10 @@ func TestSigningKeyRejectsRowMove(t *testing.T) {
 	key := mustStoreMasterKey(t, 0x32)
 	_, rs := newTestStore(t, WithMasterKey(key))
 
-	first := domain.SigningKey{
-		CreatedAt: time.Now().UTC(),
-		KeyID:     "first-signing-key", Alg: "ed25519",
-		PrivateKey: []byte("first-private-key"), PublicKey: []byte("first-public-key"),
-	}
-	if err := rs.UpsertSigningKey(ctx, first); err != nil {
-		t.Fatalf("UpsertSigningKey(first): %v", err)
-	}
-	second := domain.SigningKey{
-		CreatedAt: time.Now().UTC(),
-		KeyID:     "second-signing-key", Alg: "ed25519",
-		PrivateKey: []byte("second-private-key"), PublicKey: []byte("second-public-key"),
-	}
-	if err := rs.UpsertSigningKey(ctx, second); err != nil {
-		t.Fatalf("UpsertSigningKey(second): %v", err)
+	first := rotationKey("first-signing-key", 3)
+	second := rotationKey("second-signing-key", 4)
+	if err := rs.RotateSigningKey(ctx, first); err != nil {
+		t.Fatal(err)
 	}
 
 	db := rs.(*realmStore).rawDB()
@@ -351,6 +328,9 @@ func TestSigningKeyRejectsRowMove(t *testing.T) {
 		ctx, `SELECT private_key FROM signing_key WHERE key_id = ?`, first.KeyID,
 	).Scan(&moved); err != nil {
 		t.Fatalf("read source private_key: %v", err)
+	}
+	if err := rs.RotateSigningKey(ctx, second); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := db.ExecContext(
 		ctx, `UPDATE signing_key SET private_key = ? WHERE key_id = ?`, moved, second.KeyID,
@@ -488,7 +468,7 @@ func TestMigrateWithoutMasterKeyServesClearSigningKey(t *testing.T) {
 		t.Fatalf("ForRealm plaintext store: %v", err)
 	}
 	seed := []byte("clear-signing-seed-of-32-bytes!!")
-	seedClearSigningKey(t, ctx, rawRealm, domain.SigningKey{
+	seedStoredSigningKey(t, ctx, rawRealm, domain.SigningKey{
 		CreatedAt: time.Now().UTC(),
 		KeyID:     "clear-signing-key", Alg: "ed25519",
 		PrivateKey: seed,
@@ -540,15 +520,13 @@ func TestMigrateWithMasterKeySealsAllExistingSecrets(t *testing.T) {
 	// The clear rows of an unsealed database are seeded directly, past the
 	// store.
 	for _, signingKey := range signingKeys {
-		seedClearSigningKey(t, ctx, rawRealm, signingKey)
+		seedStoredSigningKey(t, ctx, rawRealm, signingKey)
 	}
 	verifyOnlyKey := domain.SigningKey{
 		CreatedAt: time.Now().UTC(),
 		KeyID:     "migration-verify-only-key", Alg: "ed25519", PublicKey: []byte("verify-public"),
 	}
-	if err := rawRealm.UpsertSigningKey(ctx, verifyOnlyKey); err != nil {
-		t.Fatalf("UpsertSigningKey(%s): %v", verifyOnlyKey.KeyID, err)
-	}
+	seedSigningRow(t, ctx, rawRealm, verifyOnlyKey)
 
 	credentialValues := []string{
 		`{"token":"migration-credential-secret-one"}`,
@@ -738,12 +716,10 @@ func TestMigrateExistingEmptyRealmDoesNotWarnOfExposure(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("CreateTradingConnection: %v", err)
 	}
-	if err := plaintextRealm.UpsertSigningKey(ctx, domain.SigningKey{
+	seedSigningRow(t, ctx, plaintextRealm, domain.SigningKey{
 		CreatedAt: time.Now().UTC(),
 		KeyID:     "verify-only-key", Alg: "ed25519", PublicKey: []byte("public"),
-	}); err != nil {
-		t.Fatalf("UpsertSigningKey(verify-only): %v", err)
-	}
+	})
 	if err := plaintextStore.Close(); err != nil {
 		t.Fatalf("close plaintext store: %v", err)
 	}
@@ -1056,12 +1032,12 @@ func TestMigrateSealingFailureRollsBackEverySecretAndVerifier(t *testing.T) {
 	// The clear rows of an unsealed database are seeded directly, past the
 	// store.
 	privateKey := []byte("rollback-private-secret")
-	seedClearSigningKey(t, ctx, rawRealm, domain.SigningKey{
+	seedStoredSigningKey(t, ctx, rawRealm, domain.SigningKey{
 		CreatedAt: time.Now().UTC(),
 		KeyID:     "rollback-signing-key", Alg: "ed25519",
 		PrivateKey: privateKey, PublicKey: []byte("public"),
 	})
-	seedClearSigningKey(t, ctx, rawRealm, domain.SigningKey{
+	seedStoredSigningKey(t, ctx, rawRealm, domain.SigningKey{
 		CreatedAt: time.Now().UTC(),
 		KeyID:     "", Alg: "ed25519",
 		PrivateKey: []byte("invalid-row-private-secret"), PublicKey: []byte("public"),

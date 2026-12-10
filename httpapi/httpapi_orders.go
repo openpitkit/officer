@@ -281,6 +281,10 @@ func buildEventReproduction(
 		bundle.Reason = "persisted attestation envelope could not be decoded"
 		return bundle, nil
 	}
+	if env.Alg != att.Alg || env.KeyID != att.KeyID {
+		bundle.Reason = "persisted attestation identity differs from the envelope"
+		return bundle, nil
+	}
 	bundle.Request = toEventReproductionRequestDTO(env.Approval)
 	bundle.Response, err = toEventReproductionResponseDTO(event, through, att, env.Approval)
 	if err != nil {
@@ -364,10 +368,8 @@ func toEventReproductionRequestDTO(p domain.ApprovalPayload) *eventReproductionR
 	return dto
 }
 
-// toEventReproductionResponseDTO reconstructs the exact type-specific live API
-// response the robot received for the attested request. The envelope is carried
-// verbatim in the response's signedApproval or signedAttestation field, matching
-// the live handler. Only the facet matching the request type is populated.
+// toEventReproductionResponseDTO reconstructs the attested facet with the
+// original envelope. Execution reports retain blocks and omit asset outcomes.
 // Review confirm and force are reproduced as their signed decision alone: the
 // order and venue outcome they returned are not signed by the decision.
 // detail is the order the event belongs to, its events ending with that one.

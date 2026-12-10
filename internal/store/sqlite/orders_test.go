@@ -126,13 +126,11 @@ func getBalanceRow(
 	return b, true
 }
 
-// seedSigningKey inserts a signing key row directly so an event_attestation row
-// can satisfy its ON DELETE RESTRICT FK, without going through the public
-// UpsertSigningKey.
+// seedSigningKey creates the identity referenced by an event attestation.
 func seedSigningKey(t *testing.T, ctx context.Context, rs fwstore.RealmStore, keyID string) {
 	t.Helper()
 	seed := []byte("00000000000000000000000000000001")
-	seedClearSigningKey(t, ctx, rs, domain.SigningKey{
+	seedStoredSigningKey(t, ctx, rs, domain.SigningKey{
 		CreatedAt:  time.Now(),
 		KeyID:      keyID,
 		Alg:        "ed25519",
@@ -142,17 +140,14 @@ func seedSigningKey(t *testing.T, ctx context.Context, rs fwstore.RealmStore, ke
 	})
 }
 
-// seedClearSigningKey inserts key with its private material stored as given,
-// bypassing UpsertSigningKey and the sealing it applies.
-func seedClearSigningKey(
+// seedStoredSigningKey creates a fixture using its exact on-disk bytes.
+func seedStoredSigningKey(
 	t *testing.T, ctx context.Context, rs fwstore.RealmStore, key domain.SigningKey,
 ) {
 	t.Helper()
 	if _, err := rs.(*realmStore).rawDB().ExecContext(
 		ctx,
-		`INSERT INTO signing_key
-		 (key_id, alg, private_key, public_key, created_at, active)
-		 VALUES (?, ?, ?, ?, ?, ?)`,
+		insertSigningKey,
 		key.KeyID, key.Alg, key.PrivateKey, key.PublicKey,
 		relational.TimeString(key.CreatedAt), key.Active,
 	); err != nil {
