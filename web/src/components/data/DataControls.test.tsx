@@ -243,6 +243,25 @@ describe("data controls", () => {
     expect(screen.queryByText("Active filters")).not.toBeInTheDocument();
   });
 
+  it("keeps the filter name independent of its clear action", async () => {
+    const user = userEvent.setup();
+    const onClear = vi.fn();
+    render(
+      <OnlineFilterField
+        trim={true}
+        label="Account"
+        value="ACC-1"
+        onClear={onClear}
+      />,
+    );
+
+    const input = screen.getByRole("textbox", { name: "Account" });
+    await user.click(screen.getByText("Account"));
+    expect(input).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Clear" }));
+    expect(onClear).toHaveBeenCalledOnce();
+  });
+
   it("renders account-global filter toggles with pressed and disabled states", async () => {
     const user = userEvent.setup();
     const onToggle = vi.fn();

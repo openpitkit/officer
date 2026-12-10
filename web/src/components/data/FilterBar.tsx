@@ -16,6 +16,7 @@
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
 import { Hash, Pin, PinOff, Search, SlidersHorizontal, X } from "lucide-react";
+import { useId } from "react";
 import type { CSSProperties, KeyboardEventHandler, ReactNode } from "react";
 
 import { ClearInlineButton } from "@/components/ClearableInput";
@@ -194,10 +195,15 @@ export function OnlineFilterField({
   style,
   globalToggle,
 }: OnlineFilterFieldProps) {
+  const inputId = useId();
   const clearable = onClear !== undefined && value !== "";
   return (
-    <label className="grid gap-1.5" style={style}>
-      {label !== undefined && <FieldLabel>{label}</FieldLabel>}
+    <div className="grid gap-1.5" style={style}>
+      {label !== undefined && (
+        <label className="grid" htmlFor={inputId}>
+          <FieldLabel>{label}</FieldLabel>
+        </label>
+      )}
       <span className="flex items-center gap-1.5">
         <span className="relative block" style={{ width }}>
           {icon && (
@@ -207,6 +213,7 @@ export function OnlineFilterField({
             />
           )}
           <Input
+            id={inputId}
             trim={trim}
             value={value}
             placeholder={placeholder}
@@ -234,7 +241,7 @@ export function OnlineFilterField({
         </span>
         {globalToggle !== undefined && <GlobalFilterToggle {...globalToggle} />}
       </span>
-    </label>
+    </div>
   );
 }
 
