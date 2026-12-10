@@ -25,6 +25,14 @@
     "invalid": "The server returned invalid currency-change diagnostics."
   },
   "code": {
+    "loosening_refused": "This caller may tighten risk controls only.",
+    "accounts_not_managed": "You cannot manage accounts or groups in this mode.",
+    "reserved_group": "The default account group is reserved.",
+    "pnl_bound_currency_mismatch": "The P&L limit currency does not match the account currency.",
+    "venue_order_managed": "The trading connection manages this order.",
+    "trading_access_notification_failed": "Access was saved, but the warning could not be delivered. Check access and alerts before retrying.",
+    "trading_access_completion_failed": "Access was saved, but the operation did not finish. Check access, alerts and service status before retrying.",
+    "unknown": "The service returned an unrecognized error code.",
     "currency_change_blocked": "The currency change is blocked by the following account state.",
     "non_release_archive": "This archive was made by a non-release build whose data is disposable. A release build cannot restore it.",
     "non_release_confirmation_required": "Enabling trading in a non-release build requires your confirmation in the panel.",

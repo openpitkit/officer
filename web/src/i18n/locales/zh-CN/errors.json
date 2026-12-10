@@ -25,6 +25,14 @@
     "invalid": "服务器返回的币种变更拒绝诊断无效。"
   },
   "code": {
+    "loosening_refused": "当前调用者只能收紧风险限制。",
+    "accounts_not_managed": "此模式下无法管理账户或账户组。",
+    "reserved_group": "默认账户组为保留组。",
+    "pnl_bound_currency_mismatch": "盈亏限额币种与账户币种不一致。",
+    "venue_order_managed": "此订单由交易连接管理。",
+    "trading_access_notification_failed": "访问权限已保存，但未能发送警告。请先检查访问权限和提醒，再重试。",
+    "trading_access_completion_failed": "访问权限已保存，但操作未完成。请先检查访问权限、提醒和服务状态，再重试。",
+    "unknown": "服务返回了未知错误代码。",
     "currency_change_blocked": "以下账户状态阻止了币种变更。",
     "non_release_archive": "此归档由非正式版本创建，其数据可随时丢弃。正式版本无法恢复此归档。",
     "non_release_confirmation_required": "在非正式版本中启用交易需要您在面板中确认。",

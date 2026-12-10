@@ -25,6 +25,14 @@
     "invalid": "El servidor devolvió un diagnóstico inválido del bloqueo del cambio de moneda."
   },
   "code": {
+    "loosening_refused": "Solo se permite endurecer los controles de riesgo.",
+    "accounts_not_managed": "No se pueden gestionar cuentas ni grupos en este modo.",
+    "reserved_group": "El grupo de cuentas predeterminado está reservado.",
+    "pnl_bound_currency_mismatch": "La moneda del límite de P&L no coincide con la de la cuenta.",
+    "venue_order_managed": "La conexión de trading gestiona esta orden.",
+    "trading_access_notification_failed": "Se guardó el acceso, pero no se pudo enviar el aviso. Revise el acceso y las alertas antes de reintentar.",
+    "trading_access_completion_failed": "Se guardó el acceso, pero la operación no terminó. Revise el acceso, las alertas y el estado del servicio antes de reintentar.",
+    "unknown": "El servicio devolvió un código de error desconocido.",
     "currency_change_blocked": "El siguiente estado de las cuentas impide el cambio de moneda.",
     "non_release_archive": "Este archivo se creó con una compilación no publicada cuyos datos son desechables. Una versión publicada no puede restaurarlo.",
     "non_release_confirmation_required": "Habilitar la negociación en una compilación no publicada requiere su confirmación en el panel.",

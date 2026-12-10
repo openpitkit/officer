@@ -17,6 +17,7 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createInstance } from "i18next";
+import { readFileSync } from "node:fs";
 
 import { normalizeSigningKeysStatus } from "@/api/client";
 import type {
@@ -7637,8 +7638,56 @@ describe("access error decode", () => {
     },
   );
 
+  it("recognizes every documented error code in every locale", async () => {
+    const openapi = readFileSync("../httpapi/openapi.yaml", "utf8");
+    const description = openapi.match(
+      /\n {4}Error:\n[\s\S]*?Machine-readable code:([\s\S]*?)\n {14}example:/,
+    );
+    expect(description).not.toBeNull();
+    const codes = Array.from(
+      description![1].matchAll(/`([a-z_]+)`/g),
+      (match) => match[1],
+    );
+    expect(codes).toContain("accounts_not_managed");
+    for (const code of codes) {
+      vi.mocked(fetch).mockResolvedValueOnce(errorResponse(409, code, {}, ""));
+      await expect(channels.request(client())).rejects.toMatchObject({ code });
+      for (const locale of Object.keys(appLocaleResources)) {
+        const errors = appLocaleResources[locale].errors as {
+          code: Record<string, string>;
+        };
+        expect(errors.code[code], `${locale}: ${code}`).toMatch(/\S/);
+      }
+    }
+  });
+
+  it.each(["loosening_refused", "accounts_not_managed"])(
+    "displays the local explanation for %s",
+    async (code) => {
+      vi.mocked(fetch).mockResolvedValueOnce(
+        errorResponse(403, code, {}, "server detail"),
+      );
+      const errors = appLocaleResources.en.errors as {
+        code: Record<string, string>;
+      };
+      await expect(channels.request(client())).rejects.toMatchObject({
+        code,
+        message: errors.code[code],
+      });
+    },
+  );
+
+  it("reports an unfamiliar server code without inferring conflict", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      errorResponse(409, "new_code", {}, "server detail"),
+    );
+    await expect(channels.request(client())).rejects.toMatchObject({
+      code: "unknown",
+      message: "new_code: server detail",
+    });
+  });
+
   it.each([
-    ["an unknown code", errorResponse(401, "session_gone", {}, "")],
     ["a code-less 401", new Response("", { status: 401 })],
     ["a code-less 429", new Response("", { status: 429 })],
   ])("decodes %s as internal", async (_name, response) => {
@@ -7860,6 +7909,31 @@ describe("short proceeds contracts", () => {
         if (method === "account")
           return (await client.fetchAccountAdjustments("desk"))[0];
         return (await client.fetchAdjustmentsPage({})).items[0];
+      }
+      expect((await read(record))?.accepted?.realizedPnlResult).toBeUndefined();
+      expect(
+        (
+          await read({
+            ...record,
+            outcome: {
+              accepted: {
+                ...accepted,
+                realizedPnlResult: { delta: "0", result: "0" },
+              },
+            },
+          })
+        )?.accepted?.realizedPnlResult,
+      ).toEqual({ delta: "0", result: "0" });
+      for (const realizedPnlResult of [
+        { delta: 0, result: "" },
+        { delta: "", result: null },
+      ]) {
+        await expect(
+          read({
+            ...record,
+            outcome: { accepted: { ...accepted, realizedPnlResult } },
+          }),
+        ).rejects.toBeInstanceOf(ApiError);
       }
       expect(await read(record)).toMatchObject({
         id: record.id,

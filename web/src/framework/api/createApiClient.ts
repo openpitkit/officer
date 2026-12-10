@@ -23,6 +23,12 @@ export type ApiErrorCode =
   | "not_found"
   | "has_dependents"
   | "conflict"
+  | "loosening_refused"
+  | "accounts_not_managed"
+  | "reserved_group"
+  | "pnl_bound_currency_mismatch"
+  | "venue_order_managed"
+  | "unknown"
   | "limit_exists"
   | "currency_change_blocked"
   | "fee_account_required"
@@ -194,6 +200,11 @@ function asCode(v: unknown): ApiErrorCode {
     case "not_found":
     case "has_dependents":
     case "conflict":
+    case "loosening_refused":
+    case "accounts_not_managed":
+    case "reserved_group":
+    case "pnl_bound_currency_mismatch":
+    case "venue_order_managed":
     case "limit_exists":
     case "currency_change_blocked":
     case "fee_account_required":
@@ -231,7 +242,7 @@ function asCode(v: unknown): ApiErrorCode {
     case "signing":
       return v;
     default:
-      return "internal";
+      return typeof v === "string" && v.length > 0 ? "unknown" : "internal";
   }
 }
 
@@ -244,6 +255,17 @@ function defaultTranslate(
     not_found: "The requested resource was not found.",
     has_dependents: "The resource has dependent rows.",
     conflict: "The request conflicts with the current state.",
+    loosening_refused: "This caller may tighten risk controls only.",
+    accounts_not_managed: "You cannot manage accounts or groups in this mode.",
+    reserved_group: "The default account group is reserved.",
+    pnl_bound_currency_mismatch:
+      "The P&L limit currency does not match the account currency.",
+    venue_order_managed: "The trading connection manages this order.",
+    trading_access_notification_failed:
+      "Access was saved, but the warning could not be delivered. Check access and alerts before retrying.",
+    trading_access_completion_failed:
+      "Access was saved, but the operation did not finish. Check access, alerts and service status before retrying.",
+    unknown: "The service returned an unrecognized error code.",
     limit_exists:
       "This policy already exists. Edit the existing policy instead.",
     currency_change_blocked:
@@ -325,6 +347,9 @@ function defaultMessage(
 
 function clientOwnedMessage(code: ApiErrorCode): boolean {
   return (
+    code === "loosening_refused" ||
+    code === "accounts_not_managed" ||
+    code === "reserved_group" ||
     code === "limit_exists" ||
     code === "currency_change_blocked" ||
     code === "trading_mapping_pending" ||
@@ -376,6 +401,7 @@ async function toApiError(
   translate: ApiClientConfig["translate"],
 ): Promise<ApiError> {
   let code = asCode(undefined);
+  let serverCode = "";
   let bodyMessage = "";
   let dependents: ApiErrorDependent[] | undefined;
   let account: string | undefined;
@@ -387,7 +413,8 @@ async function toApiError(
     if (isObject(body)) {
       const err = pick(body, "error", "Error");
       if (isObject(err)) {
-        code = asCode(pick(err, "code", "Code"));
+        serverCode = asString(pick(err, "code", "Code"));
+        code = asCode(serverCode);
         bodyMessage = asString(pick(err, "message", "Message"));
         dependents = asDependents(pick(err, "dependents", "Dependents"));
         account = asEntityCode(pick(err, "account", "Account"));
@@ -410,7 +437,7 @@ async function toApiError(
   } catch {
     /* No JSON body; infer the code from the status and use a localized message. */
   }
-  if (code === "internal") {
+  if (!serverCode) {
     if (res.status === 400) {
       code = "validation";
     } else if (res.status === 404) {
@@ -435,6 +462,9 @@ async function toApiError(
       : code === "internal"
         ? t("errors:http", { path: requestPath, status: res.status })
         : defaultMessage(code, t);
+  if (code === "unknown") {
+    message = `${serverCode}: ${message}`;
+  }
   let reasons: ApiCurrencyChangeReason[] | undefined;
   if (code === "currency_change_blocked" && currencyReasons !== undefined) {
     reasons = decodeCurrencyChangeReasons(currencyReasons, t);
