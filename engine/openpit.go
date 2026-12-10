@@ -384,9 +384,11 @@ func buildOpenPitEngine(
 	if err := hydrateCurrencies(eng, snap.Accounts, snap.Groups, res); err != nil {
 		return releaseOnErr(err)
 	}
+	// Registered accounts need a lane regardless of the host CPU count.
 	async, err = asyncengine.NewBuilder(eng).
 		WithStopUnderlying(eng.Stop).
 		Dynamic().
+		MaxQueues(0).
 		Build()
 	if err != nil {
 		return releaseOnErr(fmt.Errorf("engine: build async account dispatcher: %w", err))

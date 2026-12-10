@@ -422,6 +422,9 @@
     "failed": "No se pudieron comprobar las conexiones de negociación: {{error}}"
   },
   "pnlReset": {
+    "selectedAccounts_one": "{{count}} cuenta seleccionada",
+    "selectedAccounts_many": "{{count}} cuentas seleccionadas",
+    "selectedAccounts_other": "{{count}} cuentas seleccionadas",
     "action": "Restablecer el P&L realizado de {{account}}",
     "confirmTitle": "¿Restablecer el P&L realizado de {{account}}?",
     "confirmDescription": "Solo se establece en 0 el P&L realizado de esta cuenta. Se conservan las posiciones, el coste de adquisición y el historial. Las cuentas ya bloqueadas permanecen bloqueadas.",
@@ -435,7 +438,6 @@
     "next": "Próxima ejecución",
     "last": "Último resultado",
     "missedBoundary": "Hora diaria vencida; restablecimiento omitido.",
-    "accountSucceeded": "Restablecimiento completado",
     "enableDaily": "Activar restablecimiento diario",
     "time": "Hora del restablecimiento diario",
     "timezone": "Zona horaria",

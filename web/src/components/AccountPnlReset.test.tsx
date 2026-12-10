@@ -29,6 +29,7 @@ import {
   resetRealizedAccountPnl,
 } from "@/api/accountPnlReset";
 import { accountRow, renderWithApi } from "@/test/apiClient";
+import releasedResult from "@/test/releasedAccountPnlReset.json";
 import i18n from "@/i18n";
 vi.mock("@/api/accountPnlReset", () => ({
   fetchResetSchedule: vi.fn(),
@@ -256,7 +257,11 @@ describe("account P&L force reset", () => {
           error: "effects uncertain",
           result: {
             skippedReason: "",
-            accounts: [{ account: "desk", error: "account unavailable" }],
+            selected: 10000,
+            applied: 8860,
+            alreadyRecorded: 140,
+            failed: 1000,
+            durationMs: 600,
           },
         },
       },
@@ -269,7 +274,11 @@ describe("account P&L force reset", () => {
     expect(
       (await screen.findAllByText("Interrupted", { exact: false }))[0],
     ).toBeVisible();
-    expect(screen.getByText("desk: account unavailable")).toBeVisible();
+    expect(
+      screen.getByText(
+        "Realized P&L reset on 8860 of 10000 accounts in 600 ms. Already recorded 140. Failed 1000.",
+      ),
+    ).toBeVisible();
     expect(recoverResetSchedule).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Retry occurrence" }));
     await waitFor(() =>
@@ -300,4 +309,38 @@ describe("account P&L reset schedule split rights", () => {
     expect(await screen.findByText(/^Status:/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
   });
+});
+
+it("keeps the editor readable with the released result", async () => {
+  const { decodeResetSchedule } = await vi.importActual<
+    typeof import("@/api/accountPnlReset")
+  >("@/api/accountPnlReset");
+  vi.mocked(fetchResetSchedule).mockResolvedValue(
+    decodeResetSchedule({
+      runtimeError: "",
+      job: {
+        id: "daily",
+        state: "ready",
+        revision: 1,
+        completedRuns: 0,
+        spec: {
+          schedule: { time: "09:00", timezone: "UTC" },
+          termination: { mode: "forever" },
+        },
+        next: { at: "2030-01-01T09:00:00Z" },
+        last: {
+          finishedAt: "2029-12-31T09:00:00Z",
+          outcome: "failed",
+          result: releasedResult,
+        },
+      },
+    }),
+  );
+  renderWithApi(<AccountPnlResetSchedule />);
+  expect(
+    await screen.findByText("2 accounts selected · Failed: 1"),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/Already recorded/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/in \d+ ms/)).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
 });

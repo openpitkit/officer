@@ -186,6 +186,7 @@
     "activity_adjustment_accepted": "Adjustment {{asset}}: accepted",
     "activity_adjustment_rejected": "Adjustment {{asset}}: rejected",
     "reset_account_pnl": "Account {{account}} realized P&L reset to 0; previous value {{previousPnl}}",
+    "reset_accounts_pnl": "Realized P&L reset on {{applied}} of {{selected}} accounts in {{durationMs}} ms. Already recorded {{recorded}}. Failed {{failed}}.",
     "reset_account_pnl_previous_halt": "Account {{account}} realized P&L reset to 0; previous value {{previousPnl}}; P&L calculation halt reason before reset: {{previousHalt}}"
   },
   "detailField": {

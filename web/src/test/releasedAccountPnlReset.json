@@ -1,0 +1,7 @@
+{
+  "skippedReason": "",
+  "accounts": [
+    { "account": "desk-one", "error": "" },
+    { "account": "desk-two", "error": "reset refused" }
+  ]
+}

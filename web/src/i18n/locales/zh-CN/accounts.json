@@ -421,6 +421,7 @@
     "failed": "无法检查交易连接：{{error}}"
   },
   "pnlReset": {
+    "selectedAccounts_other": "已选择 {{count}} 个账户",
     "action": "重置账户 {{account}} 的已实现 P&L",
     "confirmTitle": "重置账户 {{account}} 的已实现 P&L？",
     "confirmDescription": "仅将此账户的已实现 P&L 设为 0。持仓、成本基础和历史记录均保留。已封锁的账户将保持封锁。",
@@ -434,7 +435,6 @@
     "next": "下次执行",
     "last": "上次结果",
     "missedBoundary": "已错过每日执行时间；已跳过重置。",
-    "accountSucceeded": "重置完成",
     "enableDaily": "启用每日重置",
     "time": "每日重置时间",
     "timezone": "时区",

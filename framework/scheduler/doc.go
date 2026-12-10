@@ -50,6 +50,11 @@
 // partial outcomes require explicit retry or skip. Edits, pause and removal
 // refuse an active claim.
 //
+// Start dispatches independent claims concurrently. At most MaxActiveExecutions
+// tasks can be in flight, including completion writes. A direct Tick shares
+// this limit and waits for its own result. Stop stops accepting claims and
+// drains accepted work without cancelling callbacks. It may wait indefinitely
+// for a task that does not return.
 // The host owns Start, Stop, cancellation and joining before closing or replacing
 // its store. Worker errors remain visible through Scheduler.Error. The SQLite
 // adapter is explicit, separate from the shared realm-store and node interfaces.

@@ -186,6 +186,7 @@
     "activity_adjustment_accepted": "Ajuste {{asset}}: aceito",
     "activity_adjustment_rejected": "Ajuste {{asset}}: rejeitado",
     "reset_account_pnl": "P&L realizado da conta {{account}} reposto para 0; valor anterior {{previousPnl}}",
+    "reset_accounts_pnl": "O P&L realizado foi redefinido em {{applied}} de {{selected}} contas em {{durationMs}} ms. Já registradas {{recorded}}. Falhas {{failed}}.",
     "reset_account_pnl_previous_halt": "P&L realizado da conta {{account}} reposto para 0; valor anterior {{previousPnl}}; motivo da interrupção do cálculo de P&L antes da reposição: {{previousHalt}}"
   },
   "detailField": {

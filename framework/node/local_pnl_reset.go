@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"go.openpit.dev/officer/framework/backup"
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/framework/engine"
 	"go.openpit.dev/officer/framework/store"
 )
 
@@ -46,6 +47,7 @@ type PnlResetSchedulerOwner interface {
 // PnlResetHost is the optional concrete-node composition capability.
 type PnlResetHost interface {
 	AccountPnlResetter
+	ResetAccountsPnl(context.Context, []domain.Account, string, domain.Caller) (AccountBatchResult, error)
 	InstallPnlResetScheduler(PnlResetSchedulerOwner) error
 	PnlResetSchedulerFailure(error) error
 }
@@ -107,15 +109,7 @@ func (n *localNode) ResetAccountPnl(ctx context.Context, code domain.AccountID, 
 	if err := domain.ValidateAccountID(code); err != nil {
 		return domain.Account{}, err
 	}
-	eng, endLane, err := n.beginLane()
-	// A scheduled boundary must survive a reserved restart, even before
-	// its writer has acquired the lane gate.
-	for runID != "" && errors.Is(err, domain.ErrEngineRestarting) {
-		if err := n.waitEngineRestart(ctx); err != nil {
-			return domain.Account{}, err
-		}
-		eng, endLane, err = n.beginLane()
-	}
+	eng, endLane, err := n.beginResetLane(ctx, runID)
 	if err != nil {
 		return domain.Account{}, err
 	}
@@ -131,6 +125,65 @@ func (n *localNode) ResetAccountPnl(ctx context.Context, code domain.AccountID, 
 	if !found {
 		return domain.Account{}, domain.NewAccountMissingError(code)
 	}
+	wait, err := n.startPnlReset(ctx, eng, journal, identity, runID, caller)
+	if err != nil {
+		return domain.Account{}, err
+	}
+	result, _, err := wait()
+	return result, err
+}
+
+// beginResetLane waits out a reserved engine restart for a scheduled run: its
+// boundary must survive the restart, even before the writer has acquired the
+// lane gate.
+func (n *localNode) beginResetLane(ctx context.Context, runID string) (engine.Engine, func(), error) {
+	eng, endLane, err := n.beginLane()
+	for runID != "" && errors.Is(err, domain.ErrEngineRestarting) {
+		if err := n.waitEngineRestart(ctx); err != nil {
+			return nil, nil, err
+		}
+		eng, endLane, err = n.beginLane()
+	}
+	return eng, endLane, err
+}
+
+// ResetAccountsPnl pins one engine generation for the entire selection. An
+// account can be archived after the selection, so its row is read again under
+// the lane, where the status cannot change.
+func (n *localNode) ResetAccountsPnl(ctx context.Context, accounts []domain.Account, runID string, caller domain.Caller) (AccountBatchResult, error) {
+	if caller.Source != domain.SourceSystem || caller.TightenOnly() || runID == "" {
+		return AccountBatchResult{}, domain.ErrForbidden
+	}
+	journal, ok := n.realm.(store.AccountPnlResetStore)
+	if !ok {
+		return AccountBatchResult{}, fmt.Errorf("scheduled reset requires atomic snapshot/audit persistence")
+	}
+	eng, endLane, err := n.beginResetLane(ctx, runID)
+	if err != nil {
+		return AccountBatchResult{}, err
+	}
+	defer endLane()
+	return runAccountBatch(accounts, func(selected domain.Account) (accountCompletion, error) {
+		identity, found, err := n.realm.GetAccount(ctx, selected.Code)
+		if err != nil {
+			return nil, err
+		}
+		if !found || identity.EngineAccountID != selected.EngineAccountID {
+			return nil, domain.NewAccountMissingError(selected.Code)
+		}
+		wait, err := n.startPnlReset(ctx, eng, journal, identity, runID, caller)
+		if err != nil {
+			return nil, err
+		}
+		return func() (bool, error) {
+			_, applied, err := wait()
+			return applied, err
+		}, nil
+	}), nil
+}
+
+func (n *localNode) startPnlReset(ctx context.Context, eng engine.Engine, journal store.AccountPnlResetStore, identity domain.Account, runID string, caller domain.Caller) (func() (domain.Account, bool, error), error) {
+	code := identity.Code
 	var result domain.Account
 	prepare := func(current domain.Account) error {
 		result = current
@@ -174,20 +227,22 @@ func (n *localNode) ResetAccountPnl(ctx context.Context, code domain.AccountID, 
 	}
 	if identity.Archived {
 		if runID == "" {
-			return domain.Account{}, identity.RequireActive()
+			return nil, identity.RequireActive()
 		}
 		if err := prepare(identity); err != nil {
 			if errors.Is(err, errPnlResetRecorded) {
-				return identity, nil
+				return func() (domain.Account, bool, error) { return identity, false, nil }, nil
 			}
-			return domain.Account{}, err
+			return nil, err
 		}
-		err := record(identity)
-		return result, err
+		if err := record(identity); err != nil {
+			return nil, err
+		}
+		return func() (domain.Account, bool, error) { return result, true, nil }, nil
 	}
-	_, applied, err := n.runAccountRuntimeChain(ctx, eng, identity,
+	wait, err := n.startAccountRuntimeChain(ctx, eng, identity,
 		"reset account realized pnl", nil, &accountRuntimePnl{
-			value: "0", readCurrent: true,
+			value: "0", readCurrent: true, fatalAfterApply: true,
 			prepare: prepare,
 			onSet: func(previous domain.Account, blocks []domain.AccountBlock) error {
 				durable := context.WithoutCancel(ctx)
@@ -197,14 +252,14 @@ func (n *localNode) ResetAccountPnl(ctx context.Context, code domain.AccountID, 
 				return record(previous)
 			},
 		}, nil)
-	if errors.Is(err, errPnlResetRecorded) {
-		return result, nil
+	if err != nil {
+		return nil, err
 	}
-	if err != nil && applied {
-		var fatal internalPostCommitNodeMutationFailure
-		if !errors.As(err, &fatal) {
-			err = n.fatalPostEnginePersistence("reset account realized pnl", code, err)
+	return func() (domain.Account, bool, error) {
+		_, applied, err := wait()
+		if errors.Is(err, errPnlResetRecorded) {
+			return result, false, nil
 		}
-	}
-	return result, err
+		return result, applied, err
+	}, nil
 }

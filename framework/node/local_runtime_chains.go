@@ -32,12 +32,13 @@ import (
 )
 
 type accountRuntimePnl struct {
-	value       string
-	storedValue string
-	haltReason  domain.PnlHaltReason
-	readCurrent bool
-	prepare     func(domain.Account) error
-	onSet       func(domain.Account, []domain.AccountBlock) error
+	value           string
+	storedValue     string
+	haltReason      domain.PnlHaltReason
+	readCurrent     bool
+	prepare         func(domain.Account) error
+	onSet           func(domain.Account, []domain.AccountBlock) error
+	fatalAfterApply bool
 }
 
 type accountRuntimeBlock struct {
@@ -84,26 +85,43 @@ func (n *localNode) runAccountRuntimeChain(
 	pnl *accountRuntimePnl,
 	block *accountRuntimeBlock,
 ) ([]domain.AccountBlock, bool, error) {
-	source, err := eng.AccountID(account.Code)
+	wait, err := n.startAccountRuntimeChain(ctx, eng, account, operation, currency, pnl, block)
 	if err != nil {
 		return nil, false, err
 	}
+	return wait()
+}
+
+// The caller holds the lane gate through the returned completion.
+func (n *localNode) startAccountRuntimeChain(
+	ctx context.Context,
+	eng engine.Engine,
+	account domain.Account,
+	operation string,
+	currency *string,
+	pnl *accountRuntimePnl,
+	block *accountRuntimeBlock,
+) (func() ([]domain.AccountBlock, bool, error), error) {
+	source, err := eng.AccountID(account.Code)
+	if err != nil {
+		return nil, err
+	}
 	if err := validateAccountAdministrativeSource(account, source); err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	var typedCause reject.AccountBlock
 	typedBlock := block != nil && block.blocked && block.cause.Code != ""
 	if typedBlock {
 		mapper, ok := eng.(restoredAccountBlockCauseMapper)
 		if !ok {
-			return nil, false, fmt.Errorf(
+			return nil, fmt.Errorf(
 				"engine: restore typed account block %q: adapter does not support typed causes",
 				account.Code,
 			)
 		}
 		typedCause, err = mapper.RestoredAccountBlockCause(block.cause)
 		if err != nil {
-			return nil, false, fmt.Errorf(
+			return nil, fmt.Errorf(
 				"engine: restore typed account block %q with code %q: %w",
 				account.Code, block.cause.Code, err,
 			)
@@ -330,27 +348,34 @@ func (n *localNode) runAccountRuntimeChain(
 		state.engineApplied, state.err = runtimeChainTerminalError(
 			state.err, state.engineApplied, outcome,
 		)
+		if state.engineApplied && state.err != nil && pnl != nil && pnl.fatalAfterApply {
+			var fatal internalPostCommitNodeMutationFailure
+			if !errors.As(state.err, &fatal) {
+				state.err = n.fatalPostEnginePersistence(operation, state.expected.Code, state.err)
+			}
+		}
 		return nil
 	})
-	_, chainErr := runner.Run(
-		ctx, eng.AsyncEngine(),
-	).Await(context.Background())
-	runErr := accountChainRunError(operation, state.err, chainErr)
-	if runErr == nil && typedBlock {
-		pending := eng.AsyncEngine().Accounts().BlockWithCause(
-			state.ctx, source, typedCause,
-		)
-		if _, waitErr := pending.Await(context.Background()); waitErr != nil {
-			state.engineApplied = true
-			runErr = fmt.Errorf(
-				"%s typed account block: %w",
-				operation, errors.Join(waitErr, asyncengine.ErrChainRetryUnsafe),
+	pending := runner.Run(ctx, eng.AsyncEngine())
+	return func() ([]domain.AccountBlock, bool, error) {
+		_, chainErr := pending.Await(context.Background())
+		runErr := accountChainRunError(operation, state.err, chainErr)
+		if runErr == nil && typedBlock {
+			pending := eng.AsyncEngine().Accounts().BlockWithCause(
+				state.ctx, source, typedCause,
 			)
-		} else {
-			state.engineApplied = true
+			if _, waitErr := pending.Await(context.Background()); waitErr != nil {
+				state.engineApplied = true
+				runErr = fmt.Errorf(
+					"%s typed account block: %w",
+					operation, errors.Join(waitErr, asyncengine.ErrChainRetryUnsafe),
+				)
+			} else {
+				state.engineApplied = true
+			}
 		}
-	}
-	return state.pnlBlocks, state.engineApplied, runErr
+		return state.pnlBlocks, state.engineApplied, runErr
+	}, nil
 }
 
 type groupRuntimeBlock struct {

@@ -20,15 +20,19 @@ package integration_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"go.openpit.dev/officer/engine"
 	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/backup"
 	"go.openpit.dev/officer/framework/domain"
+	fw "go.openpit.dev/officer/framework/engine"
 	"go.openpit.dev/officer/framework/node"
 	"go.openpit.dev/officer/framework/store"
 	"go.openpit.dev/officer/internal/store/sqlite"
+	"go.openpit.dev/openpit/configure"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sync"
 	"testing"
 )
@@ -406,5 +410,182 @@ func TestLocalNode_ResetReceiptSurvivesRenameAndFullRestore(t *testing.T) {
 	}
 	if resets != 1 {
 		t.Fatalf("duplicate retry audit count = %d", resets)
+	}
+}
+
+type heldResetStore struct {
+	store.Store
+	mode    string
+	held    chan struct{}
+	release chan struct{}
+}
+
+// heldResetRealm holds the reset of the first account and fails only the write
+// that mode names; a mode that names none leaves every write to the store.
+type heldResetRealm struct {
+	store.RealmStore
+	store.AccountPnlResetStore
+	mode          string
+	held, release chan struct{}
+}
+
+var (
+	errResetPersistence = errors.New("reset persistence unavailable")
+	errResetConversion  = errors.New("invalid reset result")
+	errBlockPersistence = errors.New("block persistence unavailable")
+)
+
+func (s heldResetStore) ForRealm(ctx context.Context, id domain.RealmID) (store.RealmStore, error) {
+	realm, err := s.Store.ForRealm(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return heldResetRealm{realm, realm.(store.AccountPnlResetStore), s.mode, s.held, s.release}, nil
+}
+func (r heldResetRealm) AccountPnlResetRecorded(ctx context.Context, id domain.EngineAccountID, run string) (bool, error) {
+	account, _, err := r.GetAccount(ctx, "first")
+	if err != nil {
+		return false, err
+	}
+	if id == account.EngineAccountID {
+		close(r.held)
+		<-r.release
+	}
+	return false, nil
+}
+
+type resetResultEngine struct {
+	fw.Engine
+	mode string
+}
+
+func (e resetResultEngine) AppliedSpotFundsAccountPnl(account domain.AccountID, value string, halt domain.PnlHaltReason, result configure.PolicyConfigurationResult) ([]domain.AccountBlock, error) {
+	if account == "second" {
+		if e.mode == "conversion" {
+			return nil, errResetConversion
+		}
+		if e.mode == "block" {
+			return []domain.AccountBlock{{Account: account, Reason: "risk"}}, nil
+		}
+	}
+	return e.Engine.AppliedSpotFundsAccountPnl(account, value, halt, result)
+}
+
+func (r heldResetRealm) RecordAccountPnlReset(ctx context.Context, account domain.Account, run string, entry store.AuditEntry) error {
+	if r.mode == "persistence" {
+		return errResetPersistence
+	}
+	return r.AccountPnlResetStore.RecordAccountPnlReset(ctx, account, run, entry)
+}
+
+func (r heldResetRealm) SetAccountBlock(ctx context.Context, block domain.AccountBlock) error {
+	if r.mode == "block" {
+		return errBlockPersistence
+	}
+	return r.RealmStore.SetAccountBlock(ctx, block)
+}
+
+func TestResetBatchFatalBeforeFirstLaneCompletes(t *testing.T) {
+	for _, tc := range []struct {
+		mode  string
+		cause error
+		// fatals counts the accounts that reach the failing operation: both
+		// persist a reset, only the second converts a bad result or is blocked.
+		fatals int
+	}{
+		{"persistence", errResetPersistence, 2},
+		{"conversion", errResetConversion, 1},
+		{"block", errBlockPersistence, 1},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			ctx := systemCtx()
+			db, err := sqlite.New(filepath.Join(t.TempDir(), "reset.db"), domain.DefaultRealm)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Migrate(ctx); err != nil {
+				t.Fatal(err)
+			}
+			held, release := make(chan struct{}), make(chan struct{})
+			// The buffer takes surplus calls, so they fail the count below.
+			fatal := make(chan error, 8)
+			n, _, err := node.NewLocalNode(ctx, domain.DefaultRealm, heldResetStore{db, tc.mode, held, release}, func(snap fw.Snapshot) (fw.Engine, error) {
+				e, err := engine.NewOpenPitEngineBuildFunc()(snap)
+				return resetResultEngine{e, tc.mode}, err
+			}, func(err error) { fatal <- err })
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = n.Close() })
+			var once sync.Once
+			unblock := func() { once.Do(func() { close(release) }) }
+			defer unblock()
+			var accounts []domain.Account
+			for _, code := range []domain.AccountID{"first", "second"} {
+				a, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: code}, auth.SystemCaller(), domain.MissingAssetCreate)
+				if err != nil {
+					t.Fatal(err)
+				}
+				accounts = append(accounts, a)
+			}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				_, _ = n.(node.PnlResetHost).ResetAccountsPnl(ctx, accounts, "daily", auth.SystemCaller())
+			}()
+			<-held
+			causes := []error{<-fatal}
+			select {
+			case <-done:
+				t.Fatal("batch completed while first lane held")
+			default:
+			}
+			unblock()
+			<-done
+			for len(fatal) > 0 {
+				causes = append(causes, <-fatal)
+			}
+			if len(causes) != tc.fatals {
+				t.Fatalf("fatal calls = %v, want %d", causes, tc.fatals)
+			}
+			for _, cause := range causes {
+				if !errors.Is(cause, tc.cause) {
+					t.Fatalf("fatal call = %v, want cause %v", cause, tc.cause)
+				}
+			}
+		})
+	}
+}
+
+func TestResetBatchBeyondDefaultDispatcherCap(t *testing.T) {
+	ctx := systemCtx()
+	db, err := sqlite.New(filepath.Join(t.TempDir(), "many.db"), domain.DefaultRealm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	realm, err := db.ForRealm(ctx, domain.DefaultRealm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 32*runtime.NumCPU() + 1
+	accounts := make([]domain.Account, 0, count)
+	for i := 0; i < count; i++ {
+		a, err := realm.CreateAccount(ctx, domain.Account{Code: domain.AccountID(fmt.Sprintf("account-%d", i)), Pnl: "1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		accounts = append(accounts, a)
+	}
+	n, _, err := node.NewLocalNode(ctx, domain.DefaultRealm, db, engine.NewOpenPitEngineBuildFunc(), unexpectedFatalShutdown(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = n.Close() })
+	result, err := n.(node.PnlResetHost).ResetAccountsPnl(ctx, accounts, "daily", auth.SystemCaller())
+	if err != nil || result.Applied != count || result.Failed != 0 {
+		t.Fatalf("reset = %+v, %v", result, err)
 	}
 }

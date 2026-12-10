@@ -421,6 +421,8 @@
     "failed": "Trading connections could not be checked: {{error}}"
   },
   "pnlReset": {
+    "selectedAccounts_one": "{{count}} account selected",
+    "selectedAccounts_other": "{{count}} accounts selected",
     "action": "Reset realized P&L for {{account}}",
     "confirmTitle": "Reset realized P&L for {{account}}?",
     "confirmDescription": "Sets only this account’s realized P&L to 0. Positions, cost basis and history are retained. Accounts already blocked stay blocked.",
@@ -434,7 +436,6 @@
     "next": "Next execution",
     "last": "Last result",
     "missedBoundary": "Missed daily boundary; reset skipped.",
-    "accountSucceeded": "Reset completed",
     "enableDaily": "Enable daily reset",
     "time": "Daily reset time",
     "timezone": "Time zone",

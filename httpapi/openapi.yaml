@@ -8798,7 +8798,7 @@ components:
               description: Claimed occurrence identifier and start instant.
             last:
               type: object
-              description: Last execution including outcome, reason, error and independent per-account results. Partial failure does not count as success.
+              description: Last execution including outcome, reason, error and selected, applied, already-recorded and failed counts plus duration; the audit records per-account evidence. Partial failure does not count as success. After an upgrade from 0.4.0, last.result retains accounts (entries with account and error) and skippedReason until the next run.
             error:
               type: string
 

@@ -44,7 +44,7 @@ import (
 
 type partialResetHost struct {
 	node.PnlResetHost
-	beforeReset func(domain.AccountID) error
+	beforeReset func() error
 	fail        bool
 }
 
@@ -274,17 +274,23 @@ func TestRestoreRejectsInvalidResultingResetDefinitionsBeforeCommit(t *testing.T
 	}
 }
 
-func (h *partialResetHost) ResetAccountPnl(ctx context.Context, code domain.AccountID, run string, caller domain.Caller) (domain.Account, error) {
+func (h *partialResetHost) ResetAccountsPnl(ctx context.Context, accounts []domain.Account, run string, caller domain.Caller) (node.AccountBatchResult, error) {
 	if h.beforeReset != nil {
-		if err := h.beforeReset(code); err != nil {
-			return domain.Account{}, err
+		if err := h.beforeReset(); err != nil {
+			return node.AccountBatchResult{}, err
 		}
 	}
-	if h.fail && code == "b" {
-		return domain.Account{}, errors.New("account b unavailable")
+	if h.fail {
+		accounts = append([]domain.Account(nil), accounts...)
+		for i := range accounts {
+			if accounts[i].Code == "b" {
+				accounts[i].EngineAccountID = 0
+			}
+		}
 	}
-	return h.PnlResetHost.ResetAccountPnl(ctx, code, run, caller)
+	return h.PnlResetHost.ResetAccountsPnl(ctx, accounts, run, caller)
 }
+
 func resetTaskFixture(t *testing.T) (*Runtime, node.Node, store.RealmStore, *partialResetHost, scheduler.Store) {
 	t.Helper()
 	ctx := context.Background()
@@ -342,12 +348,7 @@ func TestDailyResetArchiveDuringRun(t *testing.T) {
 	if err := archive("before"); err != nil {
 		t.Fatal(err)
 	}
-	host.beforeReset = func(code domain.AccountID) error {
-		if code == "during" {
-			return archive(code)
-		}
-		return nil
-	}
+	host.beforeReset = func() error { return archive("during") }
 	at := time.Date(2030, 1, 1, 9, 0, 0, 0, time.UTC)
 	job, err := r.worker.Add(ctx, scheduler.JobSpec{Kind: PnlResetKind, Config: []byte("{}"), Schedule: scheduler.Schedule{Kind: scheduler.Daily, StartAt: at, Time: "09:00", Timezone: "UTC"}, Termination: scheduler.Termination{Mode: scheduler.Count, MaxRuns: 1}}, scheduler.Ready)
 	if err != nil {
@@ -364,11 +365,11 @@ func TestDailyResetArchiveDuringRun(t *testing.T) {
 	if err := json.Unmarshal(done.Last.Result, &result); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(result.Accounts, []AccountResetOutcome{{Account: "before"}, {Account: "during"}}) {
+	if result.Applied != result.Selected || result.Failed != 0 {
 		t.Fatalf("archived outcomes: %+v", result)
 	}
-	for _, item := range result.Accounts {
-		row, _, err := n.GetAccountState(ctx, item.Account)
+	for _, code := range []domain.AccountID{"before", "during"} {
+		row, _, err := n.GetAccountState(ctx, code)
 		if err != nil || !row.Archived || row.Pnl != "0" {
 			t.Fatalf("archived boundary: %+v %v", row, err)
 		}
@@ -467,14 +468,24 @@ func TestDailyResetPartialRetryRetainsSuccessfulAccountAfterRename(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
+	summaries := 0
 	resets := 0
 	for _, entry := range audit {
-		if entry.Action == domain.AuditActionResetAccountPnl {
+		if entry.Detail.Code == domain.AuditDetailResetAccountsPnl {
+			params := entry.Detail.Params
+			if entry.Source != domain.SourceSystem || params["selected"] != "2" || params["applied"] != "1" || params["durationMs"] == "" || (summaries == 0 && (params["failed"] != "0" || params["recorded"] != "1")) || (summaries == 1 && (params["failed"] != "1" || params["recorded"] != "0")) {
+				t.Fatalf("summary=%+v", entry)
+			}
+			summaries++
+		} else if entry.Action == domain.AuditActionResetAccountPnl {
 			resets++
 			if entry.Source != domain.SourceSystem {
 				t.Fatal("scheduled audit lost system source")
 			}
 		}
+	}
+	if summaries != 2 {
+		t.Fatalf("summaries=%d", summaries)
 	}
 	if resets != 2 {
 		t.Fatalf("successful reset audit rows=%d", resets)

@@ -48,8 +48,12 @@ export interface ResetScheduleJob {
     error?: string;
     result?: {
       skippedReason: string;
-      accounts: { account: string; error: string }[];
-    };
+      selected: number;
+      failed: number;
+    } & (
+      | { applied: number; alreadyRecorded: number; durationMs: number }
+      | { accounts: { account: string; error: string }[] }
+    );
   };
 }
 export interface ResetScheduleState {
@@ -124,19 +128,56 @@ export function decodeResetSchedule(value: unknown): ResetScheduleState {
       job.last.error = text(j.last.error, "last.error");
     if (j.last.result !== undefined) {
       const r = j.last.result;
-      if (!isRecord(r) || !Array.isArray(r.accounts))
+      if (!isRecord(r))
         throw invalid(RESPONSE, "last.result", "must be an account result");
-      job.last.result = {
-        skippedReason: text(r.skippedReason, "skippedReason"),
-        accounts: r.accounts.map((a: unknown) => {
-          if (!isRecord(a))
-            throw invalid(RESPONSE, "accounts[]", "must be an object");
+      const skippedReason = text(r.skippedReason, "skippedReason");
+      if ("accounts" in r) {
+        if (
+          !Array.isArray(r.accounts) ||
+          [
+            "selected",
+            "applied",
+            "failed",
+            "alreadyRecorded",
+            "durationMs",
+          ].some((key) => key in r)
+        )
+          throw invalid(
+            RESPONSE,
+            "accounts",
+            "must be a released account result",
+          );
+        const accounts = r.accounts.map((entry: unknown) => {
+          if (!isRecord(entry))
+            throw invalid(RESPONSE, "accounts", "must contain account results");
           return {
-            account: text(a.account, "account"),
-            error: text(a.error, "error"),
+            account: text(entry.account, "account"),
+            error: text(entry.error, "error"),
           };
-        }),
-      };
+        });
+        job.last.result = {
+          skippedReason,
+          accounts,
+          selected: accounts.length,
+          failed: accounts.filter((entry) => entry.error !== "").length,
+        };
+      } else {
+        job.last.result = {
+          skippedReason,
+          selected: integer(r.selected, "selected"),
+          applied: integer(r.applied, "applied"),
+          failed: integer(r.failed, "failed"),
+          alreadyRecorded: integer(r.alreadyRecorded, "alreadyRecorded"),
+          durationMs: integer(r.durationMs, "durationMs"),
+        };
+        const { selected, applied, alreadyRecorded, failed } = job.last.result;
+        if (selected !== applied + alreadyRecorded + failed)
+          throw invalid(
+            RESPONSE,
+            "last.result",
+            "account counts do not match selection",
+          );
+      }
     }
   }
   return { job, runtimeError };

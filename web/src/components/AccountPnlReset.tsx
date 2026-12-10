@@ -346,12 +346,24 @@ function ScheduleEditor({
                       : job.last.reason}
                   </p>
                 )}
-                {job.last.result?.accounts.map((result) => (
-                  <p key={result.account}>
-                    {result.account}:{" "}
-                    {result.error || t("pnlReset.accountSucceeded")}
+                {job.last.result && !job.last.result.skippedReason && (
+                  <p>
+                    {"accounts" in job.last.result ? (
+                      <>
+                        {t("pnlReset.selectedAccounts", {
+                          count: job.last.result.selected,
+                        })}
+                        {" · "}
+                        {t("pnlReset.states.failed")}: {job.last.result.failed}
+                      </>
+                    ) : (
+                      t("audit:detail.reset_accounts_pnl", {
+                        ...job.last.result,
+                        recorded: job.last.result.alreadyRecorded,
+                      })
+                    )}
                   </p>
-                ))}
+                )}
               </>
             )}
             {(job?.error || job?.last?.error) && (

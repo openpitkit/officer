@@ -324,7 +324,12 @@ Writes require `enabled`, `time` (HH:mm), `timezone` (IANA), `termination` and
 or `{"mode":"until","until":"2030-12-31T23:59:00Z"}`. Revision zero creates the
 first job; edits retain its ID and successful-run count. Responses contain `job`
 (null when absent) and `runtimeError`. Job status includes next execution and
-last outcome with independent account results. Recovery uses
+last outcome. The last execution result reports `selected`, `applied`,
+`alreadyRecorded`, `failed`, `durationMs` and `skippedReason`. A retry counts
+prior durable receipts separately from new effects. After an upgrade from 0.4.0,
+`last.result` retains `accounts` (entries with `account` and `error`) and
+`skippedReason` until the next run. The audit includes each
+successful reset and a summary even on partial failure. Recovery uses
 `POST /account-pnl-reset-schedule/recover` with current `revision` and explicit
 `action` (`retry` or `skip`). Agents are always refused for mutations. MCP exposes
 only `get_account_pnl_reset_schedule`. Manual resets apply account scope; schedule access requires

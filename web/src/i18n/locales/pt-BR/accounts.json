@@ -422,6 +422,9 @@
     "failed": "Não foi possível verificar as conexões de negociação: {{error}}"
   },
   "pnlReset": {
+    "selectedAccounts_one": "{{count}} conta selecionada",
+    "selectedAccounts_many": "{{count}} contas selecionadas",
+    "selectedAccounts_other": "{{count}} contas selecionadas",
     "action": "Repor o P&L realizado de {{account}}",
     "confirmTitle": "Repor o P&L realizado de {{account}}?",
     "confirmDescription": "Apenas o P&L realizado desta conta será definido como 0. As posições, o custo de aquisição e o histórico serão mantidos. As contas já bloqueadas permanecerão bloqueadas.",
@@ -435,7 +438,6 @@
     "next": "Próxima execução",
     "last": "Último resultado",
     "missedBoundary": "Horário diário vencido; reposição ignorada.",
-    "accountSucceeded": "Reposição concluída",
     "enableDaily": "Ativar reposição diária",
     "time": "Horário da reposição diária",
     "timezone": "Fuso horário",

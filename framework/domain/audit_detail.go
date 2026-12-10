@@ -113,6 +113,7 @@ const (
 	AuditDetailSetAccountGroupCurrencyRefused  AuditDetailCode = "set_account_group_currency_refused"
 	AuditDetailSetAccountCurrency              AuditDetailCode = "set_account_currency"
 	AuditDetailResetAccountPnl                 AuditDetailCode = "reset_account_pnl"
+	AuditDetailResetAccountsPnl                AuditDetailCode = "reset_accounts_pnl"
 	AuditDetailResetAccountPnlPreviousHalt     AuditDetailCode = "reset_account_pnl_previous_halt"
 	AuditDetailSetAccountCurrencyRefused       AuditDetailCode = "set_account_currency_refused"
 	AuditDetailSetGroupCurrency                AuditDetailCode = "set_group_currency"
@@ -245,6 +246,7 @@ var auditDetailTemplates = map[AuditDetailCode]string{
 	AuditDetailSetAccountGroupCurrencyRefused:  "Account {{account}} group change refused (currency {{from}} → {{to}}): {{refusal}}",
 	AuditDetailSetAccountCurrency:              "Account {{account}} currency changed: {{from}} → {{to}}",
 	AuditDetailResetAccountPnl:                 "Account {{account}} realized P&L reset to 0; previous value {{previousPnl}}",
+	AuditDetailResetAccountsPnl:                "Realized P&L reset on {{applied}} of {{selected}} accounts in {{durationMs}} ms. Already recorded {{recorded}}. Failed {{failed}}.",
 	AuditDetailResetAccountPnlPreviousHalt:     "Account {{account}} realized P&L reset to 0; previous value {{previousPnl}}; P&L calculation halt reason before reset: {{previousHalt}}",
 	AuditDetailSetAccountCurrencyRefused:       "Account {{account}} currency change {{from}} → {{to}} refused: {{refusal}}",
 	AuditDetailSetGroupCurrency:                "Group {{group}} currency changed: {{from}} → {{to}}",

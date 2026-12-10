@@ -186,6 +186,7 @@
     "activity_adjustment_accepted": "Корректировка {{asset}}: принята",
     "activity_adjustment_rejected": "Корректировка {{asset}}: отклонена",
     "reset_account_pnl": "Реализованный P&L счёта {{account}} сброшен в 0; предыдущее значение {{previousPnl}}",
+    "reset_accounts_pnl": "Реализованный P&L сброшен на {{applied}} из {{selected}} счетов за {{durationMs}} мс. Ранее выполнено {{recorded}}. Ошибок {{failed}}.",
     "reset_account_pnl_previous_halt": "Реализованный P&L счёта {{account}} сброшен в 0; предыдущее значение {{previousPnl}}; причина остановки расчёта P&L до сброса: {{previousHalt}}"
   },
   "detailField": {

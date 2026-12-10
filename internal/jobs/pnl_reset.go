@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -99,17 +100,11 @@ func (r *Runtime) factory(kind string, args json.RawMessage) (scheduler.Task, er
 	}
 }
 
-// AccountResetOutcome reports one independent account result; a batch is never
-// a transaction over multiple accounts.
-type AccountResetOutcome struct {
-	Account domain.AccountID `json:"account"`
-	Error   string           `json:"error"`
-}
-
-// PnlResetResult is a concrete task's opaque JSON result.
+// PnlResetResult keeps execution history bounded regardless of account count.
 type PnlResetResult struct {
-	SkippedReason string                `json:"skippedReason"`
-	Accounts      []AccountResetOutcome `json:"accounts"`
+	node.AccountBatchResult
+	DurationMs    int64  `json:"durationMs"`
+	SkippedReason string `json:"skippedReason"`
 }
 
 func (task allAccountPnlReset) Run(ctx context.Context, run scheduler.Run) (json.RawMessage, error) {
@@ -128,7 +123,7 @@ func (task allAccountPnlReset) Run(ctx context.Context, run scheduler.Run) (json
 	// timer has a one-minute admission window, so a delayed old boundary also
 	// cannot erase a later trading day's new P&L.
 	if !explicitRetry && (run.Occurrence.At.Before(*r.since.Load()) || !time.Now().UTC().Before(run.Occurrence.At.Add(time.Minute))) {
-		result, err := json.Marshal(PnlResetResult{SkippedReason: "missed_boundary", Accounts: []AccountResetOutcome{}})
+		result, err := json.Marshal(PnlResetResult{SkippedReason: "missed_boundary"})
 		if err != nil {
 			return nil, err
 		}
@@ -138,19 +133,29 @@ func (task allAccountPnlReset) Run(ctx context.Context, run scheduler.Run) (json
 	if err != nil {
 		return nil, err
 	}
-	result := PnlResetResult{Accounts: make([]AccountResetOutcome, 0, len(accounts))}
-	var failures []error
-	for _, account := range accounts {
-		_, err := r.host.ResetAccountPnl(auth.ContextWithCaller(ctx, auth.SystemCaller()), account.Code, run.ID, auth.SystemCaller())
-		outcome := AccountResetOutcome{Account: account.Code}
-		if err != nil {
-			outcome.Error = err.Error()
-			failures = append(failures, fmt.Errorf("account %s: %w", account.Code, err))
-		}
-		result.Accounts = append(result.Accounts, outcome)
+	started := time.Now()
+	caller := auth.SystemCaller()
+	ctx = auth.ContextWithCaller(ctx, caller)
+	batch, err := r.host.ResetAccountsPnl(ctx, accounts, run.ID, caller)
+	if err != nil {
+		batch = node.AccountBatchResult{Selected: len(accounts), Failed: len(accounts), FirstFailure: err}
+	}
+	result := PnlResetResult{AccountBatchResult: batch, DurationMs: time.Since(started).Milliseconds()}
+	auditErr := r.node.AppendAudit(context.WithoutCancel(ctx), node.NewMutationKey(), store.AuditEntry{
+		Action: domain.AuditActionResetAccountPnl,
+		Detail: domain.NewAuditDetail(domain.AuditDetailResetAccountsPnl, domain.AuditDetailParams{
+			"selected": strconv.Itoa(result.Selected), "applied": strconv.Itoa(result.Applied), "failed": strconv.Itoa(result.Failed),
+			"recorded": strconv.Itoa(result.AlreadyRecorded), "durationMs": strconv.FormatInt(result.DurationMs, 10),
+		}),
+	}, caller)
+	if auditErr != nil {
+		auditErr = r.host.PnlResetSchedulerFailure(auditErr)
+	}
+	if batch.Failed != 0 {
+		err = fmt.Errorf("failed to reset realized P&L on %d of %d accounts: %w", batch.Failed, batch.Selected, batch.FirstFailure)
 	}
 	payload, marshalErr := json.Marshal(result)
-	return payload, errors.Join(append(failures, marshalErr)...)
+	return payload, errors.Join(err, auditErr, marshalErr)
 }
 
 func (r *Runtime) definition(ctx context.Context) (*scheduler.Job, error) {
@@ -258,10 +263,11 @@ func (r *Runtime) Close() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.closed = true
+	err := r.worker.Stop()
 	r.executionMu.Lock()
 	r.executions = nil
 	r.executionMu.Unlock()
-	return r.worker.Stop()
+	return err
 }
 
 func scheduleError(err error) error {

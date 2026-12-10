@@ -197,9 +197,11 @@ Each account commits independently, including from unset or halted realized
 P&L. Active accounts use the serialized Engine operation for manual reset.
 For an archived account the task resets stored realized P&L to zero without
 loading the account into the Engine. It checks status under the engine gate,
-so a concurrent archive does not skip the boundary. Both paths record the
-account in the job result with the same audit and retry rules. Existing
-blocks remain in effect. Newly raised Engine blocks are persisted.
+so a concurrent archive does not skip the boundary. Both paths contribute to
+the job result counts with the same audit and retry rules. The result carries
+selected, applied, already-recorded and failed counts and duration. The audit
+provides per-account evidence. Existing blocks remain in effect. Newly raised
+Engine blocks are persisted.
 
 A successful reset atomically persists the account snapshot, audit and receipt
 identified by run ID and live account identity. Retry preserves later fills of
