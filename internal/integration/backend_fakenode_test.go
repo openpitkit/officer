@@ -1825,7 +1825,13 @@ func (n *fakeNode) ApplyExecutionReport(
 		if err != nil {
 			return node.ExecutionReportOutcome{}, err
 		}
-		op.Recorded = &detail
+		op.ReportOrder = &detail.Order
+		for _, event := range detail.Events {
+			if a := event.Attestation; a != nil && a.RequestType == domain.AttestationRequestSubmit {
+				op.Mode = a.Mode
+				break
+			}
+		}
 		factory, err := n.attestor(ctx, n, op)
 		if err != nil {
 			return node.ExecutionReportOutcome{}, err

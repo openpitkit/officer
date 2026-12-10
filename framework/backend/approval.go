@@ -160,14 +160,20 @@ func recordedSubmitMode(detail domain.OrderDetail) (string, error) {
 		if attestation == nil || attestation.RequestType != domain.AttestationRequestSubmit {
 			continue
 		}
-		switch attestation.Mode {
-		case SubmitModeHold, SubmitModeImmediate:
-			return attestation.Mode, nil
-		default:
-			return "", fmt.Errorf("backend: invalid submit attestation mode %q", attestation.Mode)
-		}
+		return attestation.Mode, validateSubmitMode(attestation.Mode)
 	}
 	return "", missingAttestationError(domain.AttestationRequestSubmit)
+}
+
+func validateSubmitMode(mode string) error {
+	switch mode {
+	case SubmitModeHold, SubmitModeImmediate:
+		return nil
+	case "":
+		return missingAttestationError(domain.AttestationRequestSubmit)
+	default:
+		return fmt.Errorf("backend: invalid submit attestation mode %q", mode)
+	}
 }
 
 func eventAttestor(

@@ -24,6 +24,7 @@ import (
 	"hash/fnv"
 	"maps"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1094,6 +1095,7 @@ func (e *fakeEngine) ExecutionReportModel(
 	reservationRemainder := detail.Order.ReservedQuantity
 	e.stateMu.Lock()
 	e.execReportRemainders = append(e.execReportRemainders, reservationRemainder)
+	e.execReportTrades = append(e.execReportTrades, len(detail.Trades))
 	e.stateMu.Unlock()
 	if in.Commission != nil {
 		if err := e.checkKnownAsset(in.Commission.Currency); err != nil {
@@ -2232,6 +2234,18 @@ func TestLocalNode_VolumeOrderRecordsEngineOpeningLeaves(t *testing.T) {
 	}
 	if detail.Order.Leaves != "3" {
 		t.Fatalf("reported leaves = %q, want 3", detail.Order.Leaves)
+	}
+
+	// The engine replays recorded trades to find the remaining budget.
+	if _, err := n.ApplyExecutionReport(ctx, NewMutationKey(),
+		domain.ExecutionReportInput{
+			Order: order.ExternalID, FillQuantity: "1", FillPrice: "100",
+			LeavesQuantity: "2", OrderStatus: domain.OrderStatusPartiallyFilled,
+		}, testCaller); err != nil {
+		t.Fatalf("ApplyExecutionReport: %v", err)
+	}
+	if want := []int{0, 1}; !slices.Equal(eng.execReportTrades, want) {
+		t.Fatalf("recorded trades sent to the engine = %v, want %v", eng.execReportTrades, want)
 	}
 }
 

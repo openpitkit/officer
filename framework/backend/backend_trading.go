@@ -1052,8 +1052,8 @@ func (s *Service) sendTradingOrder(ctx context.Context, orderID domain.ExternalI
 			}
 			return send
 		} else if errors.Is(sendErr, trading.ErrRejected) || errors.Is(sendErr, trading.ErrUnsupported) {
-			detail, readErr := s.node.GetOrder(context.WithoutCancel(ctx), orderID)
-			if readErr == nil && detail.Order.Status == domain.OrderStatusCancelled {
+			order, readErr := node.ReadOrderState(context.WithoutCancel(ctx), s.node, orderID)
+			if readErr == nil && order.Status == domain.OrderStatusCancelled {
 				send.Status = "refused"
 			} else if readErr != nil {
 				send.Error = errors.Join(sendErr,

@@ -132,6 +132,7 @@ type fakeEngine struct {
 	dropCopyCalls          int
 	execReportCalls        []domain.ExecutionReportInput
 	execReportRemainders   []string
+	execReportTrades       []int
 	execReportVolume       string
 	execReportModels       []model.ExecutionReport
 	// Canned engine outcomes for the trading/spot-funds/group paths.

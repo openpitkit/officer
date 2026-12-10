@@ -189,6 +189,36 @@ func (n *localNode) runExecutionReportChain(
 	return accountChainRunError(operation, state.err, chainErr)
 }
 
+// Host authorization also needs the submission mode from the signed history.
+func (n *localNode) routeOrder(
+	ctx context.Context, id domain.ExternalID, operation domain.AttestationRequestType, caller domain.Caller,
+) (domain.Order, error) {
+	if n.orderAuthorizer == nil {
+		return n.realm.GetOrderState(ctx, id)
+	}
+	order, mode, err := n.realm.GetOrderWithSubmitMode(ctx, id)
+	if err != nil {
+		return domain.Order{}, err
+	}
+	if err := n.authorizeOrder(ctx, operation, mode, order, caller); err != nil {
+		return domain.Order{}, err
+	}
+	return order, nil
+}
+
+// settlementOrder reads the order for a venue report. Only a volume order
+// needs its recorded trades: the engine replays them to find the budget left.
+func (n *localNode) settlementOrder(ctx context.Context, id domain.ExternalID) (domain.OrderDetail, error) {
+	order, err := n.realm.GetOrderState(ctx, id)
+	if err != nil {
+		return domain.OrderDetail{}, err
+	}
+	if order.AmountKind != domain.OrderAmountKindVolume {
+		return domain.OrderDetail{Order: order}, nil
+	}
+	return n.realm.GetOrder(ctx, id)
+}
+
 // ApplyExecutionReport serializes every report on its account pipeline.
 // Reports carrying a fill or commission, and reports targeting a terminal
 // status, settle through the engine; all other non-terminal reports only record
@@ -241,23 +271,18 @@ func (n *localNode) applyExecutionReport(
 		return n.recordWorkflowExecutionReport(ctx, in, caller, attest, request)
 	}
 
-	routeDetail, err := n.realm.GetOrder(ctx, in.Order)
+	route, err := n.routeOrder(ctx, in.Order, domain.AttestationRequestExecutionReport, caller)
 	if err != nil {
 		return engine.ExecutionReportResult{}, fmt.Errorf("get execution report order: %w", err)
 	}
-	if n.orderAuthorizer != nil {
-		if err := n.authorizeOrder(ctx, domain.AttestationRequestExecutionReport, recordedOrderMode(routeDetail), routeDetail.Order, caller); err != nil {
-			return engine.ExecutionReportResult{}, err
-		}
-	}
-	if err := domain.ValidateAsset(routeDetail.Order.BaseAsset); err != nil {
+	if err := domain.ValidateAsset(route.BaseAsset); err != nil {
 		return engine.ExecutionReportResult{}, domain.Internal(fmt.Errorf("order %s base asset: %w", in.Order, err))
 	}
-	account := routeDetail.Order.Account
+	account := route.Account
 
 	// Register the order account and assets and rebuild before resolving the
 	// stable account-chain key.
-	assets := []string{routeDetail.Order.BaseAsset, routeDetail.Order.QuoteAsset}
+	assets := []string{route.BaseAsset, route.QuoteAsset}
 	if in.Commission != nil {
 		assets = append(assets, in.Commission.Currency)
 	}
@@ -296,24 +321,29 @@ func (n *localNode) applyExecutionReport(
 				return nil, err
 			}
 		}
-		detail, err := n.realm.GetOrder(ctx, in.Order)
+		detail, err := n.settlementOrder(ctx, in.Order)
 		if err != nil {
 			state.err = fmt.Errorf("get execution report order: %w", err)
 			return nil, state.err
 		}
-		if err := domain.RequireOrderModifiable(detail.Order.Status, in.Force); err != nil {
+		order := detail.Order
+		if order.Account != account {
+			state.err = fmt.Errorf("order %q account changed from %q to %q", in.Order, account, order.Account)
+			return nil, state.err
+		}
+		if err := domain.RequireOrderModifiable(order.Status, in.Force); err != nil {
 			state.err = err
 			return nil, err
 		}
 		state.forcedTerminalBypass = in.Force &&
-			domain.OrderStatusTerminal(detail.Order.Status)
-		state.order = detail.Order
+			domain.OrderStatusTerminal(order.Status)
+		state.order = order
 		state.in = in
-		state.in.Account = detail.Order.Account
-		state.in.BaseAsset = detail.Order.BaseAsset
-		state.in.QuoteAsset = detail.Order.QuoteAsset
-		state.in.Side = detail.Order.Side
-		if err := validateReportOrder(detail.Order, state.in.FillQuantity, false); err != nil {
+		state.in.Account = order.Account
+		state.in.BaseAsset = order.BaseAsset
+		state.in.QuoteAsset = order.QuoteAsset
+		state.in.Side = order.Side
+		if err := validateReportOrder(order, state.in.FillQuantity, false); err != nil {
 			state.err = err
 			return nil, err
 		}
@@ -325,7 +355,7 @@ func (n *localNode) applyExecutionReport(
 			return nil, state.err
 		}
 		if len(state.in.Lock) == 0 {
-			state.in.Lock = detail.Order.Lock
+			state.in.Lock = order.Lock
 		}
 		return state, nil
 	}
@@ -526,16 +556,11 @@ func (n *localNode) recordWorkflowExecutionReport(
 	attest store.EventAttestor,
 	request *domain.ExecutionReportRequest,
 ) (engine.ExecutionReportResult, error) {
-	routeDetail, err := n.realm.GetOrder(ctx, in.Order)
+	route, err := n.routeOrder(ctx, in.Order, domain.AttestationRequestExecutionReport, caller)
 	if err != nil {
 		return engine.ExecutionReportResult{}, fmt.Errorf("get execution report order: %w", err)
 	}
-	if n.orderAuthorizer != nil {
-		if err := n.authorizeOrder(ctx, domain.AttestationRequestExecutionReport, recordedOrderMode(routeDetail), routeDetail.Order, caller); err != nil {
-			return engine.ExecutionReportResult{}, err
-		}
-	}
-	account := routeDetail.Order.Account
+	account := route.Account
 	if err := n.ensureAccountAndAssetsRegisteredExclusive(
 		ctx, account, domain.MissingAccountCreate,
 		"workflow execution report", caller,
@@ -565,17 +590,21 @@ func (n *localNode) recordWorkflowExecutionReport(
 				return nil, err
 			}
 		}
-		detail, err := n.realm.GetOrder(ctx, in.Order)
+		order, err := n.realm.GetOrderState(ctx, in.Order)
 		if err != nil {
 			state.err = fmt.Errorf("get execution report order: %w", err)
 			return nil, state.err
 		}
-		if err := domain.RequireOrderModifiable(detail.Order.Status, in.Force); err != nil {
+		if order.Account != account {
+			state.err = fmt.Errorf("order %q account changed from %q to %q", in.Order, account, order.Account)
+			return nil, state.err
+		}
+		if err := domain.RequireOrderModifiable(order.Status, in.Force); err != nil {
 			state.err = err
 			return nil, err
 		}
 		state.forcedTerminalBypass = in.Force &&
-			domain.OrderStatusTerminal(detail.Order.Status)
+			domain.OrderStatusTerminal(order.Status)
 		status := in.OrderStatus
 		eventType, ok := domain.ExecutionReportStatusChangeEvent(status)
 		if !ok {
@@ -586,16 +615,16 @@ func (n *localNode) recordWorkflowExecutionReport(
 			)
 			return nil, state.err
 		}
-		state.in.Account = detail.Order.Account
-		state.in.BaseAsset = detail.Order.BaseAsset
-		state.in.QuoteAsset = detail.Order.QuoteAsset
+		state.in.Account = order.Account
+		state.in.BaseAsset = order.BaseAsset
+		state.in.QuoteAsset = order.QuoteAsset
 		state.settlement = domain.OrderSettlement{
 			Account:     state.in.Account,
 			Order:       state.in.Order,
 			ReportID:    &state.in.ExternalID,
 			OrderStatus: status,
 			Leaves:      state.in.LeavesQuantity,
-			AllowedFrom: []domain.OrderStatus{detail.Order.Status},
+			AllowedFrom: []domain.OrderStatus{order.Status},
 			Events: []domain.OrderEvent{{
 				Order:     state.in.Order,
 				Type:      eventType,
@@ -705,8 +734,23 @@ func (n *localNode) PersistEventAttestation(
 	return nil
 }
 
-// GetOrder returns the order with its 1:1 signed approval, events and trades,
-// addressed by the order's opaque external id.
+// ReadOrderState reads just the persisted order fields used for routing and
+// access checks. Only the local host owns the journal. Remote nodes and
+// wrappers must serve the read through their own GetOrder protocol so their
+// access checks apply. Neither path retries a failed read.
+func ReadOrderState(ctx context.Context, n Node, id domain.ExternalID) (domain.Order, error) {
+	if local, ok := n.(*localNode); ok {
+		return local.realm.GetOrderState(ctx, id)
+	}
+	detail, err := n.GetOrder(ctx, id)
+	if err != nil {
+		return domain.Order{}, err
+	}
+	detail.Order.CommissionSubtotals = nil
+	return detail.Order, nil
+}
+
+// GetOrder returns the order with its events, attestations and trades.
 func (n *localNode) GetOrder(
 	ctx context.Context, order domain.ExternalID,
 ) (domain.OrderDetail, error) {

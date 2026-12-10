@@ -111,7 +111,7 @@ func (s *Service) ApplyExecutionReport(
 		return engine.ExecutionReportResult{}, Attestation{}, err
 	}
 	n := s.node
-	stored, err := n.GetOrder(ctx, in.Order)
+	stored, err := node.ReadOrderState(ctx, n, in.Order)
 	if err != nil {
 		return engine.ExecutionReportResult{}, Attestation{}, err
 	}
@@ -119,19 +119,19 @@ func (s *Service) ApplyExecutionReport(
 	if err != nil {
 		return engine.ExecutionReportResult{}, Attestation{}, err
 	}
-	if err := s.scope.Visible(caller, stored.Order.Account); err != nil {
+	if err := s.scope.Visible(caller, stored.Account); err != nil {
 		return engine.ExecutionReportResult{}, Attestation{}, err
 	}
 	if in.Force {
 		if err := s.authorizeForce(ctx, caller, ForceExecutionReport,
-			store.AuditEntry{Action: domain.AuditActionExecutionReport, Account: stored.Order.Account},
+			store.AuditEntry{Action: domain.AuditActionExecutionReport, Account: stored.Account},
 			domain.AuditDetailExecutionReportForceRefused,
-			domain.AuditDetailParams{"order": string(in.Order), "account": string(stored.Order.Account)},
+			domain.AuditDetailParams{"order": string(in.Order), "account": string(stored.Account)},
 		); err != nil {
 			return engine.ExecutionReportResult{}, Attestation{}, err
 		}
 	}
-	if !isDropCopyOrder(stored.Order) {
+	if !isDropCopyOrder(stored) {
 		if _, err := s.signerOrErr(); err != nil {
 			return engine.ExecutionReportResult{}, Attestation{}, err
 		}
@@ -140,7 +140,7 @@ func (s *Service) ApplyExecutionReport(
 	if err != nil {
 		return engine.ExecutionReportResult{}, Attestation{}, err
 	}
-	if isDropCopyOrder(stored.Order) {
+	if isDropCopyOrder(stored) {
 		return outcome.ExecutionReportResult, Attestation{}, nil
 	}
 	att := attestationReceipt(outcome.AttestedEvent)

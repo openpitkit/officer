@@ -27,6 +27,14 @@ import (
 	"go.openpit.dev/officer/framework/store"
 )
 
+type reportProjectionRealm struct {
+	store.RealmStore
+}
+
+func (reportProjectionRealm) GetOrder(context.Context, domain.ExternalID) (domain.OrderDetail, error) {
+	return domain.OrderDetail{}, errors.New("execution report read the full history")
+}
+
 func TestNodeOrderCommandAttestations(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"hold", "immediate", "confirm", "cancel", "report"} {
@@ -40,6 +48,10 @@ func TestNodeOrderCommandAttestations(t *testing.T) {
 				cause := errors.New("signing unavailable")
 				active := false
 				factory := func(_ context.Context, _ Node, op OrderOperation) (OrderAttestor, error) {
+					if op.RequestType == domain.AttestationRequestExecutionReport &&
+						(op.Recorded != nil || op.ReportOrder == nil || op.ReportOrder.ExternalID != op.Order || op.Mode != domain.SubmitModeHold) {
+						t.Errorf("report lacks the stored order or its original submit mode")
+					}
 					return func(order domain.Order, _ OrderDecision) store.EventAttestor {
 						return func(_ context.Context, event domain.OrderEvent) (domain.EventAttestation, bool, error) {
 							if order.ExternalID.IsZero() || event.Order != order.ExternalID || event.ExternalID.IsZero() {
@@ -48,7 +60,7 @@ func TestNodeOrderCommandAttestations(t *testing.T) {
 							if active && fail {
 								return domain.EventAttestation{}, false, cause
 							}
-							return domain.EventAttestation{RequestType: op.RequestType, SignedEnvelope: "proof/" + event.ExternalID.String()}, true, nil
+							return domain.EventAttestation{RequestType: op.RequestType, Mode: op.Mode, SignedEnvelope: "proof/" + event.ExternalID.String()}, true, nil
 						}
 					}, nil
 				}
@@ -94,7 +106,22 @@ func TestNodeOrderCommandAttestations(t *testing.T) {
 					received = v.AttestedEvent
 				case "report":
 					var v ExecutionReportOutcome
+					realm := n.realm
+					n.realm = reportProjectionRealm{realm}
+					authorized := false
+					n.orderAuthorizer = func(_ context.Context, request domain.AttestationRequestType, mode string,
+						_ domain.EngineAccountID, current domain.Order, _ domain.Caller) error {
+						if mode != domain.SubmitModeHold || current.ExternalID != order.ExternalID || request != domain.AttestationRequestExecutionReport {
+							return domain.ErrForbidden
+						}
+						authorized = true
+						return nil
+					}
 					v, err = n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{Order: order.ExternalID, OrderStatus: domain.OrderStatusAccepted}, testCaller)
+					n.realm = realm
+					if !authorized {
+						t.Fatal("report skipped order authorization")
+					}
 					received = v.AttestedEvent
 				}
 				after, readErr := n.realm.GetOrder(ctx, order.ExternalID)

@@ -33,6 +33,46 @@ import (
 	"go.openpit.dev/officer/framework/store"
 )
 
+type failingOrderStateRealm struct {
+	store.RealmStore
+	err error
+}
+
+func (r failingOrderStateRealm) GetOrderState(context.Context, domain.ExternalID) (domain.Order, error) {
+	return domain.Order{}, r.err
+}
+
+func TestRouteOrderPropagatesProjectionFailure(t *testing.T) {
+	n, realm := newTestNode(t, newFakeEngine())
+	failure := errors.New("state read failed")
+	n.realm = failingOrderStateRealm{RealmStore: realm, err: failure}
+	if _, err := ReadOrderState(t.Context(), n, "AAAAAAAAAAAAAAAAAAAAAA"); !errors.Is(err, failure) {
+		t.Fatalf("local read = %v, want state read failure", err)
+	}
+	_, err := n.routeOrder(t.Context(), "AAAAAAAAAAAAAAAAAAAAAA", domain.AttestationRequestExecutionReport, domain.Caller{})
+	if !errors.Is(err, failure) {
+		t.Fatalf("route error = %v, want state read failure", err)
+	}
+}
+
+type scopedOrderNode struct {
+	Node
+	err error
+}
+
+func (n scopedOrderNode) GetOrder(context.Context, domain.ExternalID) (domain.OrderDetail, error) {
+	return domain.OrderDetail{}, n.err
+}
+
+func TestReadOrderStateHonorsWrapperScope(t *testing.T) {
+	n, realm := newTestNode(t, newFakeEngine())
+	order := testOrder(t, realm, "acc-1")
+	wrapped := scopedOrderNode{Node: n, err: domain.ErrForbidden}
+	if _, err := ReadOrderState(t.Context(), wrapped, order.ExternalID); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("read through restricted node = %v, want forbidden", err)
+	}
+}
+
 type venueLinkedRealm struct {
 	store.RealmStore
 	link domain.VenueOrder
@@ -2499,6 +2539,14 @@ func TestCorruptReportOrderStopsBeforeSettlement(t *testing.T) {
 type corruptReportRealm struct {
 	store.RealmStore
 	change func(*domain.Order)
+}
+
+func (r *corruptReportRealm) GetOrderState(ctx context.Context, id domain.ExternalID) (domain.Order, error) {
+	order, err := r.RealmStore.GetOrderState(ctx, id)
+	if err == nil {
+		r.change(&order)
+	}
+	return order, err
 }
 
 func (r *corruptReportRealm) GetOrder(ctx context.Context, id domain.ExternalID) (domain.OrderDetail, error) {

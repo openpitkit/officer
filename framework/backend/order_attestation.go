@@ -39,14 +39,21 @@ func NewOrderAttestor(signer fwsigning.Service) node.OrderAttestorFactory {
 		}
 		mode := op.Mode
 		var approvalRef string
-		if op.RequestType != domain.AttestationRequestSubmit {
+		if op.RequestType == domain.AttestationRequestExecutionReport {
+			if op.ReportOrder == nil || op.ReportOrder.ExternalID != op.Order {
+				return nil, fmt.Errorf("attestation missing the report order: %w", domain.ErrInvalid)
+			}
+			if op.ReportOrder.DropCopy {
+				return nil, nil
+			}
+			if err := validateSubmitMode(mode); err != nil {
+				return nil, err
+			}
+		} else if op.RequestType != domain.AttestationRequestSubmit {
 			if op.Recorded == nil || op.Recorded.Order.ExternalID != op.Order {
 				return nil, fmt.Errorf("attestation missing the recorded order: %w", domain.ErrInvalid)
 			}
 			detail := *op.Recorded
-			if detail.Order.DropCopy && op.RequestType == domain.AttestationRequestExecutionReport {
-				return nil, nil
-			}
 			mode, err = recordedSubmitMode(detail)
 			if err != nil {
 				return nil, err
@@ -63,7 +70,6 @@ func NewOrderAttestor(signer fwsigning.Service) node.OrderAttestorFactory {
 					return nil, fmt.Errorf("MCP caller cannot decide an order review: %w", domain.ErrForbidden)
 				}
 				bound, err = s.verifyWaitingReview(ctx, detail, string(op.RequestType))
-			case domain.AttestationRequestExecutionReport:
 			default:
 				return nil, fmt.Errorf("unknown attested operation %q: %w", op.RequestType, domain.ErrInvalid)
 			}

@@ -1397,6 +1397,17 @@ type TradingJournal interface {
 		ctx context.Context, eventID domain.ExternalID, att domain.EventAttestation,
 	) error
 
+	// GetOrderState reads the persisted order without loading its events,
+	// trades or derived commission subtotals. Routing and settlement use
+	// this bounded read. A missing order returns domain.ErrNotFound.
+	GetOrderState(ctx context.Context, id domain.ExternalID) (domain.Order, error)
+
+	// GetOrderWithSubmitMode reads the same state and the mode of the first
+	// submit attestation in journal order, in one snapshot. An empty mode
+	// means the order has no submit attestation. Do not infer it from status
+	// or a later report. A missing order returns domain.ErrNotFound.
+	GetOrderWithSubmitMode(ctx context.Context, id domain.ExternalID) (domain.Order, string, error)
+
 	// GetOrder returns the order with its events (each carrying its 1:1
 	// attestation when present) and trades. Returns domain.ErrNotFound when
 	// absent.

@@ -404,6 +404,65 @@ func putEventAttestationTx(
 	return nil
 }
 
+// GetOrderState reads just the persisted order, independent of fill count.
+func (r *realmStore) GetOrderState(ctx context.Context, id domain.ExternalID) (domain.Order, error) {
+	db, err := r.db()
+	if err != nil {
+		return domain.Order{}, err
+	}
+	return r.readOrderState(ctx, db, id)
+}
+
+// GetOrderWithSubmitMode reads only the order and the original submission
+// mode. Execution reports need neither trade totals nor past envelopes.
+func (r *realmStore) GetOrderWithSubmitMode(
+	ctx context.Context, id domain.ExternalID,
+) (order domain.Order, mode string, err error) {
+	tx, err := r.beginReadTx(ctx, "order with submit mode")
+	if err != nil {
+		return domain.Order{}, "", err
+	}
+	defer rollbackTransaction(ctx, &err, tx)
+	order, err = r.readOrderState(ctx, tx, id)
+	if err != nil {
+		return domain.Order{}, "", err
+	}
+	if !order.DropCopy {
+		err = tx.QueryRowContext(ctx, `SELECT m.code
+		FROM order_event e
+		JOIN event_attestation a ON a.event_id = e.id
+		JOIN attestation_mode m ON m.id = a.mode_id
+		WHERE e.order_id = (SELECT id FROM order_record WHERE external_id = ?)
+		  AND a.request_type_id = (SELECT id FROM attestation_request_type WHERE code = ?)
+		ORDER BY e.at, e.id LIMIT 1`, id.Bytes(), domain.AttestationRequestSubmit).Scan(&mode)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return domain.Order{}, "", fmt.Errorf("store: read submit mode: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.Order{}, "", fmt.Errorf("store: finish submit mode read: %w", err)
+	}
+	return order, mode, nil
+}
+
+func (r *realmStore) readOrderState(
+	ctx context.Context, q sqlQueryer, id domain.ExternalID,
+) (domain.Order, error) {
+	dictionaries, err := r.dictionaries()
+	if err != nil {
+		return domain.Order{}, err
+	}
+	row := q.QueryRowContext(ctx, orderSelect+` WHERE o.external_id = ?`, id.Bytes())
+	o, err := scanOrderRow(dictionaries, row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Order{}, fmt.Errorf("order %q: %w", id.String(), domain.ErrNotFound)
+	}
+	if err != nil {
+		return domain.Order{}, fmt.Errorf("store: get order: %w", err)
+	}
+	return o, nil
+}
+
 // GetOrder returns the order addressed by external id together with its events
 // (each carrying its 1:1 signed attestation when one was issued) and trades.
 // The order row, review, events and trades are read in one read-only
@@ -423,17 +482,9 @@ func (r *realmStore) GetOrder(
 		return domain.OrderDetail{}, err
 	}
 	defer rollbackTransaction(ctx, &err, tx)
-	dictionaries, err := r.dictionaries()
+	o, err := r.readOrderState(ctx, tx, id)
 	if err != nil {
 		return domain.OrderDetail{}, err
-	}
-	row := tx.QueryRowContext(ctx, orderSelect+` WHERE o.external_id = ?`, id.Bytes())
-	o, err := scanOrderRow(dictionaries, row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return domain.OrderDetail{}, fmt.Errorf("order %q: %w", id.String(), domain.ErrNotFound)
-	}
-	if err != nil {
-		return domain.OrderDetail{}, fmt.Errorf("store: get order: %w", err)
 	}
 	review, err := getOrderReview(ctx, tx, id)
 	if err != nil {

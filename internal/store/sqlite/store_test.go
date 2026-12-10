@@ -183,7 +183,7 @@ func migratedDatabaseBytes() ([]byte, error) {
 // with its default realm handle. Without options the file starts as a copy of
 // the once-migrated database; options steer migration itself (the master key's
 // state machine, the pre-migration copy), so with them it migrates from scratch.
-func newTestStore(t *testing.T, opts ...Option) (fwstore.Store, fwstore.RealmStore) {
+func newTestStore(t testing.TB, opts ...Option) (fwstore.Store, fwstore.RealmStore) {
 	t.Helper()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "officer.db")

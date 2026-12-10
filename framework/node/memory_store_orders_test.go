@@ -131,14 +131,50 @@ func (r *memoryRealm) PutEventAttestation(
 	return nil
 }
 
+func (r *memoryRealm) GetOrderState(_ context.Context, id domain.ExternalID) (domain.Order, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.orderByID(id)
+}
+
+func (r *memoryRealm) GetOrderWithSubmitMode(_ context.Context, id domain.ExternalID) (domain.Order, string, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	order, err := r.orderByID(id)
+	if err != nil {
+		return domain.Order{}, "", err
+	}
+	if order.DropCopy {
+		return order, "", nil
+	}
+	for _, event := range r.events {
+		if event.Order == id {
+			att, ok := r.attestations[event.ExternalID]
+			if ok && att.RequestType == domain.AttestationRequestSubmit {
+				return order, att.Mode, nil
+			}
+		}
+	}
+	return order, "", nil
+}
+
+// The caller holds r.mu for the whole read.
+func (r *memoryRealm) orderByID(id domain.ExternalID) (domain.Order, error) {
+	order, ok := r.orders[id]
+	if !ok {
+		return domain.Order{}, domain.ErrNotFound
+	}
+	return order, nil
+}
+
 func (r *memoryRealm) GetOrder(
 	_ context.Context, id domain.ExternalID,
 ) (domain.OrderDetail, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	order, ok := r.orders[id]
-	if !ok {
-		return domain.OrderDetail{}, domain.ErrNotFound
+	order, err := r.orderByID(id)
+	if err != nil {
+		return domain.OrderDetail{}, err
 	}
 	detail := domain.OrderDetail{Order: order}
 	if review, ok := r.orderReviews[id]; ok {

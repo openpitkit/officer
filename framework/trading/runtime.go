@@ -72,6 +72,7 @@ type Store interface {
 	DeleteVenueOrder(context.Context, domain.ExternalID) error
 	FindVenueOrderByClientID(context.Context, domain.ExternalID, string) (domain.VenueOrder, bool, error)
 	ListOpenVenueOrders(context.Context, domain.ExternalID) ([]domain.VenueOrder, error)
+	GetOrderState(context.Context, domain.ExternalID) (domain.Order, error)
 	GetOrder(context.Context, domain.ExternalID) (domain.OrderDetail, error)
 	ExecutionReportExists(context.Context, domain.ExternalID) (bool, error)
 	ListAdjustmentRows(context.Context, store.AdjustmentListFilter) (store.AdjustmentListPage, error)
@@ -686,18 +687,18 @@ func (w *worker) send(id domain.ExternalID, dest domain.TradingDestination) (lin
 	}()
 	// Only Stop cancels the worker. Accepted tasks do not use the caller ctx.
 	ctx := context.WithoutCancel(w.r.ctx)
-	detail, err := w.r.store.GetOrder(ctx, id)
+	order, err := w.r.store.GetOrderState(ctx, id)
 	if err != nil {
 		return domain.VenueOrder{}, err
 	}
-	mapped, err := w.checkDestination(w.r.ctx, detail.Order, dest)
+	mapped, err := w.checkDestination(w.r.ctx, order, dest)
 	if err != nil {
 		if runErr := w.r.ctx.Err(); runErr != nil && errors.Is(err, runErr) {
 			return domain.VenueOrder{}, fmt.Errorf("trading: runtime stopped: %w: %w", err, domain.ErrConflict)
 		}
 		return domain.VenueOrder{}, err
 	}
-	detail, err = w.r.store.GetOrder(ctx, id)
+	detail, err := w.r.store.GetOrder(ctx, id)
 	if err != nil {
 		return domain.VenueOrder{}, err
 	}
@@ -784,16 +785,20 @@ func (w *worker) cancelOrder(link domain.VenueOrder) error {
 	return w.releaseOrder(link)
 }
 
+type orderReleaser interface {
+	ReleaseOrder(string)
+}
+
 func (w *worker) releaseOrder(link domain.VenueOrder) error {
-	releaser, ok := w.connector.(interface{ ReleaseOrder(string) })
+	releaser, ok := w.connector.(orderReleaser)
 	if !ok {
 		return nil
 	}
-	detail, err := w.r.store.GetOrder(context.WithoutCancel(w.r.ctx), link.Order)
+	order, err := w.r.store.GetOrderState(context.WithoutCancel(w.r.ctx), link.Order)
 	if err != nil {
 		return err
 	}
-	if !domain.OrderStatusTerminal(detail.Order.Status) {
+	if !domain.OrderStatusTerminal(order.Status) {
 		return fmt.Errorf("trading: terminal order could not be confirmed: %w", domain.ErrUpstream)
 	}
 	releaser.ReleaseOrder(link.ClientOrderID)

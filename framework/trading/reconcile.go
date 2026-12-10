@@ -147,9 +147,6 @@ func (w *worker) applyFill(link domain.VenueOrder, order domain.Order, fill Fill
 	if err != nil && !errors.Is(err, domain.ErrAlreadyExists) {
 		return err
 	}
-	if fill.Final {
-		return w.releaseOrder(link)
-	}
 	return nil
 }
 
@@ -215,7 +212,13 @@ func (w *worker) handleFill(link domain.VenueOrder, fill Fill) error {
 		w.trackReconcile(link)
 		return nil
 	}
-	return w.applyFill(link, detail.Order, fill)
+	if err := w.applyFill(link, detail.Order, fill); err != nil {
+		return err
+	}
+	if fill.Final {
+		return w.releaseOrder(link)
+	}
+	return nil
 }
 
 func (w *worker) reconcileAll() {
@@ -292,6 +295,13 @@ func validateSnapshot(snapshot Snapshot) (decimal.Decimal, error) {
 	return filled, nil
 }
 
+// releaseConfirmedOrder uses the terminal status already read by reconcile.
+func (w *worker) releaseConfirmedOrder(link domain.VenueOrder) {
+	if releaser, ok := w.connector.(orderReleaser); ok {
+		releaser.ReleaseOrder(link.ClientOrderID)
+	}
+}
+
 func (w *worker) reconcile(link domain.VenueOrder) error {
 	ctx := w.r.ctx
 	detail, err := w.r.store.GetOrder(ctx, link.Order)
@@ -312,7 +322,8 @@ func (w *worker) reconcile(link domain.VenueOrder) error {
 		return w.cancelOrder(link)
 	}
 	if domain.OrderStatusTerminal(detail.Order.Status) {
-		return w.releaseOrder(link)
+		w.releaseConfirmedOrder(link)
+		return nil
 	}
 	instrument, mapped, err := w.r.store.FindTradingInstrument(ctx, w.connection.ExternalID,
 		detail.Order.BaseAsset, detail.Order.QuoteAsset)
@@ -395,14 +406,15 @@ func (w *worker) reconcile(link domain.VenueOrder) error {
 	case VenueStatusCancelled:
 		return w.cancelOrder(link)
 	case VenueStatusFilled:
-		detail, err = w.r.store.GetOrder(ctx, link.Order)
+		order, err := w.r.store.GetOrderState(ctx, link.Order)
 		if err != nil {
 			return err
 		}
-		if !domain.OrderStatusTerminal(detail.Order.Status) {
+		if !domain.OrderStatusTerminal(order.Status) {
 			return fmt.Errorf("trading: venue filled but Officer order is still open: %w", domain.ErrUpstream)
 		}
-		return w.releaseOrder(link)
+		w.releaseConfirmedOrder(link)
+		return nil
 	case VenueStatusReplaced:
 		w.log(slog.LevelError, link.ClientOrderID,
 			"venue replaced order; Officer does not follow replacements; operator attention required",

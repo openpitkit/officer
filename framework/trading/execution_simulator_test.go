@@ -109,20 +109,33 @@ func TestLostBookCancelsRemainder(t *testing.T) {
 
 type terminalReadStore struct {
 	trading.Store
-	fail atomic.Bool
+	fail        atomic.Bool
+	failHistory atomic.Bool
 }
 
 func (s *terminalReadStore) GetOrder(ctx context.Context, id domain.ExternalID) (domain.OrderDetail, error) {
 	detail, err := s.Store.GetOrder(ctx, id)
-	if err == nil && domain.OrderStatusTerminal(detail.Order.Status) && s.fail.Load() {
-		return domain.OrderDetail{}, errors.New("terminal confirmation read failed")
+	if err == nil && domain.OrderStatusTerminal(detail.Order.Status) && s.failHistory.Load() {
+		return domain.OrderDetail{}, errors.New("terminal trade history read failed")
 	}
 	return detail, err
 }
 
+func (s *terminalReadStore) GetOrderState(ctx context.Context, id domain.ExternalID) (domain.Order, error) {
+	order, err := s.Store.GetOrderState(ctx, id)
+	if err == nil && domain.OrderStatusTerminal(order.Status) && s.fail.Load() {
+		return domain.Order{}, errors.New("terminal confirmation read failed")
+	}
+	return order, err
+}
+
 func TestTestBookReleaseAfterConfirmedTerminal(t *testing.T) {
 	for _, terminal := range []string{"fill", "cancel"} {
-		for _, failure := range []string{"none", "sink", "read", "already exists"} {
+		failures := []string{"none", "sink", "read", "already exists"}
+		if terminal == "fill" {
+			failures = append(failures, "history")
+		}
+		for _, failure := range failures {
 			t.Run(terminal+"/"+failure, func(t *testing.T) {
 				f := newFixture(t, true)
 				st := &terminalReadStore{Store: f.st}
@@ -156,6 +169,7 @@ func TestTestBookReleaseAfterConfirmedTerminal(t *testing.T) {
 				}
 				failSink.Store(failure == "sink")
 				st.fail.Store(failure == "read")
+				st.failHistory.Store(failure == "history")
 				f.orderEvent(link)
 				f.flush()
 				hasEntry := func() bool {
@@ -164,7 +178,7 @@ func TestTestBookReleaseAfterConfirmedTerminal(t *testing.T) {
 					_, ok := f.venue.snapshots[link.ClientOrderID]
 					return ok
 				}
-				if failure == "sink" || failure == "read" {
+				if failure == "sink" || failure == "read" || failure == "history" {
 					if !hasEntry() {
 						t.Fatal("book released before sink/terminal confirmation succeeded")
 					}
@@ -173,6 +187,7 @@ func TestTestBookReleaseAfterConfirmedTerminal(t *testing.T) {
 					}
 					failSink.Store(false)
 					st.fail.Store(false)
+					st.failHistory.Store(false)
 					f.orderEvent(link)
 					f.flush()
 				}

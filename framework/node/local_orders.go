@@ -1378,14 +1378,9 @@ func (n *localNode) confirmOrder(
 	attest store.EventAttestor,
 	recorded **domain.OrderEvent,
 ) (domain.Order, error) {
-	routeDetail, err := n.realm.GetOrder(ctx, order)
+	route, err := n.routeOrder(ctx, order, domain.AttestationRequestConfirm, caller)
 	if err != nil {
 		return domain.Order{}, fmt.Errorf("get order: %w", err)
-	}
-	if n.orderAuthorizer != nil {
-		if err := n.authorizeOrder(ctx, domain.AttestationRequestConfirm, recordedOrderMode(routeDetail), routeDetail.Order, caller); err != nil {
-			return domain.Order{}, err
-		}
 	}
 	eng, done, err := n.beginLane()
 	if err != nil {
@@ -1399,16 +1394,16 @@ func (n *localNode) confirmOrder(
 		confirmed domain.Order
 		err       error
 	}
-	account, found, err := n.realm.GetAccount(ctx, routeDetail.Order.Account)
+	account, found, err := n.realm.GetAccount(ctx, route.Account)
 	if err != nil {
 		return domain.Order{}, fmt.Errorf("read account for confirmation: %w", err)
 	}
 	if !found {
 		return domain.Order{}, fmt.Errorf(
-			"account %q: %w", routeDetail.Order.Account, domain.ErrNotFound,
+			"account %q: %w", route.Account, domain.ErrNotFound,
 		)
 	}
-	source, err := eng.AccountID(routeDetail.Order.Account)
+	source, err := eng.AccountID(route.Account)
 	if err != nil {
 		return domain.Order{}, err
 	}
@@ -1472,11 +1467,7 @@ func (n *localNode) confirmOrder(
 			state.err = err
 			return err
 		}
-		events, err := n.realm.ListOrderEvents(state.ctx, order)
-		if err != nil {
-			state.err = fmt.Errorf("list order events: %w", err)
-			return state.err
-		}
+		events := detail.Events
 		if err := requireNoExecutionReportActivity(order, events); err != nil {
 			state.err = err
 			return err
@@ -1564,37 +1555,35 @@ func (n *localNode) cancelOrder(
 	attest store.EventAttestor,
 ) (domain.Order, engine.ExecutionReportResult, error) {
 	ctx = context.WithoutCancel(ctx)
-	routeDetail, err := n.realm.GetOrder(ctx, order)
+	route, err := n.routeOrder(ctx, order, domain.AttestationRequestCancel, caller)
 	if err != nil {
 		return domain.Order{}, engine.ExecutionReportResult{}, fmt.Errorf(
 			"get order: %w", err,
 		)
-	}
-	if n.orderAuthorizer != nil {
-		if err := n.authorizeOrder(ctx, domain.AttestationRequestCancel, recordedOrderMode(routeDetail), routeDetail.Order, caller); err != nil {
-			return domain.Order{}, engine.ExecutionReportResult{}, err
-		}
 	}
 	eng, done, err := n.beginLane()
 	if err != nil {
 		return domain.Order{}, engine.ExecutionReportResult{}, err
 	}
 	defer done()
-	source, err := eng.AccountID(routeDetail.Order.Account)
+	source, err := eng.AccountID(route.Account)
 	if err != nil {
 		return domain.Order{}, engine.ExecutionReportResult{}, err
 	}
 	operation := cancelReportOperation{
 		name: "cancellation",
 		prepare: func() (domain.Order, error) {
-			detail, err := n.realm.GetOrder(ctx, order)
+			current, err := n.realm.GetOrderState(ctx, order)
 			if err != nil {
 				return domain.Order{}, fmt.Errorf("get order: %w", err)
 			}
-			if err := domain.RequireOrderModifiable(detail.Order.Status, false); err != nil {
+			if current.Account != route.Account {
+				return domain.Order{}, fmt.Errorf("order %q account changed from %q to %q", order, route.Account, current.Account)
+			}
+			if err := domain.RequireOrderModifiable(current.Status, false); err != nil {
 				return domain.Order{}, err
 			}
-			return detail.Order, nil
+			return current, nil
 		},
 		audit: func(state *executionReportChainState) store.AuditEntry {
 			return store.AuditEntry{
@@ -1607,7 +1596,7 @@ func (n *localNode) cancelOrder(
 			}
 		},
 	}
-	return n.cancelOrderReport(ctx, eng, source, routeDetail.Order.Account,
+	return n.cancelOrderReport(ctx, eng, source, route.Account,
 		order, leavesQuantity, caller, attest, operation)
 }
 

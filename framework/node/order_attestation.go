@@ -35,7 +35,10 @@ type OrderOperation struct {
 	Reason       string
 	ReportStatus domain.OrderStatus
 	Force        bool
-	Recorded     *domain.OrderDetail
+	// Reports carry the current order row and the original submit Mode.
+	// Shortcuts and review decisions need the full Recorded history.
+	ReportOrder *domain.Order
+	Recorded    *domain.OrderDetail
 }
 
 // OrderDecision carries the result used to serialize the recorded events.
@@ -135,41 +138,47 @@ func (n *localNode) recordedOperation(ctx context.Context, op OrderOperation, re
 	if n.orderAttestor.Load() == nil {
 		return domain.Order{}, nil, nil
 	}
-	detail, err := n.realm.GetOrder(ctx, op.Order)
-	if err != nil {
-		return domain.Order{}, nil, err
-	}
+	var order domain.Order
 	if op.RequestType == domain.AttestationRequestExecutionReport {
-		if err := domain.RequireOrderModifiable(detail.Order.Status, op.Force); err != nil {
+		state, mode, err := n.realm.GetOrderWithSubmitMode(ctx, op.Order)
+		if err != nil {
 			return domain.Order{}, nil, err
 		}
+		if err := domain.RequireOrderModifiable(state.Status, op.Force); err != nil {
+			return domain.Order{}, nil, err
+		}
+		order, op.Mode, op.ReportOrder = state, mode, &state
+	} else {
+		detail, err := n.realm.GetOrder(ctx, op.Order)
+		if err != nil {
+			return domain.Order{}, nil, err
+		}
+		order, op.Mode, op.Recorded = detail.Order, recordedOrderMode(detail), &detail
 	}
-	op.Recorded = &detail
 	factory, err := n.prepareAttestation(ctx, op)
 	if err != nil || factory == nil {
-		return detail.Order, nil, err
+		return order, nil, err
 	}
 	if n.orderAuthorizer != nil {
-		account, err := readOrderAccount(ctx, n.realm, detail.Order.Account)
+		account, err := readOrderAccount(ctx, n.realm, order.Account)
 		if err != nil {
 			return domain.Order{}, nil, err
 		}
 		sign := factory
-		mode := recordedOrderMode(detail)
 		factory = func(order domain.Order, decision OrderDecision) store.EventAttestor {
 			attest := sign(order, decision)
 			if attest == nil {
 				return nil
 			}
 			return func(ctx context.Context, event domain.OrderEvent) (domain.EventAttestation, bool, error) {
-				if err := n.orderAuthorizer(ctx, op.RequestType, mode, account.EngineAccountID, order, op.Caller); err != nil {
+				if err := n.orderAuthorizer(ctx, op.RequestType, op.Mode, account.EngineAccountID, order, op.Caller); err != nil {
 					return domain.EventAttestation{}, false, err
 				}
 				return attest(ctx, event)
 			}
 		}
 	}
-	return detail.Order, factory.captureEvent(op.RequestType, recorded), nil
+	return order, factory.captureEvent(op.RequestType, recorded), nil
 }
 
 func (n *localNode) storedAttestor(ctx context.Context, op OrderOperation, recorded **domain.OrderEvent) (store.EventAttestor, error) {

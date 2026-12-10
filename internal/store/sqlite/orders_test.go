@@ -29,6 +29,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -46,7 +47,7 @@ import (
 // read those two tables directly with SQL through the shared connection (see
 // seedBalance/getBalanceRow/seedSigningKey) rather than through those groups'
 // public methods, which keeps the orders-group coverage self-contained.
-func seedOrderFixtures(t *testing.T) (context.Context, fwstore.RealmStore) {
+func seedOrderFixtures(t testing.TB) (context.Context, fwstore.RealmStore) {
 	t.Helper()
 	ctx := context.Background()
 	_, rs := newTestStore(t)
@@ -171,6 +172,109 @@ func sampleOrder() domain.Order {
 		Status:           domain.OrderStatusSubmitted,
 		DropCopy:         true,
 		Lock:             []byte{0x00, 0x01, 0x02, 0xff, 0x10},
+	}
+}
+
+func TestOrderStateMatchesDetailAcrossSettlement(t *testing.T) {
+	t.Parallel()
+	_, rs := seedOrderFixtures(t)
+	ctx := t.Context()
+	created, settlement := seedSubmittedOrderWithFill(t, rs)
+	missing, err := domain.NewExternalID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rs.GetOrderState(ctx, missing); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("missing order: %v", err)
+	}
+	if _, _, err := rs.GetOrderWithSubmitMode(ctx, missing); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("missing order with mode: %v", err)
+	}
+	check := func() {
+		t.Helper()
+		detail, err := rs.GetOrder(ctx, created.ExternalID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		state, err := rs.GetOrderState(ctx, created.ExternalID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		projected, mode, err := rs.GetOrderWithSubmitMode(ctx, created.ExternalID)
+		if err != nil || mode != "" || !reflect.DeepEqual(projected, state) {
+			t.Fatalf("order without a submit attestation: %+v %q %v", projected, mode, err)
+		}
+		detail.Order.CommissionSubtotals = nil
+		if !reflect.DeepEqual(state, detail.Order) {
+			t.Fatalf("order state = %+v, want %+v", state, detail.Order)
+		}
+	}
+	check()
+	if _, err := rs.RecordOrderSettlement(ctx, settlement); err != nil {
+		t.Fatal(err)
+	}
+	check()
+}
+
+// BenchmarkOrderRead isolates the cost of loading event history from the
+// order row needed by the execution pipeline.
+func BenchmarkOrderRead(b *testing.B) {
+	for _, events := range []int{1, 100} {
+		b.Run(fmt.Sprintf("events=%d", events), func(b *testing.B) {
+			ctx, rs := seedOrderFixtures(b)
+			draft := sampleOrder()
+			draft.DropCopy = false
+			order, err := rs.CreateOrder(ctx, draft)
+			if err != nil {
+				b.Fatal(err)
+			}
+			for i := range events {
+				event := domain.OrderEvent{
+					Order: order.ExternalID, Source: order.Source, Type: domain.OrderEventFill,
+					Payload: domain.OrderEventPayload{FillQuantity: "0.01", FillPrice: order.Price},
+				}
+				if i == 0 {
+					event.Type = domain.OrderEventSubmitted
+					event.Payload = domain.OrderEventPayload{}
+				}
+				stored, err := rs.AppendOrderEvent(ctx, event)
+				if err != nil {
+					b.Fatal(err)
+				}
+				if i == 0 {
+					if err := rs.PutEventAttestation(ctx, stored.ExternalID, domain.EventAttestation{
+						SignedEnvelope: "unsigned", Alg: "none", RequestType: domain.AttestationRequestSubmit,
+						Mode: domain.SubmitModeHold, IssuedAt: "2026-06-26T10:00:00Z",
+					}); err != nil {
+						b.Fatal(err)
+					}
+				}
+			}
+			b.Run("detail", func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					if _, err := rs.GetOrder(ctx, order.ExternalID); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+			b.Run("state-with-mode", func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					if _, mode, err := rs.GetOrderWithSubmitMode(ctx, order.ExternalID); err != nil || mode != domain.SubmitModeHold {
+						b.Fatalf("submit mode %q: %v", mode, err)
+					}
+				}
+			})
+			b.Run("state", func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					if _, err := rs.GetOrderState(ctx, order.ExternalID); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+		})
 	}
 }
 
@@ -389,6 +493,28 @@ func TestCreateOrderGetListRoundTrip(t *testing.T) {
 	}
 	if len(none) != 0 {
 		t.Fatalf("ListAllOrders(mcp) = %+v, want empty", none)
+	}
+}
+
+func TestDropCopySubmitMode(t *testing.T) {
+	t.Parallel()
+	ctx, rs := seedOrderFixtures(t)
+	order := sampleOrder()
+	order.DropCopy = true
+	created, err := rs.CreateOrder(ctx, order)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if _, err := rs.AppendOrderEvent(ctx, domain.OrderEvent{
+			Order: created.ExternalID, Source: created.Source, Type: domain.OrderEventConfirmed,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state, mode, err := rs.GetOrderWithSubmitMode(ctx, created.ExternalID)
+	if err != nil || !state.DropCopy || mode != "" {
+		t.Fatalf("drop-copy mode: %+v, %q, %v", state, mode, err)
 	}
 }
 
@@ -641,7 +767,9 @@ func TestPutEventAttestationPresentAndAbsent(t *testing.T) {
 	// A signing key the attestation references (ON DELETE RESTRICT FK).
 	seedSigningKey(t, ctx, rs, "key-1")
 
-	created, err := rs.CreateOrder(ctx, sampleOrder())
+	order := sampleOrder()
+	order.DropCopy = false
+	created, err := rs.CreateOrder(ctx, order)
 	if err != nil {
 		t.Fatalf("CreateOrder: %v", err)
 	}
@@ -681,6 +809,10 @@ func TestPutEventAttestationPresentAndAbsent(t *testing.T) {
 	got := eventAttestation(t, detail, event.ExternalID)
 	if got == nil || *got != att {
 		t.Fatalf("GetOrder signed attestation = %+v, want %+v", got, att)
+	}
+
+	if projected, mode, err := rs.GetOrderWithSubmitMode(ctx, created.ExternalID); err != nil || mode != att.Mode || projected.ExternalID != created.ExternalID {
+		t.Fatalf("order with submit attestation: %+v %q %v", projected, mode, err)
 	}
 
 	// Write-once: a second put with a different envelope does not clobber.
@@ -1563,7 +1695,7 @@ func TestListRowsVenueFilter(t *testing.T) {
 				Connection:    venue,
 				Route:         `{}`,
 				ClientOrderID: fmt.Sprintf("client-%d", i),
-			}); err != nil {
+			}, nil); err != nil {
 				t.Fatalf("CreateVenueOrder(%d): %v", i, err)
 			}
 		}
