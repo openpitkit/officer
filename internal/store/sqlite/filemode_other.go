@@ -15,11 +15,12 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-//go:build !unix
+//go:build !unix && !windows
 
 package sqlite
 
-// ensurePrivateDatabaseFile leaves the database file to SQLite outside Unix.
-// Windows grants file access through ACLs inherited from the directory, which
-// a Go file mode cannot express; the database keeps the directory's ACL.
-func ensurePrivateDatabaseFile(string) error { return nil }
+import "os"
+
+func ensurePrivateDatabaseFile(string) error     { return os.ErrUnsupported }
+func openOwnershipFile(string) (*os.File, error) { return nil, os.ErrUnsupported }
+func lockDatabase(*os.File) error                { return os.ErrUnsupported }

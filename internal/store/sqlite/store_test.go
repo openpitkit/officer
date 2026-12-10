@@ -2987,3 +2987,44 @@ func findGroupRow(rows []fwstore.GroupListRow, code string) (fwstore.GroupListRo
 	}
 	return fwstore.GroupListRow{}, false
 }
+
+func TestNewRefusesResolvedQuestionMark(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("question mark is not a Windows filename")
+	}
+	dir := filepath.Join(t.TempDir(), "data?private")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(dir, alias); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(filepath.Join(alias, "officer.db"), domain.DefaultRealm, WithExclusiveAccess()); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("error = %v", err)
+	}
+	t.Chdir(dir)
+	if _, err := New("cwd.db", domain.DefaultRealm); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("working directory error = %v", err)
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("created files: %v, %v", entries, err)
+	}
+	file := filepath.Join(dir, "existing.db")
+	if err := os.WriteFile(file, nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "db")
+	if err := os.Symlink(file, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(link, domain.DefaultRealm); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("symlink error = %v", err)
+	}
+	info, err := os.Stat(file)
+	if err != nil || info.Mode().Perm() != 0644 {
+		t.Fatalf("file modified: %v %v", info, err)
+	}
+}

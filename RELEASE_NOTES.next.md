@@ -9,6 +9,11 @@ Agents now connect to `/mcp` on the running process; `pit-officer mcp` and
 `BlockAccount`. The reset job result carries counts; per-account evidence is
 in the audit.
 
+Officer takes an exclusive OS lock on the database; a second instance fails at
+startup. Databases with multiple hard links are refused. Remove the other links
+or replace the database with a copy of the file. Mount the data directory into
+a container, including the journal and lock, rather than the database file alone.
+
 ## Short sales
 
 A position limit takes a second ceiling, **Max short position** (`maxShort`):

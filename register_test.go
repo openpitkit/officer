@@ -1245,7 +1245,7 @@ func TestRegisterPreMigrationBackups(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "officer.db")
 	builder := frameworkapp.NewBuilder()
-	if err := Register(builder, Config{SQLitePath: path}); err != nil {
+	if err := Register(builder, Config{SQLitePath: path + "?_pragma=busy_timeout(5000)"}); err != nil {
 		t.Fatal(err)
 	}
 	var opened store.Store

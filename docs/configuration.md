@@ -238,16 +238,38 @@ local builds and local images are non-release builds. Non-release `serve`
 refuses to start without a valid build commit. See the
 [development notes](development.md#building-without-just) for how builds set it.
 
-A non-release build uses `<sqlite path>.non-release-<commit>` for its own
-database. The configured SQLite path must be a plain file path: `:memory:`,
-`file:` URIs and paths with query parameters are refused. The build never
-changes the release database. Its own path must be a regular file; a symlink
+An explicit `-sqlite-path` argument turns off the isolation described in this
+section: the build opens that exact file, even the release database, asks for no
+database choice and deletes no other build's files. See
+[Choose a database when running the binary](quickstart.md#choose-a-database-when-running-the-binary).
+
+Without that argument, a non-release build uses
+`<sqlite path>.non-release-<commit>` for its own database and never changes the
+release database. The configured SQLite path must be a plain file path:
+`:memory:`, `file:` URIs and paths with query parameters are refused. The
+build's own path must be a regular file; a symlink
 or another file type is refused with `is not a regular file (links and other
 file types are refused): remove that path before starting`. A hard link or
 mount referring to the release file is refused with `is the release file
 itself: remove that path before starting`.
 
-Run only one Officer per data directory at a time. At startup, non-release
+On Windows, the database and backup directories must grant access only to the
+account running Officer. SQLite sidecars and backup snapshots inherit directory
+permissions when created.
+
+Run only one Officer per data directory at a time. Officer takes an
+exclusive OS lock before loading the database. A second instance on the same
+database fails at startup. A database with multiple hard links is refused, and
+on Windows so is such a sidecar; remove the other links or replace the file with
+a copy. Mount the data directory into a container, never the database file
+alone: the journal and the lock live beside it. Connect clients to the running
+HTTP API or its
+`/mcp` endpoint. On Unix leave the hidden `.<database>.officer-lock` file in
+place. The OS releases ownership on exit, even after a crash. Other SQLite
+clients can still access the database. Writes wait up to five seconds for
+an ordinary SQLite lock before returning an internal error.
+
+At startup, non-release
 `serve` deletes every `<sqlite path>.non-release-*` entry except its own file
 and its SQLite sidecars. These files hold stored secrets. Starting `serve` of
 another commit deletes the copies of other commits, even the copy of a build

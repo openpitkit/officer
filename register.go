@@ -179,7 +179,7 @@ func Register(b *frameworkapp.Builder, cfg Config) error {
 		scheduleTask func(context.Context, time.Time, func(time.Time)) (func() bool, error)
 	)
 	b.SetStoreFactory(func() (store.Store, error) {
-		return newStore(cfg)
+		return newStore(cfg, sqlite.WithExclusiveAccess())
 	})
 	b.SetNodeBuilder(func(
 		ctx context.Context,
@@ -437,8 +437,7 @@ func browserGuards(cfg Config) (httpx.BrowserGuards, error) {
 	}, nil
 }
 
-func newStore(cfg Config) (store.Store, error) {
-	var opts []sqlite.Option
+func newStore(cfg Config, opts ...sqlite.Option) (store.Store, error) {
 	if fwbackend.ReleaseBuild() {
 		opts = append(opts, sqlite.WithPreMigrationCopy())
 	}

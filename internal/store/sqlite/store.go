@@ -63,8 +63,11 @@ type sqliteStore struct {
 	sealer                atomic.Pointer[secret.MasterKey]
 	dialect               sqliteDialect
 	path                  string
+	databaseFile          string
 	realm                 domain.RealmID
 	preMigrationCopy      bool
+	exclusiveAccess       bool
+	ownership             *os.File
 
 	// accessSnapshot is the access state the live database last committed;
 	// Migrate publishes the first one.
@@ -107,6 +110,12 @@ func (s *sqliteStore) executionPolicyProviders() (domain.ExecutionPolicyProvider
 // Option customizes a SQLite store instance.
 type Option func(*sqliteStore)
 
+// WithExclusiveAccess reserves the database for the lifetime of an Officer
+// host. A snapshot reader does not own an engine and needs no such reservation.
+func WithExclusiveAccess() Option {
+	return func(s *sqliteStore) { s.exclusiveAccess = true }
+}
+
 // WithMasterKey records the master key considered by the migration-time secret
 // state machine.
 func WithMasterKey(key secret.MasterKey) Option {
@@ -131,45 +140,108 @@ func WithPreMigrationCopy() Option {
 // stable IDs leave them unavailable until Migrate seeds and verifies them. Codes
 // under wrong IDs or stable IDs held by other codes are errors.
 //
-// The connection opens the path as given; only Path() resolves to an absolute
-// filesystem path so the operator sees the full location. filepath.Abs returns
-// an already-absolute path unchanged and keeps the original string on error.
+// The connection uses the original query. Path preserves the operator's name.
+// Ownership and temporary files use the resolved file without driver options.
 func New(
 	path string, realm domain.RealmID, opts ...Option,
 ) (fwstore.Store, error) {
 	if err := domain.ValidateRealmID(realm); err != nil {
 		return nil, fmt.Errorf("store: bind realm: %w", err)
 	}
-	db, err := openSQLiteDB(path)
+	file, err := DatabaseFilePath(path)
 	if err != nil {
-		return nil, fmt.Errorf("store: open sqlite at %q: %w", path, err)
+		return nil, err
 	}
-
-	displayPath := path
-	if abs, absErr := filepath.Abs(path); absErr == nil {
-		displayPath = abs
+	absolute, err := absoluteDatabasePath(path)
+	if err != nil {
+		return nil, err
+	}
+	resolved, err := resolveDatabaseFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := ensurePrivateDatabaseFile(resolved); err != nil {
+		return nil, fmt.Errorf("store: open sqlite at %q: %w", resolved, err)
 	}
 	s := &sqliteStore{
-		dialect: sqliteDialect{},
-		path:    displayPath,
-		realm:   realm,
+		dialect:      sqliteDialect{},
+		path:         absolute,
+		databaseFile: resolved,
+		realm:        realm,
 	}
-	s.db.Store(db)
 	for _, opt := range opts {
 		opt(s)
 	}
+	if s.exclusiveAccess {
+		s.ownership, err = openOwnershipFile(resolved)
+		if err != nil {
+			return nil, fmt.Errorf("store: open database lock at %q: %w", resolved, err)
+		}
+		if err := lockDatabase(s.ownership); err != nil {
+			return nil, errors.Join(fmt.Errorf("store: %q: %w", resolved, err), s.ownership.Close())
+		}
+	}
+	db, err := connectSQLite(resolved + strings.TrimPrefix(path, file))
+	if err != nil {
+		if s.ownership != nil {
+			err = errors.Join(err, s.ownership.Close())
+		}
+		return nil, fmt.Errorf("store: open sqlite at %q: %w", resolved, err)
+	}
+	s.db.Store(db)
 	if dictionaries, err := loadEnumDictionaries(context.Background(), db); err == nil {
 		s.enumCodes.Store(dictionaries)
 	} else if !isSQLiteMissingTable(err) && !errors.Is(err, errEnumDictionaryCodeMissing) {
-		err = errors.Join(err, db.Close())
+		err = errors.Join(err, s.Close())
 		return nil, fmt.Errorf("store: load enum dictionaries: %w", err)
 	}
 	return s, nil
 }
 
-// databaseFileMode is the only mode a database file the store opens keeps: the
-// database holds credentials, so no other host user may read it.
-const databaseFileMode os.FileMode = 0o600
+// absoluteDatabasePath keeps the operator's name: symlinks stay unresolved.
+// Pre-migration copies carry this name.
+func absoluteDatabasePath(path string) (string, error) {
+	file, err := DatabaseFilePath(path)
+	if err != nil {
+		return "", err
+	}
+	absolute, err := filepath.Abs(file)
+	if err != nil {
+		return "", fmt.Errorf("store: absolute database path: %w", err)
+	}
+	return absolute, nil
+}
+
+func resolveDatabaseFile(path string) (string, error) {
+	file, err := DatabaseFilePath(path)
+	if err != nil {
+		return "", err
+	}
+	resolved, err := filepath.EvalSymlinks(file)
+	if errors.Is(err, os.ErrNotExist) {
+		if _, statErr := os.Lstat(file); errors.Is(statErr, os.ErrNotExist) {
+			parent, base := filepath.Split(file)
+			if parent == "" {
+				parent = "."
+			}
+			parent, err = filepath.EvalSymlinks(parent)
+			if err == nil {
+				resolved = filepath.Join(parent, base)
+			}
+		}
+	}
+	if err != nil {
+		return "", fmt.Errorf("store: resolve database path: %w", err)
+	}
+	resolved, err = filepath.Abs(resolved)
+	if err != nil {
+		return "", fmt.Errorf("store: absolute database path: %w", err)
+	}
+	if strings.Contains(resolved, "?") {
+		return "", fmt.Errorf("store: resolved database path %q contains '?': %w", resolved, domain.ErrInvalid)
+	}
+	return resolved, nil
+}
 
 // DatabaseFilePath returns the file SQLite opens for a store path: the path up
 // to a "?" query, which the driver strips before opening it. An empty name, an
@@ -193,6 +265,10 @@ func openSQLiteDB(path string) (*sql.DB, error) {
 	if err := ensurePrivateDatabaseFile(file); err != nil {
 		return nil, err
 	}
+	return connectSQLite(path)
+}
+
+func connectSQLite(path string) (*sql.DB, error) {
 	db, err := sql.Open(driverName, sqliteDSN(path))
 	if err != nil {
 		return nil, err
@@ -208,7 +284,7 @@ func sqliteDSN(path string) string {
 	if strings.Contains(path, "?") {
 		separator = "&"
 	}
-	return path + separator + "_pragma=foreign_keys(1)"
+	return path + separator + "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)"
 }
 
 // ForRealm returns the data-access handle bound to realm. The single-realm
@@ -438,7 +514,7 @@ func (s *sqliteStore) Ping(ctx context.Context) error {
 // Access writes wait until restore and snapshot publication complete. An
 // error before the restore commits leaves the previous snapshot intact.
 func (s *sqliteStore) Reset(ctx context.Context) (result error) {
-	path := s.path
+	path := s.databaseFile
 	oldDB := s.currentDB()
 	if oldDB == nil {
 		return fmt.Errorf("store: reset sqlite: database is closed")
@@ -512,11 +588,6 @@ func (s *sqliteStore) Reset(ctx context.Context) (result error) {
 		return fmt.Errorf("store: reset replace sqlite at %q: %w", path, err)
 	}
 	return nil
-}
-
-// DatabaseFiles returns the database path and its possible SQLite sidecars.
-func DatabaseFiles(path string) []string {
-	return []string{path, path + "-wal", path + "-shm", path + "-journal"}
 }
 
 // RemoveDatabaseFiles removes a database and its sidecars, ignoring absent files.
@@ -601,6 +672,9 @@ func (s *sqliteStore) Close() error {
 	var err error
 	if current != nil {
 		err = errors.Join(err, current.Close())
+		if s.ownership != nil {
+			err = errors.Join(err, s.ownership.Close())
+		}
 	}
 	if err != nil {
 		return fmt.Errorf("store: close: %w", err)

@@ -110,6 +110,42 @@ func TestEmptyTemporaryFileOpensPrivateUnderAnyUmask(t *testing.T) {
 	}
 }
 
+func TestResetUsesDatabaseTargetWithoutDriverQuery(t *testing.T) {
+	t.Parallel()
+	target := filepath.Join(t.TempDir(), "target.db")
+	link := filepath.Join(t.TempDir(), "link.db")
+	if err := os.WriteFile(target, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := filepath.EvalSymlinks(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{target + "?_pragma=foreign_keys(1)", link, link + "?_pragma=foreign_keys(1)"} {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			owner := openSQLiteStoreForTest(t, path, WithExclusiveAccess())
+			if owner.databaseFile != resolved {
+				t.Fatalf("reset path %q, want %q", owner.databaseFile, resolved)
+			}
+			if err := owner.Migrate(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if err := owner.Reset(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Readlink(link); err != nil {
+				t.Fatalf("reset replaced the symbolic link: %v", err)
+			}
+			if _, err := New(target, domain.DefaultRealm, WithExclusiveAccess()); !errors.Is(err, ErrDatabaseInUse) {
+				t.Fatalf("ownership lost during reset: %v", err)
+			}
+		})
+	}
+}
+
 func TestNewProtectsTheFileBehindAQueryPath(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -192,6 +228,50 @@ func TestNewRejectsDanglingDatabaseSymlink(t *testing.T) {
 	}
 }
 
+func TestNewResolvesSymlinkBeforeParentTraversal(t *testing.T) {
+	t.Parallel()
+	for _, existing := range []bool{false, true} {
+		t.Run(fmt.Sprint(existing), func(t *testing.T) {
+			dir := t.TempDir()
+			targetDir := filepath.Join(t.TempDir(), "child")
+			if err := os.Mkdir(targetDir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(targetDir, filepath.Join(dir, "live")); err != nil {
+				t.Fatal(err)
+			}
+			target := filepath.Join(filepath.Dir(targetDir), "officer.db")
+			if existing {
+				if err := os.WriteFile(target, nil, 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			path := dir + "/live/../officer.db"
+			st := openSQLiteStoreForTest(t, path+"?_pragma=busy_timeout(5000)", WithExclusiveAccess())
+			if err := st.Migrate(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			resolved, err := filepath.EvalSymlinks(target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if st.databaseFile != resolved {
+				t.Fatalf("database = %q, want %q", st.databaseFile, resolved)
+			}
+			if st.Path() != filepath.Join(dir, "officer.db") {
+				t.Fatalf("Path = %q", st.Path())
+			}
+			assertFileMode(t, target, 0600)
+			if _, err := os.Lstat(filepath.Join(dir, "officer.db")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("wrong database prepared: %v", err)
+			}
+			if _, err := New(target, domain.DefaultRealm, WithExclusiveAccess()); !errors.Is(err, ErrDatabaseInUse) {
+				t.Fatalf("target not owned: %v", err)
+			}
+		})
+	}
+}
+
 func TestNewRejectsSymlinkedSidecarWithoutTouchingItsTarget(t *testing.T) {
 	t.Parallel()
 	for _, sidecar := range []string{"-wal", "-shm", "-journal"} {
@@ -261,10 +341,14 @@ func TestNewNarrowsWiderDatabaseFileMode(t *testing.T) {
 	logs := captureSlogForTest(t)
 	openSQLiteStoreForTest(t, path)
 	assertFileMode(t, path, 0o600)
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	output := logs.String()
 	for _, want := range []string{
 		"SQLite database file mode set to owner-only",
-		"path=" + path,
+		"path=" + resolved,
 		"old_mode=0644",
 		"new_mode=0600",
 	} {
