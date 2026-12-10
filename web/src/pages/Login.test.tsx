@@ -92,6 +92,22 @@ describe("Login", () => {
     expect(passwordField()).toHaveAttribute("autocomplete", "current-password");
   });
 
+  it("authenticates an existing password with its original whitespace", async () => {
+    const user = userEvent.setup();
+    const { fetchMock, onLoggedIn } = renderLogin(
+      () => new Response(null, { status: 204 }),
+    );
+    const password = " old password ";
+    await user.click(passwordField());
+    await user.paste(password);
+    await user.click(submitButton());
+
+    expect(onLoggedIn).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toEqual({
+      password,
+    });
+  });
+
   it("sends no empty password", async () => {
     const user = userEvent.setup();
     const { fetchMock } = renderLogin(

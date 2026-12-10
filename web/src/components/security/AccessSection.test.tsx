@@ -45,7 +45,7 @@ const NEW_API_TOKEN = "pit_api_Rb3Ny8Kq1Wd6Tm4Hx9Lc2Vp7Gz5Fs0Je3Ua8Ok1Mi6Q";
 const DOTS = "*".repeat(16);
 // Letters and hyphens only: a URL never percent-encodes them, so a password
 // that reached the URL would show there as written.
-const CURRENT = "the-panel-password-in-force";
+const CURRENT = " the panel password in force ";
 const NEW_PASSWORD = "a-new-panel-password-8";
 const REFUSAL = "password must be at least 12 characters";
 
