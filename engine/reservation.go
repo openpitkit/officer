@@ -20,6 +20,7 @@ package engine
 import (
 	"fmt"
 
+	"go.openpit.dev/openpit/accountadjustment"
 	"go.openpit.dev/openpit/asyncengine"
 	"go.openpit.dev/openpit/model"
 	"go.openpit.dev/openpit/param"
@@ -157,6 +158,55 @@ func (e *openPitEngine) reservationOutcomes(
 		if adjustment.Entry.ShortProceeds.IsSet() {
 			return nil, fmt.Errorf("engine: pre-trade short proceeds at index %d", i)
 		}
+	}
+	// A volume drop-copy at a zero price reserves nothing.
+	if o.BaseAsset == o.QuoteAsset && len(adjustments) != 0 {
+		if len(adjustments) > 2 {
+			return nil, fmt.Errorf("engine: expected one or two same-asset reservation legs")
+		}
+		var merged []fwengine.BalanceOutcome
+		var quantity string
+		for _, adjustment := range adjustments {
+			leg, err := balanceOutcomesFromList([]accountadjustment.Outcome{adjustment}, o.BaseAsset, o.QuoteAsset, e.res)
+			if err != nil {
+				return nil, err
+			}
+			if len(leg) != 1 || leg[0].Asset != o.BaseAsset {
+				return nil, fmt.Errorf("engine: unexpected same-asset reservation leg")
+			}
+			outcome := leg[0].Outcome
+			if (outcome.HeldDelta == "") == (outcome.IncomingDelta == "") {
+				return nil, fmt.Errorf("engine: ambiguous same-asset reservation leg")
+			}
+			switch o.Side {
+			case domain.OrderSideBuy:
+				if outcome.IncomingDelta != "" {
+					if quantity != "" {
+						return nil, fmt.Errorf("engine: repeated reservation base leg")
+					}
+					quantity = outcome.IncomingDelta
+				}
+			case domain.OrderSideSell:
+				// The base hold precedes any negative-price settlement hold.
+				if quantity == "" {
+					quantity = outcome.HeldDelta
+					if quantity == "" {
+						return nil, fmt.Errorf("engine: missing reservation base hold")
+					}
+				}
+			default:
+				return nil, fmt.Errorf("engine: unsupported reservation side %q", o.Side)
+			}
+			merged, err = mergeBalanceOutcomes(merged, leg)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if quantity == "" {
+			return nil, fmt.Errorf("engine: missing reservation base quantity")
+		}
+		merged[0].BaseQuantity = quantity
+		return merged, nil
 	}
 	return balanceOutcomesFromList(adjustments, o.BaseAsset, o.QuoteAsset, e.res)
 }

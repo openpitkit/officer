@@ -1117,7 +1117,7 @@ func TestShortProceedsMissingAssetCodes(t *testing.T) {
 			}
 			const want = `engine: short proceeds on money leg ""`
 			if _, err := balanceOutcomesFromList(slices.Clone(probe.Outcomes), "", "", res); err == nil || err.Error() != want {
-				t.Errorf("empty same-asset legs: %v, want %q", err, want)
+				t.Errorf("empty same-asset outcome: %v, want %q", err, want)
 			}
 		}
 		req := domain.AdjustmentRequest{
@@ -1199,6 +1199,21 @@ func TestShortProceedsSettlementErrors(t *testing.T) {
 	if err != nil || result.Verdict != domain.VerdictAccept {
 		t.Fatalf("same-asset immediate settlement: verdict %q, error %v", result.Verdict, err)
 	}
+	reservation := executeReviewReservation(t, e, o, fwengine.ReviewFlags{})
+	entries, err := reservation.AccountAdjustments()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("own-asset reservation entries: %+v", entries)
+	}
+	damaged := heldOperationResult{adjustments: append(slices.Clone(entries), entries[0])}
+	if _, err := e.reservationOutcomes(o, damaged); err == nil {
+		t.Fatal("accepted third reservation leg")
+	}
+	if len(raw.AccountAdjustments) != 1 {
+		t.Fatalf("same-asset settlement: %+v", raw.AccountAdjustments)
+	}
 	account, err := e.AccountID(testAccount)
 	if err != nil {
 		t.Fatal(err)
@@ -1207,12 +1222,12 @@ func TestShortProceedsSettlementErrors(t *testing.T) {
 	bad.AccountAdjustments = append(bad.AccountAdjustments, raw.AccountAdjustments[0])
 	const want = `engine: repeated balance outcome for "USD"`
 	if _, err := e.SettledExecutionReport(prepared.ReportInput, account, snapshotPostTrade(bad)); err == nil || err.Error() != want {
-		t.Errorf("third settlement leg: %v, want %q", err, want)
+		t.Errorf("repeated settlement asset: %v, want %q", err, want)
 	}
 	const immediate = "engine: reservation committed for order <unassigned> (account 1), but the settled outcome is unmappable; " +
 		"engine state needs manual reconciliation - do not retry blindly: " + want
 	if _, err := e.SettleImmediate(o, prepared, bad); err == nil || err.Error() != immediate {
-		t.Errorf("third immediate leg: %v, want %q", err, immediate)
+		t.Errorf("repeated immediate asset: %v, want %q", err, immediate)
 	}
 }
 
@@ -1220,22 +1235,62 @@ func TestShortProceedsSameAsset(t *testing.T) {
 	e, eng := proceedsEngine(t, domain.SpotFundsLimitModeTrackOnly)
 	o := testOrder()
 	o.BaseAsset = testQuote
-	// A price improvement gives the money leg its own available movement.
+	// A price improvement is included in the single asset outcome.
 	raw, moves := proceedsFillAtPrice(t, e, o, "5", "90", nil, nil)
-	if len(raw.AccountAdjustments) != 2 || len(moves) != 0 || !raw.AccountAdjustments[1].Entry.Balance.IsSet() {
-		t.Fatalf("same-asset legs: %+v", raw.AccountAdjustments)
+	if len(raw.AccountAdjustments) != 1 || len(moves) != 0 || !raw.AccountAdjustments[0].Entry.Balance.IsSet() {
+		t.Fatalf("same-asset outcome: %+v", raw.AccountAdjustments)
 	}
-	three := append(slices.Clone(raw.AccountAdjustments), raw.AccountAdjustments[0])
-	if _, err := balanceOutcomesFromList(three, testQuote, testQuote, e.res); err == nil {
-		t.Fatal("accepted third ordinary leg")
+	repeated := append(slices.Clone(raw.AccountAdjustments), raw.AccountAdjustments[0])
+	if _, err := balanceOutcomesFromList(repeated, testQuote, testQuote, e.res); err == nil {
+		t.Fatal("accepted repeated ordinary asset")
 	}
 	seedShort(t, e, eng, "-5", "10", "20")
 	probe := rawRequestBatch(t, e, testAccount, proceedsRequest("EUR", "0"))
-	damaged := slices.Clone(raw.AccountAdjustments)
-	damaged[0].Entry.ShortProceeds = probe.Outcomes[0].Entry.ShortProceeds
-	if _, err := balanceOutcomesFromList(damaged, testQuote, testQuote, e.res); err == nil ||
-		!strings.Contains(err.Error(), "short proceeds on money leg") {
-		t.Fatalf("same-asset proceeds: %v", err)
+	withProceeds := slices.Clone(raw.AccountAdjustments)
+	withProceeds[0].Entry.ShortProceeds = probe.Outcomes[0].Entry.ShortProceeds
+	outcomes, err := balanceOutcomesFromList(withProceeds, testQuote, testQuote, e.res)
+	if err != nil || len(outcomes) != 1 || len(outcomes[0].Outcome.ShortProceeds) != 1 {
+		t.Fatalf("same-asset proceeds: %+v, %v", outcomes, err)
+	}
+}
+
+func TestShortProceedsSameAssetShortClose(t *testing.T) {
+	e, eng := proceedsEngine(t, domain.SpotFundsLimitModeTrackOnly)
+	seedShort(t, e, eng, "-1", "10", "20")
+	o := testOrder()
+	o.QuoteAsset = testBase
+	o.AmountValue, o.Price, o.ReservedQuantity = "10", "1", "0"
+	price, err := param.NewPriceFromString("1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := pretrade.NewLockFromEntries([]pretrade.Entry{{Price: price}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.Lock, err = marshalLock(lock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, raw := settleReservedReport(t, e, domain.OrderDetail{Order: o}, domain.ExecutionReportInput{
+		FillQuantity: "10", FillPrice: "0.5", LeavesQuantity: "0", LockPrice: "1", OrderStatus: domain.OrderStatusFilled,
+	}, "0")
+	if len(raw.AccountBlocks) != 0 {
+		t.Fatalf("blocks: %+v", raw.AccountBlocks)
+	}
+	var changes []domain.ShortProceedsOutcome
+	for _, outcome := range result.Outcomes {
+		if outcome.Asset == testBase {
+			changes = outcome.Outcome.ShortProceeds
+		}
+	}
+	if len(changes) != 2 {
+		t.Fatalf("own-asset short close: %+v", result.Outcomes)
+	}
+	for _, change := range changes {
+		if change.Absolute != "0" {
+			t.Fatalf("unreleased proceeds: %+v", change)
+		}
 	}
 }
 

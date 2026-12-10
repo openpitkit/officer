@@ -3232,30 +3232,35 @@ func TestSubmitOrder_DropCopyVolumeDoesNotDeriveQuantity(t *testing.T) {
 }
 
 func TestSubmitOrder_DropCopyVolumeAtZeroPriceLeavesBaseInflowEmpty(t *testing.T) {
-	e := newTestEngine(t)
-	order := testOrder()
-	order.DropCopy = true
-	order.AmountKind = domain.OrderAmountKindVolume
-	order.AmountValue = "500"
-	order.Price = "0"
+	for _, base := range []string{testBase, testQuote} {
+		t.Run(base, func(t *testing.T) {
+			e := newTestEngine(t)
+			order := testOrder()
+			order.BaseAsset = base
+			order.DropCopy = true
+			order.AmountKind = domain.OrderAmountKindVolume
+			order.AmountValue = "500"
+			order.Price = "0"
 
-	result, err := materializeOrderResult(e, order)
-	if err != nil {
-		t.Fatalf("SubmitOrder(drop-copy volume at zero price): %v", err)
-	}
-	if result.Verdict != domain.VerdictAccept {
-		t.Fatalf(
-			"SubmitOrder(drop-copy volume at zero price) rejected: %+v",
-			result.Rejects,
-		)
-	}
-	for _, outcome := range result.Outcomes {
-		if outcome.Asset == testBase && outcome.Outcome.IncomingDelta != "" {
-			t.Fatalf(
-				"drop-copy zero-price base inflow = %q, want empty",
-				outcome.Outcome.IncomingDelta,
-			)
-		}
+			result, err := materializeOrderResult(e, order)
+			if err != nil {
+				t.Fatalf("SubmitOrder(drop-copy volume at zero price): %v", err)
+			}
+			if result.Verdict != domain.VerdictAccept {
+				t.Fatalf(
+					"SubmitOrder(drop-copy volume at zero price) rejected: %+v",
+					result.Rejects,
+				)
+			}
+			for _, outcome := range result.Outcomes {
+				if outcome.Asset == base && outcome.Outcome.IncomingDelta != "" {
+					t.Fatalf(
+						"drop-copy zero-price base inflow = %q, want empty",
+						outcome.Outcome.IncomingDelta,
+					)
+				}
+			}
+		})
 	}
 }
 
@@ -3485,5 +3490,112 @@ func TestImmediateTradePrice_UsesRequestPriceOnly(t *testing.T) {
 
 	if market, err := immediateTradePrice(domain.Order{}); !internalFailureAnswer(err) {
 		t.Fatalf("market trade price = (%q, %v), want internal error", market, err)
+	}
+}
+
+func TestSameAssetNegativeSellReservation(t *testing.T) {
+	for _, kind := range []domain.OrderAmountKind{domain.OrderAmountKindQuantity, domain.OrderAmountKindVolume} {
+		t.Run(string(kind), func(t *testing.T) {
+			e := newTestEngine(t)
+			o := testOrder()
+			o.BaseAsset, o.Side, o.Price, o.AmountKind, o.AmountValue = testQuote, domain.OrderSideSell, "-3", kind, "2"
+			if kind == domain.OrderAmountKindVolume {
+				o.AmountValue = "6"
+			}
+			other := o
+			other.AmountKind, other.AmountValue = domain.OrderAmountKindQuantity, "1"
+			if _, err := materializeOrderResult(e, other); err != nil {
+				t.Fatal(err)
+			}
+			result, err := materializeOrderResult(e, o)
+			if err != nil || result.Verdict != domain.VerdictAccept {
+				t.Fatalf("reservation: %+v, %v", result, err)
+			}
+			if len(result.Outcomes) != 1 || result.Outcomes[0].BaseQuantity != "2" || result.Outcomes[0].Outcome.HeldDelta != "8" {
+				t.Fatalf("reservation legs: %+v", result.Outcomes)
+			}
+			fill, err := immediateFillQuantity(o, result.Outcomes)
+			if err != nil || fill != "2" {
+				t.Fatalf("fill quantity %q, %v", fill, err)
+			}
+			o.ReservedQuantity, o.Lock = result.Outcomes[0].BaseQuantity, result.Lock
+			cancelled := applyReservedReport(t, e, &domain.OrderDetail{Order: o}, domain.ExecutionReportInput{OrderStatus: domain.OrderStatusCancelled}, o.AmountValue)
+			if len(cancelled.Persistence.Balances) != 1 {
+				t.Fatalf("cancel balances: %+v", cancelled.Persistence.Balances)
+			}
+			balance := cancelled.Persistence.Balances[0]
+			if balance.Asset != testQuote || balance.Outcome.HeldResult != "4" || balance.Outcome.HeldDelta != "-8" {
+				t.Fatalf("remaining hold: %+v", balance)
+			}
+			immediate, err := materializeImmediateResult(e, o)
+			if err != nil || immediate.FillQuantity != "2" {
+				t.Fatalf("immediate: %+v, %v", immediate, err)
+			}
+		})
+	}
+}
+
+func TestSameAssetSingleReservationLeg(t *testing.T) {
+	for _, side := range []domain.OrderSide{domain.OrderSideBuy, domain.OrderSideSell} {
+		for _, price := range []string{"0", "-3", "3"} {
+			for _, kind := range []domain.OrderAmountKind{domain.OrderAmountKindQuantity, domain.OrderAmountKindVolume} {
+				if price == "0" && kind == domain.OrderAmountKindVolume {
+					continue
+				}
+				t.Run(string(side)+"/"+price+"/"+string(kind), func(t *testing.T) {
+					e := newTestEngine(t)
+					o := testOrder()
+					o.BaseAsset, o.Side, o.Price, o.AmountKind, o.AmountValue = testQuote, side, price, kind, "2"
+					if kind == domain.OrderAmountKindVolume {
+						o.AmountValue = "6"
+					}
+					result, err := materializeOrderResult(e, o)
+					if err != nil || result.Verdict != domain.VerdictAccept {
+						t.Fatalf("reserve: %+v, %v", result, err)
+					}
+					if len(result.Outcomes) != 1 || result.Outcomes[0].BaseQuantity != "2" {
+						t.Fatalf("base leg: %+v", result.Outcomes)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestSameAssetReservationLegShapes(t *testing.T) {
+	e := newTestEngine(t)
+	o := testOrder()
+	o.BaseAsset = testQuote
+	reservation := executeReviewReservation(t, e, o, fwengine.ReviewFlags{})
+	entries, err := reservation.AccountAdjustments()
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("legs: %+v, %v", entries, err)
+	}
+	if _, err := e.reservationOutcomes(o, heldOperationResult{adjustments: []accountadjustment.Outcome{entries[1], entries[0]}}); err != nil {
+		t.Fatalf("base leg first: %v", err)
+	}
+	for name, entries := range map[string][]accountadjustment.Outcome{
+		"missing base":   {entries[0]},
+		"duplicate base": {entries[1], entries[1]},
+		"third leg":      {entries[0], entries[1], entries[0]},
+		"both fields":    {entries[1]},
+		"foreign asset":  {entries[1]},
+	} {
+		t.Run(name, func(t *testing.T) {
+			entries = slices.Clone(entries)
+			if name == "both fields" {
+				entries[0].Entry.Held = entries[0].Entry.Incoming
+			}
+			if name == "foreign asset" {
+				asset, err := e.res.asset(testBase)
+				if err != nil {
+					t.Fatal(err)
+				}
+				entries[0].Entry.Asset = asset
+			}
+			if _, err := e.reservationOutcomes(o, heldOperationResult{adjustments: entries}); err == nil {
+				t.Fatal("accepted invalid reservation legs")
+			}
+		})
 	}
 }

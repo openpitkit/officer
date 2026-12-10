@@ -718,6 +718,12 @@ func openingLeavesFromOutcomes(
 				order.Side,
 			)
 		}
+		if order.BaseAsset == order.QuoteAsset {
+			if outcome.BaseQuantity == "" {
+				return "", fmt.Errorf("engine: missing same-asset reservation base quantity")
+			}
+			candidate = outcome.BaseQuantity
+		}
 		if candidate == "" {
 			continue
 		}

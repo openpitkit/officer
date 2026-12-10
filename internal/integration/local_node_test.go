@@ -442,3 +442,74 @@ func TestLocalNodeAdjustedOverfill(t *testing.T) {
 		})
 	}
 }
+
+func TestLocalNodeSameAssetReservationLifecycle(t *testing.T) {
+	for _, leg := range []struct {
+		side                  domain.OrderSide
+		price, held, incoming string
+	}{
+		{domain.OrderSideBuy, "-3", "0", "1"},
+		{domain.OrderSideBuy, "3", "3", "1"},
+		{domain.OrderSideSell, "3", "1", "3"},
+	} {
+		for _, kind := range []domain.OrderAmountKind{domain.OrderAmountKindQuantity, domain.OrderAmountKindVolume} {
+			for _, finish := range []domain.OrderStatus{domain.OrderStatusCancelled, domain.OrderStatusFilled} {
+				t.Run(string(leg.side)+"/"+leg.price+"/"+string(kind)+"/"+string(finish), func(t *testing.T) {
+					t.Parallel()
+					n, _ := newLocalNode(t)
+					ctx, caller := systemCtx(), auth.SystemCaller()
+					deposit, err := n.ApplyAdjustment(ctx, node.NewMutationKey(), "desk", "", domain.AdjustmentRequest{
+						Type: domain.AdjustmentTypeDeposit, Asset: "USD",
+						Balance: adjustmentAmount(domain.AdjustmentModeAbsolute, "100"),
+					}, domain.MissingAccountCreate, caller, domain.MissingAssetCreate)
+					if err != nil || deposit.Accepted == nil {
+						t.Fatalf("deposit: %+v, %v", deposit, err)
+					}
+					input := domain.Order{Account: "desk", BaseAsset: "USD", QuoteAsset: "USD", Side: leg.side,
+						AmountKind: domain.OrderAmountKindQuantity, AmountValue: "1", Price: leg.price}
+					other, err := n.SubmitOrder(ctx, node.NewMutationKey(), input, domain.MissingAccountReject, caller, nil)
+					if err != nil || other.Status != domain.OrderStatusCommitted {
+						t.Fatalf("other: %+v, %v", other, err)
+					}
+					input.AmountKind, input.AmountValue = kind, "2"
+					if kind == domain.OrderAmountKindVolume {
+						input.AmountValue = "6"
+					}
+					order, err := n.SubmitOrder(ctx, node.NewMutationKey(), input, domain.MissingAccountReject, caller, nil)
+					if err != nil || order.Status != domain.OrderStatusCommitted || order.ReservedQuantity != "2" {
+						t.Fatalf("reserve: %+v, %v", order, err)
+					}
+					if _, err := n.ApplyExecutionReport(ctx, node.NewMutationKey(), domain.ExecutionReportInput{
+						Order: order.ExternalID, OrderStatus: domain.OrderStatusPartiallyFilled,
+						FillQuantity: "1", FillPrice: leg.price, LeavesQuantity: "1",
+					}, caller); err != nil {
+						t.Fatal(err)
+					}
+					partial, err := n.GetOrder(ctx, order.ExternalID)
+					if err != nil || partial.Order.ReservedQuantity != "1" {
+						t.Fatalf("partial: %+v, %v", partial.Order, err)
+					}
+					report := domain.ExecutionReportInput{Order: order.ExternalID, OrderStatus: finish, LeavesQuantity: "0"}
+					if finish == domain.OrderStatusFilled {
+						report.FillQuantity, report.FillPrice = "1", leg.price
+					}
+					if _, err := n.ApplyExecutionReport(ctx, node.NewMutationKey(), report, caller); err != nil {
+						t.Fatal(err)
+					}
+					final, err := n.GetOrder(ctx, order.ExternalID)
+					if err != nil || final.Order.ReservedQuantity != "0" {
+						t.Fatalf("final: %+v, %v", final.Order, err)
+					}
+					balance, ok, err := n.GetBalance(ctx, "desk", "USD")
+					if err != nil || !ok || balance.Held != leg.held || balance.Incoming != leg.incoming {
+						t.Fatalf("remaining balance: %+v, %v", balance, err)
+					}
+					untouched, err := n.GetOrder(ctx, other.ExternalID)
+					if err != nil || untouched.Order.ReservedQuantity != "1" {
+						t.Fatalf("other: %+v, %v", untouched.Order, err)
+					}
+				})
+			}
+		}
+	}
+}

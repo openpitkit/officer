@@ -4707,3 +4707,10 @@ func testReportLane(t *testing.T, rebuild, parkSecond, proceeds bool) {
 		t.Fatalf("lane events %v want %v", r.events, want)
 	}
 }
+
+func TestOpeningLeavesSameAssetBaseQuantity(t *testing.T) {
+	result, err := orderAcceptedSettlement("acc-1", domain.Order{BaseAsset: "USD", QuoteAsset: "USD", Side: domain.OrderSideSell}, engine.OrderResult{Outcomes: []engine.BalanceOutcome{{Asset: "USD", BaseQuantity: "2", Outcome: domain.AdjustmentOutcomeAccepted{HeldDelta: "8", HeldResult: "12"}}}}, testCaller)
+	if err != nil || result.Leaves != "2" || result.ReservedQuantity != "2" {
+		t.Fatalf("settlement: %+v, %v", result, err)
+	}
+}

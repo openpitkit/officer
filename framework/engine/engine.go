@@ -172,11 +172,13 @@ type OrderResult struct {
 }
 
 // BalanceOutcome groups an asset's movements, including all reported
-// proceeds currencies. A same-asset instrument may report both ordinary
-// legs separately. Immediate settlement combines phases by asset.
+// proceeds currencies. Reservation and immediate settlement combine
+// same-asset legs by asset.
 type BalanceOutcome struct {
-	Asset   string                           `json:"asset"`
-	Outcome domain.AdjustmentOutcomeAccepted `json:"outcome"`
+	// BaseQuantity preserves the reservation base leg before same-asset merging.
+	BaseQuantity string                           `json:"-"`
+	Asset        string                           `json:"asset"`
+	Outcome      domain.AdjustmentOutcomeAccepted `json:"outcome"`
 }
 
 // ImmediateResult is the outcome of one SubmitImmediate call. On accept the

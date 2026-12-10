@@ -1459,7 +1459,7 @@ func adjustmentOutcomes(
 }
 
 // balanceOutcomesFromList validates one phase and groups proceeds on
-// the underlying leg in reported order, preserving both same-asset legs.
+// the underlying asset in reported order.
 func balanceOutcomesFromList(
 	outcomes []accountadjustment.Outcome,
 	base, quote string,
@@ -1468,7 +1468,6 @@ func balanceOutcomesFromList(
 	result := make([]fwengine.BalanceOutcome, 0, len(outcomes))
 	byAsset := make(map[string]int)
 	currencies := make(map[string]bool)
-	bothLegs := false
 	for _, outcome := range outcomes {
 		entry := outcome.Entry
 		asset, err := res.assetAlias(entry.Asset)
@@ -1481,7 +1480,7 @@ func balanceOutcomesFromList(
 		}
 		index, seen := byAsset[asset]
 		if len(accepted.ShortProceeds) != 0 {
-			if asset != base || base == quote {
+			if asset == "" || asset != base {
 				return nil, fmt.Errorf("engine: short proceeds on money leg %q", asset)
 			}
 			change := accepted.ShortProceeds[0]
@@ -1500,13 +1499,9 @@ func balanceOutcomesFromList(
 			}
 		}
 		if seen {
-			if asset != base || asset != quote || bothLegs {
-				return nil, fmt.Errorf("engine: repeated balance outcome for %q", asset)
-			}
-			bothLegs = true
-		} else {
-			byAsset[asset] = len(result)
+			return nil, fmt.Errorf("engine: repeated balance outcome for %q", asset)
 		}
+		byAsset[asset] = len(result)
 		result = append(result, fwengine.BalanceOutcome{Asset: asset, Outcome: accepted})
 	}
 	return result, nil
@@ -2216,6 +2211,12 @@ func immediateFillQuantity(
 					"engine: volume immediate order has unsupported side %q",
 					o.Side,
 				)
+			}
+			if o.BaseAsset == o.QuoteAsset {
+				if outcome.BaseQuantity == "" {
+					return "", fmt.Errorf("engine: missing same-asset reservation base quantity")
+				}
+				candidate = outcome.BaseQuantity
 			}
 			if candidate == "" {
 				continue

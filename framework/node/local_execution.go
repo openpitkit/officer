@@ -518,6 +518,8 @@ func validateImmediateOrder(o domain.Order, held bool) error {
 // block and an omitted leg make settlement unknown. One quantity cannot
 // track independently settled legs or attribute a shared hold. An operator
 // correction or another order's overfill can strand funds or release too much.
+// Selling an asset for itself at a negative price holds both legs together,
+// so a partial fill can strand the rest of that hold.
 func reservationAfterOutcomes(
 	order domain.Order, persistence engine.ExecutionReportPersistence, consumes bool,
 ) (string, error) {
