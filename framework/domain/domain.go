@@ -1121,22 +1121,26 @@ func ValidateDecimal(value string) error {
 	return err
 }
 
-// ValidateDecimalLength bounds external text before any typed SDK conversion.
-func ValidateDecimalLength(value string) error {
+// ValidateDecimalText bounds input and rejects exponent notation before
+// typed SDK conversion. The SDK checks all other syntax and range constraints.
+func ValidateDecimalText(value string) error {
 	const maxLength = 64
 	if length := utf8.RuneCountInString(value); length > maxLength {
 		return fmt.Errorf(
 			"%d code points, at most %d: %w", length, maxLength, ErrInvalid,
 		)
 	}
+	if strings.ContainsAny(value, "eE") {
+		return fmt.Errorf("%q is not a valid decimal: %w: %w", value, param.ErrInvalidFormat, ErrInvalid)
+	}
 	return nil
 }
 
-// ParseEngineDecimal checks the input length before handing the original text
+// ParseEngineDecimal checks Officer's restrictions before handing the text
 // to OpenPit. Pnl is the SDK's unrestricted signed decimal, including zero.
 // Decimal copies the parsed coefficient and scale without a second text parse.
 func ParseEngineDecimal(value string) (decimal.Decimal, error) {
-	if err := ValidateDecimalLength(value); err != nil {
+	if err := ValidateDecimalText(value); err != nil {
 		return decimal.Decimal{}, err
 	}
 	parsed, err := param.NewPnlFromString(value)
@@ -1189,7 +1193,7 @@ func ValidateMarketDataInstrument(instrument MarketDataInstrument) error {
 			instrument.QuoteAsset, ErrInvalid)
 	}
 	if instrument.ManualPrice != strings.TrimSpace(instrument.ManualPrice) {
-		if err := ValidateDecimalLength(instrument.ManualPrice); err != nil {
+		if err := ValidateDecimalText(instrument.ManualPrice); err != nil {
 			return fmt.Errorf("market-data manual price: %w", err)
 		}
 		return fmt.Errorf("market-data manual price %q is not canonical: %w",
@@ -1268,6 +1272,64 @@ func validateAsset(asset string) error {
 	return nil
 }
 
+func parseEngineAmount[Amount any](value string, parse func(string) (Amount, error)) (Amount, error) {
+	var zero Amount
+	if parse == nil {
+		return zero, errors.New("missing amount parser")
+	}
+	if err := ValidateDecimalText(value); err != nil {
+		return zero, err
+	}
+	return parse(value)
+}
+
+// AddEngineAmounts adds two required decimal values at SDK precision.
+// Errors are internal because both operands come from the engine.
+func AddEngineAmounts[Amount interface {
+	CheckedAdd(Amount) (Amount, error)
+}](base, delta string, parse func(string) (Amount, error)) (Amount, error) {
+	left, err := parseEngineAmount(base, parse)
+	if err != nil {
+		var zero Amount
+		return zero, Internal(fmt.Errorf("base: %w", err))
+	}
+	return addEngineDelta(left, delta, parse, "delta", "sum")
+}
+
+// ApplyReservationDelta adds the signed base leg at SDK precision. An
+// omitted leg leaves the stored non-negative quantity unchanged.
+// Errors are internal because the inputs come from storage and the engine.
+func ApplyReservationDelta(stored, delta string) (decimal.Decimal, error) {
+	quantity, err := parseEngineAmount(stored, param.NewQuantityFromString)
+	if err != nil {
+		return decimal.Decimal{}, Internal(fmt.Errorf("stored reservation: %w", err))
+	}
+	if delta == "" {
+		return quantity.Decimal(), nil
+	}
+	updated, err := addEngineDelta(quantity.ToPositionSize(), delta, param.NewPositionSizeFromString,
+		"reservation delta", "update reservation")
+	if err != nil {
+		return decimal.Decimal{}, err
+	}
+	return updated.Decimal(), nil
+}
+
+func addEngineDelta[Amount interface {
+	CheckedAdd(Amount) (Amount, error)
+}](base Amount, delta string, parse func(string) (Amount, error), deltaLabel, sumLabel string) (Amount, error) {
+	var zero Amount
+	right, err := parseEngineAmount(delta, parse)
+	if err != nil {
+		return zero, Internal(fmt.Errorf("%s: %w", deltaLabel, err))
+	}
+	sum, err := base.CheckedAdd(right)
+	if err != nil {
+		return zero, Internal(fmt.Errorf("%s: %w", sumLabel, err))
+	}
+	return sum, nil
+}
+
 // AddDecimals returns the exact decimal sum of base and delta as a string. An
 // empty operand is treated as zero. It is used for exact decimal validation and
 // normalization at API/import boundaries. Returns ErrInvalid when either
@@ -1303,10 +1365,5 @@ func validatePositiveDecimal(s string) error {
 	return nil
 }
 
-// Live adjustment field formats (asset, amount mode/value, bounds) are
-// validated by the engine seam: NewAsset rejects an empty asset,
-// param.NewPositionSizeFromString rejects a non-decimal amount or bound, and an
-// unrecognised amount mode is rejected there too - all as domain.ErrInvalid.
-// Backup restore additionally syntax-checks persisted adjustment amounts with
-// ValidateDecimal; that pre-filter does not reproduce the engine's bounds or
-// notation rules.
+// Live adjustments and restore reject oversized and exponent-form decimals.
+// Typed SDK constructors enforce the remaining live amount and bound rules.

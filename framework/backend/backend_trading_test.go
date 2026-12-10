@@ -560,6 +560,33 @@ func TestTradingUpdate(t *testing.T) {
 	}
 }
 
+func TestTradingCredentialObjects(t *testing.T) {
+	for _, tc := range []struct {
+		stored, update string
+	}{
+		{"null", ""}, {"null", "{}"}, {"null", `{"key":"private"}`},
+		{"[]", ""}, {"{}", "null"}, {"{}", "[]"},
+	} {
+		t.Run(tc.stored+"/"+tc.update, func(t *testing.T) {
+			s, n, rt := newTradingTestService(t)
+			connection := tradingTestConnection()
+			connection.Credentials = tc.stored
+			n.connections = []domain.TradingConnection{connection}
+			err := s.UpdateTradingConnectionSettings(systemCtx(), "connection-1", "Renamed", tc.update)
+			if tc.stored == "{}" {
+				if !errors.Is(err, domain.ErrInvalid) {
+					t.Fatalf("incoming credentials = %v, want ErrInvalid", err)
+				}
+			} else if err == nil || errors.Is(err, domain.ErrInvalid) || err.Error() != "stored trading credentials are not a JSON object" {
+				t.Fatalf("stored credentials = %v, want stored object error", err)
+			}
+			if len(rt.checks) != 0 || rt.restarts != 0 || len(n.writes) != 0 || n.connections[0] != connection {
+				t.Fatal("refused credentials reached runtime or storage")
+			}
+		})
+	}
+}
+
 func TestTradingUpdateEmptyCredentialObjectsKeepStoredJSON(t *testing.T) {
 	for _, stored := range []string{"{}", "{ }"} {
 		for _, update := range []string{"", "{}", "{ }"} {

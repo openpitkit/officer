@@ -990,7 +990,7 @@ func ValidateExecutionReportStatus(status OrderStatus) error {
 // directly. A workflow status still cannot carry caller-supplied
 // settlement-lock fields.
 func ExecutionReportRequiresEngine(in ExecutionReportInput) (bool, error) {
-	if err := in.ValidateDecimalLengths(); err != nil {
+	if err := in.ValidateDecimalTexts(); err != nil {
 		return false, err
 	}
 	status := in.OrderStatus
@@ -1500,9 +1500,8 @@ type ExecutionReportInput struct {
 	// LockPrice is the reference price for the fill's PnL lock; empty when the
 	// originating order carried no lock.
 	LockPrice string
-	// Lock is the opaque SDK-serialized pre-trade lock persisted on the order.
-	// It is the only lock the engine adapter accepts; LockPrice is display data
-	// and is never used to assemble a replacement.
+	// Lock is the caller's opaque SDK-serialized pre-trade lock. A nil or
+	// empty slice selects the stored order lock. LockPrice is display only.
 	Lock []byte
 	// Commission is the optional report commission. When set, both Amount and
 	// Currency must be present and are forwarded to the SDK independently of the
@@ -1632,8 +1631,11 @@ type OrderSettlement struct {
 	// Leaves is the exact open base quantity supplied with this settlement.
 	// Empty leaves the stored value unchanged; terminal status does not alter it.
 	Leaves string
-	// ReservedQuantity is the reservation remainder after applying the engine
-	// outcomes. Empty leaves it unchanged; an explicit zero records exhaustion.
+	// ReservedQuantity is the base reserve after applying engine outcomes. Empty
+	// leaves it unchanged. An explicit zero records exhaustion. For quantity
+	// orders, the SDK receives the stored base reserve. For volume orders, it
+	// receives the quote budget left after recorded trades, capped by the stored
+	// base reserve at the lock price.
 	ReservedQuantity string
 	// Order is the opaque public handle of the order being settled.
 	Order ExternalID
@@ -1846,27 +1848,27 @@ func (r AdjustmentRequest) ValidateDecimals(check func(string) error) error {
 	return nil
 }
 
-// ValidateDecimalLengths checks the order before registration and SDK mapping.
-func (o Order) ValidateDecimalLengths() error {
-	if err := ValidateDecimalLength(o.AmountValue); err != nil {
+// ValidateDecimalTexts checks the order before registration and SDK mapping.
+func (o Order) ValidateDecimalTexts() error {
+	if err := ValidateDecimalText(o.AmountValue); err != nil {
 		return fmt.Errorf("order amount: %w", err)
 	}
-	if err := ValidateDecimalLength(o.Price); err != nil {
+	if err := ValidateDecimalText(o.Price); err != nil {
 		return fmt.Errorf("order price: %w", err)
 	}
 	return nil
 }
 
-// ValidateDecimalLengths bounds the report before provisioning commission assets.
-func (in ExecutionReportInput) ValidateDecimalLengths() error {
-	if err := ValidateDecimalLength(in.FillQuantity); err != nil {
+// ValidateDecimalTexts bounds the report before provisioning commission assets.
+func (in ExecutionReportInput) ValidateDecimalTexts() error {
+	if err := ValidateDecimalText(in.FillQuantity); err != nil {
 		return fmt.Errorf("fill quantity: %w", err)
 	}
-	if err := ValidateDecimalLength(in.FillPrice); err != nil {
+	if err := ValidateDecimalText(in.FillPrice); err != nil {
 		return fmt.Errorf("fill price: %w", err)
 	}
 	if in.Commission != nil {
-		if err := ValidateDecimalLength(in.Commission.Amount); err != nil {
+		if err := ValidateDecimalText(in.Commission.Amount); err != nil {
 			return fmt.Errorf("commission amount: %w", err)
 		}
 	}

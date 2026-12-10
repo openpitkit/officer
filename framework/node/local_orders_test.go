@@ -126,8 +126,8 @@ func (e *verdictAfterReservationEngine) ReservedHeldOrder(
 	return engine.OrderResult{Verdict: e.confirmedVerdict, Lock: held.Lock}, nil
 }
 
-func (e *verdictAfterReservationEngine) PrepareImmediateHeldReservation(
-	order domain.Order, _ asyncengine.OperationResult, held engine.HeldReservation,
+func (e *verdictAfterReservationEngine) PrepareHeldImmediate(
+	order domain.Order, held engine.HeldReservation,
 ) (engine.ImmediatePreparation, error) {
 	e.heldReservations = append(e.heldReservations, held)
 	order.AmountValue = held.Quantity
@@ -150,17 +150,16 @@ func (e *verdictAfterReservationEngine) ForcedHeldOrder(
 	return e.ReservedHeldOrder(order, nil, held)
 }
 
-func (e *verdictAfterReservationEngine) PrepareForcedHeldImmediate(
-	order domain.Order, held engine.HeldReservation,
-) (engine.ImmediatePreparation, error) {
-	return e.PrepareImmediateHeldReservation(order, nil, held)
+func (*verdictAfterReservationEngine) ValidateHeldRerun(asyncengine.OperationResult) error {
+	return nil
 }
 
-type persistedAccountMismatchRealm struct {
+type changedSubmissionRealm struct {
 	store.RealmStore
+	change func(*domain.Order)
 }
 
-func (s *persistedAccountMismatchRealm) RecordOrderSubmission(
+func (s *changedSubmissionRealm) RecordOrderSubmission(
 	ctx context.Context,
 	o domain.Order,
 	submitted domain.OrderEvent,
@@ -171,7 +170,7 @@ func (s *persistedAccountMismatchRealm) RecordOrderSubmission(
 		o,
 		submitted,
 		func(persisted domain.Order) (domain.OrderSettlement, error) {
-			persisted.Account = "acc-2"
+			s.change(&persisted)
 			return apply(persisted)
 		},
 	)
@@ -184,7 +183,7 @@ func newPersistedAccountMismatchNode(
 	st := newRealmWrapStore(
 		newMemoryStore("persisted-account-mismatch.db"),
 		func(realm store.RealmStore) store.RealmStore {
-			return &persistedAccountMismatchRealm{RealmStore: realm}
+			return &changedSubmissionRealm{RealmStore: realm, change: func(o *domain.Order) { o.Account = "acc-2" }}
 		},
 	)
 	ctx := context.Background()
@@ -211,7 +210,15 @@ func persistedAccountMismatchOrder(dropCopy bool) domain.Order {
 
 func fakeStoredLock(t *testing.T) []byte {
 	t.Helper()
-	payload, err := pretrade.NewLock().MarshalMsgpack()
+	price, err := param.NewPriceFromString("100")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := pretrade.NewLockFromEntries([]pretrade.Entry{{Price: price}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := lock.MarshalMsgpack()
 	if err != nil {
 		t.Fatalf("marshal fake stored lock: %v", err)
 	}
@@ -934,6 +941,9 @@ func (d *fakeOrderChainDriver) ExecutePreTradeDryRun(
 func (d *fakeOrderChainDriver) ApplyDropCopy(
 	order model.Order,
 ) (*pretrade.DropCopyOperation, []reject.Reject, error) {
+	d.owner.stateMu.Lock()
+	d.owner.dropCopyCalls++
+	d.owner.stateMu.Unlock()
 	if d.owner.failSubmit {
 		return nil, nil, errors.New("submit failed")
 	}
@@ -949,16 +959,7 @@ func (d *fakeOrderChainDriver) ApplyExecutionReport(
 	if d.owner.failExecReport {
 		return pretrade.PostTradeResult{}, errors.New("exec report failed")
 	}
-	reservationRemainder := ""
-	if fill, ok := report.Fill().Get(); ok {
-		if leaves, ok := fill.RemainingReservedQuantity().Get(); ok {
-			reservationRemainder = leaves.String()
-		}
-	}
 	d.owner.stateMu.Lock()
-	d.owner.execReportLeaves = append(
-		d.owner.execReportLeaves, reservationRemainder,
-	)
 	d.owner.execReportModels = append(d.owner.execReportModels, report)
 	d.owner.stateMu.Unlock()
 	return d.trading.ApplyExecutionReport(report)
@@ -1083,8 +1084,9 @@ func (e *fakeEngine) OrderModel(
 
 func (e *fakeEngine) ExecutionReportModel(
 	in domain.ExecutionReportInput,
-	reservationRemainder string,
+	detail domain.OrderDetail,
 ) (model.ExecutionReport, error) {
+	reservationRemainder := detail.Order.ReservedQuantity
 	e.stateMu.Lock()
 	e.execReportRemainders = append(e.execReportRemainders, reservationRemainder)
 	e.stateMu.Unlock()
@@ -1112,7 +1114,14 @@ func (e *fakeEngine) ExecutionReportModel(
 			uint64(accountID.Handle()) + 1,
 		)
 	}
-	side, _ := orderOperation.Side().Get()
+	orderSide, err := orderOperation.Side()
+	if err != nil {
+		return model.ExecutionReport{}, err
+	}
+	side, present := orderSide.Get()
+	if !present {
+		return model.ExecutionReport{}, errors.New("missing order side")
+	}
 	report := model.NewExecutionReport()
 	operation := report.EnsureOperationView()
 	operation.SetInstrument(instrument)
@@ -1130,14 +1139,10 @@ func (e *fakeEngine) ExecutionReportModel(
 		}
 		fill.SetLastTrade(model.NewExecutionReportTrade(price, quantity))
 	}
-	if reservationRemainder != "" {
-		leaves, err := param.NewQuantityFromString(reservationRemainder)
-		if err != nil {
-			return model.ExecutionReport{}, err
-		}
-		fill.SetRemainingReservedQuantity(leaves)
-	}
 	fill.SetIsFinal(domain.OrderStatusTerminal(in.OrderStatus))
+	if len(in.Lock) == 0 {
+		in.Lock = detail.Order.Lock
+	}
 	if len(in.Lock) > 0 {
 		lock, err := pretrade.NewLockFromMsgPack(in.Lock)
 		if err != nil {
@@ -1146,6 +1151,19 @@ func (e *fakeEngine) ExecutionReportModel(
 		if err := fill.SetLock(lock.Bytes()); err != nil {
 			return model.ExecutionReport{}, err
 		}
+	}
+	if detail.Order.AmountKind == domain.OrderAmountKindVolume {
+		volume, err := param.NewVolumeFromString(e.execReportVolume)
+		if err != nil {
+			return model.ExecutionReport{}, err
+		}
+		fill.SetReservedAmountBefore(param.NewVolumeTradeAmount(volume))
+	} else {
+		stored, err := param.NewQuantityFromString(reservationRemainder)
+		if err != nil {
+			return model.ExecutionReport{}, err
+		}
+		fill.SetReservedAmountBefore(param.NewQuantityTradeAmount(stored))
 	}
 	return report, nil
 }
@@ -1465,12 +1483,12 @@ func (*fakeEngine) ForcedHeldOrder(domain.Order, engine.HeldReservation) (engine
 	return engine.OrderResult{}, errors.New("fakeEngine: held review force is not supported")
 }
 
-func (*fakeEngine) PrepareForcedHeldImmediate(domain.Order, engine.HeldReservation) (engine.ImmediatePreparation, error) {
+func (*fakeEngine) PrepareHeldImmediate(domain.Order, engine.HeldReservation) (engine.ImmediatePreparation, error) {
 	return engine.ImmediatePreparation{}, errors.New("fakeEngine: held review force is not supported")
 }
 
-func (*fakeEngine) PrepareImmediateHeldReservation(domain.Order, asyncengine.OperationResult, engine.HeldReservation) (engine.ImmediatePreparation, error) {
-	return engine.ImmediatePreparation{}, errors.New("fakeEngine: held review rerun is not supported")
+func (*fakeEngine) ValidateHeldRerun(asyncengine.OperationResult) error {
+	return errors.New("fakeEngine: held review rerun is not supported")
 }
 
 func (e *fakeEngine) AppliedDropCopyOrder(
@@ -1557,6 +1575,9 @@ func (e *fakeEngine) prepareFakeImmediate(
 func (e *fakeEngine) fakeImmediateReportModel(
 	o domain.Order, in domain.ExecutionReportInput,
 ) (model.ExecutionReport, error) {
+	if e.immediateAmountKind != "" {
+		o.AmountKind = e.immediateAmountKind
+	}
 	order, err := e.OrderModel(o, engine.ReviewFlags{})
 	if err != nil {
 		return model.ExecutionReport{}, err
@@ -1564,7 +1585,14 @@ func (e *fakeEngine) fakeImmediateReportModel(
 	orderOperation, _ := order.Operation().Get()
 	instrument, _ := orderOperation.Instrument().Get()
 	accountID, _ := orderOperation.AccountID().Get()
-	side, _ := orderOperation.Side().Get()
+	orderSide, err := orderOperation.Side()
+	if err != nil {
+		return model.ExecutionReport{}, err
+	}
+	side, present := orderSide.Get()
+	if !present {
+		return model.ExecutionReport{}, errors.New("missing order side")
+	}
 	report := model.NewExecutionReport()
 	operation := report.EnsureOperationView()
 	operation.SetInstrument(instrument)
@@ -1584,11 +1612,13 @@ func (e *fakeEngine) fakeImmediateReportModel(
 		return model.ExecutionReport{}, err
 	}
 	fill.SetLastTrade(model.NewExecutionReportTrade(price, quantity))
-	leaves, err := param.NewQuantityFromString("0")
-	if err != nil {
-		return model.ExecutionReport{}, err
+	amount, ok := orderOperation.TradeAmount().Get()
+	if !ok {
+		return model.ExecutionReport{}, errors.New("missing immediate amount")
 	}
-	fill.SetRemainingReservedQuantity(leaves)
+	if !e.omitImmediateAmount {
+		fill.SetReservedAmountBefore(amount)
+	}
 	fill.SetIsFinal(true)
 	if len(in.Lock) > 0 {
 		lock, err := pretrade.NewLockFromMsgPack(in.Lock)
@@ -1803,19 +1833,20 @@ func TestLocalNode_SubmitOrderRejectedRecordsZeroLeaves(t *testing.T) {
 		t.Fatalf("stored leaves = %q, want a recorded zero", detail.Order.Leaves)
 	}
 
-	// The recorded zero preserves the engine's answer. A later forced terminal
-	// no-fill report sends that pre-report value back without caller leaves.
+	// A rejected order has no stored lock. With a caller lock the forced
+	// terminal report must forward the recorded zero without caller leaves.
 	if _, err := n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 		Order:       order.ExternalID,
 		Force:       true,
+		Lock:        fakeStoredLock(t),
 		OrderStatus: domain.OrderStatusCancelled,
 	}, testCaller); err != nil {
 		t.Fatalf("forced terminal report after reject: %v", err)
 	}
-	if len(eng.execReportLeaves) != 1 || eng.execReportLeaves[0] != "0" {
+	if len(eng.execReportRemainders) != 1 || eng.execReportRemainders[0] != "0" {
 		t.Fatalf(
-			"engine terminal reservation remainder = %+v, want recorded zero",
-			eng.execReportLeaves,
+			"adapter stored reservation = %+v, want recorded zero",
+			eng.execReportRemainders,
 		)
 	}
 }
@@ -1832,6 +1863,55 @@ func TestLocalNode_SubmitOrderRejectsPersistedAccountMismatchBeforeEngine(
 	}
 	if len(eng.submitCalls) != 0 {
 		t.Fatalf("engine mutations = %+v, want none", eng.submitCalls)
+	}
+}
+
+func TestImmediateInvalidRegisteredBase(t *testing.T) {
+	ctx := context.Background()
+	for _, drop := range []bool{false, true} {
+		t.Run(strconv.FormatBool(drop), func(t *testing.T) {
+			eng := newFakeEngine()
+			n, st := newTestNode(t, eng)
+			t.Cleanup(func() { _ = n.Close() })
+			order := persistedAccountMismatchOrder(drop)
+			order.ExternalID = "invalid-base"
+			order.BaseAsset = "A B"
+			if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount(order.Account), testCaller, domain.MissingAssetCreate); err != nil {
+				t.Fatal(err)
+			}
+			asset, err := st.CreateAsset(ctx, domain.Asset{Code: order.BaseAsset})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := eng.AddAssetResolverEntry(asset); err != nil {
+				t.Fatal(err)
+			}
+			_, _, err = n.SubmitImmediate(ctx, NewMutationKey(), order, domain.MissingAccountReject, testCaller, nil)
+			if err == nil || errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "order invalid-base base asset: asset contains whitespace") ||
+				eng.preTradeCalls != 0 || eng.dropCopyCalls != 0 {
+				t.Fatalf("want internal base asset error before trading, got %v, pre-trade %d, drop-copy %d", err, eng.preTradeCalls, eng.dropCopyCalls)
+			}
+			if _, err := st.GetOrder(ctx, order.ExternalID); !errors.Is(err, domain.ErrNotFound) {
+				t.Fatalf("order persisted after refusal: %v", err)
+			}
+		})
+	}
+}
+
+func TestImmediateInitialReservation(t *testing.T) {
+	for _, drop := range []bool{false, true} {
+		t.Run(strconv.FormatBool(drop), func(t *testing.T) {
+			eng := newFakeEngine()
+			n, _ := newTestNode(t, eng)
+			n.realm = &changedSubmissionRealm{RealmStore: n.realm, change: func(o *domain.Order) {
+				o.ReservedQuantity = "1"
+			}}
+			_, _, err := n.SubmitImmediate(context.Background(), NewMutationKey(), persistedAccountMismatchOrder(drop), domain.MissingAccountCreate, testCaller, nil)
+			if err == nil || errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "reserved quantity") ||
+				eng.preTradeCalls != 0 || eng.dropCopyCalls != 0 || len(eng.submitCalls) != 0 || len(eng.execReportModels) != 0 {
+				t.Fatalf("initial reservation error = %v, pre-trade %d, drop-copy %d, submissions %d, reports %d", err, eng.preTradeCalls, eng.dropCopyCalls, len(eng.submitCalls), len(eng.execReportModels))
+			}
+		})
 	}
 }
 
@@ -2105,6 +2185,7 @@ func TestLocalNode_SubmitImmediateNilPersistenceIsInternal(t *testing.T) {
 func TestLocalNode_VolumeOrderRecordsEngineOpeningLeaves(t *testing.T) {
 	t.Parallel()
 	eng := newFakeEngine()
+	eng.execReportVolume = "500"
 	eng.submitLock = fakeStoredLock(t)
 	eng.submitOutcomes = []engine.BalanceOutcome{{
 		Asset:   "AAPL",
@@ -2144,43 +2225,6 @@ func TestLocalNode_VolumeOrderRecordsEngineOpeningLeaves(t *testing.T) {
 	}
 }
 
-func TestLocalNode_CancelVolumeOrderUsesPreReportLeaves(t *testing.T) {
-	t.Parallel()
-	eng := newFakeEngine()
-	eng.submitLock = fakeStoredLock(t)
-	eng.submitOutcomes = []engine.BalanceOutcome{{
-		Asset:   "AAPL",
-		Outcome: domain.AdjustmentOutcomeAccepted{IncomingDelta: "5"},
-	}}
-	n, _ := newTestNode(t, eng)
-	ctx := context.Background()
-	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("acc-1"), testCaller, domain.MissingAssetCreate); err != nil {
-		t.Fatalf("CreateAccount: %v", err)
-	}
-
-	order, err := n.SubmitOrder(ctx, NewMutationKey(), domain.Order{
-		Account:   "acc-1",
-		BaseAsset: "AAPL", QuoteAsset: "USD", Side: domain.OrderSideBuy,
-		AmountKind: domain.OrderAmountKindVolume, AmountValue: "500", Price: "100",
-	}, domain.MissingAccountCreate, testCaller, nil)
-	if err != nil {
-		t.Fatalf("SubmitOrder: %v", err)
-	}
-	if order.Leaves != "5" {
-		t.Fatalf("volume order leaves = %q, want engine delta 5", order.Leaves)
-	}
-
-	if _, _, err := n.CancelOrder(ctx, NewMutationKey(), order.ExternalID, "0", "", testCaller); err != nil {
-		t.Fatalf("CancelOrder: %v", err)
-	}
-	if len(eng.execReportCalls) != 1 {
-		t.Fatalf("engine calls = %+v, want one", eng.execReportCalls)
-	}
-	if got := eng.execReportLeaves[0]; got != "5" {
-		t.Fatalf("cancellation reservation remainder = %q, want stored reservation 5", got)
-	}
-}
-
 // An engine block does not make Officer derive, withhold, or annotate a
 // different pre-report cancellation leaves value.
 func TestLocalNode_CancelBlockOnlyResultAuditsPreReportLeaves(t *testing.T) {
@@ -2203,8 +2247,8 @@ func TestLocalNode_CancelBlockOnlyResultAuditsPreReportLeaves(t *testing.T) {
 	if len(eng.execReportCalls) != 1 {
 		t.Fatalf("engine calls = %+v, want one", eng.execReportCalls)
 	}
-	if got := eng.execReportLeaves[0]; got != "2" {
-		t.Fatalf("cancellation reservation remainder = %q, want stored reservation 2", got)
+	if got := eng.execReportRemainders[0]; got != "2" {
+		t.Fatalf("cancellation stored reservation = %q, want stored reservation 2", got)
 	}
 	rows, err := st.ListAuditFiltered(ctx, domain.AuditFilter{
 		Actions: []domain.AuditAction{domain.AuditActionExecutionReport},
@@ -2214,7 +2258,7 @@ func TestLocalNode_CancelBlockOnlyResultAuditsPreReportLeaves(t *testing.T) {
 	}
 	if len(rows) != 1 ||
 		!strings.Contains(rows[0].Detail.Text, "remaining 0,") ||
-		!strings.Contains(rows[0].Detail.Text, "reservationRemainder=2") ||
+		!strings.Contains(rows[0].Detail.Text, "reservedAmountKind=quantity") ||
 		strings.Contains(rows[0].Detail.Text, "releaseApplied=") {
 		t.Fatalf(
 			"blocked cancellation audit = %+v, want no local release marker",
@@ -2319,7 +2363,7 @@ func TestLocalNode_SubmitImmediateSeparatesTradeAndLockPrices(t *testing.T) {
 	// zero in the adapter-built report request.
 	if len(audit) != 1 || audit[0].Account != "acc-1" ||
 		!strings.Contains(audit[0].Detail.Text, "qty 2, remaining 0, filled") ||
-		!strings.Contains(audit[0].Detail.Text, "reservationRemainder=0") {
+		!strings.Contains(audit[0].Detail.Text, "reservedAmountKind=quantity") {
 		t.Fatalf("immediate execution-report audit = %+v", audit)
 	}
 }
@@ -3123,8 +3167,8 @@ func TestLocalNode_ReservationReviewWaitsWithoutHold(t *testing.T) {
 			if fatalErr != nil {
 				t.Fatalf("fatal error = %v, want none after rollback", fatalErr)
 			}
-			if len(baseEngine.execReportCalls) != 0 || len(baseEngine.execReportLeaves) != 0 {
-				t.Fatalf("review reached execution report: calls=%+v leaves=%v", baseEngine.execReportCalls, baseEngine.execReportLeaves)
+			if len(baseEngine.execReportCalls) != 0 || len(baseEngine.execReportModels) != 0 {
+				t.Fatalf("review reached execution report: calls=%+v reports=%v", baseEngine.execReportCalls, baseEngine.execReportModels)
 			}
 			decisionRows, listErr := n.realm.ListAuditFiltered(
 				ctx,

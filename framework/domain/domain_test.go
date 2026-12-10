@@ -1385,6 +1385,55 @@ func TestOrderStatusTerminal(t *testing.T) {
 	}
 }
 
+func TestAddEngineAmountsNilParser(t *testing.T) {
+	if _, err := domain.AddEngineAmounts[param.PositionSize]("1", "2", nil); err == nil || !strings.Contains(err.Error(), "missing amount parser") {
+		t.Fatalf("want missing amount parser error, got %v", err)
+	}
+}
+
+func TestAddEngineAmountsErrors(t *testing.T) {
+	for _, tc := range []struct{ base, delta, step string }{
+		{"1e2", "1", "base"},
+		{"bad", "1", "base"},
+		{"1", "1e2", "delta"},
+		{"1", "bad", "delta"},
+		{"79228162514264337593543950335", "1", "sum"},
+	} {
+		_, err := domain.AddEngineAmounts(tc.base, tc.delta, param.NewPositionSizeFromString)
+		checkInternalAmountError(t, tc.base, tc.delta, tc.step, err)
+	}
+}
+
+func TestApplyReservationDeltaInvalidStoredQuantity(t *testing.T) {
+	_, err := domain.ApplyReservationDelta("1e3", "")
+	if err == nil || errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("stored reservation = %v, want internal error", err)
+	}
+}
+
+func TestReservationUpdateErrors(t *testing.T) {
+	for _, tc := range []struct{ stored, delta, want string }{
+		{"-1", "1", "stored reservation"},
+		{"2", "bad", "reservation delta"},
+		{"2", "1e2", "reservation delta"},
+		{"79228162514264337593543950335", "1", "update reservation"},
+	} {
+		_, err := domain.ApplyReservationDelta(tc.stored, tc.delta)
+		checkInternalAmountError(t, tc.stored, tc.delta, tc.want, err)
+	}
+}
+
+func checkInternalAmountError(t *testing.T, base, delta, step string, err error) {
+	t.Helper()
+	if err == nil || !strings.HasPrefix(err.Error(), step+":") {
+		t.Errorf("%s + %s: got %v, want %s error", base, delta, err, step)
+	} else if errors.Is(err, domain.ErrInvalid) {
+		t.Errorf("%s + %s: got %v, want no caller fault", base, delta, err)
+	} else if errors.Unwrap(err) != nil {
+		t.Errorf("%s + %s: got %v, want internal error", base, delta, err)
+	}
+}
+
 // TestParseOpenQuantity pins the source split: one syntax check serves caller
 // input and Officer's own stored state, and only the caller-facing wrapper
 // blames the caller with ErrInvalid.
@@ -2069,6 +2118,44 @@ func TestValidateMarketDataMark(t *testing.T) {
 
 // --- ParseEngineDecimal ---
 
+func FuzzParseEngineDecimal(f *testing.F) {
+	for _, value := range []string{
+		"1e3", "1E-2", "0e2147483648", "-0e3", "5.e1", "1_0e3", "e5",
+		"+5", ".5", "5.", "-0.00", "0005", "100.50", "1_000", "1__2",
+		"1_.2", ".5_", "1._2", "", "abc", strings.Repeat("e", 65),
+	} {
+		f.Add(value)
+	}
+	f.Fuzz(func(t *testing.T, value string) {
+		got, err := domain.ParseEngineDecimal(value)
+		switch {
+		case utf8.RuneCountInString(value) > 64:
+			if !errors.Is(err, domain.ErrInvalid) || strings.Contains(err.Error(), value) {
+				t.Fatalf("oversized decimal = %v, want refusal without echo", err)
+			}
+		case strings.ContainsAny(value, "eE"):
+			if !errors.Is(err, domain.ErrInvalid) || !errors.Is(err, param.ErrInvalidFormat) {
+				t.Fatalf("exponent %q = %v, want ErrInvalid and ErrInvalidFormat", value, err)
+			}
+		default:
+			want, sdkErr := param.NewPnlFromString(value)
+			if (err == nil) != (sdkErr == nil) || err == nil && !got.Equal(want.Decimal()) {
+				t.Fatalf("decimal %q = %v, %v, SDK = %v, %v", value, got, err, want, sdkErr)
+			}
+		}
+	})
+}
+
+func TestSDKRejectsLeadingFractionSeparator(t *testing.T) {
+	const value = "1._2"
+	if err := domain.ValidateDecimalText(value); err != nil {
+		t.Fatalf("Officer precheck: %v", err)
+	}
+	if _, err := domain.ParseEngineDecimal(value); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("SDK fractional separator = %v, want refusal", err)
+	}
+}
+
 func TestParseEngineDecimal(t *testing.T) {
 	t.Parallel()
 
@@ -2078,6 +2165,8 @@ func TestParseEngineDecimal(t *testing.T) {
 		want  string
 	}{
 		{"0", "0"}, {"-0", "0"}, {"0.000", "0"},
+		{"+5", "5"}, {".5", "0.5"}, {"5.", "5"}, {"-0.00", "0"}, {"0005", "5"},
+		{"1_000", "1000"}, {"1__2", "12"}, {"1_.2", "1.2"}, {".5_", "0.5"},
 		{"42", "42"}, {"+42", "42"}, {"-1.5", "-1.5"}, {"100.50", "100.5"},
 		{largest, largest}, {"-" + largest, "-" + largest},
 		{"7.9228162514264337593543950335", "7.9228162514264337593543950335"},
@@ -2100,23 +2189,8 @@ func TestParseEngineDecimal(t *testing.T) {
 	}
 
 	// The length limit counts characters, so 64 two-byte runes reach the parse.
-	notDecimal := []string{
-		"", "abc", "1.2.3", "1,5", "NaN", "Inf", "1e", "--1", "1.5e-2147483648", strings.Repeat("é", 64),
-	}
-	for _, value := range notDecimal {
-		t.Run("not-decimal/"+value, func(t *testing.T) {
-			t.Parallel()
-			_, err := domain.ParseEngineDecimal(value)
-			_, reason := param.NewPnlFromString(value)
-			want := fmt.Sprintf("%q is not a valid decimal: %v: invalid", value, reason)
-			if !errors.Is(err, domain.ErrInvalid) || err.Error() != want {
-				t.Fatalf("ParseEngineDecimal(%q) = %v, want %q wrapping ErrInvalid", value, err, want)
-			}
-		})
-	}
-
-	outside := []string{
-		"1e28", "0e28", "-1e-2", "0e-93", "0e2147483647",
+	sdkRejected := []string{
+		"", "abc", "1.2.3", "1,5", "NaN", "Inf", "--1", strings.Repeat("é", 64),
 		largest + ".0", "0." + strings.Repeat("0", 29),
 		"0.00000000000000000000000000010",
 		"79228162514264337593543950336",
@@ -2124,23 +2198,26 @@ func TestParseEngineDecimal(t *testing.T) {
 		"7.9228162514264337593543950336",
 		"0.00000000000000000000000000001",
 		"0.00000000000000000000000000011",
-		"16e-29",
-		"100e-31",
-		"1e29",
-		"8e28",
-		"1e2147483647",
-		"1e-2147483648",
 	}
-	for _, value := range outside {
-		t.Run("outside/"+value, func(t *testing.T) {
+	checkRefusal := func(value string, reason error) {
+		t.Run("invalid/"+value, func(t *testing.T) {
 			t.Parallel()
 			_, err := domain.ParseEngineDecimal(value)
-			_, reason := param.NewPnlFromString(value)
 			want := fmt.Sprintf("%q is not a valid decimal: %v: invalid", value, reason)
 			if !errors.Is(err, domain.ErrInvalid) || err.Error() != want {
 				t.Fatalf("ParseEngineDecimal(%q) = %v, want %q wrapping ErrInvalid", value, err, want)
 			}
 		})
+	}
+	for _, value := range sdkRejected {
+		_, reason := param.NewPnlFromString(value)
+		checkRefusal(value, reason)
+	}
+	for _, value := range []string{
+		"1e", "1.5e-2147483648", "1e28", "0e28", "-1e-2", "0e-93", "0e2147483647",
+		"16e-29", "100e-31", "1e29", "8e28", "1e2147483647", "1e-2147483648",
+	} {
+		checkRefusal(value, param.ErrInvalidFormat)
 	}
 
 	// The length is checked before the parse, and its error does not repeat
@@ -2423,7 +2500,7 @@ func TestDecimalErrorSource(t *testing.T) {
 	if err := good.NoLooserThan(bad); err == nil || errors.Is(err, domain.ErrInvalid) {
 		t.Errorf("stored bound = %v, want internal", err)
 	}
-	_, reason := param.NewPnlFromString("1e3")
+	reason := param.ErrInvalidFormat
 	_, open := domain.ParseOpenQuantity("1e3")
 	_, decimalErr := domain.ParseEngineDecimal("1e3")
 	if open == nil || open.Error() != decimalErr.Error() {
@@ -2433,7 +2510,7 @@ func TestDecimalErrorSource(t *testing.T) {
 	_, delta := domain.AddDecimals("", "1e3")
 	for name, err := range map[string]error{"open": open, "base": base, "delta": delta, "quantity": orderSize("1e3", "").Validate()} {
 		if err == nil || !strings.Contains(err.Error(), reason.Error()) || errors.Is(err, domain.ErrInvalid) != (name != "open") {
-			t.Errorf("%s = %v, want SDK reason %v and source class", name, err, reason)
+			t.Errorf("%s = %v, want decimal reason %v and source class", name, err, reason)
 		}
 	}
 }

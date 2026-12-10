@@ -413,17 +413,17 @@ func (s *Service) UpdateTradingConnectionSettings(ctx context.Context, id, label
 		}
 	}
 	var storedValues, mergedValues map[string]any
-	if err := json.Unmarshal([]byte(c.Credentials), &storedValues); err != nil {
+	if err := json.Unmarshal([]byte(c.Credentials), &storedValues); err != nil || storedValues == nil {
 		return fmt.Errorf("stored trading credentials are not a JSON object")
 	}
 	// The market-data merger emits an empty string for two empty objects;
 	// trading must retain its stored JSON object when no fields change.
-	if credentials != "" && storedValues != nil && len(storedValues) == 0 {
+	if credentials != "" && len(storedValues) == 0 {
 		var updates map[string]any
 		if err := decodeCredentialsJSON(credentials, &updates); err != nil {
 			return fmt.Errorf("trading credentials are not a JSON object: %w", domain.ErrInvalid)
 		}
-		if updates != nil && len(updates) == 0 {
+		if len(updates) == 0 {
 			credentials = ""
 		}
 	}
@@ -431,7 +431,7 @@ func (s *Service) UpdateTradingConnectionSettings(ctx context.Context, id, label
 	if err != nil {
 		return err
 	}
-	if err := json.Unmarshal([]byte(merged), &mergedValues); err != nil {
+	if err := json.Unmarshal([]byte(merged), &mergedValues); err != nil || mergedValues == nil {
 		return fmt.Errorf("merged trading credentials are not a JSON object")
 	}
 	changed := !reflect.DeepEqual(storedValues, mergedValues)

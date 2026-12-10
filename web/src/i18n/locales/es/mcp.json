@@ -88,10 +88,10 @@
       "description": "Registrar el historial de confirmación de una orden del flujo de trabajo sin actividad de informes de ejecución."
     },
     "cancel": {
-      "description": "Cancelar una orden del flujo de trabajo sin actividad de informes de ejecución."
+      "description": "Cancelar una orden del flujo de trabajo sin actividad de informes de ejecución. Para las órdenes por cantidad, el SDK recibe la reserva registrada en el activo base. Para las órdenes por volumen, recibe el presupuesto en el activo cotizado que queda tras las operaciones registradas, limitado por el valor de la reserva base registrada al precio fijado."
     },
     "report_fill": {
-      "description": "Aplicar un informe de ejecución - una ejecución, una comisión o un estado del ciclo de vida - a una orden; un estado final cierra la orden y libera su reserva restante. Se atesta en una orden ordinaria, se firma salvo que eSign esté desactivado y no se atesta en una orden drop-copy."
+      "description": "Aplicar un informe de ejecución - una ejecución, una comisión o un estado del ciclo de vida - a una orden. Para las órdenes por cantidad, el SDK recibe la reserva registrada en el activo base. Para las órdenes por volumen, recibe el presupuesto en el activo cotizado que queda tras las operaciones registradas, limitado por el valor de la reserva base registrada al precio fijado. Se atesta en una orden ordinaria, se firma salvo que eSign esté desactivado y no se atesta en una orden drop-copy."
     },
     "get_credential_storage": {
       "description": "Leer si las credenciales almacenadas están cifradas y cuáles contienen claves en texto plano."

@@ -883,7 +883,7 @@ func (*fakeEngine) AccountID(domain.AccountID) (param.AccountID, error) {
 }
 
 func (*fakeEngine) ExecutionReportModel(
-	domain.ExecutionReportInput, string,
+	domain.ExecutionReportInput, domain.OrderDetail,
 ) (model.ExecutionReport, error) {
 	return model.ExecutionReport{}, errUnexpectedOrderChain
 }
@@ -950,15 +950,15 @@ func (*fakeEngine) ReservedHeldOrder(domain.Order, asyncengine.OperationResult, 
 	return engine.OrderResult{}, errors.New("fakeEngine: held review rerun is not supported")
 }
 
-func (*fakeEngine) PrepareImmediateHeldReservation(domain.Order, asyncengine.OperationResult, engine.HeldReservation) (engine.ImmediatePreparation, error) {
-	return engine.ImmediatePreparation{}, errors.New("fakeEngine: held review rerun is not supported")
+func (*fakeEngine) ValidateHeldRerun(asyncengine.OperationResult) error {
+	return errors.New("fakeEngine: held review rerun is not supported")
 }
 
 func (*fakeEngine) ForcedHeldOrder(domain.Order, engine.HeldReservation) (engine.OrderResult, error) {
 	return engine.OrderResult{}, errors.New("fakeEngine: held review force is not supported")
 }
 
-func (*fakeEngine) PrepareForcedHeldImmediate(domain.Order, engine.HeldReservation) (engine.ImmediatePreparation, error) {
+func (*fakeEngine) PrepareHeldImmediate(domain.Order, engine.HeldReservation) (engine.ImmediatePreparation, error) {
 	return engine.ImmediatePreparation{}, errors.New("fakeEngine: held review force is not supported")
 }
 

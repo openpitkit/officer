@@ -114,9 +114,11 @@ const confirmExecutionToolDescription = "Record confirmation history for a " +
 const cancelToolName = "cancel"
 const cancelToolDescription = "Cancel an untouched workflow order from the " +
 	"signed hold approval Officer recorded at submit. Optional caller-reported " +
-	"leavesQuantity is recorded verbatim when supplied; the SDK receives the " +
-	"order's own recorded reservation remainder. After execution-report activity, " +
-	"the shortcut is unavailable. " +
+	"leavesQuantity is recorded verbatim when supplied. For quantity " +
+	"orders, the SDK receives the stored base reserve. For volume orders, " +
+	"it receives the quote budget left after recorded trades, capped by " +
+	"the stored base reserve at the lock price. After execution-report " +
+	"activity, the shortcut is unavailable. " +
 	"Protected and disabled by default."
 
 // RegisterTools registers the Pit Officer MCP tools and catalog entries.
@@ -839,7 +841,7 @@ type confirmExecutionOutput struct {
 
 type cancelInput struct {
 	OrderExternalID string `json:"id" jsonschema:"Order id returned by submit_order"`
-	LeavesQuantity  string `json:"leavesQuantity,omitempty" jsonschema:"Optional caller-reported open base quantity recorded verbatim when supplied; the SDK receives the order's own recorded reservation remainder; whitespace is supplied data and is validated by the report contract"`
+	LeavesQuantity  string `json:"leavesQuantity,omitempty" jsonschema:"Optional caller-reported open base quantity recorded verbatim when supplied. For quantity orders, the SDK receives the stored base reserve. For volume orders, it receives the quote budget left after recorded trades, capped by the stored base reserve at the lock price. Whitespace is supplied data and is validated by the report contract"`
 	Reason          string `json:"reason,omitempty" jsonschema:"Human-readable cancellation reason"`
 }
 

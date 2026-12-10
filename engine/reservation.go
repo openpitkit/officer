@@ -22,12 +22,78 @@ import (
 	"log/slog"
 
 	"go.openpit.dev/openpit/asyncengine"
+	"go.openpit.dev/openpit/param"
 	"go.openpit.dev/openpit/pretrade"
 	"go.openpit.dev/openpit/reject"
 
 	"go.openpit.dev/officer/framework/domain"
 	fwengine "go.openpit.dev/officer/framework/engine"
 )
+
+const spotFundsGroup = 0
+
+func reservationPrice(lock pretrade.Lock) (param.Price, error) {
+	prices, err := lock.PricesOf(spotFundsGroup)
+	if err != nil {
+		return param.Price{}, fmt.Errorf("read Spot Funds lock price: %w", err)
+	}
+	if len(prices) != 1 {
+		return param.Price{}, fmt.Errorf("expected one Spot Funds lock price, got %d", len(prices))
+	}
+	return prices[0], nil
+}
+
+func reservedAmountBefore(detail domain.OrderDetail, price param.Price, requestLock bool) (param.TradeAmount, error) {
+	o := detail.Order
+	storedError := func(err error) error {
+		return domain.Internal(fmt.Errorf("order %s: %w", o.ExternalID, err))
+	}
+	opening, err := tradeAmountFrom(o.AmountKind, o.AmountValue)
+	if err != nil {
+		return param.TradeAmount{}, storedError(fmt.Errorf("stored amount: %w", err))
+	}
+	stored, err := tradeAmountFrom(domain.OrderAmountKindQuantity, o.ReservedQuantity)
+	if err != nil {
+		return param.TradeAmount{}, storedError(fmt.Errorf("stored reserved quantity: %w", err))
+	}
+	if opening.IsQuantity() {
+		return stored, nil
+	}
+	// Replay in settlement order. Summing spends can overflow or round at
+	// different points. Validate the entire history even after exhaustion.
+	budget := opening.MustVolume()
+	for i, recorded := range detail.Trades {
+		trade, err := executionTrade(recorded.Price, recorded.Quantity)
+		if err != nil {
+			return param.TradeAmount{}, storedError(fmt.Errorf("trade %s (index %d): %w", recorded.ExternalID, i, err))
+		}
+		budget, _, _, err = fwengine.SpendVolume(budget, trade)
+		if err != nil {
+			return param.TradeAmount{}, storedError(fmt.Errorf("trade %s budget: %w", recorded.ExternalID, err))
+		}
+	}
+	// Zero cannot distinguish outstanding dust from a completed release.
+	if stored.MustQuantity().IsZero() {
+		return param.NewVolumeTradeAmount(param.NewVolumeZero()), nil
+	}
+	lockError := func(err error) error {
+		if requestLock {
+			return fmt.Errorf("execution report request lock: %w: %w", err, domain.ErrInvalid)
+		}
+		return storedError(err)
+	}
+	projected, err := budget.CalculateQuantity(price)
+	if err != nil {
+		return param.TradeAmount{}, lockError(fmt.Errorf("project reserved budget: %w", err))
+	}
+	if projected.Compare(stored.MustQuantity()) > 0 {
+		budget, err = stored.MustQuantity().CalculateVolume(price)
+		if err != nil {
+			return param.TradeAmount{}, lockError(fmt.Errorf("cap reserved budget: %w", err))
+		}
+	}
+	return param.NewVolumeTradeAmount(budget), nil
+}
 
 // RejectedImmediate materializes the rejected branch of an immediate chain.
 func (e *openPitEngine) RejectedImmediate(
@@ -115,7 +181,16 @@ func (e *openPitEngine) prepareImmediate(
 	if err != nil {
 		return fwengine.ImmediatePreparation{}, err
 	}
-	prepared, err := e.prepareImmediateReport(o, lockBytes, settlement, tradePrice, fillQuantity, reconciliationState)
+	if o.AmountKind == domain.OrderAmountKindVolume {
+		if _, err := reservationPrice(lock); err != nil {
+			return fwengine.ImmediatePreparation{}, domain.Internal(fmt.Errorf("order %s: %w", o.ExternalID, err))
+		}
+	}
+	before, err := tradeAmountFrom(o.AmountKind, o.AmountValue)
+	if err != nil {
+		return fwengine.ImmediatePreparation{}, domain.Internal(fmt.Errorf("order %s amount: %w", o.ExternalID, err))
+	}
+	prepared, err := e.prepareImmediateReport(o, lock, lockBytes, settlement, tradePrice, fillQuantity, before, reconciliationState)
 	if err != nil {
 		return fwengine.ImmediatePreparation{}, err
 	}
@@ -133,33 +208,36 @@ func (e *openPitEngine) prepareImmediate(
 	return prepared, nil
 }
 
-// PrepareImmediateHeldReservation validates the already-held re-run and builds
-// its fill from the stored first-run lock and reserved base quantity.
-func (e *openPitEngine) PrepareImmediateHeldReservation(
-	o domain.Order, result asyncengine.OperationResult, held fwengine.HeldReservation,
-) (fwengine.ImmediatePreparation, error) {
-	if err := validateHeldRerun(result); err != nil {
-		return fwengine.ImmediatePreparation{}, err
-	}
-	return e.PrepareForcedHeldImmediate(o, held)
-}
-
-func (e *openPitEngine) PrepareForcedHeldImmediate(
+// PrepareHeldImmediate builds the report from the committed first-run hold.
+func (e *openPitEngine) PrepareHeldImmediate(
 	o domain.Order, held fwengine.HeldReservation,
 ) (fwengine.ImmediatePreparation, error) {
-	settlement, err := heldSettlementPrice(o, held)
+	lock, settlement, err := heldSettlementPrice(o, held)
 	if err != nil {
-		return fwengine.ImmediatePreparation{}, err
+		return fwengine.ImmediatePreparation{}, domain.Internal(fmt.Errorf("order %s: %w", o.ExternalID, err))
 	}
 	tradePrice, err := immediateTradePrice(o)
 	if err != nil {
 		return fwengine.ImmediatePreparation{}, err
 	}
-	return e.prepareImmediateReport(o, held.Lock, settlement, tradePrice, held.Quantity, "held reservation committed")
+	o.ReservedQuantity = held.Quantity
+	var price param.Price
+	if o.AmountKind == domain.OrderAmountKindVolume {
+		price, err = reservationPrice(lock)
+		if err != nil {
+			return fwengine.ImmediatePreparation{}, domain.Internal(fmt.Errorf("order %s: %w", o.ExternalID, err))
+		}
+	}
+	before, err := reservedAmountBefore(domain.OrderDetail{Order: o}, price, false)
+	if err != nil {
+		return fwengine.ImmediatePreparation{}, err
+	}
+	return e.prepareImmediateReport(o, lock, held.Lock, settlement, tradePrice, held.Quantity, before, "held reservation committed")
 }
 
 func (e *openPitEngine) prepareImmediateReport(
-	o domain.Order, lockBytes []byte, settlement, tradePrice, fillQuantity string,
+	o domain.Order, lock pretrade.Lock, lockBytes []byte, settlement, tradePrice, fillQuantity string,
+	before param.TradeAmount,
 	reconciliationState string,
 ) (fwengine.ImmediatePreparation, error) {
 	reportInput := domain.ExecutionReportInput{
@@ -175,13 +253,7 @@ func (e *openPitEngine) prepareImmediateReport(
 		Order:          o.ExternalID,
 		OrderStatus:    domain.OrderStatusFilled,
 	}
-	accountID, err := e.res.account(o.Account)
-	if err != nil {
-		return fwengine.ImmediatePreparation{}, domain.Internal(err)
-	}
-	report, err := executionReportFromAccount(
-		reportInput, accountID, "0", e.res,
-	)
+	report, err := executionReportWithLock(reportInput, lock, before, e.res)
 	if err != nil {
 		return fwengine.ImmediatePreparation{}, domain.Internal(err)
 	}
@@ -307,20 +379,19 @@ func orderExternalIDForError(id domain.ExternalID) string {
 }
 
 // capturePreTradeOutput reads a live lock once and serializes it for storage.
-// Stored-lock consumers decode through LockSettlementPrice later.
 func capturePreTradeOutput(
 	lock pretrade.Lock, o domain.Order,
 ) ([]byte, string, error) {
-	prices, err := lock.Prices()
+	prices, err := decodedLockPrices(lock)
 	if err != nil {
-		return nil, "", fmt.Errorf("engine: read lock prices: %w", err)
+		return nil, "", err
 	}
 	lockBytes, err := serializePreTradeLock(lock)
 	if err != nil {
 		return nil, "", err
 	}
 	settlement := settlementPrice(
-		pricesToStrings(prices),
+		prices,
 		orderExternalIDForError(o.ExternalID),
 	)
 	return lockBytes, settlement, nil

@@ -366,10 +366,11 @@ type Source interface {
 	) (domain.Order, Attestation, error)
 	// CancelOrder authorizes the shortcut from Officer's recorded signed
 	// hold-mode accept approval and synthesizes a cancellation report for an order
-	// that has no execution-report activity. Optional caller leaves is recorded
-	// verbatim when supplied, while the SDK receives the order's own recorded
-	// reservation remainder. It also returns the resulting attestation, so an MCP
-	// caller receives the same proof an HTTP caller does.
+	// that has no execution-report activity. Officer records caller leaves
+	// verbatim when supplied and returns the same attestation as HTTP. For
+	// quantity orders, the SDK receives the stored base reserve. For volume
+	// orders, it receives the quote budget left after recorded trades, capped by
+	// the stored base reserve at the lock price.
 	CancelOrder(
 		ctx context.Context,
 		orderExternalID, leavesQuantity, reason string,

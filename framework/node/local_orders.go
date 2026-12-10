@@ -18,6 +18,7 @@
 package node
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -227,15 +228,19 @@ func validatePersistedOrderChainInput(
 		field = "amount value"
 	case persisted.Price != draft.Price:
 		field = "price"
+	case persisted.ReservedQuantity != draft.ReservedQuantity:
+		field = "reserved quantity"
+	case !bytes.Equal(persisted.Lock, draft.Lock):
+		field = "lock"
 	case persisted.DropCopy != draft.DropCopy:
 		field = "drop-copy mode"
 	default:
 		return nil
 	}
-	return fmt.Errorf(
-		"store: persisted order %s does not match chain input",
-		field,
-	)
+	return domain.Internal(fmt.Errorf(
+		"store: persisted order %s does not match chain input for order %s",
+		field, persisted.ExternalID,
+	))
 }
 
 type submitOrderChainState struct {
@@ -253,6 +258,7 @@ type submitImmediateChainState struct {
 	bridge              *orderSubmissionBridge
 	order               domain.Order
 	result              engine.ImmediateResult
+	reservationFields   []domain.AuditDetailField
 	preparation         engine.ImmediatePreparation
 	attest              store.EventAttestor
 	err                 error
@@ -260,6 +266,15 @@ type submitImmediateChainState struct {
 	reportSettled       bool
 	heldSettlement      domain.OrderSettlement
 	heldReviewCompleted bool
+}
+
+func (s *submitImmediateChainState) acceptImmediate(preparation engine.ImmediatePreparation) (asyncengine.Decision, error) {
+	s.reservationFields, _, s.err = reportReservation(preparation.ExecutionReport, &s.order, true)
+	if s.err != nil {
+		return asyncengine.DecisionRollback, s.err
+	}
+	s.preparation = preparation
+	return asyncengine.DecisionCommit, nil
 }
 
 // SubmitOrder runs pre-trade and caller persistence in one account chain and
@@ -309,7 +324,7 @@ func (n *localNode) submitOrder(
 	if err := n.authorizeOrder(ctx, domain.AttestationRequestSubmit, domain.SubmitModeHold, o, caller); err != nil {
 		return domain.Order{}, engine.OrderResult{}, err
 	}
-	if err := o.ValidateDecimalLengths(); err != nil {
+	if err := o.ValidateDecimalTexts(); err != nil {
 		return domain.Order{}, engine.OrderResult{}, err
 	}
 	// Resolve the account and register both order assets before the chain source
@@ -906,7 +921,7 @@ func (n *localNode) submitImmediate(
 	if err := n.authorizeOrder(ctx, domain.AttestationRequestSubmit, domain.SubmitModeImmediate, o, caller); err != nil {
 		return domain.Order{}, engine.ImmediateResult{}, err
 	}
-	if err := o.ValidateDecimalLengths(); err != nil {
+	if err := o.ValidateDecimalTexts(); err != nil {
 		return domain.Order{}, engine.ImmediateResult{}, err
 	}
 	// Resolve the account and register both order assets before converting the
@@ -968,6 +983,11 @@ func (n *localNode) submitImmediate(
 		if validateErr := validatePersistedOrderChainInput(
 			draft, persisted,
 		); validateErr != nil {
+			bridge.abortAndWait()
+			state.err = fmt.Errorf("submit immediate: %w", validateErr)
+			return nil, state.err
+		}
+		if validateErr := validateImmediateOrder(persisted, false); validateErr != nil {
 			bridge.abortAndWait()
 			state.err = fmt.Errorf("submit immediate: %w", validateErr)
 			return nil, state.err
@@ -1053,8 +1073,7 @@ func (n *localNode) submitImmediate(
 						)
 						return asyncengine.DecisionRollback, state.err
 					}
-					state.preparation = preparation
-					return asyncengine.DecisionCommit, nil
+					return state.acceptImmediate(preparation)
 				},
 			},
 		)
@@ -1078,6 +1097,7 @@ func (n *localNode) submitImmediate(
 					}
 					switch preparation.Verdict {
 					case domain.VerdictAccept:
+						return state.acceptImmediate(preparation)
 					case domain.VerdictReview:
 						state.result = engine.ImmediateResult{
 							Verdict: preparation.Verdict, Reviews: preparation.Reviews,
@@ -1112,8 +1132,6 @@ func (n *localNode) submitImmediate(
 						state.err = fmt.Errorf("submit immediate: unknown reservation verdict %q", preparation.Verdict)
 						return asyncengine.DecisionRollback, state.err
 					}
-					state.preparation = preparation
-					return asyncengine.DecisionCommit, nil
 				},
 			},
 		)
@@ -1195,7 +1213,7 @@ func (n *localNode) submitImmediate(
 		_ context.Context, state *submitImmediateChainState,
 	) error {
 		state.err = n.auditImmediateSubmission(
-			state.ctx, o.Account, state.order, state.result, caller,
+			state.ctx, o.Account, state.order, state.result, state.reservationFields, caller,
 			state.bridge.accountIdentity, submissionAuditAction(state.order),
 		)
 		return state.err
@@ -1242,6 +1260,7 @@ func (n *localNode) auditImmediateSubmission(
 	account domain.AccountID,
 	order domain.Order,
 	result engine.ImmediateResult,
+	fields []domain.AuditDetailField,
 	caller domain.Caller,
 	identity domain.EngineAccountID,
 	action domain.AuditAction,
@@ -1260,8 +1279,6 @@ func (n *localNode) auditImmediateSubmission(
 			fmt.Errorf("immediate execution report missing"),
 		)
 	}
-	// The adapter-built report request carries the reservation remainder sent
-	// to the SDK.
 	reported := executionReportInputFromRequest(*result.ExecutionReport)
 	if err := n.audit(ctx, caller, store.AuditEntry{
 		Action:          domain.AuditActionExecutionReport,
@@ -1269,9 +1286,8 @@ func (n *localNode) auditImmediateSubmission(
 		AccountIdentity: identity,
 		Detail: executionReportDetail(
 			reported,
-			reported.LeavesQuantity,
 			domain.OrderStatusFilled,
-			len(result.Blocks),
+			len(result.Blocks), fields...,
 		),
 	}); err != nil {
 		return n.fatalPostEnginePersistence(
@@ -1516,9 +1532,10 @@ func (n *localNode) confirmOrder(
 }
 
 // CancelOrder forwards a terminal execution report for an untouched workflow
-// order. Caller leaves update history when supplied; the engine receives the
-// order's own recorded reservation remainder. The stored engine lock is
-// restored.
+// order with its stored lock. Caller leaves update history when supplied. For
+// quantity orders, the SDK receives the stored base reserve. For volume
+// orders, it receives the quote budget left after recorded trades, capped by
+// the stored base reserve at the lock price.
 func (n *localNode) CancelOrder(
 	ctx context.Context, _ MutationKey,
 	order domain.ExternalID,
@@ -1585,8 +1602,7 @@ func (n *localNode) cancelOrder(
 				Account:         state.in.Account,
 				AccountIdentity: domain.EngineAccountID(source.Handle()),
 				Detail: executionReportDetail(
-					state.in, state.reservationRemainder,
-					domain.OrderStatusCancelled, len(state.result.Blocks),
+					state.in, domain.OrderStatusCancelled, len(state.result.Blocks), state.reservationFields...,
 				),
 			}
 		},
@@ -1640,7 +1656,6 @@ func (n *localNode) cancelOrderReport(
 			QuoteAsset:     stored.QuoteAsset,
 			Side:           stored.Side,
 			LeavesQuantity: leavesQuantity,
-			Lock:           append([]byte(nil), stored.Lock...),
 			OrderStatus:    domain.OrderStatusCancelled,
 		}
 		if _, err := domain.ExecutionReportRequiresEngine(state.in); err != nil {
@@ -1649,18 +1664,12 @@ func (n *localNode) cancelOrderReport(
 			)
 			return nil, state.err
 		}
-		state.reservationRemainder, err = executionReservedQuantity(
-			state.in, domain.OrderDetail{Order: stored},
-		)
-		if err != nil {
-			state.err = fmt.Errorf(
-				"build %s reservation remainder: %w", operation.name, domain.Internal(err),
-			)
-			return nil, state.err
+		if err := validateReportOrder(stored, "", false); err != nil {
+			state.err = err
+			return nil, err
 		}
-		state.request = domain.ExecutionReportRequestFromInput(state.in)
 		state.report, err = eng.ExecutionReportModel(
-			state.in, state.reservationRemainder,
+			state.in, domain.OrderDetail{Order: stored},
 		)
 		if err != nil {
 			state.err = fmt.Errorf(
@@ -1668,6 +1677,8 @@ func (n *localNode) cancelOrderReport(
 			)
 			return nil, state.err
 		}
+		state.in.Lock = append([]byte(nil), stored.Lock...)
+		state.request = domain.ExecutionReportRequestFromInput(state.in)
 		return state, nil
 	}
 	persist := func(state *executionReportChainState) error {
@@ -1679,7 +1690,7 @@ func (n *localNode) cancelOrderReport(
 		persistence := stampExecutionReportPersistence(
 			*state.result.Persistence, caller, state.request,
 		)
-		reservedQuantity, err := reservationAfterOutcomes(state.order, persistence.Balances)
+		reservedQuantity, err := reservationAfterOutcomes(state.order, persistence, state.consumesReservation)
 		if err != nil {
 			return n.fatalPostEnginePersistence("record "+operation.name+" reservation", account, err)
 		}
@@ -1802,7 +1813,7 @@ func immediateAcceptedSettlement(
 		),
 	)
 	events = append(events, persistence.Events...)
-	reservedQuantity, err := reservationAfterOutcomes(order, persistence.Balances)
+	reservedQuantity, err := reservationAfterOutcomes(order, persistence, false)
 	if err != nil {
 		return domain.OrderSettlement{}, err
 	}

@@ -203,6 +203,8 @@
     "lower_bound": "piso",
     "upper_bound": "teto",
     "mode": "modo",
+    "reservedAmountBefore": "reserva enviada antes do relatório (unidades da ordem)",
+    "reservedAmountKind": "unidade da ordem",
     "reservationRemainder": "reserva restante",
     "overfill": "execução excedente",
     "preReportReserveQty": "reserva anterior ao relatório",

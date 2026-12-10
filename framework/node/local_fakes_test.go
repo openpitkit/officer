@@ -109,9 +109,10 @@ type fakeEngine struct {
 	adjustmentBatchResults []engine.AdjustmentResult
 	submitCalls            []domain.Order
 	preTradeCalls          int
+	dropCopyCalls          int
 	execReportCalls        []domain.ExecutionReportInput
 	execReportRemainders   []string
-	execReportLeaves       []string
+	execReportVolume       string
 	execReportModels       []model.ExecutionReport
 	// Canned engine outcomes for the trading/spot-funds/group paths.
 	adjustmentAccepted         *domain.AdjustmentOutcomeAccepted
@@ -128,6 +129,8 @@ type fakeEngine struct {
 	emptyImmediatePersistence  bool
 	afterSubmitDecision        func()
 	afterOrderModel            func()
+	omitImmediateAmount        bool
+	immediateAmountKind        domain.OrderAmountKind
 	settleImmediateErr         error
 	execReportBlocks           []domain.AccountBlock
 	execReportOutcomes         []engine.BalanceOutcome
@@ -423,7 +426,7 @@ func TestFakeEngineRejectsUnpublishedAssetOnEveryResolverPath(t *testing.T) {
 						Account:    account,
 						BaseAsset:  unpublished,
 						QuoteAsset: unpublished,
-					}, "",
+					}, domain.OrderDetail{},
 				)
 				return err
 			},
@@ -445,7 +448,7 @@ func TestFakeEngineRejectsUnpublishedAssetOnEveryResolverPath(t *testing.T) {
 						BaseAsset:  "published-base",
 						QuoteAsset: "published-quote",
 						Commission: &domain.Commission{Currency: unpublished},
-					}, "",
+					}, domain.OrderDetail{},
 				)
 				return err
 			},

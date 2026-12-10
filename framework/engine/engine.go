@@ -32,6 +32,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -302,13 +303,11 @@ type OrderChainAdapter interface {
 	PrepareImmediateReservation(
 		domain.Order, asyncengine.OperationResult,
 	) (ImmediatePreparation, error)
-	// PrepareImmediateHeldReservation prepares a fill from the stored first-run
-	// reservation after validating a confirmed already-held re-run.
-	PrepareImmediateHeldReservation(domain.Order, asyncengine.OperationResult, HeldReservation) (ImmediatePreparation, error)
-	// PrepareForcedHeldImmediate builds a fill using the stored hold and the
-	// order's trade price, without a pre-trade run. An empty lock or an empty
-	// or zero quantity is an error.
-	PrepareForcedHeldImmediate(domain.Order, HeldReservation) (ImmediatePreparation, error)
+	// ValidateHeldRerun refuses new effects on an already-held reservation.
+	ValidateHeldRerun(asyncengine.OperationResult) error
+	// PrepareHeldImmediate builds the fill from the stored hold before any
+	// confirmed pre-trade re-run or forced settlement.
+	PrepareHeldImmediate(domain.Order, HeldReservation) (ImmediatePreparation, error)
 	PrepareImmediateDropCopy(
 		domain.Order, asyncengine.DropCopyResult,
 	) (ImmediatePreparation, error)
@@ -320,6 +319,23 @@ type OrderChainAdapter interface {
 	) (domain.CheckResult, error)
 }
 
+// SpendVolume applies one absolute trade cost, clamped to the remaining budget.
+// An overflowing cost exceeds every representable budget.
+func SpendVolume(budget param.Volume, trade model.ExecutionReportTrade) (after param.Volume, consumes, over bool, err error) {
+	spent, err := trade.Price().CalculateVolume(trade.Quantity())
+	if errors.Is(err, param.ErrOverflow) {
+		return param.NewVolumeZero(), true, true, nil
+	}
+	if err != nil {
+		return param.Volume{}, false, false, err
+	}
+	if spent.Compare(budget) > 0 {
+		return param.NewVolumeZero(), true, true, nil
+	}
+	after, err = budget.CheckedSub(spent)
+	return after, !spent.IsZero(), false, err
+}
+
 // AccountChainAdapter maps Officer execution-report and account-adjustment
 // values to the SDK account-chain surface and materializes the canonical
 // results exposed to chain hooks. The node owns chain ordering and persistence;
@@ -327,12 +343,19 @@ type OrderChainAdapter interface {
 type AccountChainAdapter interface {
 	// AccountID resolves an Officer account alias to its stable SDK chain key.
 	AccountID(domain.AccountID) (param.AccountID, error)
-	// ExecutionReportModel maps a report with reservationRemainder set to
-	// the order's recorded reservation remainder. It is never empty and is not
-	// the caller-reported leaves quantity.
+	// ExecutionReportModel derives the reservation before this report from
+	// the stored order and earlier trades, independently of caller leaves.
+	// Quantity orders pass the stored ReservedQuantity. Volume orders pass
+	// the budget left after replaying recorded trades. Only if its base
+	// projection at the lock price exceeds ReservedQuantity, pass the
+	// volume of ReservedQuantity at that price instead. A zero stored
+	// remainder on a volume order requires Volume(0).
+	// Only direct requests supply in.Lock. When len(in.Lock) == 0, use
+	// detail.Order.Lock. A bad caller lock or no lock at all is ErrInvalid.
+	// An unreadable stored lock is an internal error naming the order.
 	ExecutionReportModel(
 		in domain.ExecutionReportInput,
-		reservationRemainder string,
+		detail domain.OrderDetail,
 	) (model.ExecutionReport, error)
 	SettledExecutionReport(
 		domain.ExecutionReportInput,

@@ -468,9 +468,47 @@ func (e *openPitEngine) ResolveGroup(
 // ExecutionReportModel maps an Officer report to the SDK chain input.
 func (e *openPitEngine) ExecutionReportModel(
 	in domain.ExecutionReportInput,
-	reservationRemainder string,
+	detail domain.OrderDetail,
 ) (model.ExecutionReport, error) {
-	return executionReportFrom(in, reservationRemainder, e.res)
+	lock, price, err := executionReportLock(in.Lock, detail.Order)
+	if err != nil {
+		return model.ExecutionReport{}, err
+	}
+	amount, err := reservedAmountBefore(detail, price, len(in.Lock) != 0)
+	if err != nil {
+		return model.ExecutionReport{}, err
+	}
+	report, err := executionReportWithLock(in, lock, amount, e.res)
+	if err != nil || !amount.IsQuantity() {
+		return report, err
+	}
+	// A rounded quantity can release a neighbour's hold on a later report.
+	// Volume has a separate upper bound from replaying the budget.
+	fill, ok := report.Fill().Get()
+	if !ok {
+		return model.ExecutionReport{}, domain.Internal(fmt.Errorf(
+			"order %s execution report has no fill context", detail.Order.ExternalID))
+	}
+	if trade, ok := fill.LastTrade().Get(); ok {
+		remaining := amount.MustQuantity().Decimal().Sub(trade.Quantity().Decimal())
+		if remaining.IsPositive() {
+			// The SDK counts trailing zeros against the 96-bit coefficient.
+			text := remaining.String()
+			err := domain.ValidateDecimalText(text)
+			if err == nil {
+				_, err = param.NewQuantityFromString(text)
+			}
+			if err != nil {
+				// The SDK's format error repeats the rejected value.
+				if errors.Is(err, param.ErrInvalidFormat) {
+					err = param.ErrInvalidFormat
+				}
+				return model.ExecutionReport{}, domain.Internal(fmt.Errorf(
+					"order %s post-fill reservation %s: %w", detail.Order.ExternalID, text, err))
+			}
+		}
+	}
+	return report, nil
 }
 
 // AccountAdjustmentModels maps Officer adjustment requests to one SDK batch.
@@ -535,13 +573,28 @@ func (e *openPitEngine) OrderModel(
 	if flags.AlreadyHeld && !flags.Confirmed {
 		return model.Order{}, fmt.Errorf("engine: AlreadyHeld requires Confirmed")
 	}
+	mappingError := func(err error) error {
+		if flags.Confirmed {
+			return domain.Internal(fmt.Errorf("order %s: %w", o.ExternalID, err))
+		}
+		return err
+	}
+	if flags.AlreadyHeld {
+		lock, err := unmarshalLock(o.Lock)
+		if err == nil && o.AmountKind == domain.OrderAmountKindVolume {
+			_, err = reservationPrice(lock)
+		}
+		if err != nil {
+			return model.Order{}, mappingError(fmt.Errorf("held lock: %w", err))
+		}
+	}
 	accountID, err := e.res.account(o.Account)
 	if err != nil {
-		return model.Order{}, err
+		return model.Order{}, mappingError(err)
 	}
 	order, err := orderModelFromAccount(o, accountID, e.res)
 	if err != nil {
-		return model.Order{}, err
+		return model.Order{}, mappingError(err)
 	}
 	if flags.Confirmed {
 		review := order.EnsureReviewView()
@@ -1000,7 +1053,7 @@ func (e *openPitEngine) reservationReviews(result asyncengine.OperationResult) (
 func (e *openPitEngine) ReservedHeldOrder(
 	o domain.Order, result asyncengine.OperationResult, held fwengine.HeldReservation,
 ) (fwengine.OrderResult, error) {
-	if err := validateHeldRerun(result); err != nil {
+	if err := e.ValidateHeldRerun(result); err != nil {
 		return fwengine.OrderResult{}, err
 	}
 	return e.ForcedHeldOrder(o, held)
@@ -1009,7 +1062,7 @@ func (e *openPitEngine) ReservedHeldOrder(
 func (e *openPitEngine) ForcedHeldOrder(
 	o domain.Order, held fwengine.HeldReservation,
 ) (fwengine.OrderResult, error) {
-	settlement, err := heldSettlementPrice(o, held)
+	_, settlement, err := heldSettlementPrice(o, held)
 	if err != nil {
 		return fwengine.OrderResult{}, err
 	}
@@ -1020,21 +1073,30 @@ func (e *openPitEngine) ForcedHeldOrder(
 
 func heldSettlementPrice(
 	o domain.Order, held fwengine.HeldReservation,
-) (string, error) {
+) (pretrade.Lock, string, error) {
 	if len(held.Lock) == 0 {
-		return "", fmt.Errorf("engine: held reservation lock is empty")
+		return pretrade.Lock{}, "", fmt.Errorf("engine: held reservation lock is empty")
 	}
 	quantity, err := domain.ParseOpenQuantity(held.Quantity)
 	if err != nil {
-		return "", fmt.Errorf("engine: held reservation quantity is invalid: %w", domain.Internal(err))
+		return pretrade.Lock{}, "", fmt.Errorf("engine: held reservation quantity is invalid: %w", domain.Internal(err))
 	}
 	if quantity.IsZero() {
-		return "", fmt.Errorf("engine: held reservation quantity is zero")
+		return pretrade.Lock{}, "", fmt.Errorf("engine: held reservation quantity is zero")
 	}
-	return LockSettlementPrice(held.Lock, o)
+	lock, err := unmarshalLock(held.Lock)
+	if err != nil {
+		return pretrade.Lock{}, "", err
+	}
+	prices, err := decodedLockPrices(lock)
+	if err != nil {
+		return pretrade.Lock{}, "", err
+	}
+	return lock, settlementPrice(prices, orderExternalIDForError(o.ExternalID)), nil
 }
 
-func validateHeldRerun(result asyncengine.OperationResult) error {
+// ValidateHeldRerun rejects new effects on a confirmed first-run hold.
+func (e *openPitEngine) ValidateHeldRerun(result asyncengine.OperationResult) error {
 	marks, err := result.Reviews()
 	if err != nil {
 		return fmt.Errorf("engine: read confirmed already-held reviews: %w", err)
@@ -1412,7 +1474,7 @@ func buildEngine(
 		Builtin(policies.BuildOrderValidation()).
 		Builtin(policies.BuildSpotFunds().
 			WithMarketOrders(service, defaultMarketOrderSlippageBps).
-			PolicyGroupID(0))
+			PolicyGroupID(spotFundsGroup))
 
 	// SpotFunds is always registered by the build path above.
 	registered := map[string]struct{}{nameSpotFunds: {}}

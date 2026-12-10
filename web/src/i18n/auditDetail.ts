@@ -37,6 +37,8 @@ const booleanLabel = (v: string) => codeLabel(`audit:detailValue.${v}`, v);
 const VALUE_LABELS: Record<string, (value: string) => string> = {
   previousHalt: (v) => pnlHaltText(i18n.t, v) ?? v,
   zip: booleanLabel,
+  reservedAmountKind: (v) =>
+    codeLabel(`orders:addOrder.dialog.amountKindOptions.${v}`, v),
   overfill: booleanLabel,
   forced: booleanLabel,
   policy: (v) => policyLabel(i18n.t, v),

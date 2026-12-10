@@ -2946,7 +2946,7 @@ func TestBackupRestoreRejectsInvalidBalanceAndRollsBack(t *testing.T) {
 	}
 	before := snapshotBackupData(t, ctx, rs)
 	scope := backup.Scope{Sections: []backup.Section{backup.SectionPositions}}
-	for _, invalid := range []string{"not-a-decimal", "1e2147483647", "0.00000000000000000000000000001"} {
+	for _, invalid := range []string{"not-a-decimal", "1e3", "1e2147483647", "0.00000000000000000000000000001"} {
 		t.Run(invalid, func(t *testing.T) {
 			archive := backup.NewArchive(
 				time.Now().UTC(),

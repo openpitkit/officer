@@ -109,7 +109,10 @@ func Unrealized(
 	if err != nil {
 		return "", domain.PnlHaltReasonArithmeticOverflow, nil
 	}
-	quantity, side := owned.OpenQuantity()
+	quantity, side, err := owned.OpenQuantity()
+	if err != nil {
+		return "", "", fmt.Errorf("read open quantity: %w", err)
+	}
 	value, err := diff.CalculatePositionSize(quantity)
 	if err == nil && side.IsSell() {
 		value, err = value.CheckedNeg()

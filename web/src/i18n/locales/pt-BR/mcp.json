@@ -88,10 +88,10 @@
       "description": "Registrar o histórico de confirmação de uma ordem do fluxo sem atividade de relatórios de execução."
     },
     "cancel": {
-      "description": "Cancelar uma ordem do fluxo sem atividade de relatórios de execução."
+      "description": "Cancelar uma ordem do fluxo sem atividade de relatórios de execução. Para ordens por quantidade, o SDK recebe a reserva registrada no ativo base. Para ordens por volume, recebe o orçamento no ativo de cotação que resta após as negociações registradas, limitado pelo valor da reserva base registrada ao preço travado."
     },
     "report_fill": {
-      "description": "Aplicar um relatório de execução - uma execução, uma comissão ou uma situação do ciclo de vida - a uma ordem; uma situação final encerra a ordem e libera a reserva restante. É atestado em uma ordem comum, assinado a menos que o eSign esteja desativado, e não atestado em uma ordem drop-copy."
+      "description": "Aplicar um relatório de execução - uma execução, uma comissão ou uma situação do ciclo de vida - a uma ordem. Para ordens por quantidade, o SDK recebe a reserva registrada no ativo base. Para ordens por volume, recebe o orçamento no ativo de cotação que resta após as negociações registradas, limitado pelo valor da reserva base registrada ao preço travado. É atestado em uma ordem comum, assinado a menos que o eSign esteja desativado, e não atestado em uma ordem drop-copy."
     },
     "get_credential_storage": {
       "description": "Ler se as credenciais armazenadas estão criptografadas e quais contêm chaves em texto claro."

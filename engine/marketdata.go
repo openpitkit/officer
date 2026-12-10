@@ -184,7 +184,7 @@ func instrumentFrom(
 func quoteFrom(update marketdata.QuoteUpdate) (bindmd.Quote, error) {
 	quote := bindmd.NewQuote()
 	if update.Mark != "" {
-		if err := domain.ValidateDecimalLength(update.Mark); err != nil {
+		if err := domain.ValidateDecimalText(update.Mark); err != nil {
 			return bindmd.Quote{}, domain.Internal(fmt.Errorf("engine: mark price: %w", err))
 		}
 		mark, err := param.NewPriceFromString(update.Mark)
@@ -194,7 +194,7 @@ func quoteFrom(update marketdata.QuoteUpdate) (bindmd.Quote, error) {
 		quote = quote.WithMark(mark)
 	}
 	if update.Bid != "" {
-		if err := domain.ValidateDecimalLength(update.Bid); err != nil {
+		if err := domain.ValidateDecimalText(update.Bid); err != nil {
 			return bindmd.Quote{}, domain.Internal(fmt.Errorf("engine: bid price: %w", err))
 		}
 		bid, err := param.NewPriceFromString(update.Bid)
@@ -204,7 +204,7 @@ func quoteFrom(update marketdata.QuoteUpdate) (bindmd.Quote, error) {
 		quote = quote.WithBid(bid)
 	}
 	if update.Ask != "" {
-		if err := domain.ValidateDecimalLength(update.Ask); err != nil {
+		if err := domain.ValidateDecimalText(update.Ask); err != nil {
 			return bindmd.Quote{}, domain.Internal(fmt.Errorf("engine: ask price: %w", err))
 		}
 		ask, err := param.NewPriceFromString(update.Ask)

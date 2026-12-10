@@ -142,3 +142,78 @@ rules:
       exclude:
         - "**/*_test.go"
         - "/checks/semgrep/testdata/**"
+
+  # docs/api.md rejects exponents even for zero. Typed SDK parsers accept them.
+  - id: sdk-decimal-text
+    message: &decimal-message Check the same input with domain.ValidateDecimalText before SDK conversion.
+    severity: ERROR
+    languages: [go]
+    pattern-either: &unchecked-decimal
+      # Re-evaluating a call can produce different text after validation.
+      - patterns: &unstable-decimal
+          - patterns: &decimal-constructor
+              - pattern: param.$NEW($TEXT, ...)
+              - metavariable-regex:
+                  metavariable: $NEW
+                  regex: ^New(CashFlow|Fee|Notional|Pnl|PositionSize|Price|Quantity|Volume)FromString(Rounded)?$
+          - metavariable-regex:
+              metavariable: $TEXT
+              regex: '^(?![\p{L}_][\p{L}\p{Nd}_]*(?:\.[\p{L}_][\p{L}\p{Nd}_]*)*$)'
+      - patterns: &unvalidated-decimal
+          - patterns: *decimal-constructor
+          - pattern-not-inside: |
+              if $ERR := domain.ValidateDecimalText($TEXT); $ERR != nil { return ... }
+              $VALUE, $PARSEERR := param.$NEW($TEXT, ...)
+          - pattern-not-inside: |
+              if $ERR := domain.ValidateDecimalText($TEXT); $ERR != nil { return ... }
+              return param.$NEW($TEXT, ...)
+          - pattern-not-inside: |
+              if $ERR = domain.ValidateDecimalText($TEXT); $ERR == nil {
+                $VALUE, $ERR = param.$NEW($TEXT, ...)
+              }
+          - pattern-not-inside: |
+              $ERR := domain.ValidateDecimalText($TEXT)
+              if $ERR == nil {
+                $VALUE, $ERR = param.$NEW($TEXT, ...)
+              }
+    paths:
+      exclude:
+        - "**/*_test.go"
+        - "/checks/semgrep/testdata/**"
+        # The rules below check these files with site-specific exceptions.
+        - "/framework/domain/domain.go"
+        - "/internal/pnl/unrealized.go"
+
+  - id: sdk-decimal-text-domain
+    message: *decimal-message
+    severity: ERROR
+    languages: [go]
+    paths:
+      include: ["/framework/domain/domain.go"]
+    pattern-either:
+      - patterns: *unstable-decimal
+      - patterns:
+          - patterns: *unvalidated-decimal
+          - pattern-not-inside: |
+              if $ERR := ValidateDecimalText($TEXT); $ERR != nil { return ... }
+              $VALUE, $PARSEERR := param.$NEW($TEXT, ...)
+
+  - id: sdk-decimal-text-unrealized
+    message: *decimal-message
+    severity: ERROR
+    languages: [go]
+    paths:
+      include: ["/internal/pnl/unrealized.go"]
+    patterns:
+      - pattern-either: *unchecked-decimal
+      # Stored balance and cost basis, computed reverse factor.
+      - pattern-either:
+          - patterns:
+              - pattern: param.$NEW($TEXT, ...)
+              - pattern-not-inside: func Unrealized(...) (...) { ... }
+          - patterns:
+              - pattern: param.$NEW($TEXT, ...)
+              - pattern-not-inside: available, err := param.NewPositionSizeFromString(row.Available)
+              - pattern-not-inside: held, err := param.NewPositionSizeFromString(row.Held)
+              - pattern-not-inside: factor, err = param.NewPriceFromString(digits)
+              - pattern-not-inside: average, err := param.NewPriceFromString(row.AverageEntryPrice)

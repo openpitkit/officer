@@ -4755,9 +4755,9 @@ export interface ExecutionReportBody {
   /** Caller-reported open base quantity. Required and non-empty for `filled`
    *  or `partially_filled`; otherwise optional. Officer records a supplied
    *  value verbatim on the order, in the report event, and in the attestation.
-   *  This value never sets the financial reservation to release: the SDK
-   *  receives the order's own recorded reservation remainder, which Officer
-   *  tracks from the engine's balance movements. Empty means absent. */
+   *  Empty means absent. For quantity orders, the SDK receives the stored base
+   *  reserve. For volume orders, it receives the quote budget left after
+   *  recorded trades, capped by the stored base reserve at the lock price. */
   leavesQuantity?: string;
   lockPrice?: string;
   /** A null or empty pair means no commission. Otherwise amount and currency
@@ -4846,14 +4846,16 @@ async function submitExecutionReport(
 }
 
 /** POST /orders/{id}/cancel body: optional caller-reported leaves recorded
- *  verbatim and an optional reason. The SDK receives the order's own recorded
- *  reservation remainder. */
+ *  verbatim and an optional reason. For quantity orders, the SDK receives the
+ *  stored base reserve. For volume orders, it receives the quote budget left
+ *  after recorded trades, capped by the stored base reserve at the lock price.
+ *  */
 export interface CancelOrderBody {
   /** Caller-reported open base quantity. Officer records a supplied value
-   *  verbatim on the order, in the report event, and in the attestation. This
-   *  value never sets the financial reservation to release: the SDK receives
-   *  the order's own recorded reservation remainder, which Officer tracks from
-   *  the engine's balance movements. Empty means absent. */
+   *  verbatim on the order, in the report event, and in the attestation. Empty
+   *  means absent. For quantity orders, the SDK receives the stored base
+   *  reserve. For volume orders, it receives the quote budget left after
+   *  recorded trades, capped by the stored base reserve at the lock price. */
   leavesQuantity?: string;
   reason?: string;
 }

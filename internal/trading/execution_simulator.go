@@ -227,7 +227,10 @@ func (c *testConnector) Send(ctx context.Context, order fwtrading.Order) (fwtrad
 	if len(indexes) == 0 {
 		refuse(name+"_policy_no_match", "Unknown "+name+" symbol: "+order.BaseAsset+"/"+order.QuoteAsset)
 	}
-	quantity, err := param.NewQuantityFromString(order.Quantity)
+	var quantity param.Quantity
+	if err = domain.ValidateDecimalText(order.Quantity); err == nil {
+		quantity, err = param.NewQuantityFromString(order.Quantity)
+	}
 	if err != nil && entry.refusal == nil {
 		refuse(name+"_quantity_invalid", title+" quantity is invalid: "+err.Error())
 	}
@@ -515,7 +518,11 @@ func (c *testConnector) price(entry *testEntry, variant domain.TestPriceVariant)
 				title, entry.order.BaseAsset, entry.order.QuoteAsset, side, quote.Instance, quote.ExternalSymbol)
 		}
 	}
-	if _, err := param.NewPriceFromString(price); err != nil {
+	err := domain.ValidateDecimalText(price)
+	if err == nil {
+		_, err = param.NewPriceFromString(price)
+	}
+	if err != nil {
 		return "", name + "_quote_invalid", title + " price is invalid: " + err.Error()
 	}
 	return price, "", ""

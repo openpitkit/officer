@@ -3018,10 +3018,11 @@ paths:
         An order awaiting review refuses execution reports with 409 conflict.
 
         Reports are serialized on the account pipeline. Caller-reported
-        `leavesQuantity` is recorded verbatim when supplied. Reservation
-        accounting follows the order's engine-applied movements independently:
-        a fill consumes its portion, and finalization releases only the actual
-        remaining reservation. Reports for ordinary orders are signed and attested
+        `leavesQuantity` is recorded verbatim when supplied. For quantity
+        orders, the SDK receives the stored base reserve. For volume orders, it
+        receives the quote budget left after recorded trades, capped by the
+        stored base reserve at the lock price. Reports for ordinary orders are
+        signed and attested
         fail-closed. Reports for drop-copy orders remain unsigned and unattested
         because drop-copy did not enforce a pre-trade verdict.
       tags: [orders]
@@ -3121,10 +3122,11 @@ paths:
                     Caller-reported open base quantity. Required and non-empty
                     for `filled` or `partially_filled`; otherwise optional.
                     Officer records a supplied value verbatim on the order, in
-                    the report event, and in the attestation. This value never
-                    sets the financial reservation to release: the SDK receives
-                    the order's own recorded reservation remainder, which Officer
-                    tracks from the engine's balance movements. Empty means absent.
+                    the report event, and in the attestation. Empty means
+                    absent. For quantity orders, the SDK receives the stored
+                    base reserve. For volume orders, it receives the quote
+                    budget left after recorded trades, capped by the stored
+                    base reserve at the lock price.
                 lockPrice:
                   type: string
                   description: >
@@ -5388,8 +5390,11 @@ paths:
         Officer recorded at submit, then records a terminal cancellation report
         for an order with no prior execution-report activity. Optional
         caller-reported `leavesQuantity` is recorded verbatim in the order,
-        report event, and attestation when supplied. Cancellation releases the
-        actual reservation; omitted or empty `leavesQuantity` remains absent.
+        report event, and attestation when supplied. Omitted or empty
+        `leavesQuantity` remains absent. For quantity orders, the SDK receives
+        the stored base reserve. For volume orders, it receives the quote
+        budget left after recorded trades, capped by the stored base reserve at
+        the lock price.
         If no such approval is recorded, or activity already exists, the caller
         must submit a complete execution report through the order workflow
         instead.

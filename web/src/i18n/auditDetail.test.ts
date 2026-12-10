@@ -125,6 +125,8 @@ describe("auditDetailText", () => {
       },
       "",
       [
+        { name: "reservedAmountBefore", value: "120.50" },
+        { name: "reservedAmountKind", value: "volume" },
         { name: "overfill", value: "true" },
         { name: "preReportReserveQty", value: "1" },
       ],
@@ -133,7 +135,56 @@ describe("auditDetailText", () => {
     expect(auditDetailText(report)).toBe(
       "Informe de ejecución de la orden ord-1, cuenta desk-alpha, BTC/USD: " +
         "cant. 2, pendiente 0, Ejecutada, bloqueos: 0 " +
+        "reserva enviada antes del informe (unidades de la orden)=120.50 " +
+        "unidad de la orden=Volumen (cotización) " +
         "sobreejecución=sí reserva previa al informe=1",
+    );
+
+    await i18n.changeLanguage("ru");
+    expect(auditDetailText(report)).toContain(
+      "резерв, переданный до отчёта (в единицах ордера)=120.50 " +
+        "единица ордера=Объём (котируемый) " +
+        "переисполнение=да резерв до отчёта=1",
+    );
+  });
+
+  it("preserves stored remainders and omits absent workflow fields", async () => {
+    const workflow = detail("execution_report", {
+      order: "ord-1",
+      account: "desk",
+      base: "AAPL",
+      quote: "USD",
+      qty: "",
+      leavesQty: "2",
+      status: "accepted",
+      blocks: "0",
+    });
+    const expected = {
+      en: "Execution report for order ord-1, account desk, AAPL/USD: qty , remaining 2, Accepted, blocks: 0",
+      es: "Informe de ejecución de la orden ord-1, cuenta desk, AAPL/USD: cant. , pendiente 2, Aceptada, bloqueos: 0",
+      "pt-BR":
+        "Relatório de execução da ordem ord-1, conta desk, AAPL/USD: qtd. , restante 2, Aceita, bloqueios: 0",
+      ru: "Отчёт об исполнении ордера ord-1, счёт desk, AAPL/USD: кол-во , осталось 2, Принят, блокировок: 0",
+      "zh-CN":
+        "订单 ord-1 的执行报告，账户 desk，AAPL/USD：数量 ，剩余 2，已接受，封锁数：0",
+    };
+    for (const [locale, text] of Object.entries(expected)) {
+      await i18n.changeLanguage(locale);
+      expect(auditDetailText(workflow)).toBe(text);
+    }
+
+    await i18n.changeLanguage("es");
+    const text = expected.es;
+    workflow.fields = [{ name: "reservationRemainder", value: "1" }];
+    expect(auditDetailText(workflow)).toBe(text + " reserva restante=1");
+    workflow.fields = [
+      { name: "reservedAmountBefore", value: "2" },
+      { name: "reservedAmountKind", value: "quantity" },
+    ];
+    expect(auditDetailText(workflow)).toBe(
+      text +
+        " reserva enviada antes del informe (unidades de la orden)=2 " +
+        "unidad de la orden=Cantidad (base)",
     );
   });
 

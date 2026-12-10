@@ -910,6 +910,14 @@ func TestTestConnectorPrices(t *testing.T) {
 	})
 }
 
+func TestTestConnectorExponentPrice(t *testing.T) {
+	c := buildTestConnector(t, testBuildContext(t))
+	order := testExecutionOrder()
+	order.LimitPrice = "1e3"
+	_, err := c.Send(context.Background(), order)
+	assertTestRefusal(t, err, "test_quote_invalid", []int{0})
+}
+
 func TestTestConnectorQuoteSelection(t *testing.T) {
 	direct := directTestQuote()
 	inverse := direct
@@ -1423,6 +1431,7 @@ func TestTestConnectorRejectEvenInvalidRequest(t *testing.T) {
 	for _, tc := range []struct {
 		name, base, quote, quantity, code, message string
 	}{
+		{"exponent", "AAPL", "USD", "1e3", "test_quantity_invalid", ""},
 		{"invalid_quantity", "AAPL", "USD", "invalid", "test_quantity_invalid", ""},
 		{"missing_base_identity", "MISSING", "USD", "2", "test_quote_invalid", "Test asset identity is missing: MISSING"},
 		{"missing_quote_identity", "AAPL", "MISSING", "2", "test_quote_invalid", "Test asset identity is missing: MISSING"},

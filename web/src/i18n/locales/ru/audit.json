@@ -203,6 +203,8 @@
     "lower_bound": "нижняя граница",
     "upper_bound": "верхняя граница",
     "mode": "режим",
+    "reservedAmountBefore": "резерв, переданный до отчёта (в единицах ордера)",
+    "reservedAmountKind": "единица ордера",
     "reservationRemainder": "остаток резерва",
     "overfill": "переисполнение",
     "preReportReserveQty": "резерв до отчёта",

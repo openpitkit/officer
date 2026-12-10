@@ -374,8 +374,10 @@ func TestServerToolSnapshot(t *testing.T) {
 			name: "cancel",
 			description: "Cancel an untouched workflow order from the signed hold " +
 				"approval Officer recorded at submit. Optional caller-reported " +
-				"leavesQuantity is recorded verbatim when supplied; the SDK receives " +
-				"the order's own recorded reservation remainder. After execution-report " +
+				"leavesQuantity is recorded verbatim when supplied. For quantity " +
+				"orders, the SDK receives the stored base reserve. For volume orders, " +
+				"it receives the quote budget left after recorded trades, capped by " +
+				"the stored base reserve at the lock price. After execution-report " +
 				"activity, the shortcut is unavailable. " +
 				"Protected and disabled by default.",
 		},
@@ -388,9 +390,12 @@ func TestServerToolSnapshot(t *testing.T) {
 				"fail-closed and returns its attestation, unsigned under eSign-off; a " +
 				"report on a drop-copy order stays unsigned and returns no " +
 				"attestation, because drop-copy never enforced a pre-trade verdict. " +
-				"filled and partially_filled carry a fill; rejected, rolled_back, " +
-				"filled and cancelled are terminal and release the order's remaining " +
-				"reservation. A report on a terminal order is refused with " +
+				"filled and partially_filled carry a fill. The terminal statuses are " +
+				"rejected, rolled_back, filled and cancelled. For quantity orders, " +
+				"the SDK receives the stored base reserve. For volume orders, it " +
+				"receives the quote budget left after recorded trades, capped by the " +
+				"stored base reserve at the lock price. A report on a terminal order " +
+				"is refused with " +
 				"terminal_order, on a venue-linked order with venue_order_managed, " +
 				"and a repeated id with conflict. Mutates engine state; protected " +
 				"and disabled by default.",

@@ -910,7 +910,7 @@ func openAlgoAddressChanges(stored, merged, update string) (urlChanged, wsURLCha
 	return urlChanged, wsURLChanged, ok && strings.TrimSpace(apiKey) != "", nil
 }
 
-// decodeCredentialsJSON decodes raw as exactly one JSON value, as strictly as
+// decodeCredentialsJSON decodes raw as exactly one JSON object, as strictly as
 // json.Unmarshal, but keeps numbers as json.Number: a float64 round trip
 // would rewrite an integer above 2^53 that the merge must carry unchanged.
 func decodeCredentialsJSON(raw string, out *map[string]any) error {
@@ -921,6 +921,9 @@ func decodeCredentialsJSON(raw string, out *map[string]any) error {
 	}
 	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
 		return errors.New("credentials continue after the JSON value")
+	}
+	if *out == nil {
+		return errors.New("credentials must be a JSON object")
 	}
 	return nil
 }
@@ -1015,7 +1018,7 @@ func MarketDataSecrets(instance domain.MarketDataInstance) (map[string]bool, err
 	var credentials map[string]any
 	// The decode error stays unwrapped: it can quote part of a
 	// credential value.
-	if err := decodeCredentialsJSON(raw, &credentials); err != nil || credentials == nil {
+	if err := decodeCredentialsJSON(raw, &credentials); err != nil {
 		return nil, fmt.Errorf("stored market-data credentials are not a JSON object")
 	}
 	secrets := make(map[string]bool)

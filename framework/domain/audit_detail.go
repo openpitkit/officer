@@ -368,6 +368,8 @@ var auditDetailFieldNames = map[string]bool{
 	"upper_bound":          true,
 	"mode":                 true,
 	"reservationRemainder": true,
+	"reservedAmountBefore": true,
+	"reservedAmountKind":   true,
 	"overfill":             true,
 	"preReportReserveQty":  true,
 	"forced":               true,

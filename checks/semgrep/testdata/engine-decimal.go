@@ -23,6 +23,7 @@ import (
 
 	"github.com/shopspring/decimal"
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/openpit/param"
 )
 
 func parseDecimalDirect(raw string) (decimal.Decimal, error) {
@@ -195,4 +196,195 @@ func decode(data []byte, decoder *json.Decoder) {
 	httpx.DecodeBody(w, r, &amount)
 	// ok: engine-decimal
 	json.Marshal(initialized)
+}
+
+func sdkPrice(raw string) (param.Price, error) {
+	// ruleid: sdk-decimal-text, sdk-decimal-text-domain, sdk-decimal-text-unrealized
+	return param.NewPriceFromString(raw)
+}
+
+func sdkQuantity(raw, other string) (param.Quantity, error) {
+	if err := domain.ValidateDecimalText(other); err != nil {
+		return param.Quantity{}, err
+	}
+	// ruleid: sdk-decimal-text, sdk-decimal-text-domain, sdk-decimal-text-unrealized
+	return param.NewQuantityFromString(raw)
+}
+
+func mismatchedInlineCheck(raw, other string) (price param.Price, err error) {
+	if err = domain.ValidateDecimalText(other); err == nil {
+		// ruleid: sdk-decimal-text, sdk-decimal-text-domain, sdk-decimal-text-unrealized
+		price, err = param.NewPriceFromString(raw)
+	}
+	return price, err
+}
+
+func mismatchedSeparateCheck(raw, other string) (param.Price, error) {
+	var price param.Price
+	err := domain.ValidateDecimalText(other)
+	if err == nil {
+		// ruleid: sdk-decimal-text, sdk-decimal-text-domain, sdk-decimal-text-unrealized
+		price, err = param.NewPriceFromString(raw)
+	}
+	return price, err
+}
+
+func ignoredFailure(raw string) (param.Price, error) {
+	if err := domain.ValidateDecimalText(raw); err != nil {
+		log.Print(err)
+	}
+	// ruleid: sdk-decimal-text, sdk-decimal-text-domain, sdk-decimal-text-unrealized
+	return param.NewPriceFromString(raw)
+}
+
+func ignoredAssignmentFailure(raw string) (param.Price, error) {
+	if err := domain.ValidateDecimalText(raw); err != nil {
+		log.Print(err)
+	}
+	// ruleid: sdk-decimal-text, sdk-decimal-text-domain, sdk-decimal-text-unrealized
+	price, err := param.NewPriceFromString(raw)
+	return price, err
+}
+
+func ignoredLocalAssignmentFailure(raw string) (param.Price, error) {
+	if err := ValidateDecimalText(raw); err != nil {
+		log.Print(err)
+	}
+	// ruleid: sdk-decimal-text, sdk-decimal-text-domain, sdk-decimal-text-unrealized
+	price, err := param.NewPriceFromString(raw)
+	return price, err
+}
+
+func repeatedCall(next func() string) (param.Price, error) {
+	if err := domain.ValidateDecimalText(next()); err != nil {
+		return param.Price{}, err
+	}
+	// ruleid: sdk-decimal-text, sdk-decimal-text-domain, sdk-decimal-text-unrealized
+	return param.NewPriceFromString(next())
+}
+
+func repeatedLocalCall(next func() string) (param.Price, error) {
+	if err := ValidateDecimalText(next()); err != nil {
+		return param.Price{}, err
+	}
+	// ruleid: sdk-decimal-text, sdk-decimal-text-domain, sdk-decimal-text-unrealized
+	price, err := param.NewPriceFromString(next())
+	return price, err
+}
+
+func checkedSelector(input request) (param.Price, error) {
+	if err := domain.ValidateDecimalText(input.Order.Price); err != nil {
+		return param.Price{}, err
+	}
+	// ok: sdk-decimal-text, sdk-decimal-text-domain, sdk-decimal-text-unrealized
+	return param.NewPriceFromString(input.Order.Price)
+}
+
+func checkedPrice(raw string) (param.Price, error) {
+	if err := domain.ValidateDecimalText(raw); err != nil {
+		return param.Price{}, err
+	}
+	// ok: sdk-decimal-text, sdk-decimal-text-domain, sdk-decimal-text-unrealized
+	return param.NewPriceFromString(raw)
+}
+
+func uncheckedAmount(value string) (param.Quantity, error) {
+	// ruleid: sdk-decimal-text, sdk-decimal-text-domain, sdk-decimal-text-unrealized
+	q, err := param.NewQuantityFromString(value)
+	return q, err
+}
+
+func tradeAmountFrom(value string) (param.Quantity, error) {
+	// ruleid: sdk-decimal-text, sdk-decimal-text-domain, sdk-decimal-text-unrealized
+	q, err := param.NewQuantityFromString(value)
+	return q, err
+}
+
+func executionReportFromAccount(reservationRemainder string) (param.Quantity, error) {
+	// ruleid: sdk-decimal-text, sdk-decimal-text-domain, sdk-decimal-text-unrealized
+	value, err := param.NewQuantityFromString(reservationRemainder)
+	return value, err
+}
+
+func ParseEngineDecimal(value, other string) (param.Pnl, error) {
+	if err := ValidateDecimalText(value); err != nil {
+		return param.Pnl{}, err
+	}
+	// ok: sdk-decimal-text-domain
+	// ruleid: sdk-decimal-text, sdk-decimal-text-unrealized
+	parsed, err := param.NewPnlFromString(value)
+	if err != nil {
+		return parsed, err
+	}
+	value = other
+	// ruleid: sdk-decimal-text, sdk-decimal-text-domain, sdk-decimal-text-unrealized
+	second, err := param.NewPnlFromString(value)
+	return second, err
+}
+
+func localPriceCheck(raw string) (param.Price, error) {
+	if err := ValidateDecimalText(raw); err != nil {
+		return param.Price{}, err
+	}
+	// ok: sdk-decimal-text-domain
+	// ruleid: sdk-decimal-text, sdk-decimal-text-unrealized
+	price, err := param.NewPriceFromString(raw)
+	return price, err
+}
+
+func checkedOtherPrice(raw, other string) (param.Price, error) {
+	if err := ValidateDecimalText(other); err != nil {
+		return param.Price{}, err
+	}
+	// ruleid: sdk-decimal-text, sdk-decimal-text-domain, sdk-decimal-text-unrealized
+	price, err := param.NewPriceFromString(raw)
+	return price, err
+}
+
+func changedAfterLocalCheck(raw string) (param.Price, error) {
+	if err := ValidateDecimalText(raw); err != nil {
+		return param.Price{}, err
+	}
+	raw = nextPrice()
+	// ruleid: sdk-decimal-text, sdk-decimal-text-domain, sdk-decimal-text-unrealized
+	price, err := param.NewPriceFromString(raw)
+	return price, err
+}
+
+func changedAfterCheck(raw string) (param.Price, error) {
+	if err := domain.ValidateDecimalText(raw); err != nil {
+		return param.Price{}, err
+	}
+	raw = nextPrice()
+	// ruleid: sdk-decimal-text, sdk-decimal-text-domain, sdk-decimal-text-unrealized
+	price, err := param.NewPriceFromString(raw)
+	return price, err
+}
+
+func identifiers(raw string) {
+	// ok: sdk-decimal-text, sdk-decimal-text-domain, sdk-decimal-text-unrealized
+	_, _ = param.NewAccountIDFromString(raw)
+	// ok: sdk-decimal-text, sdk-decimal-text-domain, sdk-decimal-text-unrealized
+	_, _ = param.NewAccountGroupIDFromString(raw)
+}
+
+func roundedPrice(raw string, strategy param.RoundingStrategy) (param.Price, error) {
+	// ruleid: sdk-decimal-text, sdk-decimal-text-domain, sdk-decimal-text-unrealized
+	return param.NewPriceFromStringRounded(raw, 2, strategy)
+}
+
+func Unrealized(row domain.Balance) (param.PositionSize, error) {
+	// ruleid: sdk-decimal-text, sdk-decimal-text-domain
+	available, err := param.NewPositionSizeFromString(row.Available)
+	if err != nil {
+		return available, err
+	}
+	// ruleid: sdk-decimal-text, sdk-decimal-text-domain, sdk-decimal-text-unrealized
+	return param.NewPositionSizeFromString(row.Incoming)
+}
+
+func misplacedBalance(row domain.Balance) (param.PositionSize, error) {
+	// ruleid: sdk-decimal-text, sdk-decimal-text-domain, sdk-decimal-text-unrealized
+	available, err := param.NewPositionSizeFromString(row.Available)
+	return available, err
 }

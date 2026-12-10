@@ -421,47 +421,57 @@ func serveWithinASecond(t *testing.T, h http.Handler, req *http.Request) *httpte
 
 func TestListBoundsRejectBeforeRead(t *testing.T) {
 	t.Parallel()
+	const excessScale = "0.00000000000000000000000000001"
+	_, scaleError := param.NewPnlFromString(excessScale)
 	for _, tc := range []struct {
 		name    string
 		list    boundsList
 		query   string
 		detail  string
 		pointer string
+		reason  error
 	}{
 		{
 			name: "balances/held", list: boundsBalances,
 			query:   "heldMode=gte&heldMin=1e29",
 			pointer: "/heldMin",
+			reason:  param.ErrInvalidFormat,
 		},
 		{
 			name: "balances/average-entry-price", list: boundsBalances,
 			query:   "averageEntryPriceMode=eq&averageEntryPriceMin=1e29&averageEntryPriceCurrency=USD",
 			pointer: "/averageEntryPriceMin",
+			reason:  param.ErrInvalidFormat,
 		},
 		{
 			name: "orders/amount-excess-scale", list: boundsOrders,
-			query:   "amountMode=gte&amountMin=0.00000000000000000000000000001",
+			query:   "amountMode=gte&amountMin=" + excessScale,
 			pointer: "/amountMin",
+			reason:  scaleError,
 		},
 		{
 			name: "orders/amount", list: boundsOrders,
 			query:   "amountMode=gte&amountMin=1e2147483647",
 			pointer: "/amountMin",
+			reason:  param.ErrInvalidFormat,
 		},
 		{
 			name: "orders/price", list: boundsOrders,
 			query:   "priceMode=lt&priceMax=1e2147483647",
 			pointer: "/priceMax",
+			reason:  param.ErrInvalidFormat,
 		},
 		{
 			name: "orders/amount-between", list: boundsOrders,
 			query:   "amountMode=between&amountMin=-1e2147483647&amountMax=0e2147483647",
 			pointer: "/amountMin",
+			reason:  param.ErrInvalidFormat,
 		},
 		{
 			name: "orders/amount-zero-exponent", list: boundsOrders,
 			query:   "amountMode=gte&amountMin=0e2147483647",
 			pointer: "/amountMin",
+			reason:  param.ErrInvalidFormat,
 		},
 		{
 			name: "orders/base-asset-runes", list: boundsOrders,
@@ -477,21 +487,25 @@ func TestListBoundsRejectBeforeRead(t *testing.T) {
 			name: "trades/quantity", list: boundsTrades,
 			query:   "quantityMode=gte&quantityMin=1e2147483647",
 			pointer: "/quantityMin",
+			reason:  param.ErrInvalidFormat,
 		},
 		{
 			name: "trades/price", list: boundsTrades,
 			query:   "priceMode=eq&priceMin=1e2147483647",
 			pointer: "/priceMin",
+			reason:  param.ErrInvalidFormat,
 		},
 		{
 			name: "trades/lock-price", list: boundsTrades,
 			query:   "lockPriceMode=gte&lockPriceMin=1e2147483647",
 			pointer: "/lockPriceMin",
+			reason:  param.ErrInvalidFormat,
 		},
 		{
 			name: "trades/lock-price-between", list: boundsTrades,
 			query:   "lockPriceMode=between&lockPriceMin=1&lockPriceMax=1e2147483647",
 			pointer: "/lockPriceMax",
+			reason:  param.ErrInvalidFormat,
 		},
 		{
 			name: "trades/quantity-length", list: boundsTrades,
@@ -507,11 +521,13 @@ func TestListBoundsRejectBeforeRead(t *testing.T) {
 			name: "accounts/pnl", list: boundsAccounts,
 			query:   "pnlMode=gte&pnlMin=1e2147483647&pnlCurrency=USD",
 			pointer: "/pnlMin",
+			reason:  param.ErrInvalidFormat,
 		},
 		{
 			name: "accounts/pnl-between", list: boundsAccounts,
 			query:   "pnlMode=between&pnlMin=1e-2147483648&pnlMax=1e2147483647&pnlCurrency=USD",
 			pointer: "/pnlMin",
+			reason:  param.ErrInvalidFormat,
 		},
 		{
 			name: "accounts/code-fragments", list: boundsAccounts,
@@ -558,8 +574,7 @@ func TestListBoundsRejectBeforeRead(t *testing.T) {
 				if value == decimal65 {
 					tc.detail = key + ": 65 code points, at most 64: invalid"
 				} else {
-					_, reason := param.NewPnlFromString(value)
-					tc.detail = fmt.Sprintf("%s: %q is not a valid decimal: %v: invalid", key, value, reason)
+					tc.detail = fmt.Sprintf("%s: %q is not a valid decimal: %v: invalid", key, value, tc.reason)
 				}
 				if problem.Errors[0].Constraint != "decimal" {
 					t.Errorf("constraint = %q, want decimal", problem.Errors[0].Constraint)

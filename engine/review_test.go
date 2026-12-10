@@ -32,6 +32,7 @@ import (
 	"go.openpit.dev/openpit/asyncengine"
 	"go.openpit.dev/openpit/configure"
 	"go.openpit.dev/openpit/param"
+	"go.openpit.dev/openpit/pkg/optional"
 	"go.openpit.dev/openpit/pretrade"
 	"go.openpit.dev/openpit/reject"
 )
@@ -304,7 +305,9 @@ func TestOrderModelHeldFlags(t *testing.T) {
 	if _, err := e.OrderModel(testOrder(), fwengine.ReviewFlags{AlreadyHeld: true}); err == nil || !strings.Contains(err.Error(), "requires Confirmed") {
 		t.Fatalf("AlreadyHeld without Confirmed error = %v, want explicit error", err)
 	}
-	order, err := e.OrderModel(testOrder(), fwengine.ReviewFlags{Confirmed: true, AlreadyHeld: true})
+	held := testOrder()
+	held.Lock = storedExecutionReportLock(t)
+	order, err := e.OrderModel(held, fwengine.ReviewFlags{Confirmed: true, AlreadyHeld: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,10 +315,12 @@ func TestOrderModelHeldFlags(t *testing.T) {
 	if !ok {
 		t.Fatal("confirmed already-held order has no review group")
 	}
-	confirmed, confirmedSet := review.Confirmed().Get()
-	held, heldSet := review.AlreadyHeld().Get()
-	if !confirmedSet || !confirmed || !heldSet || !held {
-		t.Fatalf("review flags = %+v, want Confirmed and AlreadyHeld", review.Values())
+	values, err := review.Values()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if values.Confirmed != optional.True || values.AlreadyHeld != optional.True {
+		t.Fatalf("review flags = %+v, want Confirmed and AlreadyHeld", values)
 	}
 }
 
@@ -347,7 +352,7 @@ func TestForcedHeldReservationValidation(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("forced hold error = %v, want %q", err, tc.want)
 			}
-			_, err = e.PrepareForcedHeldImmediate(testOrder(), tc.held)
+			_, err = e.PrepareHeldImmediate(testOrder(), tc.held)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("forced immediate error = %v, want %q", err, tc.want)
 			}
@@ -390,9 +395,11 @@ func TestHeldReservationValidation(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("ReservedHeldOrder error = %v, want %q", err, tc.want)
 			}
-			_, err = e.PrepareImmediateHeldReservation(testOrder(), tc.result, tc.held)
+			if _, err = e.PrepareHeldImmediate(testOrder(), tc.held); err == nil {
+				err = e.ValidateHeldRerun(tc.result)
+			}
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("PrepareImmediateHeldReservation error = %v, want %q", err, tc.want)
+				t.Fatalf("immediate held rerun error = %v, want %q", err, tc.want)
 			}
 		})
 	}

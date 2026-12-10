@@ -78,7 +78,11 @@ func lockDisplayPrices(lock []byte) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	prices, err := decoded.Prices()
+	return decodedLockPrices(decoded)
+}
+
+func decodedLockPrices(lock pretrade.Lock) ([]string, error) {
+	prices, err := lock.Prices()
 	if err != nil {
 		return nil, fmt.Errorf("engine: read lock prices: %w", err)
 	}

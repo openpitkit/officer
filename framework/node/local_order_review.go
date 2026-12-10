@@ -36,9 +36,20 @@ type orderReviewChainState struct {
 	order                domain.Order
 	mode                 string
 	held                 bool
+	reservation          engine.HeldReservation
+	reservationFields    []domain.AuditDetailField
 	account              domain.Account
 	persistenceCompleted bool
 	err                  error
+}
+
+func (s *orderReviewChainState) prepareHeldImmediate(eng engine.Engine, held engine.HeldReservation) (engine.ImmediatePreparation, error) {
+	preparation, err := eng.PrepareHeldImmediate(s.order, held)
+	if err != nil {
+		return engine.ImmediatePreparation{}, err
+	}
+	s.reservationFields, _, err = reportReservation(preparation.ExecutionReport, &s.order, true)
+	return preparation, err
 }
 
 // beginOrderReview is called inside the account chain, before pre-trade can
@@ -62,6 +73,12 @@ func (n *localNode) beginOrderReview(
 	}
 	if detail.Review.Held != state.held {
 		return fmt.Errorf("order review held flag changed: %w", domain.ErrConflict)
+	}
+	if state.held {
+		state.reservation, err = storedHeldReservation(detail.Order)
+		if err != nil {
+			return err
+		}
 	}
 	if err := validatePersistedOrderChainInput(source, detail.Order); err != nil {
 		return err
@@ -143,7 +160,7 @@ func (n *localNode) beginForcedOrderReview(
 	if block := domain.ResolveAccountBlock(account, group); block.Blocked {
 		return engine.HeldReservation{}, fmt.Errorf("account %q is blocked at %s tier: %w", account.Code, block.Source, domain.ErrConflict)
 	}
-	return storedHeldReservation(state.order)
+	return state.reservation, nil
 }
 
 func acceptedReviewSettlement(
@@ -163,11 +180,11 @@ func acceptedReviewSettlement(
 
 func reviewActionAudit(
 	order domain.Order, identity domain.EngineAccountID,
-	action domain.AuditAction, detail domain.AuditDetailCode,
+	action domain.AuditAction, detail domain.AuditDetailCode, fields ...domain.AuditDetailField,
 ) store.AuditEntry {
 	return store.AuditEntry{
 		Action: action, Account: order.Account, AccountIdentity: identity,
-		Detail: submitOrderDetail(order, detail),
+		Detail: submitOrderDetail(order, detail, fields...),
 	}
 }
 
@@ -264,11 +281,7 @@ func (n *localNode) confirmOrderReview(
 		},
 		OnReserved: func(_ context.Context, state *orderReviewChainState, reservation asyncengine.OperationResult) (asyncengine.Decision, error) {
 			if state.held {
-				var stored engine.HeldReservation
-				stored, state.err = storedHeldReservation(state.order)
-				if state.err == nil {
-					result, state.err = eng.ReservedHeldOrder(state.order, reservation, stored)
-				}
+				result, state.err = eng.ReservedHeldOrder(state.order, reservation, state.reservation)
 			} else {
 				result, state.err = eng.ReservedOrder(state.order, reservation)
 			}
@@ -362,6 +375,12 @@ func (n *localNode) confirmImmediateReview(
 		if state.err == nil && state.mode != domain.SubmitModeImmediate {
 			state.err = fmt.Errorf("order review mode %q does not match %q: %w", state.mode, domain.SubmitModeImmediate, domain.ErrConflict)
 		}
+		if state.err == nil {
+			state.err = validateImmediateOrder(state.order, state.held)
+		}
+		if state.err == nil && state.held {
+			preparation, state.err = state.prepareHeldImmediate(eng, state.reservation)
+		}
 		return state, state.err
 	})
 	builder.ExecutePreTrade(asyncengine.PreTradeHooks[*orderReviewChainState]{
@@ -385,13 +404,12 @@ func (n *localNode) confirmImmediateReview(
 		},
 		OnReserved: func(_ context.Context, state *orderReviewChainState, reservation asyncengine.OperationResult) (asyncengine.Decision, error) {
 			if state.held {
-				var stored engine.HeldReservation
-				stored, state.err = storedHeldReservation(state.order)
-				if state.err == nil {
-					preparation, state.err = eng.PrepareImmediateHeldReservation(state.order, reservation, stored)
-				}
+				state.err = eng.ValidateHeldRerun(reservation)
 			} else {
 				preparation, state.err = eng.PrepareImmediateReservation(state.order, reservation)
+				if state.err == nil && preparation.Verdict == domain.VerdictAccept {
+					state.reservationFields, _, state.err = reportReservation(preparation.ExecutionReport, &state.order, true)
+				}
 			}
 			if state.err != nil {
 				return asyncengine.DecisionRollback, state.err
@@ -461,7 +479,7 @@ func (n *localNode) runImmediateReviewReport(
 		return state.err
 	}).Then(func(_ context.Context, state *orderReviewChainState) error {
 		state.err = n.auditImmediateSubmission(persistenceCtx, state.order.Account, state.order, result,
-			caller, state.account.EngineAccountID, action)
+			state.reservationFields, caller, state.account.EngineAccountID, action)
 		return state.err
 	}).Finally(func(_ context.Context, state *orderReviewChainState, outcome asyncengine.ChainOutcome) error {
 		if (*preTradeFinalized || reportEntered) && !reportSettled && outcome.Err != nil {
@@ -611,7 +629,10 @@ func (n *localNode) forceImmediateReview(
 			state.err = err
 			return state, err
 		}
-		preparation, state.err = eng.PrepareForcedHeldImmediate(state.order, held)
+		if state.err = validateImmediateOrder(state.order, true); state.err != nil {
+			return state, state.err
+		}
+		preparation, state.err = state.prepareHeldImmediate(eng, held)
 		return state, state.err
 	})
 	preTradeFinalized := false
@@ -673,14 +694,11 @@ func (n *localNode) cancelOrderReview(
 				if err := n.beginAccountOrderReview(ctx, detail.Order, state, source); err != nil {
 					return domain.Order{}, err
 				}
-				if _, err := storedHeldReservation(state.order); err != nil {
-					return domain.Order{}, err
-				}
 				return state.order, nil
 			},
 			audit: func(report *executionReportChainState) store.AuditEntry {
 				return reviewActionAudit(report.order, state.account.EngineAccountID,
-					domain.AuditActionCancelOrderReview, domain.AuditDetailCancelOrderReview)
+					domain.AuditActionCancelOrderReview, domain.AuditDetailCancelOrderReview, report.reservationFields...)
 			},
 		}
 		cancelled, _, err := n.cancelOrderReport(ctx, eng, source, detail.Order.Account,
@@ -729,10 +747,10 @@ func (n *localNode) cancelOrderReview(
 
 func storedHeldReservation(order domain.Order) (engine.HeldReservation, error) {
 	if err := validateHeldQuantity(order.ReservedQuantity); err != nil {
-		return engine.HeldReservation{}, err
+		return engine.HeldReservation{}, domain.Internal(fmt.Errorf("%w for order %s", err, order.ExternalID))
 	}
 	if len(order.Lock) == 0 {
-		return engine.HeldReservation{}, fmt.Errorf("held order review has no lock")
+		return engine.HeldReservation{}, domain.Internal(fmt.Errorf("order %s: held order review has no lock", order.ExternalID))
 	}
 	return engine.HeldReservation{Lock: order.Lock, Quantity: order.ReservedQuantity}, nil
 }

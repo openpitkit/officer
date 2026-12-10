@@ -189,9 +189,16 @@ func TestExportNeutralizesFormulasButKeepsNegativeNumbers(t *testing.T) {
 	}
 	positions, err := businesscsv.EncodePositions([]domain.Balance{{
 		Account: "acc-1", Asset: "USD", Available: "-100", RealizedPnl: "-5.5",
+	}, {
+		Account: "acc-2", Asset: "USD", Available: "-100.50", Held: "-1_000", RealizedPnl: "-1e3",
 	}}, businesscsv.DelimiterComma)
 	if err != nil {
 		t.Fatalf("EncodePositions: %v", err)
+	}
+	for _, want := range []string{",-100.50,", ",-1_000,", ",'-1e3"} {
+		if !strings.Contains(string(positions), want) {
+			t.Errorf("missing %q in positions CSV: %s", want, positions)
+		}
 	}
 	if strings.Contains(string(positions), "'-100") ||
 		strings.Contains(string(positions), "'-5.5") {

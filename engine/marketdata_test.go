@@ -694,8 +694,14 @@ func TestMarketDataSink_InvalidPriceErrors(t *testing.T) {
 	t.Parallel()
 	sink, _ := newTestSink(t)
 
-	if err := sink.Push(marketdata.QuoteUpdate{Base: testMarketDataAssetID("AAPL"), Quote: testMarketDataAssetID("USD"), Mark: "not-a-number"}); !errors.Is(err, param.ErrInvalidFormat) {
-		t.Fatalf("Push with malformed mark price: got %v, want param.ErrInvalidFormat", err)
+	for _, update := range []marketdata.QuoteUpdate{
+		{Mark: "1e3"}, {Bid: "1E3"}, {Ask: "1e3"},
+		{Mark: "1..2"}, {Bid: "1..2"}, {Ask: "1..2"},
+	} {
+		update.Base, update.Quote = testMarketDataAssetID("AAPL"), testMarketDataAssetID("USD")
+		if err := sink.Push(update); !errors.Is(err, param.ErrInvalidFormat) || errors.Is(err, domain.ErrInvalid) {
+			t.Errorf("Push %+v: %v, want provider format error", update, err)
+		}
 	}
 }
 

@@ -1933,8 +1933,8 @@ func TestLocalNode_TerminalCancellationUsesRestoredLeaves(t *testing.T) {
 	if len(eng.execReportCalls) != 1 {
 		t.Fatalf("engine calls = %+v, want one", eng.execReportCalls)
 	}
-	if got := eng.execReportLeaves[0]; got != leaves {
-		t.Fatalf("selected leaves = %q, want restored leaves %q", got, leaves)
+	if got := eng.execReportRemainders[0]; got != leaves {
+		t.Fatalf("adapter reservation = %q, want restored reservation %q", got, leaves)
 	}
 	rows, err := st.ListAuditFiltered(ctx, domain.AuditFilter{
 		Actions: []domain.AuditAction{domain.AuditActionExecutionReport},
@@ -1983,8 +1983,8 @@ func TestLocalNode_TerminalCancellationUsesStoredZeroOverReportedLeaves(t *testi
 	if len(eng.execReportCalls) != 1 {
 		t.Fatalf("engine calls = %+v, want one", eng.execReportCalls)
 	}
-	if got := eng.execReportLeaves[0]; got != "0" {
-		t.Fatalf("selected leaves = %q, want stored leaves 0", got)
+	if got := eng.execReportRemainders[0]; got != "0" {
+		t.Fatalf("adapter reservation = %q, want stored reservation 0", got)
 	}
 	rows, err := st.ListAuditFiltered(ctx, domain.AuditFilter{
 		Actions: []domain.AuditAction{domain.AuditActionExecutionReport},

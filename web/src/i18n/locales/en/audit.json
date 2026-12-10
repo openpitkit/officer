@@ -203,6 +203,8 @@
     "lower_bound": "lower bound",
     "upper_bound": "upper bound",
     "mode": "mode",
+    "reservedAmountBefore": "reserve sent before report (order units)",
+    "reservedAmountKind": "order unit",
     "reservationRemainder": "reservation remainder",
     "overfill": "overfill",
     "preReportReserveQty": "pre-report reserve",

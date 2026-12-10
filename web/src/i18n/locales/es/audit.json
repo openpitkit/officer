@@ -203,6 +203,8 @@
     "lower_bound": "límite inferior",
     "upper_bound": "límite superior",
     "mode": "modo",
+    "reservedAmountBefore": "reserva enviada antes del informe (unidades de la orden)",
+    "reservedAmountKind": "unidad de la orden",
     "reservationRemainder": "reserva restante",
     "overfill": "sobreejecución",
     "preReportReserveQty": "reserva previa al informe",

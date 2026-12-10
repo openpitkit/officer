@@ -184,3 +184,253 @@ func TestLocalNode_RestoreBackupNarrowedGeneralSettingsWithTradingConnection(t *
 		t.Fatalf("trading connections after restore = %+v, err=%v", connections, err)
 	}
 }
+
+func requireSpotBalance(t *testing.T, n node.Node, asset, available, held, incoming string) {
+	t.Helper()
+	rows, err := n.ListBalances(systemCtx(), "desk", asset)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) == 0 && available == "0" && held == "0" && incoming == "0" {
+		return
+	}
+	if len(rows) != 1 || rows[0].Available != available || rows[0].Held != held || rows[0].Incoming != incoming {
+		t.Fatalf("%s balance = %+v, want available=%s held=%s incoming=%s", asset, rows, available, held, incoming)
+	}
+}
+
+func TestLocalNodeShortCovers(t *testing.T) {
+	n, _ := newLocalNode(t)
+	ctx, caller := systemCtx(), auth.SystemCaller()
+	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk"}, caller, domain.MissingAssetReject); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.SetSpotFundsLimitMode(ctx, node.NewMutationKey(), domain.SpotFundsLimitModeTrackOnly, caller); err != nil {
+		t.Fatal(err)
+	}
+	order := domain.Order{
+		Account: "desk", BaseAsset: "AAPL", QuoteAsset: "USD", Side: domain.OrderSideSell,
+		AmountKind: domain.OrderAmountKindQuantity, AmountValue: "2", Price: "100",
+	}
+	fill := func() {
+		t.Helper()
+		out, _, err := n.SubmitImmediate(ctx, node.NewMutationKey(), order, domain.MissingAccountReject, caller, nil)
+		if err != nil || out.Status != domain.OrderStatusFilled {
+			t.Fatalf("fill %s %s at %s: %s %+v, %v", order.Side, order.AmountValue, order.Price, out.Status, out.Rejects, err)
+		}
+	}
+	reject := func(code string) {
+		t.Helper()
+		out, err := n.SubmitOrder(ctx, node.NewMutationKey(), order, domain.MissingAccountReject, caller, nil)
+		if err != nil || out.Status != domain.OrderStatusRejected || len(out.Rejects) != 1 || out.Rejects[0].Code != code {
+			t.Fatalf("submit %s %s: %s %+v, %v, want %s", order.Side, order.AmountValue, out.Status, out.Rejects, err, code)
+		}
+	}
+	fill()
+	requireSpotBalance(t, n, "AAPL", "-2", "0", "0")
+	requireSpotBalance(t, n, "USD", "0", "0", "0")
+	flat, err := n.ApplyAdjustment(ctx, node.NewMutationKey(), "desk", "", domain.AdjustmentRequest{
+		Type: domain.AdjustmentTypeCorrection, Asset: "AAPL",
+		Balance: adjustmentAmount(domain.AdjustmentModeAbsolute, "0"),
+	}, domain.MissingAccountReject, caller, domain.MissingAssetReject)
+	if err != nil || flat.Rejected == nil || flat.Rejected.Code != "invalid_field_value" {
+		t.Fatalf("flatten with held proceeds = %+v, %v, want invalid_field_value", flat.Rejected, err)
+	}
+	if _, err := n.PutPositionLimit(ctx, node.NewMutationKey(), domain.LimitPosition{
+		Account: "desk", Asset: "AAPL", Mode: domain.RuleModeReject, Scope: domain.ScopeAccountAsset, MaxPosition: "2",
+	}, domain.LimitWriteAdd, domain.MissingAccountReject, caller, domain.MissingAssetReject); err != nil {
+		t.Fatal(err)
+	}
+	order.AmountValue = "1"
+	reject("position_limit_exceeded")
+	if err := n.SetSpotFundsLimitMode(ctx, node.NewMutationKey(), domain.SpotFundsLimitModeEnforce, caller); err != nil {
+		t.Fatal(err)
+	}
+	order.Side, order.AmountValue = domain.OrderSideBuy, "3"
+	reject("insufficient_funds")
+	order.AmountValue, order.Price = "1", "150"
+	fill()
+	requireSpotBalance(t, n, "USD", "-50", "0", "0")
+	order.Price = "80"
+	pending, err := n.SubmitOrder(ctx, node.NewMutationKey(), order, domain.MissingAccountReject, caller, nil)
+	if err != nil || pending.Status != domain.OrderStatusCommitted {
+		t.Fatalf("last cover = %s %+v, %v", pending.Status, pending.Rejects, err)
+	}
+	reject("insufficient_funds")
+	if _, err := n.ApplyExecutionReport(ctx, node.NewMutationKey(), domain.ExecutionReportInput{
+		Order: pending.ExternalID, FillQuantity: "1", FillPrice: "80", LeavesQuantity: "0", OrderStatus: domain.OrderStatusFilled,
+	}, caller); err != nil {
+		t.Fatal(err)
+	}
+	requireSpotBalance(t, n, "USD", "-30", "0", "0")
+	requireSpotBalance(t, n, "AAPL", "0", "0", "0")
+}
+
+func TestLocalNodeBlockedFinalFillKeepsReservation(t *testing.T) {
+	n, _ := newLocalNode(t)
+	ctx, caller := systemCtx(), auth.SystemCaller()
+	deposit, err := n.ApplyAdjustment(ctx, node.NewMutationKey(), "desk", "", domain.AdjustmentRequest{
+		Type: domain.AdjustmentTypeDeposit, Asset: "AAPL",
+		Balance: adjustmentAmount(domain.AdjustmentModeAbsolute, "3"),
+	}, domain.MissingAccountCreate, caller, domain.MissingAssetCreate)
+	if err != nil || deposit.Accepted == nil {
+		t.Fatalf("deposit = %+v, %v", deposit.Rejected, err)
+	}
+	order, err := n.SubmitOrder(ctx, node.NewMutationKey(), domain.Order{
+		Account: "desk", BaseAsset: "AAPL", QuoteAsset: "USD", Side: domain.OrderSideSell,
+		AmountKind: domain.OrderAmountKindQuantity, AmountValue: "3", Price: "100",
+	}, domain.MissingAccountReject, caller, nil)
+	if err != nil || order.Status != domain.OrderStatusCommitted || order.ReservedQuantity != "3" {
+		t.Fatalf("reserve = %+v, %v", order, err)
+	}
+	result, err := n.ApplyExecutionReport(ctx, node.NewMutationKey(), domain.ExecutionReportInput{
+		Order: order.ExternalID, OrderStatus: domain.OrderStatusFilled, LeavesQuantity: "0",
+		FillQuantity: "2", FillPrice: "79228162514264337593543950335",
+	}, caller)
+	if err != nil || len(result.Blocks) != 1 || result.Blocks[0].Code != domain.RejectCodeArithmeticOverflow {
+		t.Fatalf("final fill blocks = %+v, err %v, want arithmetic overflow", result.Blocks, err)
+	}
+	requireSpotBalance(t, n, "AAPL", "1", "2", "0")
+	requireSpotBalance(t, n, "USD", "0", "0", "200")
+	stored, err := n.GetOrder(ctx, order.ExternalID)
+	if err != nil || stored.Order.Status != domain.OrderStatusFilled || stored.Order.ReservedQuantity != "2" {
+		t.Fatalf("blocked fill: status=%s reserved=%s err=%v, want filled and 2",
+			stored.Order.Status, stored.Order.ReservedQuantity, err)
+	}
+	if _, err := n.ApplyExecutionReport(ctx, node.NewMutationKey(), domain.ExecutionReportInput{
+		Order: order.ExternalID, OrderStatus: domain.OrderStatusCancelled, Force: true,
+	}, caller); err != nil {
+		t.Fatal(err)
+	}
+	requireSpotBalance(t, n, "AAPL", "3", "0", "0")
+	requireSpotBalance(t, n, "USD", "0", "0", "0")
+	stored, err = n.GetOrder(ctx, order.ExternalID)
+	if err != nil || stored.Order.Status != domain.OrderStatusCancelled || stored.Order.ReservedQuantity != "0" {
+		t.Fatalf("forced cancellation: status=%s reserved=%s err=%v, want cancelled and 0",
+			stored.Order.Status, stored.Order.ReservedQuantity, err)
+	}
+}
+
+func TestLocalNodeSettledFillWithPnlBlockClearsReservation(t *testing.T) {
+	n, realm := newLocalNode(t)
+	ctx, caller := systemCtx(), auth.SystemCaller()
+	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{
+		Code: "desk", Currency: "USD",
+	}, caller, domain.MissingAssetCreate); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.PutSpotFundsPnlBoundsLimit(ctx, node.NewMutationKey(), domain.LimitSpotFundsPnlBounds{
+		Mode: domain.RuleModeReject, Axis: domain.SpotFundsPnlAxisRealized,
+		Scope: domain.ScopeAccount, Account: "desk", Currency: "USD", LowerBound: "-1",
+	}, domain.LimitWriteReplace, domain.MissingAccountReject, caller); err != nil {
+		t.Fatal(err)
+	}
+	deposit, err := n.ApplyAdjustment(ctx, node.NewMutationKey(), "desk", "", domain.AdjustmentRequest{
+		Type: domain.AdjustmentTypeDeposit, Asset: "USD",
+		Balance: adjustmentAmount(domain.AdjustmentModeAbsolute, "300"),
+	}, domain.MissingAccountReject, caller, domain.MissingAssetCreate)
+	if err != nil || deposit.Accepted == nil {
+		t.Fatalf("deposit = %+v, %v", deposit.Rejected, err)
+	}
+	order, err := n.SubmitOrder(ctx, node.NewMutationKey(), domain.Order{
+		Account: "desk", BaseAsset: "AAPL", QuoteAsset: "USD", Side: domain.OrderSideBuy,
+		AmountKind: domain.OrderAmountKindQuantity, AmountValue: "2", Price: "100",
+	}, domain.MissingAccountReject, caller, nil)
+	if err != nil || order.Status != domain.OrderStatusCommitted || order.ReservedQuantity != "2" {
+		t.Fatalf("reserve = %+v, %v", order, err)
+	}
+	correction, err := n.ApplyAdjustment(ctx, node.NewMutationKey(), "desk", "", domain.AdjustmentRequest{
+		Type: domain.AdjustmentTypeCorrection, Asset: "AAPL",
+		Incoming: adjustmentAmount(domain.AdjustmentModeAbsolute, "1"),
+	}, domain.MissingAccountReject, caller, domain.MissingAssetReject)
+	if err != nil || correction.Accepted == nil {
+		t.Fatalf("correction = %+v, %v", correction.Rejected, err)
+	}
+	requireSpotBalance(t, n, "AAPL", "0", "0", "1")
+	result, err := n.ApplyExecutionReport(ctx, node.NewMutationKey(), domain.ExecutionReportInput{
+		Order: order.ExternalID, OrderStatus: domain.OrderStatusFilled, LeavesQuantity: "0",
+		FillQuantity: "2", FillPrice: "100", Commission: &domain.Commission{Amount: "2", Currency: "USD"},
+	}, caller)
+	if err != nil || len(result.Blocks) != 1 || result.Blocks[0].Code != domain.RejectCodePnlKillSwitchTriggered {
+		t.Fatalf("final fill blocks = %+v, err %v, want P&L block", result.Blocks, err)
+	}
+	account, ok, err := realm.GetAccount(ctx, "desk")
+	if err != nil || !ok || !account.Blocked || account.BlockCode != domain.RejectCodePnlKillSwitchTriggered {
+		t.Fatalf("stored P&L block = %t %s, found %t, err %v", account.Blocked, account.BlockCode, ok, err)
+	}
+	requireSpotBalance(t, n, "AAPL", "2", "0", "0")
+	requireSpotBalance(t, n, "USD", "98", "0", "0")
+	stored, err := n.GetOrder(ctx, order.ExternalID)
+	if err != nil || stored.Order.Status != domain.OrderStatusFilled || stored.Order.ReservedQuantity != "0" {
+		t.Fatalf("settled fill: status=%s reserved=%s err=%v, want filled and 0",
+			stored.Order.Status, stored.Order.ReservedQuantity, err)
+	}
+}
+
+func TestLocalNodeAdjustedOverfill(t *testing.T) {
+	for _, tc := range []struct {
+		deposit, held, incoming, fill, proceeds string
+	}{
+		{"12", "1", "100", "6", "600"},
+		{"10", "0", "0", "3", "300"},
+		{"13", "0", "0", "6", "600"},
+	} {
+		t.Run("held="+tc.held+"/fill="+tc.fill, func(t *testing.T) {
+			n, _ := newLocalNode(t)
+			ctx, caller := systemCtx(), auth.SystemCaller()
+			adjust := func(req domain.AdjustmentRequest) {
+				t.Helper()
+				rec, err := n.ApplyAdjustment(ctx, node.NewMutationKey(), "desk", "", req, domain.MissingAccountCreate, caller, domain.MissingAssetCreate)
+				if err != nil || rec.Accepted == nil {
+					t.Fatalf("adjust %s = %+v, %v", req.Asset, rec.Rejected, err)
+				}
+			}
+			adjust(domain.AdjustmentRequest{Type: domain.AdjustmentTypeDeposit, Asset: "AAPL",
+				Balance: adjustmentAmount(domain.AdjustmentModeAbsolute, tc.deposit)})
+			order := domain.Order{
+				Account: "desk", BaseAsset: "AAPL", QuoteAsset: "USD", Side: domain.OrderSideSell,
+				AmountKind: domain.OrderAmountKindQuantity, AmountValue: "5", Price: "100",
+			}
+			out, err := n.SubmitOrder(ctx, node.NewMutationKey(), order, domain.MissingAccountReject, caller, nil)
+			if err != nil || out.Status != domain.OrderStatusCommitted || out.ReservedQuantity != "5" {
+				t.Fatalf("reserve = %+v, %v", out, err)
+			}
+			adjust(domain.AdjustmentRequest{Type: domain.AdjustmentTypeCorrection, Asset: "AAPL",
+				Held: adjustmentAmount(domain.AdjustmentModeAbsolute, tc.held)})
+			adjust(domain.AdjustmentRequest{Type: domain.AdjustmentTypeCorrection, Asset: "USD",
+				Incoming: adjustmentAmount(domain.AdjustmentModeAbsolute, tc.incoming)})
+			apply := func(report domain.ExecutionReportInput) {
+				t.Helper()
+				if _, err := n.ApplyExecutionReport(ctx, node.NewMutationKey(), report, caller); err != nil {
+					t.Fatal(err)
+				}
+				stored, err := n.GetOrder(ctx, out.ExternalID)
+				if err != nil || stored.Order.Status != report.OrderStatus || stored.Order.ReservedQuantity != "0" || stored.Order.Leaves != "7.00" {
+					t.Errorf("%s: status=%s reserved=%s leaves=%s err=%v, want 0 and 7.00",
+						report.OrderStatus, stored.Order.Status, stored.Order.ReservedQuantity, stored.Order.Leaves, err)
+				}
+			}
+			apply(domain.ExecutionReportInput{
+				Order: out.ExternalID, FillQuantity: tc.fill, FillPrice: "100",
+				LeavesQuantity: "7.00", OrderStatus: domain.OrderStatusPartiallyFilled,
+			})
+			requireSpotBalance(t, n, "AAPL", "2", "0", "0")
+			requireSpotBalance(t, n, "USD", tc.proceeds, "0", "0")
+
+			order.AmountValue = "2"
+			next, err := n.SubmitOrder(ctx, node.NewMutationKey(), order, domain.MissingAccountReject, caller, nil)
+			if err != nil || next.Status != domain.OrderStatusCommitted {
+				t.Fatalf("next sale = %s %+v, %v", next.Status, next.Rejects, err)
+			}
+			requireSpotBalance(t, n, "AAPL", "0", "2", "0")
+			requireSpotBalance(t, n, "USD", tc.proceeds, "0", "200")
+			apply(domain.ExecutionReportInput{Order: out.ExternalID, OrderStatus: domain.OrderStatusCancelled})
+			requireSpotBalance(t, n, "AAPL", "0", "2", "0")
+			requireSpotBalance(t, n, "USD", tc.proceeds, "0", "200")
+			excess, err := n.SubmitOrder(ctx, node.NewMutationKey(), order, domain.MissingAccountReject, caller, nil)
+			if err != nil || len(excess.Rejects) != 1 || excess.Rejects[0].Code != "insufficient_funds" {
+				t.Fatalf("excess sale = %s %+v, %v, want insufficient_funds", excess.Status, excess.Rejects, err)
+			}
+		})
+	}
+}
