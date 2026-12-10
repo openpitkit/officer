@@ -928,7 +928,7 @@ func TestDecimalBeforeRegistration(t *testing.T) {
 				case "adjustment":
 					_, err = target.ApplyAdjustment(ctx, node.NewMutationKey(), "desk", "deposit", domain.AdjustmentRequest{
 						Type: domain.AdjustmentTypeDeposit, Asset: "USD", Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: value},
-					}, domain.MissingAccountCreate, caller)
+					}, domain.MissingAccountCreate, caller, domain.MissingAssetCreate)
 				}
 				if size == 64 {
 					if err != nil {
