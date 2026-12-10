@@ -735,7 +735,7 @@ function SubmitOrderDialog({
   const [baseAsset, setBaseAsset] = useState(initialValues?.baseAsset ?? "");
   const [quoteAsset, setQuoteAsset] = useState(initialValues?.quoteAsset ?? "");
   const [side, setSide] = useState<string>(initialValues?.side ?? "");
-  const [amountKind, setAmountKind] = useState<string>(
+  const [requestedAmountKind, setAmountKind] = useState<string>(
     initialValues?.amountKind ?? "",
   );
   const [amountValue, setAmountValue] = useState(
@@ -743,6 +743,12 @@ function SubmitOrderDialog({
   );
   const [price, setPrice] = useState(initialValues?.price ?? "");
   const [tab, setTab] = useState<SubmitTab | "">("");
+  // An existing quote amount must never be reinterpreted as base quantity.
+  const venueAmountKind =
+    requestedAmountKind === "" || requestedAmountKind === "quantity"
+      ? "quantity"
+      : "";
+  const amountKind = tab === "venue" ? venueAmountKind : requestedAmountKind;
   const [venueMode, setVenueMode] = useState<TradingMode | "">("");
   const [destinations, setDestinations] = useState<TradingDestination[]>([]);
   const [destinationsKey, setDestinationsKey] = useState("");
@@ -1019,11 +1025,7 @@ function SubmitOrderDialog({
       setQuoteAsset(initialValues?.quoteAsset ?? "");
       setExternalId("");
       setSide(initialValues?.side ?? "");
-      setAmountKind(
-        restoredTab === "venue" && initialValues?.amountKind === "volume"
-          ? ""
-          : (initialValues?.amountKind ?? ""),
-      );
+      setAmountKind(initialValues?.amountKind ?? "");
       setAmountValue(initialValues?.amountValue ?? "");
       setPrice(initialValues?.price ?? "");
       setTab(restoredTab);
@@ -1098,9 +1100,6 @@ function SubmitOrderDialog({
     }
     setTab(next);
     writeStoredPreference(SUBMIT_TAB_PREFERENCE, next);
-    if (next === "venue" && amountKind === "volume") {
-      setAmountKind("");
-    }
   }
 
   function refreshAfterSubmitDecodeFailure(err: unknown, signal: AbortSignal) {
