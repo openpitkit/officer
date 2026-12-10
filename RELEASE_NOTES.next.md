@@ -108,3 +108,9 @@ tighten-only rights it is refused if any rate limit was stored before. See
 - REST and MCP: only list rows carry `positionCount`. A single account or
   group read no longer answers a fixed zero, and a group read counts the
   returned members in `accountCount`. Write responses omit both counts.
+- Before the first fill, `submitted`, `accepted` and `committed` reports may
+  repeat in any order. After a partial fill, all three answer `409` `conflict`.
+  Moving a symbol mapping to another asset pair or removing it
+  answers `409` `trading_mapping_pending` while a venue has not acknowledged
+  an active order that uses it. An unknown `source` in the order list filter
+  answers `422` `validation`.

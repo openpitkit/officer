@@ -75,7 +75,7 @@ func (s *postClaimStore) DeleteVenueOrder(ctx context.Context, id domain.Externa
 
 func TestPostClaimRecovery(t *testing.T) {
 	for _, recovery := range []string{"retry", "restart"} {
-		for _, activity := range []string{"read-failure", "client-report", "client-fill"} {
+		for _, activity := range []string{"read-failure", "client-report", "client-fill", "fill-after-claim"} {
 			t.Run(recovery+"/"+activity, func(t *testing.T) {
 				t.Parallel()
 				f := newFixture(t)
@@ -88,15 +88,23 @@ func TestPostClaimRecovery(t *testing.T) {
 				st.deleteFail.Store(activity != "read-failure")
 				sink := func(ctx context.Context, in domain.ExecutionReportInput) error {
 					claim := strings.HasSuffix(string(in.ExternalID), ":claim")
-					if claim && (activity == "client-report" || activity == "client-fill") {
+					if claim && activity == "fill-after-claim" {
+						if err := f.sink(ctx, in); err != nil {
+							return err
+						}
+					}
+					if claim && activity != "read-failure" {
 						report := domain.ExecutionReportInput{ExternalID: "client-report",
 							Order: order.ExternalID, OrderStatus: domain.OrderStatusCommitted}
-						if activity == "client-fill" {
+						if activity == "client-fill" || activity == "fill-after-claim" {
 							report.OrderStatus = domain.OrderStatusPartiallyFilled
 							report.FillQuantity, report.FillPrice, report.LeavesQuantity = "3", "2", "7"
 						}
 						if err := f.sink(ctx, report); err != nil {
 							return err
+						}
+						if activity == "fill-after-claim" {
+							return nil
 						}
 					}
 					if err := f.sink(ctx, in); err != nil {
@@ -132,8 +140,8 @@ func TestPostClaimRecovery(t *testing.T) {
 				claimID := domain.ExternalID("trading:" + link.ClientOrderID + ":claim")
 				claimed, err := f.st.ExecutionReportExists(testCtx, claimID)
 				must(t, err)
-				if !claimed {
-					t.Fatal("recovery scenario did not persist the claim")
+				if claimed != (activity != "client-fill") {
+					t.Fatalf("claim persisted = %t after %s", claimed, activity)
 				}
 				st.readFail.Store(false)
 				st.deleteFail.Store(false)
@@ -164,7 +172,10 @@ func TestPostClaimRecovery(t *testing.T) {
 					if found || detail.Order.Status == domain.OrderStatusCancelled || done {
 						t.Fatalf("conflicting claim was cancelled or retained: found=%t status=%s done=%t", found, detail.Order.Status, done)
 					}
-					if activity == "client-fill" {
+					if activity == "client-fill" || activity == "fill-after-claim" {
+						if detail.Order.Status != domain.OrderStatusPartiallyFilled {
+							t.Fatalf("partial fill status changed to %s", detail.Order.Status)
+						}
 						assertTrades(t, detail, []trading.Fill{makeFill("3", "3", "7", false)})
 					}
 				}

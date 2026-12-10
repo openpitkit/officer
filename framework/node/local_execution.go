@@ -252,6 +252,28 @@ func (n *localNode) ApplyExecutionReport(
 	return ExecutionReportOutcome{ExecutionReportResult: result, AttestedEvent: recorded}, err
 }
 
+// requireReportTransition treats workflow states as peers until the first fill.
+// Terminal and force rules apply independently.
+func requireReportTransition(from domain.OrderStatus, in domain.ExecutionReportInput) error {
+	if err := domain.RequireOrderModifiable(from, in.Force); err != nil {
+		return err
+	}
+	if in.Force && domain.OrderStatusTerminal(from) {
+		return nil
+	}
+	switch in.OrderStatus {
+	case domain.OrderStatusSubmitted, domain.OrderStatusAccepted, domain.OrderStatusCommitted:
+		switch from {
+		case domain.OrderStatusSubmitted, domain.OrderStatusAccepted, domain.OrderStatusCommitted:
+			return nil
+		}
+	case domain.OrderStatusPartiallyFilled, domain.OrderStatusFilled, domain.OrderStatusRejected,
+		domain.OrderStatusRolledBack, domain.OrderStatusCancelled:
+		return nil
+	}
+	return fmt.Errorf("cannot change order status from %q to %q: %w", from, in.OrderStatus, domain.ErrConflict)
+}
+
 func (n *localNode) applyExecutionReport(
 	ctx context.Context,
 	in domain.ExecutionReportInput,
@@ -274,6 +296,12 @@ func (n *localNode) applyExecutionReport(
 	route, err := n.routeOrder(ctx, in.Order, domain.AttestationRequestExecutionReport, caller)
 	if err != nil {
 		return engine.ExecutionReportResult{}, fmt.Errorf("get execution report order: %w", err)
+	}
+	if err := n.requireExecutionReportIDAvailable(ctx, in.ExternalID); err != nil {
+		return engine.ExecutionReportResult{}, err
+	}
+	if err := requireReportTransition(route.Status, in); err != nil {
+		return engine.ExecutionReportResult{}, err
 	}
 	if err := domain.ValidateAsset(route.BaseAsset); err != nil {
 		return engine.ExecutionReportResult{}, domain.Internal(fmt.Errorf("order %s base asset: %w", in.Order, err))
@@ -331,7 +359,7 @@ func (n *localNode) applyExecutionReport(
 			state.err = fmt.Errorf("order %q account changed from %q to %q", in.Order, account, order.Account)
 			return nil, state.err
 		}
-		if err := domain.RequireOrderModifiable(order.Status, in.Force); err != nil {
+		if err := requireReportTransition(order.Status, in); err != nil {
 			state.err = err
 			return nil, err
 		}
@@ -560,6 +588,9 @@ func (n *localNode) recordWorkflowExecutionReport(
 	if err != nil {
 		return engine.ExecutionReportResult{}, fmt.Errorf("get execution report order: %w", err)
 	}
+	if err := n.requireExecutionReportIDAvailable(ctx, in.ExternalID); err != nil {
+		return engine.ExecutionReportResult{}, err
+	}
 	account := route.Account
 	if err := n.ensureAccountAndAssetsRegisteredExclusive(
 		ctx, account, domain.MissingAccountCreate,
@@ -599,7 +630,7 @@ func (n *localNode) recordWorkflowExecutionReport(
 			state.err = fmt.Errorf("order %q account changed from %q to %q", in.Order, account, order.Account)
 			return nil, state.err
 		}
-		if err := domain.RequireOrderModifiable(order.Status, in.Force); err != nil {
+		if err := requireReportTransition(order.Status, in); err != nil {
 			state.err = err
 			return nil, err
 		}

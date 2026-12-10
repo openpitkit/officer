@@ -2044,14 +2044,21 @@ func FuzzNodeReservationSequences(f *testing.F) {
 		for i := 0; i <= steps+1; i++ {
 			in := domain.ExecutionReportInput{Order: id}
 			next := remaining
-			refuse := false
+			refuse, backwards := false, false
+			fee := &domain.Commission{Currency: order.QuoteAsset, Amount: "1"}
 			switch i {
 			case steps + 1:
 				in.OrderStatus = domain.OrderStatusCancelled
 				next = decimal.Zero
+				if feeAt != 0 {
+					in.Commission = fee
+				}
 			case feeAt:
+				// After a fill committed moves the order back, so the fee
+				// waits for the terminal report.
 				in.OrderStatus = domain.OrderStatusCommitted
-				in.Commission = &domain.Commission{Currency: order.QuoteAsset, Amount: "1"}
+				in.Commission = fee
+				backwards = i != 0
 			default:
 				b := data[0]
 				data = data[1:]
@@ -2081,7 +2088,11 @@ func FuzzNodeReservationSequences(f *testing.F) {
 			}
 			count := len(driver.amounts)
 			result, err := n.ApplyExecutionReport(ctx, node.NewMutationKey(), in, caller)
-			if refuse {
+			if backwards {
+				if !errors.Is(err, domain.ErrConflict) || len(driver.amounts) != count {
+					t.Fatalf("step %d: backward report = %v, sent %v", i, err, driver.amounts[count:])
+				}
+			} else if refuse {
 				if !internalFailureAnswer(err) || !strings.Contains(err.Error(), "post-fill reservation") || len(driver.amounts) != count {
 					t.Fatalf("step %d: inexact fill = %v, sent %v", i, err, driver.amounts[count:])
 				}

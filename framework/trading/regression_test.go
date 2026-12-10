@@ -171,7 +171,7 @@ func TestSendRechecksEligibility(t *testing.T) {
 				case "client-fill":
 					condition = "not committed"
 					if window == "claim" {
-						condition = "trades"
+						condition = `from "partially_filled" to "committed"`
 					}
 				}
 				if !errors.Is(err, wantErr) {
@@ -188,7 +188,7 @@ func TestSendRechecksEligibility(t *testing.T) {
 				if found {
 					t.Fatal("ineligible order retained an unattempted venue link")
 				}
-				if window == "pre-check" && activity == "client-fill" &&
+				if activity == "client-fill" &&
 					f.detail(order).Order.Status != domain.OrderStatusPartiallyFilled {
 					t.Fatal("client partial fill was rewritten by the claim")
 				}

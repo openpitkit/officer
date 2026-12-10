@@ -3036,6 +3036,13 @@ paths:
         venue_order_managed.
         An order awaiting review refuses execution reports with 409 conflict.
 
+        An approved order starts as committed. Until its first fill, a report
+        may record it as submitted to the venue, accepted by the venue or
+        committed, repeatedly and in any order. After partially_filled, all three
+        return 409 conflict. This holds for a report that only carries a commission:
+        after a partial fill, send the commission with the next fill or with
+        the final report.
+
         Reports are serialized on the account pipeline. Caller-reported
         `leavesQuantity` is recorded verbatim when supplied. For quantity
         orders, the SDK receives the stored base reserve. For volume orders, it

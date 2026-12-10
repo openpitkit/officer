@@ -21,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -118,6 +119,11 @@ func TestLocalNode_VenueManagedReports(t *testing.T) {
 
 func testOrder(t *testing.T, st store.RealmStore, id domain.AccountID) domain.Order {
 	t.Helper()
+	return testOrderInStatus(t, st, id, domain.OrderStatusCommitted)
+}
+
+func testOrderInStatus(t *testing.T, st store.RealmStore, id domain.AccountID, status domain.OrderStatus) domain.Order {
+	t.Helper()
 	seedTestAccount(t, st, id)
 	order, err := st.CreateOrder(context.Background(), domain.Order{
 		Account:          id,
@@ -131,7 +137,7 @@ func testOrder(t *testing.T, st store.RealmStore, id domain.AccountID) domain.Or
 		Leaves:           "2",
 		ReservedQuantity: "2",
 		Price:            "400",
-		Status:           domain.OrderStatusCommitted,
+		Status:           status,
 	})
 	if err != nil {
 		t.Fatalf("CreateOrder: %v", err)
@@ -2155,6 +2161,60 @@ func TestLocalNode_ApplyExecutionReportPersistsWorkflowStatusesWithoutEngine(t *
 	}
 }
 
+func TestLocalNode_WorkflowReportTransitions(t *testing.T) {
+	t.Parallel()
+	workflow := []domain.OrderStatus{
+		domain.OrderStatusSubmitted, domain.OrderStatusAccepted, domain.OrderStatusCommitted,
+	}
+	back := map[domain.OrderStatus][]domain.OrderStatus{
+		domain.OrderStatusPartiallyFilled: workflow,
+	}
+	for _, from := range append(slices.Clone(workflow), domain.OrderStatusPartiallyFilled) {
+		for _, to := range workflow {
+			t.Run(string(from)+"/"+string(to), func(t *testing.T) {
+				ctx := context.Background()
+				eng := newFakeEngine()
+				n, st := newTestNode(t, eng)
+				order := testOrderInStatus(t, st, "acc-1", from)
+				before, err := st.GetOrder(ctx, order.ExternalID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				report := domain.ExecutionReportInput{Order: order.ExternalID, OrderStatus: to}
+				if !slices.Contains(back[from], to) {
+					for repeat := 1; repeat <= 2; repeat++ {
+						if _, err := n.ApplyExecutionReport(ctx, NewMutationKey(), report, testCaller); err != nil {
+							t.Fatal(err)
+						}
+						after, err := st.GetOrder(ctx, order.ExternalID)
+						if err != nil || after.Order.Status != to || len(after.Events) != repeat {
+							t.Fatalf("order = %+v, error = %v", after, err)
+						}
+					}
+					return
+				}
+				for _, fee := range []*domain.Commission{nil, {Amount: "1", Currency: "USD"}, {Amount: "1", Currency: "UNKNOWN_FEE"}} {
+					report.Commission = fee
+					for _, force := range []bool{false, true} {
+						report.Force = force
+						_, err := n.ApplyExecutionReport(ctx, NewMutationKey(), report, testCaller)
+						if !errors.Is(err, domain.ErrConflict) {
+							t.Fatalf("fee=%v force=%t: got %v, want conflict", fee, force, err)
+						}
+						after, err := st.GetOrder(ctx, order.ExternalID)
+						if _, ok, err := st.GetAsset(ctx, "UNKNOWN_FEE"); err != nil || ok {
+							t.Fatalf("rejected report registered currency: %v, %v", ok, err)
+						}
+						if err != nil || !reflect.DeepEqual(after, before) || len(eng.execReportCalls) != 0 {
+							t.Fatalf("rejected report mutated order or reached engine: %+v, %v", after, err)
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestLocalNode_ApplyExecutionReportRejectsInvalidWorkflowReport(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -2917,3 +2977,93 @@ func externalID(t *testing.T, label string) domain.ExternalID {
 // engine build from the store snapshot and writes one startup hydrate audit
 // row. The store is pre-populated before the node is built so the seed is
 // non-empty.
+
+func TestLocalNode_ConcurrentPreparedReportDuplicate(t *testing.T) {
+	for _, status := range []domain.OrderStatus{domain.OrderStatusFilled, domain.OrderStatusAccepted} {
+		t.Run(string(status), func(t *testing.T) {
+			st := newMemoryStore("node.db")
+			eng := newFakeEngine()
+			n := newTestNodeWithStore(t, st, eng, func(err error) { t.Errorf("unexpected fatal shutdown: %v", err) })
+			ctx := context.Background()
+			order := testOrder(t, st.realm, "acc-1")
+			in := domain.ExecutionReportInput{ExternalID: "racing-report", Order: order.ExternalID, OrderStatus: status}
+			requiresEngine := status == domain.OrderStatusFilled
+			if requiresEngine {
+				in.FillQuantity, in.FillPrice, in.LeavesQuantity, in.LockPrice = "2", "400", "0", "400"
+			}
+			// Both callers pass the initial transition check before either can persist.
+			for i := 0; i < 2; i++ {
+				if err := requireReportTransition(order.Status, in); err != nil {
+					t.Fatal(err)
+				}
+			}
+			start := make(chan struct{})
+			results := make(chan error, 2)
+			for i := 0; i < 2; i++ {
+				go func() {
+					<-start
+					_, err := n.applyExecutionReport(ctx, in, testCaller, requiresEngine, nil)
+					results <- err
+				}()
+			}
+			close(start)
+			first, second := <-results, <-results
+			if first != nil {
+				first, second = second, first
+			}
+			if first != nil || !errors.Is(second, domain.ErrAlreadyExists) {
+				t.Fatalf("report results: %v, %v", first, second)
+			}
+			if requiresEngine && len(eng.execReportCalls) != 1 {
+				t.Fatalf("engine calls: %d", len(eng.execReportCalls))
+			}
+		})
+	}
+}
+
+// Import a report after the early lookup has observed its absence.
+type importedExecutionReportRealm struct {
+	store.RealmStore
+	order  domain.Order
+	checks int
+}
+
+func (r *importedExecutionReportRealm) ExecutionReportExists(ctx context.Context, id domain.ExternalID) (bool, error) {
+	r.checks++
+	exists, err := r.RealmStore.ExecutionReportExists(ctx, id)
+	if err != nil || r.checks != 1 {
+		return exists, err
+	}
+	_, err = r.RecordOrderSettlement(ctx, domain.OrderSettlement{
+		ReportID: &id, Account: r.order.Account, Order: r.order.ExternalID,
+		OrderStatus: r.order.Status, ReservedQuantity: r.order.ReservedQuantity,
+	})
+	return exists, err
+}
+
+func TestLocalNode_ReportImportedBetweenChecks(t *testing.T) {
+	for _, status := range []domain.OrderStatus{domain.OrderStatusFilled, domain.OrderStatusAccepted} {
+		t.Run(string(status), func(t *testing.T) {
+			t.Parallel()
+			st := newMemoryStore("node.db")
+			eng := newFakeEngine()
+			var fatalErr error
+			n := newTestNodeWithStore(t, st, eng, func(err error) { fatalErr = err })
+			order := testOrder(t, st.realm, "acc-1")
+			imported := &importedExecutionReportRealm{RealmStore: n.realm, order: order}
+			n.realm = imported
+			in := domain.ExecutionReportInput{ExternalID: "imported-report", Order: order.ExternalID, OrderStatus: status}
+			requiresEngine := status == domain.OrderStatusFilled
+			if requiresEngine {
+				in.FillQuantity, in.FillPrice, in.LeavesQuantity, in.LockPrice = "2", "400", "0", "400"
+			}
+			_, err := n.applyExecutionReport(context.Background(), in, testCaller, requiresEngine, nil)
+			if !errors.Is(err, domain.ErrAlreadyExists) || imported.checks != 2 {
+				t.Fatalf("report: %v, checks %d", err, imported.checks)
+			}
+			if len(eng.execReportCalls) != 0 || fatalErr != nil {
+				t.Fatalf("engine calls %d, fatal %v", len(eng.execReportCalls), fatalErr)
+			}
+		})
+	}
+}
