@@ -45,6 +45,58 @@ func (s *panicAccountAdjustmentRecordRealm) RecordAccountAdjustment(
 	panic(s.err)
 }
 
+// callerGoneAdjustmentRealm cancels the request before it records the
+// adjustment the engine has already applied.
+type callerGoneAdjustmentRealm struct {
+	store.RealmStore
+	cancel context.CancelFunc
+}
+
+func (s *callerGoneAdjustmentRealm) RecordAccountAdjustment(
+	ctx context.Context, in store.AccountAdjustmentPersistence,
+) (domain.AccountAdjustmentRecord, error) {
+	s.cancel()
+	if err := ctx.Err(); err != nil {
+		return domain.AccountAdjustmentRecord{}, err
+	}
+	return s.RealmStore.RecordAccountAdjustment(ctx, in)
+}
+
+// An operator who closes the page must not stop Officer: an adjustment the
+// engine applied is recorded even when its request is gone.
+func TestLocalNode_ApplyAdjustmentRecordedAfterCallerIsGone(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	st := newRealmWrapStore(newMemoryStore("node.db"), func(r store.RealmStore) store.RealmStore {
+		return &callerGoneAdjustmentRealm{RealmStore: r, cancel: cancel}
+	})
+	if err := st.Migrate(context.Background()); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	eng := newFakeEngine()
+	eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{BalanceDelta: "5", BalanceResult: "5"}
+	n := newTestNodeWithStore(t, st, eng, failOnFatal(t))
+	seedTestAccount(t, n.realm, "acc-1")
+
+	if _, err := n.ApplyAdjustment(ctx, NewMutationKey(), "acc-1", domain.ExternalID(""),
+		domain.AdjustmentRequest{
+			Type:    domain.AdjustmentTypeDeposit,
+			Asset:   "USD",
+			Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeDelta, Value: "5"},
+		}, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate); err != nil {
+		t.Fatalf("ApplyAdjustment = %v, want the applied adjustment recorded", err)
+	}
+	if ctx.Err() == nil {
+		t.Fatal("the request was not cancelled")
+	}
+	rows, err := n.realm.ListAdjustments(context.Background(), "acc-1", "", 10)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("adjustments = %+v, %v, want one", rows, err)
+	}
+}
+
 func TestLocalNode_ApplyAdjustmentHonorsSuppliedExternalID(t *testing.T) {
 	t.Parallel()
 	eng := newFakeEngine()

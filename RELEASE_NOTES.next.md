@@ -15,7 +15,9 @@ or replace the database with a copy of the file. Mount the data directory into
 a container, including the journal and lock, rather than the database file alone.
 
 A stop or a restart no longer fails when a request is still running after 10
-seconds: Officer logs a warning, closes the connection and goes on.
+seconds: Officer logs a warning, closes the connection and goes on. An
+adjustment is now recorded even when its caller disconnects first; that used to
+stop Officer with an error.
 
 ## Short sales
 

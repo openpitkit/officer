@@ -366,8 +366,10 @@ func (n *localNode) ApplyAdjustment(
 		},
 	)
 	runner := builder.Then(func(
-		_ context.Context, state *adjustmentChainState,
+		ctx context.Context, state *adjustmentChainState,
 	) error {
+		// The engine has applied the adjustment. This ctx, unlike the caller's,
+		// is never cancelled, so a caller that went away leaves it recorded.
 		if err := n.mirrorAdjustmentAccountBlocks(
 			ctx, state.result.AccountBlocks,
 		); err != nil {
