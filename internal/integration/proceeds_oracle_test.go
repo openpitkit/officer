@@ -339,7 +339,9 @@ func (h *proceedsOracle) apply(account domain.AccountID, c changes, execution bo
 		if net.IsZero() && f["average"] != "" {
 			h.t.Fatalf("unsafe read of flat average %+v %v", k, f)
 		}
-		if k.asset != "X" && k.asset != "Y" && f["average"] != "" {
+		// Money in the account currency has no cost basis. Another currency is a
+		// position opened at its rate, and every rate here is one.
+		if avg := f["average"]; avg != "" && (k.asset == "USD" || slices.Contains(h.currencies, k.asset) && avg != "1") {
 			h.t.Fatalf("cash basis %+v %v", k, f)
 		}
 		for b := range h.buckets {
