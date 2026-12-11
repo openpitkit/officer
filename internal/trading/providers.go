@@ -157,7 +157,8 @@ func BinanceProvider() fwtrading.Provider {
 // the client order id, then reads /api/v3/brokerage/orders/historical/fills.
 // History requiring an SCA proof token is refused with a diagnostic; the order
 // stays pending. Fills carry commission in the product's quote currency and are
-// identified by cumulative filled quantity. There are no unlinked fees.
+// identified by venue trade ID in both trades and execution reports.
+// There are no unlinked fees.
 func CoinbaseProvider() fwtrading.Provider {
 	return fwtrading.Provider{
 		Type: domain.TradingProviderCoinbase, Title: "Coinbase", LiveOnly: true,

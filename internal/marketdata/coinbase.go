@@ -29,9 +29,11 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
 	"go.openpit.dev/officer/framework/health"
 	fwmarketdata "go.openpit.dev/officer/framework/marketdata"
 	"go.openpit.dev/officer/internal/backoff"
+	"go.openpit.dev/officer/internal/vendorhttp"
 )
 
 const (
@@ -110,7 +112,7 @@ func NewCoinbaseConnector() *coinbaseConnector {
 }
 
 func dialCoinbase(ctx context.Context, feedURL string) (coinbaseConn, error) {
-	conn, _, err := websocket.Dial(ctx, feedURL, nil)
+	conn, err := vendorhttp.DialStream(ctx, "coinbase", feedURL)
 	if err != nil {
 		return nil, err
 	}

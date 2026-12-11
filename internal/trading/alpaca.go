@@ -58,7 +58,7 @@ type alpacaConnector struct {
 	reportDiag   health.DiagnosticReporter
 	// redact is the connection's credential redactor, the one the backend
 	// boundary applies too.
-	redact *strings.Replacer
+	redact *secret.Redactor
 }
 
 var (

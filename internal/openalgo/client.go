@@ -184,12 +184,12 @@ type Client struct {
 	baseURL    string
 	apiKey     string
 	httpClient *http.Client
-	redactor   *strings.Replacer
+	redactor   *secret.Redactor
 }
 
 // NewClient copies the HTTP client and refuses redirects. A nil client or
 // redactor is reported when making a request.
-func NewClient(baseURL, apiKey string, httpClient *http.Client, redactor *strings.Replacer) *Client {
+func NewClient(baseURL, apiKey string, httpClient *http.Client, redactor *secret.Redactor) *Client {
 	return &Client{strings.TrimRight(baseURL, "/"), apiKey,
 		vendorhttp.CopyClient(httpClient), redactor}
 }
@@ -226,7 +226,10 @@ func (c *Client) request(ctx context.Context, name string, fields map[string]str
 				vendorhttp.Wrap(c.redactor, "openalgo", "close response", err))
 		}
 	}()
-	payload, err := io.ReadAll(response.Body)
+	payload, err := vendorhttp.ReadResponse(response.StatusCode, response.Body)
+	if errors.Is(err, vendorhttp.ErrTruncated) {
+		return &APIError{Status: response.StatusCode, Message: vendorhttp.ErrTruncated.Error()}
+	}
 	if err != nil {
 		return vendorhttp.Wrap(c.redactor, "openalgo", "read response", err)
 	}
@@ -247,7 +250,7 @@ func (c *Client) request(ctx context.Context, name string, fields map[string]str
 		(decodeErr == nil && envelope.Status != "success") {
 		apiErr := &APIError{Status: response.StatusCode}
 		if decodeErr == nil {
-			apiErr.Message = c.redactor.Replace(messageText(envelope.Message))
+			apiErr.Message = vendorhttp.ErrorMessage(c.redactor.Replace(messageText(envelope.Message)))
 			if envelope.Status != "" {
 				apiErr.EnvelopeDecoded = true
 				mode, _ := envelope.Mode.(string)
@@ -394,12 +397,12 @@ type OrderStatus struct {
 }
 
 // OrderStatus returns one order without interpreting broker-specific states.
-func (c *Client) OrderStatus(ctx context.Context, orderID string) (OrderStatus, error) {
+func (c *Client) OrderStatus(ctx context.Context, orderID, strategy string) (OrderStatus, error) {
 	var reply struct {
 		Mode string       `json:"mode"`
 		Data *OrderStatus `json:"data"`
 	}
-	if err := c.request(ctx, "orderstatus", map[string]string{"orderid": orderID}, &reply); err != nil {
+	if err := c.request(ctx, "orderstatus", map[string]string{"orderid": orderID, "strategy": strategy}, &reply); err != nil {
 		return OrderStatus{}, err
 	}
 	if reply.Data == nil {

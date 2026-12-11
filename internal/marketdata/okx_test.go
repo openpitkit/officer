@@ -29,8 +29,20 @@ import (
 	"github.com/coder/websocket"
 	"go.openpit.dev/officer/framework/health"
 	fwmarketdata "go.openpit.dev/officer/framework/marketdata"
+	"go.openpit.dev/officer/internal/okx"
 	"go.openpit.dev/officer/internal/polltest"
 )
+
+func TestOKXPublicFeed(t *testing.T) {
+	t.Parallel()
+	if okxPublicFeedURL != "wss://ws.okx.com/ws/v5/public" {
+		t.Fatal(okxPublicFeedURL)
+	}
+	symbols := okxSymbolSet([]okx.Instrument{{InstID: " BTC-USDT "}, {}, {InstID: "  "}, {InstID: "BTC-USDT"}})
+	if _, ok := symbols["BTC-USDT"]; !ok || len(symbols) != 1 {
+		t.Fatalf("symbols = %v", symbols)
+	}
+}
 
 func TestNormalizeOKXSubscriptions(t *testing.T) {
 	t.Parallel()

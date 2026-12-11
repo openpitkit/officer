@@ -35,6 +35,8 @@ import (
 	"go.openpit.dev/officer/internal/openalgo"
 )
 
+const openAlgoStrategy = "Pit Officer"
+
 var (
 	_ fwtrading.Connector        = (*openAlgoConnector)(nil)
 	_ health.StatusReporting     = (*openAlgoConnector)(nil)
@@ -50,7 +52,7 @@ type openAlgoConnector struct {
 	client       *openalgo.Client
 	mode         domain.TradingMode
 	url          string
-	redact       *strings.Replacer
+	redact       *secret.Redactor
 	wsURL        string
 	apiKey       string
 	closedMu     sync.Mutex
@@ -136,7 +138,7 @@ func openAlgoOrder(order fwtrading.Order) (openAlgoOrderInput, error) {
 	input := openAlgoOrderInput{
 		quantity: quantity,
 		request: openalgo.PlaceOrderRequest{
-			Strategy: "Pit Officer", Symbol: instrument.Symbol, Exchange: instrument.Exchange,
+			Strategy: openAlgoStrategy, Symbol: instrument.Symbol, Exchange: instrument.Exchange,
 			Action: action, Product: route["product"], Quantity: quantity.String(),
 			PriceType: "MARKET",
 		},
@@ -289,7 +291,7 @@ func (c *openAlgoConnector) Lookup(ctx context.Context, ref fwtrading.OrderRef) 
 		})
 		return fwtrading.Snapshot{}, true, fmt.Errorf("openalgo: lookup requires a venue order id: %w", domain.ErrUpstream)
 	}
-	status, err := c.client.OrderStatus(ctx, ref.VenueOrderID)
+	status, err := c.client.OrderStatus(ctx, ref.VenueOrderID, openAlgoStrategy)
 	if err != nil {
 		if errors.Is(err, openalgo.ErrInvalidResponse) {
 			c.reportLookupDiagnostic(ref, venueLookupUnparsable("OpenAlgo returned an order status Officer cannot read."))

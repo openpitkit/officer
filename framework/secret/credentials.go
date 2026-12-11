@@ -20,10 +20,10 @@ package secret
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 )
@@ -44,19 +44,10 @@ func CredentialFreeURL(value string) (*url.URL, bool) {
 	return address, true
 }
 
-// CredentialRedactor is the credential redactor that connectors and the
-// backend boundary share. It reads the stored credentials of a trading
-// connection or a market-data source, a JSON object, and returns the members
-// that hold a value and a replacer that redacts each non-blank credential
-// value, trimmed, spelled raw, JSON-escaped (HTML-escaped or not), URL query-
-// or path-escaped, or Go-quoted (strconv.Quote and strconv.QuoteToASCII, with
-// quotes stripped). The replacer tries the longest spelling first, so a
-// credential inside a longer credential's spelling is redacted with it and
-// leaves no fragment. Top-level members named in settings are excluded from
-// both the presence map and the collected credential values; nested members
-// are never excluded by name. Secret values are still redacted wherever they
-// occur in text, including inside a setting's value.
-func CredentialRedactor(credentials string, settings ...string) (map[string]bool, *strings.Replacer, error) {
+// CredentialRedactor reports non-empty secret fields and collects their
+// string values, including those nested in structured credentials. Only
+// explicitly named top-level settings are excluded.
+func CredentialRedactor(credentials string, settings ...string) (map[string]bool, *Redactor, error) {
 	var values map[string]any
 	if err := json.Unmarshal([]byte(credentials), &values); err != nil || values == nil {
 		return nil, nil, fmt.Errorf("secret: stored credentials are not a JSON object")
@@ -102,11 +93,29 @@ func CredentialRedactor(credentials string, settings ...string) (map[string]bool
 		}
 		redact(value)
 	}
+	redactor, err := NewRedactor(credentialStrings...)
+	return secrets, redactor, err
+}
+
+// Redactor holds the wire spellings of a connection's credentials.
+type Redactor struct {
+	spellings []string
+}
+
+// NewRedactor collects raw, quoted and URL-encoded representations of the
+// given secrets. All patterns are immutable after construction.
+func NewRedactor(values ...string) (*Redactor, error) {
 	spellings := make(map[string]bool)
-	for _, value := range credentialStrings {
+	for _, value := range values {
+		if value == "" {
+			continue
+		}
 		spellings[value] = true
-		spellings[url.QueryEscape(value)] = true
-		spellings[url.PathEscape(value)] = true
+		for _, encoded := range []string{url.QueryEscape(value), url.PathEscape(value)} {
+			spellings[encoded] = true
+			spellings[url.QueryEscape(encoded)] = true
+			spellings[url.PathEscape(encoded)] = true
+		}
 		for _, quoted := range []string{strconv.Quote(value), strconv.QuoteToASCII(value)} {
 			spellings[quoted[1:len(quoted)-1]] = true
 		}
@@ -115,22 +124,89 @@ func CredentialRedactor(credentials string, settings ...string) (map[string]bool
 			encoder := json.NewEncoder(&quoted)
 			encoder.SetEscapeHTML(escapeHTML)
 			if err := encoder.Encode(value); err != nil {
-				return nil, nil, fmt.Errorf("secret: encode stored credential: %w", err)
+				return nil, fmt.Errorf("secret: encode stored credential: %w", err)
 			}
 			// Encode writes the quoted string and a newline.
 			spellings[string(quoted.Bytes()[1:quoted.Len()-2])] = true
 		}
 	}
-	ordered := make([]string, 0, len(spellings))
+	r := &Redactor{spellings: make([]string, 0, len(spellings))}
 	for spelling := range spellings {
-		ordered = append(ordered, spelling)
+		r.spellings = append(r.spellings, spelling, normalizePercentEscapes(spelling))
 	}
-	sort.Slice(ordered, func(i, j int) bool {
-		return len(ordered[i]) > len(ordered[j])
-	})
-	pairs := make([]string, 0, len(ordered)*2)
-	for _, spelling := range ordered {
-		pairs = append(pairs, spelling, "[redacted]")
+	return r, nil
+}
+
+// Fold only hexadecimal digits of single and double URL escapes. Byte
+// positions are unchanged, so the surrounding diagnostic stays verbatim.
+func normalizePercentEscapes(text string) string {
+	if !strings.Contains(text, "%") {
+		return text
 	}
-	return secrets, strings.NewReplacer(pairs...), nil
+	buf := []byte(text)
+	for i := 0; i+2 < len(buf); i++ {
+		if buf[i] != '%' {
+			continue
+		}
+		start := i + 1
+		if i+4 < len(buf) && buf[i+1] == '2' && buf[i+2] == '5' {
+			start += 2
+		}
+		for j := start; j < start+2; j++ {
+			if buf[j] >= 'a' && buf[j] <= 'f' {
+				buf[j] -= 'a' - 'A'
+			}
+		}
+	}
+	return string(buf)
+}
+
+// Replace merges overlapping matches against the original text. Replacing a
+// shorter match first could erase the start of another secret and reveal its tail.
+func (r *Redactor) Replace(text string) string {
+	if len(r.spellings) == 0 {
+		return text
+	}
+	var ends []int
+	for _, search := range []string{text, normalizePercentEscapes(text)} {
+		for _, spelling := range r.spellings {
+			for offset := 0; offset < len(search); {
+				index := strings.Index(search[offset:], spelling)
+				if index < 0 {
+					break
+				}
+				if ends == nil {
+					ends = make([]int, len(text))
+				}
+				start := offset + index
+				ends[start] = max(ends[start], start+len(spelling))
+				offset = start + 1
+			}
+		}
+	}
+	if ends == nil {
+		return text
+	}
+	var out strings.Builder
+	end := 0
+	for start, stop := range ends {
+		if stop == 0 {
+			continue
+		}
+		if start >= end {
+			out.WriteString(text[end:start])
+			out.WriteString("[redacted]")
+		}
+		end = max(end, stop)
+	}
+	out.WriteString(text[end:])
+	return out.String()
+}
+
+// ErrorText preserves a nil diagnostic attribute and hides the error chain.
+func (r *Redactor) ErrorText(err error) error {
+	if err == nil {
+		return nil
+	}
+	return errors.New(r.Replace(err.Error()))
 }

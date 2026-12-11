@@ -107,7 +107,7 @@ func (c *binanceConnector) stream(ctx context.Context,
 	defer func() {
 		if closeErr := conn.CloseNow(); closeErr != nil {
 			slog.Debug("binance: close stream connection",
-				"error", closeErr)
+				"error", c.redact.Replace(closeErr.Error()))
 		}
 	}()
 	now := time.Now()

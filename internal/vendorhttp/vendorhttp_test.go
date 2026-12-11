@@ -35,6 +35,22 @@ import (
 	"go.openpit.dev/officer/internal/vendorhttp"
 )
 
+func TestReadResponseBoundsOnlyErrors(t *testing.T) {
+	const limit = vendorhttp.ErrorBodyLimit
+	for _, status := range []int{199, 300, 400, 500} {
+		reader := strings.NewReader(strings.Repeat("x", limit+50))
+		if got, err := vendorhttp.ReadResponse(status, reader); !errors.Is(err, vendorhttp.ErrTruncated) || got != nil || reader.Len() != 49 {
+			t.Errorf("status %d: read %d bytes, remaining %d, error %v", status, len(got), reader.Len(), err)
+		}
+	}
+	for status, size := range map[int]int{200: limit + 50, 299: limit + 1, 400: limit} {
+		got, err := vendorhttp.ReadResponse(status, strings.NewReader(strings.Repeat("x", size)))
+		if err != nil || len(got) != size {
+			t.Errorf("status %d: got %d bytes, %v", status, len(got), err)
+		}
+	}
+}
+
 func TestDialStreamRefusesRedirect(t *testing.T) {
 	var hits atomic.Int32
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -241,10 +257,23 @@ func TestWrap(t *testing.T) {
 			if wrapped.Error() != "venue: request: failure [redacted]" {
 				t.Fatal("request message was not fully redacted")
 			}
-			if errors.Unwrap(wrapped) != cause || !errors.Is(wrapped, cause) {
-				t.Fatal("raw request cause was not retained")
+			if errors.Unwrap(wrapped) != nil || !errors.Is(wrapped, cause) {
+				t.Fatal("transport cause should match without exposing raw text")
 			}
 		})
+	}
+}
+
+func TestWrapConcealsInnerURL(t *testing.T) {
+	redactor, err := secret.NewRedactor("secret-marker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cause := &url.Error{Op: "Get", URL: "https://example.invalid/?token=secret-marker", Err: context.Canceled}
+	wrapped := vendorhttp.Wrap(redactor, "vendor", "request", cause)
+	var exposed *url.Error
+	if !errors.Is(wrapped, context.Canceled) || errors.As(wrapped, &exposed) || errors.Unwrap(wrapped) != nil || strings.Contains(wrapped.Error(), "secret-marker") {
+		t.Fatal("sensitive URL exposed or cancellation lost")
 	}
 }
 
@@ -256,5 +285,14 @@ func TestNewRequestError(t *testing.T) {
 	}
 	if errors.Unwrap(wrapped) != cause {
 		t.Fatal("prepared cause changed")
+	}
+}
+
+func TestErrorMessageBound(t *testing.T) {
+	if got := vendorhttp.ErrorMessage(strings.Repeat("x", vendorhttp.ErrorBodyLimit+1)); got != vendorhttp.ErrTruncated.Error() {
+		t.Fatal("unbounded error message")
+	}
+	if got := vendorhttp.ErrorMessage("refused"); got != "refused" {
+		t.Fatal(got)
 	}
 }

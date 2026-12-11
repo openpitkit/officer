@@ -602,3 +602,22 @@ func (b *blockingOANDABody) Close() error {
 	b.closeOnce.Do(func() { close(b.closed) })
 	return nil
 }
+
+func TestStreamOANDABoundsWithoutTokenPrefix(t *testing.T) {
+	old := oandaHTTPClient
+	defer func() { oandaHTTPClient = old }()
+	token := "abcdef0123"
+	for _, prefix := range []int{oandaErrorBodyLimit - 5, oandaErrorBodyLimit - 20} {
+		body := &trackingReadCloser{data: []byte(strings.Repeat("x", prefix) + token + strings.Repeat("x", 40))}
+		oandaHTTPClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: 401, Body: body, Header: make(http.Header), Request: r}, nil
+		})}
+		_, err := streamOANDA(context.Background(), "https://example.test/stream", token)
+		if err == nil || strings.Contains(err.Error(), "abcde") {
+			t.Fatalf("unsafe error: %v", err)
+		}
+		if !body.closed {
+			t.Fatal("body not closed")
+		}
+	}
+}

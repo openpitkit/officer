@@ -129,6 +129,9 @@ func newOpenAlgoTestVenue(t *testing.T, mode domain.TradingMode, overrides map[s
 			w.WriteHeader(500)
 			return
 		}
+		if name == "orderstatus" && fields["strategy"] != "Pit Officer" {
+			t.Error("order status requires the placement strategy")
+		}
 		if fields["apikey"] != openAlgoTestKey {
 			t.Error("fake OpenAlgo request has incorrect authentication")
 		}

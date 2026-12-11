@@ -35,6 +35,10 @@ import (
 	"go.openpit.dev/officer/internal/bitget"
 )
 
+// bitgetClientIDWindow is how long an order is found by its client ID: Bitget
+// answers for two hours, less a margin for clock skew.
+const bitgetClientIDWindow = 2*time.Hour - 5*time.Minute
+
 type bitgetSpot struct{ client *bitget.Client }
 
 func NewBitgetConnector(connection domain.TradingConnection) (fwtrading.Connector, error) {
@@ -100,6 +104,7 @@ func (b *bitgetSpot) place(ctx context.Context, order fwtrading.Order, _ remoteP
 	fields := map[string]string{"symbol": order.Symbol, "clientOid": clientID, "side": string(order.Side), "size": order.Quantity}
 	if order.LimitPrice == "" {
 		fields["orderType"] = "market"
+		fields["force"] = "gtc"
 	} else {
 		fields["orderType"] = "limit"
 		fields["price"] = order.LimitPrice
@@ -110,7 +115,7 @@ func (b *bitgetSpot) place(ctx context.Context, order fwtrading.Order, _ remoteP
 		var refusal bitget.Refusal
 		if errors.As(err, &refusal) {
 			switch refusal {
-			case "43008", "43011", "43012", "40762", "43005", "43006", "43007", "43009", "43010", "43027", "45110", "40009", "40012", "40014", "40018", "40037", "429", "40001", "40002", "40003", "40005", "40006", "40007", "40008", "40011", "40017", "40019", "40020", "40023", "40025", "40036", "40038", "40040", "40041", "40064", "40102", "42016", "43028", "43037", "43038", "43039", "43040", "43041", "43042":
+			case "40013", "40022", "40024", "40026", "40034", "40053", "40057", "40059", "40078", "40100", "40101", "43128", "45035", "45043", "43008", "43011", "43012", "40762", "43005", "43006", "43007", "43009", "43010", "43027", "45110", "45111", "45112", "45113", "45114", "45115", "40009", "40012", "40014", "40018", "40037", "429", "40001", "40002", "40003", "40005", "40006", "40007", "40008", "40011", "40017", "40019", "40020", "40023", "40025", "40036", "40038", "40040", "40041", "40064", "40102", "42016", "43028", "43037", "43038", "43039", "43040", "43041", "43042":
 				return "", fmt.Errorf("%w: %s", fwtrading.ErrRejected, refusal.Error())
 			}
 		}
@@ -154,7 +159,16 @@ func (b *bitgetSpot) history(ctx context.Context, ref fwtrading.OrderRef, pair r
 		q.Set("orderId", ref.VenueOrderID)
 	}
 	var orders []bitgetOrder
-	if err := b.client.Get(ctx, "/api/v2/spot/trade/orderInfo", q, &orders); err != nil {
+	err := b.client.Get(ctx, "/api/v2/spot/trade/orderInfo", q, &orders)
+	var refusal bitget.Refusal
+	missing := errors.As(err, &refusal) && refusal == "43001" || err == nil && orders != nil && len(orders) == 0
+	if missing && ref.VenueOrderID == "" {
+		if age := time.Since(ref.CreatedAt); ref.CreatedAt.IsZero() || age < 0 || age >= bitgetClientIDWindow {
+			return fwtrading.Snapshot{}, errors.New("bitget: venue no longer answers reliably by client ID")
+		}
+		return fwtrading.Snapshot{}, errSpotOrderAbsent
+	}
+	if err != nil {
 		return fwtrading.Snapshot{}, err
 	}
 	if len(orders) != 1 {
@@ -263,7 +277,7 @@ func (b *bitgetSpot) activate(ctx context.Context, conn *websocket.Conn) error {
 }
 func (*bitgetSpot) ping() string         { return "ping" }
 func (*bitgetSpot) pong(raw []byte) bool { return string(raw) == "pong" }
-func (*bitgetSpot) updates(raw []byte) ([]spotUpdate, error) {
+func (*bitgetSpot) updates(raw []byte, _ map[string]string) ([]spotUpdate, error) {
 	var msg bitgetFrame
 	if json.Unmarshal(raw, &msg) != nil || msg.Topic.Type != "SPOT" || msg.Topic.Channel != "orders" ||
 		(msg.Action != "snapshot" && msg.Action != "update") || msg.Data == nil {

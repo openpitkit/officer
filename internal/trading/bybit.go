@@ -53,7 +53,7 @@ type bybitConnector struct {
 	credentials        bybit.Credentials
 	site               string
 	restURL, streamURL string
-	redact             *strings.Replacer
+	redact             *secret.Redactor
 	lifecycle          streamLifecycle
 	assetsMu           sync.Mutex
 	symbols            map[string]bybit.Instrument

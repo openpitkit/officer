@@ -48,7 +48,7 @@ type etoroConnector struct {
 	streamURL    string
 	reportStatus health.StatusReporter
 	reportDiag   health.DiagnosticReporter
-	redact       *strings.Replacer
+	redact       *secret.Redactor
 	lifecycle    streamLifecycle
 
 	*orderCorrelator
@@ -717,7 +717,7 @@ func (c *etoroConnector) lookupUnparsable(detail string) error {
 
 func etoroDecodeFailure(err error) bool {
 	var netErr net.Error
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.As(err, &netErr) {
+	if errors.Is(err, etoro.ErrTransport) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.As(err, &netErr) {
 		return false
 	}
 	var syntaxErr *json.SyntaxError

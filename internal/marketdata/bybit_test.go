@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"sync"
 	"testing"
@@ -78,6 +79,37 @@ func TestBybitCredentialsCategory(t *testing.T) {
 	}
 	if _, err := bybitCategoryFromCredentials(`{"category":"wallet"}`); err == nil {
 		t.Fatal("bybitCategoryFromCredentials invalid category error = nil")
+	}
+}
+
+func TestBybitSpotSubscriptionFrames(t *testing.T) {
+	t.Parallel()
+	subs := make([]bybitSubscription, 21)
+	for i := range subs {
+		subs[i].topic = fmt.Sprintf("tickers.PAIR%d", i)
+	}
+	for category, sizes := range map[string][]int{"spot": {10, 10, 1}, "linear": {21}} {
+		conn := &fakeBybitConn{}
+		c := bybitConnector{category: category}
+		if err := c.subscribeTopics(t.Context(), conn, subs); err != nil {
+			t.Fatal(err)
+		}
+		if len(conn.writes) != len(sizes) {
+			t.Fatalf("%s: got %d frames", category, len(conn.writes))
+		}
+		next := 0
+		for i, frame := range conn.writes {
+			var request bybitOpRequest
+			if err := json.Unmarshal(frame, &request); err != nil || len(request.Args) != sizes[i] || request.Op != "subscribe" {
+				t.Fatalf("frame %s: %v", frame, err)
+			}
+			for _, topic := range request.Args {
+				if topic != subs[next].topic {
+					t.Fatalf("topic %d: %s", next, topic)
+				}
+				next++
+			}
+		}
 	}
 }
 

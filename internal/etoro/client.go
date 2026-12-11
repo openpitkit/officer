@@ -24,7 +24,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -32,12 +31,17 @@ import (
 	"github.com/google/uuid"
 
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/framework/secret"
 	"go.openpit.dev/officer/internal/apikey"
 	"go.openpit.dev/officer/internal/vendorhttp"
 )
 
 // RESTURL serves both demo and real accounts; trading paths select the account.
 const RESTURL = "https://public-api.etoro.com"
+
+// ErrTransport identifies failures before a response body was received.
+// In particular, a connection EOF is not an empty JSON response.
+var ErrTransport = errors.New("etoro: transport failure")
 
 // Credentials identifies one eToro user and application.
 type Credentials struct{ APIKey, UserKey string }
@@ -108,12 +112,12 @@ type Client struct {
 	baseURL     string
 	credentials Credentials
 	httpClient  *http.Client
-	redactor    *strings.Replacer
+	redactor    *secret.Redactor
 }
 
 // NewClient binds REST requests to one host. Redirects are refused so auth
 // headers cannot be forwarded to a host chosen by a response.
-func NewClient(baseURL string, credentials Credentials, httpClient *http.Client, redactor *strings.Replacer) *Client {
+func NewClient(baseURL string, credentials Credentials, httpClient *http.Client, redactor *secret.Redactor) *Client {
 	httpClient = vendorhttp.CopyClient(httpClient)
 	return &Client{strings.TrimRight(baseURL, "/"), credentials, httpClient, redactor}
 }
@@ -171,7 +175,7 @@ func (c *Client) RequestOrder(ctx context.Context, method, path, requestID strin
 	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return 0, c.wrap("request", err)
+		return 0, fmt.Errorf("%w: %w", ErrTransport, c.wrap("request", err))
 	}
 	defer func() {
 		if err := resp.Body.Close(); err != nil {
@@ -179,7 +183,10 @@ func (c *Client) RequestOrder(ctx context.Context, method, path, requestID strin
 		}
 	}()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		payload, err := io.ReadAll(resp.Body)
+		payload, err := vendorhttp.ReadResponse(resp.StatusCode, resp.Body)
+		if errors.Is(err, vendorhttp.ErrTruncated) {
+			return resp.StatusCode, &APIError{Status: resp.StatusCode, Message: vendorhttp.ErrTruncated.Error()}
+		}
 		if err != nil {
 			return resp.StatusCode, c.wrap("read error response", err)
 		}

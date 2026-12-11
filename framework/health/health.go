@@ -23,6 +23,7 @@ package health
 
 import (
 	"log/slog"
+	"slices"
 	"time"
 )
 
@@ -85,6 +86,21 @@ type Diagnostic struct {
 	// logged at DEBUG instead of INFO. It is still recorded and shown like any
 	// other diagnostic; only the log level differs.
 	Routine bool
+}
+
+// Redact returns a diagnostic with provider text and action targets
+// scrubbed, without changing the caller's action slice.
+func Redact(d Diagnostic, replace func(string) string) Diagnostic {
+	d.Title = replace(d.Title)
+	d.Detail = replace(d.Detail)
+	d.Remediation = replace(d.Remediation)
+	d.Instrument = replace(d.Instrument)
+	d.Code = replace(d.Code)
+	d.Actions = slices.Clone(d.Actions)
+	for i := range d.Actions {
+		d.Actions[i].Target = replace(d.Actions[i].Target)
+	}
+	return d
 }
 
 // DiagnosticReporter lets a source push a structured diagnostic to its owner

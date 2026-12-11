@@ -36,6 +36,12 @@ import (
 	"go.openpit.dev/officer/internal/vendorhttp"
 )
 
+// ruleid: okx-current-websocket-port
+const retiredOKXFeed = "wss://ws.okx.com:8443/ws/v5/public"
+
+// ok: okx-current-websocket-port
+const currentOKXFeed = "wss://ws.okx.com/ws/v5/public"
+
 func reconnect() {
 	for attempt := 0; ; attempt++ {
 		// ruleid: shared-venue-stream-lifecycle, shared-feed-stream-lifecycle
@@ -486,4 +492,11 @@ func venueCopies(ch byte, raw string) {
 	_, _ = decimal.NewFromString(number.String())
 	// ok: shared-venue-route
 	_ = json.Unmarshal([]byte(raw), &credentials)
+}
+
+func logVenueError(redactor *strings.Replacer, closeErr error) {
+	// ruleid: venue-stream-log-redaction
+	slog.Debug("close stream", "error", closeErr)
+	// ok: venue-stream-log-redaction
+	slog.Debug("close stream", "error", redactor.Replace(closeErr.Error()))
 }

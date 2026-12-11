@@ -58,7 +58,7 @@ type alpacaConnector struct {
 	reconnectMax time.Duration
 	readTimeout  time.Duration
 	credentials  alpaca.Credentials
-	redact       *strings.Replacer
+	redact       *secret.Redactor
 	dataClient   *alpaca.Client
 
 	cancel context.CancelFunc
@@ -176,7 +176,7 @@ func (c *alpacaConnector) SetDiagnosticReporter(report health.DiagnosticReporter
 
 func (c *alpacaConnector) reportDiag(diag health.Diagnostic) {
 	if c.diagReport != nil {
-		c.diagReport(diag)
+		c.diagReport(health.Redact(diag, c.redact.Replace))
 	}
 }
 
@@ -247,7 +247,7 @@ func (c *alpacaConnector) stream(
 	if err != nil {
 		return false, err
 	}
-	defer closeStream("alpaca", conn)
+	defer closeStream("alpaca", conn, func(err error) error { return errors.New(c.redact.Replace(err.Error())) })
 
 	if err := alpaca.WriteStreamAuth(ctx, conn, c.credentials); err != nil {
 		return false, err

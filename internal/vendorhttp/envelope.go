@@ -51,7 +51,7 @@ func ReadEnvelope(client *http.Client, req *http.Request, out any) (int, error) 
 	}
 	var limit int64 = 16 << 20
 	if resp.StatusCode != http.StatusOK {
-		limit = 64 << 10
+		limit = ErrorBodyLimit
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil || int64(len(body)) > limit || json.Unmarshal(body, out) != nil {

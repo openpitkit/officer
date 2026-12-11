@@ -295,7 +295,7 @@ func TestDefinitiveSendRefusal(t *testing.T) {
 			f.venue.sendErr = fmt.Errorf("venue rule: %w", refusal)
 			f.start()
 			order := f.submit("10")
-			_, err := f.runtime.Send(testCtx, order.ExternalID, f.dest)
+			link, err := f.runtime.Send(testCtx, order.ExternalID, f.dest)
 			if !errors.Is(err, refusal) || errors.Is(err, trading.ErrNotSent) {
 				t.Fatalf("send error = %v", err)
 			}
@@ -307,6 +307,11 @@ func TestDefinitiveSendRefusal(t *testing.T) {
 			balance, _, err := f.n.GetBalance(testCtx, "desk", "USD")
 			must(t, err)
 			assertDecimal(t, balance.Available, "1000")
+			f.venue.push(trading.Event{Kind: trading.EventOrder, Ref: trading.OrderRef{ClientOrderID: link.ClientOrderID, VenueOrderID: "refused-simulator-order"}})
+			f.flush()
+			if strings.Contains(f.logs.text(), "venue execution after Officer order finished") {
+				t.Fatal("refusal reported as late execution")
+			}
 		})
 	}
 }

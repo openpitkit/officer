@@ -41,6 +41,7 @@ import (
 	"go.openpit.dev/officer/framework/health"
 	fwtrading "go.openpit.dev/officer/framework/trading"
 	"go.openpit.dev/officer/internal/coinbase"
+	"go.openpit.dev/officer/internal/vendorhttp"
 )
 
 const coinbaseTestAPIKeyID = "organizations/test/apiKeys/secret-key-name"
@@ -932,5 +933,26 @@ func TestCoinbaseRandomizedFillExactlyOnce(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCoinbaseHTTP200RefusalMessageBound(t *testing.T) {
+	c := coinbaseTestConnector(t, func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(t, w, map[string]any{"success": false, "error_response": map[string]string{"error": "INVALID_ORDER", "message": strings.Repeat("x", vendorhttp.ErrorBodyLimit+1)}})
+	})
+	_, err := c.Send(t.Context(), coinbaseTestOrder())
+	if !errors.Is(err, fwtrading.ErrRejected) || !strings.Contains(err.Error(), vendorhttp.ErrTruncated.Error()) || len(err.Error()) > 1024 {
+		t.Fatal("unbounded refusal error")
+	}
+}
+
+func TestCoinbaseFailedReasonBound(t *testing.T) {
+	c, f := newCoinbaseLookupTest(t)
+	f.order["status"] = "FAILED"
+	f.order["reject_reason"] = strings.Repeat("x", vendorhttp.ErrorBodyLimit)
+	f.order["reject_message"] = coinbaseTestAPIKeyID
+	s, found, err := c.Lookup(t.Context(), coinbaseTestRef())
+	if err != nil || !found || s.Reason != vendorhttp.ErrTruncated.Error() {
+		t.Fatalf("found=%v err=%v reason length=%d", found, err, len(s.Reason))
 	}
 }

@@ -32,10 +32,12 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/health"
 	fwmarketdata "go.openpit.dev/officer/framework/marketdata"
 	"go.openpit.dev/officer/internal/backoff"
+	"go.openpit.dev/officer/internal/vendorhttp"
 )
 
 const (
@@ -156,7 +158,7 @@ func parseFinnhubToken(raw string) (string, error) {
 }
 
 func dialFinnhub(ctx context.Context, streamURL string) (finnhubConn, error) {
-	conn, _, err := websocket.Dial(ctx, streamURL, nil)
+	conn, err := vendorhttp.DialStream(ctx, "finnhub", streamURL)
 	if err != nil {
 		return nil, err
 	}
@@ -186,7 +188,7 @@ func (c *finnhubConnector) SetStatusReporter(report health.StatusReporter) {
 
 func (c *finnhubConnector) reportStatus(ok bool, errMsg string) {
 	if c.report != nil {
-		c.report(ok, errMsg)
+		c.report(ok, streamTokenFilter(c.token)(errMsg))
 	}
 }
 
@@ -197,7 +199,7 @@ func (c *finnhubConnector) SetDiagnosticReporter(report health.DiagnosticReporte
 
 func (c *finnhubConnector) reportDiag(diag health.Diagnostic) {
 	if c.diagReport != nil {
-		c.diagReport(diag)
+		c.diagReport(health.Redact(diag, streamTokenFilter(c.token)))
 	}
 }
 
@@ -688,11 +690,7 @@ func redactFinnhubStreamError(err error, token string) error {
 		return &redacted
 	}
 
-	token = strings.TrimSpace(token)
-	if token == "" || !strings.Contains(err.Error(), token) {
-		return err
-	}
-	return errors.New(strings.ReplaceAll(err.Error(), token, "REDACTED"))
+	return errors.New(streamTokenFilter(strings.TrimSpace(token))(err.Error()))
 }
 
 func redactFinnhubStreamURL(rawURL string) string {
@@ -742,7 +740,7 @@ type finnhubCryptoCacheEntry struct {
 
 var (
 	finnhubCryptoCacheMu sync.Mutex
-	finnhubHTTPClient    = http.DefaultClient
+	finnhubHTTPClient    = vendorhttp.CopyClient(http.DefaultClient)
 	// finnhubCryptoCache holds each venue's crypto catalogue keyed by exchange.
 	// The catalogue is the same for every token, so it is shared process-wide and
 	// refreshed per finnhubCryptoCacheTTL.

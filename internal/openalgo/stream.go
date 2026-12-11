@@ -26,7 +26,9 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/framework/secret"
 	"go.openpit.dev/officer/internal/vendorhttp"
 )
 
@@ -61,7 +63,7 @@ func WriteStreamAuth(ctx context.Context, conn vendorhttp.StreamWriter, apiKey s
 
 // Authenticate sends credentials and validates one text authentication reply.
 // The caller redacts transport errors before displaying them.
-func Authenticate(ctx context.Context, conn *websocket.Conn, apiKey string, redactor *strings.Replacer) error {
+func Authenticate(ctx context.Context, conn *websocket.Conn, apiKey string, redactor *secret.Redactor) error {
 	if err := WriteStreamAuth(ctx, conn, apiKey); err != nil {
 		return err
 	}
@@ -95,7 +97,7 @@ func (e *StreamError) Error() string {
 
 // ParseStreamAuthReply accepts only an explicit successful auth reply. A
 // refused authentication leaves connection lifecycle decisions to the caller.
-func ParseStreamAuthReply(payload []byte, redactor *strings.Replacer) error {
+func ParseStreamAuthReply(payload []byte, redactor *secret.Redactor) error {
 	if redactor == nil {
 		return errors.New("openalgo: credential redactor is required")
 	}
@@ -130,7 +132,7 @@ func WriteSubscribeOrders(ctx context.Context, conn vendorhttp.StreamWriter, req
 
 // ParseSubscribeOrdersReply requires a successful, matching acknowledgement.
 // Upstream error codes and messages are redacted before they leave the parser.
-func ParseSubscribeOrdersReply(payload []byte, requestID string, redactor *strings.Replacer) error {
+func ParseSubscribeOrdersReply(payload []byte, requestID string, redactor *secret.Redactor) error {
 	if redactor == nil {
 		return errors.New("openalgo: credential redactor is required")
 	}
@@ -185,7 +187,7 @@ func WriteSubscribeQuotes(ctx context.Context, conn vendorhttp.StreamWriter, req
 // ParseSubscribeQuotesReply requires one row for each requested instrument.
 // A partial acknowledgement returns each refusal; success returns none.
 // Error replies may omit request_id while this request alone is outstanding.
-func ParseSubscribeQuotesReply(payload []byte, requestID string, requested []Instrument, redactor *strings.Replacer) ([]QuoteRefusal, error) {
+func ParseSubscribeQuotesReply(payload []byte, requestID string, requested []Instrument, redactor *secret.Redactor) ([]QuoteRefusal, error) {
 	if redactor == nil {
 		return nil, errors.New("openalgo: credential redactor is required")
 	}
@@ -253,7 +255,7 @@ var ErrStreamPong = errors.New("openalgo: stream pong")
 // ParseMarketData reads exact positive LTP text and an epoch-ms timestamp.
 // Measurement errors retain the instrument; higher-mode fields are ignored.
 // A successful heartbeat returns ErrStreamPong.
-func ParseMarketData(payload []byte, redactor *strings.Replacer) (MarketData, error) {
+func ParseMarketData(payload []byte, redactor *secret.Redactor) (MarketData, error) {
 	if redactor == nil {
 		return MarketData{}, errors.New("openalgo: credential redactor is required")
 	}
@@ -330,7 +332,7 @@ var ErrUnknownPush = errors.New("openalgo: unknown stream push")
 
 // ParseOrderUpdate reads account order pushes without exposing payload values.
 // An absent filled quantity stays empty and cannot confirm closed-order fills.
-func ParseOrderUpdate(payload []byte, redactor *strings.Replacer) (OrderUpdate, error) {
+func ParseOrderUpdate(payload []byte, redactor *secret.Redactor) (OrderUpdate, error) {
 	if redactor == nil {
 		return OrderUpdate{}, errors.New("openalgo: credential redactor is required")
 	}

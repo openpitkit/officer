@@ -38,6 +38,7 @@ import (
 	fwtrading "go.openpit.dev/officer/framework/trading"
 	"go.openpit.dev/officer/internal/coinbase"
 	"go.openpit.dev/officer/internal/symbolsearch"
+	"go.openpit.dev/officer/internal/vendorhttp"
 )
 
 const coinbaseHTTPTimeout = 10 * time.Second
@@ -264,7 +265,7 @@ func (c *coinbaseConnector) Send(ctx context.Context, order fwtrading.Order) (fw
 		if reason == "" {
 			reason = failure.Error
 		}
-		detail := c.client.Scrub(fmt.Sprintf("%s: %s: %s", reason, failure.Message, failure.Details))
+		detail := vendorhttp.ErrorMessage(c.client.Scrub(fmt.Sprintf("%s: %s: %s", reason, failure.Message, failure.Details)))
 		// A reused client id can return the existing order. It is never a
 		// definitive rejection, including when success is false.
 		if failure.Reason == "DUPLICATE_CLIENT_ORDER_ID" || failure.Error == "DUPLICATE_CLIENT_ORDER_ID" {
@@ -419,7 +420,7 @@ func (c *coinbaseConnector) snapshot(ctx context.Context, ref fwtrading.OrderRef
 	}
 	snapshot := fwtrading.Snapshot{VenueOrderID: order.ID, Status: status, FilledQuantity: order.Filled}
 	if order.Status == "FAILED" {
-		snapshot.Reason = fmt.Sprintf("%q: %q", c.client.Scrub(order.Reason), c.client.Scrub(order.Message))
+		snapshot.Reason = vendorhttp.ErrorMessage(fmt.Sprintf("%q: %q", c.client.Scrub(order.Reason), c.client.Scrub(order.Message)))
 	}
 	quote := ""
 	if len(entries) > 0 {

@@ -27,6 +27,20 @@ import (
 	"go.openpit.dev/officer/framework/domain"
 )
 
+func TestTradingRefusalPreservesPublicSettings(t *testing.T) {
+	for _, tc := range []struct{ provider, raw, setting string }{
+		{domain.TradingProviderOKX, `{"site":"EEA","apiKey":"secret-marker"}`, "EEA"},
+		{domain.TradingProviderIB, `{"host":"localhost","private":"secret-marker"}`, "localhost"},
+		{domain.TradingProviderOpenAlgo, `{"url":"http://gateway","apiKey":"secret-marker"}`, "http://gateway"},
+	} {
+		c := domain.TradingConnection{Provider: tc.provider, Credentials: tc.raw}
+		err := tradingAccountCheckError("check", c, errors.New(tc.setting+" refused secret-marker"))
+		if !strings.Contains(err.Error(), tc.setting+" refused [redacted]") {
+			t.Errorf("%s: wrong setting or secret redaction", tc.provider)
+		}
+	}
+}
+
 func TestTradingOpenAlgoPaddedAddresses(t *testing.T) {
 	s, n, rt := newTradingTestService(t)
 	c := tradingTestConnection()

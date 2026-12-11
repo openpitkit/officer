@@ -266,7 +266,7 @@ func FuzzParseMarketData(f *testing.F) {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, payload string) {
-		quote, err := ParseMarketData([]byte(payload), strings.NewReplacer("test-key-marker", "[redacted]"))
+		quote, err := ParseMarketData([]byte(payload), testRedactor(t))
 		if err != nil {
 			if strings.Contains(err.Error(), "test-key-marker") {
 				t.Fatal("parser error exposed a credential")

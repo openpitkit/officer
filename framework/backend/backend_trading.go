@@ -80,47 +80,16 @@ type TradingConnectionStatus struct {
 
 // TradingConnectionSettings reports raw settings for edit forms: IB host, port
 // and clientId, OKX site, and OpenAlgo url and wsUrl. A caller displaying them
-// passes string values through the connection's tradingCredentialRedactor,
+// passes string values through the connection's trading.ConnectionRedactor,
 // as GetTrading does. Every key reported is excluded from secret presence
 // (Secrets and CredentialStorage.PlaintextTradingKeys) and credential redaction
-// through tradingCredentialRedactor; adding a key removes it from both.
+// through trading.ConnectionRedactor; adding a key removes it from both.
 // OpenAlgo addresses must be non-blank absolute URLs with a scheme and host
 // and without userinfo, query (even a bare '?') or fragment. It is nil for
 // other providers, whose credentials it never reads, and when the stored
 // credentials are not a JSON object or hold no such settings.
 func TradingConnectionSettings(c domain.TradingConnection) map[string]any {
-	settings := make(map[string]any)
-	switch c.Provider {
-	case domain.TradingProviderIB:
-		credentials := credentialsObject(c.Credentials)
-		copyStringSetting(settings, credentials, "host")
-		copyNumberSetting(settings, credentials, "port")
-		copyNumberSetting(settings, credentials, "clientId")
-	case domain.TradingProviderOKX:
-		credentials := credentialsObject(c.Credentials)
-		copyStringSetting(settings, credentials, "site")
-	case domain.TradingProviderOpenAlgo:
-		credentials := credentialsObject(c.Credentials)
-		copyAddressSetting(settings, credentials, "url")
-		copyAddressSetting(settings, credentials, "wsUrl")
-	default:
-		return nil
-	}
-	if len(settings) == 0 {
-		return nil
-	}
-	return settings
-}
-
-func copyAddressSetting(dst, src map[string]any, key string) {
-	value, ok := src[key].(string)
-	if !ok || strings.TrimSpace(value) == "" {
-		return
-	}
-	if _, ok := secret.CredentialFreeURL(value); !ok {
-		return
-	}
-	dst[key] = value
+	return trading.ConnectionSettings(c)
 }
 
 // TradingStatus is the credential-free control-plane view of trading.
@@ -261,7 +230,7 @@ func (s *Service) GetTrading(ctx context.Context) (TradingStatus, error) {
 			feeAccount = ""
 		}
 		state, reason := tradingConnectionState(c.ExternalID, states)
-		secrets, redact, err := tradingCredentialRedactor(c)
+		secrets, redact, err := trading.ConnectionRedactor(c)
 		if err != nil {
 			return TradingStatus{}, err
 		}
@@ -910,7 +879,7 @@ func (s *Service) SendLiveOrder(ctx context.Context, o domain.Order, dest SendDe
 }
 
 func (s *Service) sendOrder(ctx context.Context, o domain.Order, dest SendDestination, mode domain.TradingMode) (result VenueSendResult, err error) {
-	var redact *strings.Replacer
+	var redact *secret.Redactor
 	defer func() {
 		err = redactTradingSend(redact, result.Send, err)
 	}()
@@ -964,7 +933,7 @@ func (s *Service) sendOrder(ctx context.Context, o domain.Order, dest SendDestin
 		if err != nil {
 			return VenueSendResult{}, err
 		}
-		_, redact, err = tradingCredentialRedactor(connection)
+		_, redact, err = trading.ConnectionRedactor(connection)
 		if err != nil {
 			return VenueSendResult{}, err
 		}
@@ -996,12 +965,12 @@ func (s *Service) sendOrder(ctx context.Context, o domain.Order, dest SendDestin
 // resolveTradingConnection returns the connection, bound venue account, and
 // credential redactor. Unbound connections return domain.ErrForbidden.
 // The redactor is retained on binding errors so callers can redact them too.
-func (s *Service) resolveTradingConnection(ctx context.Context, account domain.AccountID, connectionID domain.ExternalID) (domain.TradingConnection, string, *strings.Replacer, error) {
+func (s *Service) resolveTradingConnection(ctx context.Context, account domain.AccountID, connectionID domain.ExternalID) (domain.TradingConnection, string, *secret.Redactor, error) {
 	connection, err := s.tradingConnection(ctx, connectionID.String())
 	if err != nil {
 		return domain.TradingConnection{}, "", nil, err
 	}
-	_, redact, err := tradingCredentialRedactor(connection)
+	_, redact, err := trading.ConnectionRedactor(connection)
 	if err != nil {
 		return connection, "", redact, err
 	}
@@ -1036,7 +1005,7 @@ func (s *Service) preCheckTradingOrder(ctx context.Context, o domain.Order, dest
 // link. Call requireTradingRuntime first. On trading.ErrNotSent it calls
 // CancelOrder; on a venue refusal it re-reads the order. Redact errors with
 // redactTradingSend.
-func (s *Service) sendTradingOrder(ctx context.Context, orderID domain.ExternalID, destination domain.TradingDestination, redact *strings.Replacer) *VenueSend {
+func (s *Service) sendTradingOrder(ctx context.Context, orderID domain.ExternalID, destination domain.TradingDestination, redact *secret.Redactor) *VenueSend {
 	_, sendErr := s.trading.Send(ctx, orderID, destination)
 	send := &VenueSend{Status: "acknowledged"}
 	if sendErr != nil {
@@ -1081,7 +1050,7 @@ func (s *Service) sendTradingOrder(ctx context.Context, orderID domain.ExternalI
 
 // redactTradingSend redacts the send error text and returns an error
 // preserving its cause.
-func redactTradingSend(redact *strings.Replacer, send *VenueSend, err error) error {
+func redactTradingSend(redact *secret.Redactor, send *VenueSend, err error) error {
 	if redact == nil {
 		return err
 	}
@@ -1176,22 +1145,10 @@ func tradingConnectionState(id domain.ExternalID, statuses map[domain.ExternalID
 // redactTradingDiagnostics returns copies of diags, actions included, with
 // redact applied to every human-readable text and action target. It never
 // writes diags. No diagnostics give an empty non-nil slice.
-func redactTradingDiagnostics(redact *strings.Replacer, diags []health.Diagnostic) []health.Diagnostic {
+func redactTradingDiagnostics(redact *secret.Redactor, diags []health.Diagnostic) []health.Diagnostic {
 	out := make([]health.Diagnostic, 0, len(diags))
 	for _, d := range diags {
-		d.Title = redact.Replace(d.Title)
-		d.Detail = redact.Replace(d.Detail)
-		d.Remediation = redact.Replace(d.Remediation)
-		d.Instrument = redact.Replace(d.Instrument)
-		if len(d.Actions) > 0 {
-			actions := make([]health.DiagnosticAction, 0, len(d.Actions))
-			for _, a := range d.Actions {
-				a.Target = redact.Replace(a.Target)
-				actions = append(actions, a)
-			}
-			d.Actions = actions
-		}
-		out = append(out, d)
+		out = append(out, health.Redact(d, redact.Replace))
 	}
 	return out
 }
@@ -1204,19 +1161,8 @@ type redactedTradingError struct {
 func (e *redactedTradingError) Error() string { return e.text }
 func (e *redactedTradingError) Unwrap() error { return e.cause }
 
-// tradingCredentialRedactor takes its exclusions from
-// TradingConnectionSettings.
-func tradingCredentialRedactor(c domain.TradingConnection) (map[string]bool, *strings.Replacer, error) {
-	settings := TradingConnectionSettings(c)
-	keys := make([]string, 0, len(settings))
-	for key := range settings {
-		keys = append(keys, key)
-	}
-	return secret.CredentialRedactor(c.Credentials, keys...)
-}
-
 func redactTradingCredentials(c domain.TradingConnection, text string) (string, error) {
-	_, redact, err := tradingCredentialRedactor(c)
+	_, redact, err := trading.ConnectionRedactor(c)
 	if err != nil {
 		return "", err
 	}

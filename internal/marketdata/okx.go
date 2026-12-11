@@ -29,14 +29,16 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
 	"go.openpit.dev/officer/framework/health"
 	fwmarketdata "go.openpit.dev/officer/framework/marketdata"
 	"go.openpit.dev/officer/internal/backoff"
 	"go.openpit.dev/officer/internal/okx"
+	"go.openpit.dev/officer/internal/vendorhttp"
 )
 
 const (
-	okxPublicFeedURL   = "wss://ws.okx.com:8443/ws/v5/public"
+	okxPublicFeedURL   = "wss://ws.okx.com/ws/v5/public"
 	okxDataURL         = "https://www.okx.com"
 	okxInstrumentsURL  = okxDataURL + okx.SpotInstrumentsURI
 	okxDiagnoseTimeout = 10 * time.Second
@@ -115,7 +117,7 @@ func NewOKXConnector() *okxConnector {
 }
 
 func dialOKX(ctx context.Context, feedURL string) (okxConn, error) {
-	conn, _, err := websocket.Dial(ctx, feedURL, nil)
+	conn, err := vendorhttp.DialStream(ctx, "okx", feedURL)
 	if err != nil {
 		return nil, err
 	}
@@ -393,13 +395,17 @@ func fetchOKXSymbols(ctx context.Context) (map[string]struct{}, error) {
 	if err != nil {
 		return nil, err
 	}
+	return okxSymbolSet(instruments), nil
+}
+
+func okxSymbolSet(instruments []okx.Instrument) map[string]struct{} {
 	set := make(map[string]struct{}, len(instruments))
 	for _, item := range instruments {
 		if instID := strings.TrimSpace(item.InstID); instID != "" {
 			set[instID] = struct{}{}
 		}
 	}
-	return set, nil
+	return set
 }
 
 func parseOKXQuoteUpdate(

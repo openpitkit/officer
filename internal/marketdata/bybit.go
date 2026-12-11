@@ -29,10 +29,12 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
 	"go.openpit.dev/officer/framework/health"
 	fwmarketdata "go.openpit.dev/officer/framework/marketdata"
 	"go.openpit.dev/officer/internal/backoff"
 	"go.openpit.dev/officer/internal/bybit"
+	"go.openpit.dev/officer/internal/vendorhttp"
 )
 
 const (
@@ -133,7 +135,7 @@ func NewBybitConnector(credentials string) (*bybitConnector, error) {
 }
 
 func dialBybit(ctx context.Context, feedURL string) (bybitConn, error) {
-	conn, _, err := websocket.Dial(ctx, feedURL, nil)
+	conn, err := vendorhttp.DialStream(ctx, "bybit", feedURL)
 	if err != nil {
 		return nil, err
 	}
@@ -322,11 +324,7 @@ func (c *bybitConnector) stream(
 	c.reportStatus(true, "")
 	defer closeStream("bybit", conn)
 
-	payload, err := bybitSubscribePayload(subs)
-	if err != nil {
-		return false, err
-	}
-	if err := conn.Write(ctx, payload); err != nil {
+	if err := c.subscribeTopics(ctx, conn, subs); err != nil {
 		return false, err
 	}
 
@@ -430,6 +428,25 @@ func normalizeBybitSubscriptions(
 		})
 	}
 	return normalized, nil
+}
+
+func (c *bybitConnector) subscribeTopics(ctx context.Context, conn bybitConn, subs []bybitSubscription) error {
+	const spotTopicsPerRequest = 10
+	for len(subs) > 0 {
+		size := len(subs)
+		if c.category == "spot" {
+			size = min(size, spotTopicsPerRequest)
+		}
+		payload, err := bybitSubscribePayload(subs[:size])
+		if err != nil {
+			return err
+		}
+		if err := conn.Write(ctx, payload); err != nil {
+			return err
+		}
+		subs = subs[size:]
+	}
+	return nil
 }
 
 func bybitSubscribePayload(subs []bybitSubscription) ([]byte, error) {

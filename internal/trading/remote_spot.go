@@ -25,23 +25,24 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/health"
-	"go.openpit.dev/officer/framework/secret"
 	fwtrading "go.openpit.dev/officer/framework/trading"
 	"go.openpit.dev/officer/internal/symbolsearch"
 	"go.openpit.dev/officer/internal/vendorhttp"
 )
 
 type remotePair struct {
-	base, quote, name      string
-	active                 bool
-	minQty, minCost, tick  string
-	lotDigits, priceDigits string
+	base, quote, name        string
+	key, baseCode, quoteCode string
+	active                   bool
+	minQty, minCost, tick    string
+	lotDigits, priceDigits   string
 }
 
 type spotWire interface {
@@ -51,12 +52,42 @@ type spotWire interface {
 	place(context.Context, fwtrading.Order, remotePair, string, string) (string, error)
 	history(context.Context, fwtrading.OrderRef, remotePair, string) (fwtrading.Snapshot, error)
 	activate(context.Context, *websocket.Conn) error
-	updates([]byte) ([]fwtrading.OrderRef, error)
+	updates([]byte, map[string]string) ([]spotUpdate, error)
 	ping() string
 	pong([]byte) bool
 }
 
+type spotUpdate struct {
+	ref      fwtrading.OrderRef
+	status   fwtrading.VenueStatus
+	quantity string
+}
+
+// advance keeps the largest quantity and the last status that ends an order.
+func (u spotUpdate) advance(next spotUpdate) (spotUpdate, error) {
+	if next.quantity != "" {
+		quantity, err := parsePlainDecimal(next.quantity, false)
+		if err != nil {
+			return u, err
+		}
+		if u.quantity == "" {
+			u.quantity = next.quantity
+		} else if known, err := parsePlainDecimal(u.quantity, false); err != nil {
+			return u, err
+		} else if quantity.GreaterThan(known) {
+			u.quantity = next.quantity
+		}
+	}
+	if next.status != "" && next.status != fwtrading.VenueStatusOpen {
+		u.status = next.status
+	}
+	return u, nil
+}
+
 type remoteSpot struct {
+	progressMu       sync.Mutex
+	progress         map[string]spotUpdate
+	orders           map[string]string
 	wire             spotWire
 	pairs            atomic.Pointer[map[string]remotePair]
 	venue, streamURL string
@@ -69,7 +100,7 @@ type remoteSpot struct {
 var errSpotSubscription = errors.New("venue refused private stream subscription")
 
 func newRemoteSpot(venue, url string, connection domain.TradingConnection, wire spotWire) (*remoteSpot, error) {
-	_, redact, err := secret.CredentialRedactor(connection.Credentials)
+	_, redact, err := fwtrading.ConnectionRedactor(connection)
 	if err != nil {
 		return nil, err
 	}
@@ -243,6 +274,9 @@ func (c *remoteSpot) Send(ctx context.Context, order fwtrading.Order) (fwtrading
 	if !pair.active {
 		return fwtrading.Ack{}, fmt.Errorf("%w: inactive instrument", fwtrading.ErrRejected)
 	}
+	if err := c.rememberOrder(order.ClientOrderID, ""); err != nil {
+		return fwtrading.Ack{}, fmt.Errorf("%w: %s", fwtrading.ErrRejected, err)
+	}
 	venueID, err := c.wire.place(ctx, order, pair, clientID, tif)
 	if err != nil {
 		return fwtrading.Ack{}, err
@@ -250,8 +284,13 @@ func (c *remoteSpot) Send(ctx context.Context, order fwtrading.Order) (fwtrading
 	if venueID == "" {
 		return fwtrading.Ack{}, fmt.Errorf("%s: missing acknowledgement: %w", c.venue, domain.ErrUpstream)
 	}
+	if err := c.rememberOrder(order.ClientOrderID, venueID); err != nil {
+		return fwtrading.Ack{}, err
+	}
 	return fwtrading.Ack{VenueOrderID: venueID}, nil
 }
+
+var errSpotOrderAbsent = errors.New("spot order absent")
 
 func (c *remoteSpot) Lookup(ctx context.Context, ref fwtrading.OrderRef) (fwtrading.Snapshot, bool, error) {
 	clientID, err := spotClientID(ref.ClientOrderID)
@@ -262,11 +301,105 @@ func (c *remoteSpot) Lookup(ctx context.Context, ref fwtrading.OrderRef) (fwtrad
 	if err != nil {
 		return fwtrading.Snapshot{}, false, err
 	}
+	if err := c.rememberOrder(ref.ClientOrderID, ref.VenueOrderID); err != nil {
+		return fwtrading.Snapshot{}, false, err
+	}
+	c.progressMu.Lock()
+	if ref.VenueOrderID == "" {
+		ref.VenueOrderID = c.orders[ref.ClientOrderID]
+	}
+	if ref.VenueOrderID == "" {
+		ref.VenueOrderID = c.progress[ref.ClientOrderID].ref.VenueOrderID
+	}
+	c.progressMu.Unlock()
 	snapshot, err := c.wire.history(ctx, ref, pair, clientID)
+	if ref.VenueOrderID == "" && errors.Is(err, errSpotOrderAbsent) {
+		c.progressMu.Lock()
+		_, progressed := c.progress[ref.ClientOrderID]
+		knownID := c.orders[ref.ClientOrderID]
+		c.progressMu.Unlock()
+		if progressed || knownID != "" {
+			return fwtrading.Snapshot{}, false, errors.New("spot history is behind the order stream")
+		}
+		return fwtrading.Snapshot{}, false, nil
+	}
 	if err != nil {
 		return fwtrading.Snapshot{}, false, err
 	}
+	if err := c.rememberOrder(ref.ClientOrderID, snapshot.VenueOrderID); err != nil {
+		return fwtrading.Snapshot{}, false, err
+	}
+	c.progressMu.Lock()
+	defer c.progressMu.Unlock()
+	for _, key := range []string{ref.ClientOrderID, "venue:" + snapshot.VenueOrderID} {
+		update, ok := c.progress[key]
+		if !ok {
+			continue
+		}
+		if update.quantity != "" {
+			actual, e := parsePlainDecimal(snapshot.FilledQuantity, false)
+			required, q := parsePlainDecimal(update.quantity, false)
+			if e != nil || q != nil || actual.LessThan(required) {
+				return fwtrading.Snapshot{}, false, errors.New("spot history is behind the order stream")
+			}
+		}
+		if update.status != "" && update.status != fwtrading.VenueStatusOpen && snapshot.Status != update.status {
+			return fwtrading.Snapshot{}, false, errors.New("spot history is behind the order stream")
+		}
+	}
+	delete(c.progress, ref.ClientOrderID)
+	delete(c.progress, "venue:"+snapshot.VenueOrderID)
+	c.pruneVenueProgress()
 	return snapshot, true, nil
+}
+
+func (c *remoteSpot) rememberOrder(clientID, venueID string) error {
+	c.progressMu.Lock()
+	defer c.progressMu.Unlock()
+	stored, exists := c.orders[clientID]
+	if !exists && len(c.orders) >= spotProgressLimit {
+		return errors.New("spot order tracking capacity exceeded")
+	}
+	if stored != "" && venueID != "" && stored != venueID {
+		return errors.New("spot venue order id changed")
+	}
+	if c.orders == nil {
+		c.orders = make(map[string]string)
+	}
+	if !exists || venueID != "" {
+		c.orders[clientID] = venueID
+	}
+	c.pruneVenueProgress()
+	return nil
+}
+
+// pruneVenueProgress requires progressMu.
+func (c *remoteSpot) pruneVenueProgress() {
+	for _, venueID := range c.orders {
+		if venueID == "" {
+			return
+		}
+	}
+	known := make(map[string]bool, len(c.orders))
+	for _, venueID := range c.orders {
+		known["venue:"+venueID] = true
+	}
+	for key := range c.progress {
+		if strings.HasPrefix(key, "venue:") && !known[key] {
+			delete(c.progress, key)
+		}
+	}
+}
+
+func (c *remoteSpot) ReleaseOrder(clientID string) {
+	c.progressMu.Lock()
+	defer c.progressMu.Unlock()
+	delete(c.progress, clientID)
+	if venueID := c.orders[clientID]; venueID != "" {
+		delete(c.progress, "venue:"+venueID)
+	}
+	delete(c.orders, clientID)
+	c.pruneVenueProgress()
 }
 
 func (c *remoteSpot) SetStatusReporter(report health.StatusReporter)         { c.reportStatus = report }
@@ -274,6 +407,7 @@ func (c *remoteSpot) SetDiagnosticReporter(report health.DiagnosticReporter) { c
 func (c *remoteSpot) Close()                                                 { c.lifecycle.close() }
 
 const spotReconnectMax = 30 * time.Second
+const spotProgressLimit = 4096
 
 func (c *remoteSpot) Subscribe(ctx context.Context) (<-chan fwtrading.Event, error) {
 	return c.lifecycle.subscribe(ctx, c.venue, time.Second, spotReconnectMax, errSpotSubscription, c.stream, c.reportStatus, c.reportDiag, c.redact)
@@ -330,13 +464,50 @@ func (c *remoteSpot) stream(ctx context.Context, out chan<- fwtrading.Event) (bo
 			awaitingPong.Store(false)
 			continue
 		}
-		updates, err := c.wire.updates(data)
+		c.progressMu.Lock()
+		updates, err := c.wire.updates(data, c.orders)
 		if err != nil || kind != websocket.MessageText {
+			c.progressMu.Unlock()
 			c.reportDiag(*venueStreamUnparsable(health.DiagWarn, "Unreadable "+c.venue+" order update.", venueStreamReconciled))
 			return session.healthy(), errors.New("invalid private venue stream frame")
 		}
-		for _, ref := range updates {
-			if err := session.deliver(fwtrading.Event{Kind: fwtrading.EventOrder, Ref: ref}); err != nil {
+		for _, update := range updates {
+			venueID, known := c.orders[update.ref.ClientOrderID]
+			if known && update.ref.VenueOrderID != "" {
+				if venueID != "" && venueID != update.ref.VenueOrderID {
+					c.progressMu.Unlock()
+					return session.healthy(), errors.New("spot stream venue order id changed")
+				}
+				c.orders[update.ref.ClientOrderID] = update.ref.VenueOrderID
+			}
+			if update.ref.VenueOrderID == "" {
+				continue
+			}
+			if c.progress == nil {
+				c.progress = make(map[string]spotUpdate)
+			}
+			key := update.ref.ClientOrderID
+			if key == "" {
+				key = "venue:" + update.ref.VenueOrderID
+			}
+			if prior, exists := c.progress[key]; exists {
+				if update, err = prior.advance(update); err != nil {
+					c.progressMu.Unlock()
+					return session.healthy(), err
+				}
+			} else if len(c.progress) >= spotProgressLimit {
+				c.progressMu.Unlock()
+				return session.healthy(), errors.New("spot stream progress capacity exceeded")
+			}
+			c.progress[key] = update
+		}
+		c.pruneVenueProgress()
+		c.progressMu.Unlock()
+		for _, update := range updates {
+			if update.ref.ClientOrderID == "" {
+				continue
+			}
+			if err := session.deliver(fwtrading.Event{Kind: fwtrading.EventOrder, Ref: update.ref}); err != nil {
 				return session.healthy(), err
 			}
 		}
@@ -378,7 +549,9 @@ func spotSnapshot(id string, status fwtrading.VenueStatus, amount, filled string
 	}
 	for i := range fills {
 		fills[i].VenueTradeID = entries[i].id
-		fills[i].CommissionLeg = commissionLeg(entries[i].currency, pair.base, pair.quote)
+		if fills[i].Commission != nil {
+			fills[i].CommissionLeg = commissionLeg(entries[i].currency, pair.base, pair.quote)
+		}
 	}
 	return fwtrading.Snapshot{VenueOrderID: id, Status: status, FilledQuantity: total.String(), Fills: fills}, nil
 }

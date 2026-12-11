@@ -26,11 +26,16 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
-	"strings"
 
 	"github.com/coder/websocket"
+
+	"go.openpit.dev/officer/framework/secret"
 )
 
 // StreamWriter is the write half of a stream connection, satisfied by
@@ -39,7 +44,7 @@ type StreamWriter interface {
 	Write(ctx context.Context, typ websocket.MessageType, p []byte) error
 }
 
-// DialStream opens url, which carries no credential. ctx bounds the dial.
+// DialStream opens url. Callers with a query token must redact dial errors.
 // Redirects are refused as for REST so an authentication frame cannot reach
 // a host a redirect chose.
 func DialStream(ctx context.Context, vendor, url string) (*websocket.Conn, error) {
@@ -57,6 +62,26 @@ func SignBase64(payload, secret string) string {
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(payload))
 	return base64.StdEncoding.EncodeToString(mac.Sum(nil))
+}
+
+// ErrorBodyLimit bounds untrusted error details independently of the size of
+// successful account, order and instrument responses.
+const ErrorBodyLimit = 64 << 10
+
+// ErrTruncated identifies a response too large to safely decode as a refusal.
+var ErrTruncated = errors.New("HTTP error body truncated")
+
+// ReadResponse reads an ordinary REST response. A truncated prefix must
+// never be interpreted as a complete venue rejection or printed in a log.
+func ReadResponse(status int, body io.Reader) ([]byte, error) {
+	if status >= 200 && status < 300 {
+		return io.ReadAll(body)
+	}
+	data, err := io.ReadAll(io.LimitReader(body, ErrorBodyLimit+1))
+	if len(data) > ErrorBodyLimit {
+		return nil, ErrTruncated
+	}
+	return data, err
 }
 
 // SignHex returns the lowercase hex HMAC-SHA256 of payload keyed by secret.
@@ -84,15 +109,54 @@ func CopyClient(client *http.Client) *http.Client {
 type requestError struct {
 	message string
 	cause   error
+	match   func(error) bool
 }
 
-func (e *requestError) Error() string { return e.message }
-func (e *requestError) Unwrap() error { return e.cause }
+func (e *requestError) Error() string        { return e.message }
+func (e *requestError) Unwrap() error        { return e.cause }
+func (e *requestError) Is(target error) bool { return e.match != nil && e.match(target) }
 
-// Wrap redacts the request message and retains the raw error as its cause.
+// Wrap preserves errors.Is and the dial classification without exposing the
+// original URL, addresses or inner transport error through Unwrap or As.
 // The caller must supply its connection's non-nil credential redactor.
-func Wrap(redactor *strings.Replacer, vendor, operation string, err error) error {
-	return NewRequestError(redactor.Replace(vendor+": "+operation+": "+err.Error()), err)
+func Wrap(redactor *secret.Redactor, vendor, operation string, err error) error {
+	var op *net.OpError
+	var cause error
+	if errors.As(err, &op) && op.Err != nil {
+		cause = &net.OpError{
+			Op: redactor.Replace(op.Op), Net: redactor.Replace(op.Net),
+			Err: errors.New(redactor.Replace(op.Err.Error())),
+		}
+	} else {
+		// JSON decoder errors are leaves. Preserve their classification
+		// without carrying text from a rejected field through the chain.
+		switch e := err.(type) {
+		case *json.SyntaxError:
+			if redactor.Replace(e.Error()) == e.Error() {
+				copy := *e
+				cause = &copy
+			}
+		case *json.UnmarshalTypeError:
+			copy := *e
+			copy.Value = redactor.Replace(copy.Value)
+			copy.Field = redactor.Replace(copy.Field)
+			copy.Struct = redactor.Replace(copy.Struct)
+			cause = &copy
+		}
+	}
+	return &requestError{
+		cause:   cause,
+		message: redactor.Replace(vendor + ": " + operation + ": " + err.Error()),
+		match:   func(target error) bool { return errors.Is(err, target) },
+	}
+}
+
+// ErrorMessage bounds a fully redacted upstream error detail.
+func ErrorMessage(message string) string {
+	if len(message) > ErrorBodyLimit {
+		return ErrTruncated.Error()
+	}
+	return message
 }
 
 // NewRequestError retains an already redacted message and a caller-chosen cause.

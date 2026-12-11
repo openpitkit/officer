@@ -29,10 +29,12 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
 	"go.openpit.dev/officer/framework/health"
 	fwmarketdata "go.openpit.dev/officer/framework/marketdata"
 	"go.openpit.dev/officer/internal/backoff"
 	"go.openpit.dev/officer/internal/binance"
+	"go.openpit.dev/officer/internal/vendorhttp"
 )
 
 const (
@@ -125,7 +127,7 @@ func NewBinanceConnector() *binanceConnector {
 }
 
 func dialBinance(ctx context.Context, streamURL string) (binanceConn, error) {
-	conn, _, err := websocket.Dial(ctx, streamURL, nil)
+	conn, err := vendorhttp.DialStream(ctx, "binance", streamURL)
 	if err != nil {
 		return nil, err
 	}

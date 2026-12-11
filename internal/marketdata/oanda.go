@@ -169,12 +169,12 @@ func streamOANDA(
 		// Surface OANDA's JSON errorMessage (bad token/accountID/environment).
 		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, oandaErrorBodyLimit))
 		if err := resp.Body.Close(); err != nil {
-			slog.Warn("oanda pricing stream: close error response body", "error", err)
+			slog.Warn("oanda pricing stream: close error response body", "error", streamTokenFilter(token)(err.Error()))
 		}
 		if readErr != nil {
 			return nil, fmt.Errorf("oanda pricing stream: unexpected status %d: read error response: %w", resp.StatusCode, readErr)
 		}
-		msg := strings.TrimSpace(string(raw))
+		msg := streamTokenFilter(token)(strings.TrimSpace(string(raw)))
 		if msg == "" {
 			return nil, fmt.Errorf("oanda pricing stream: unexpected status %d", resp.StatusCode)
 		}
@@ -190,7 +190,7 @@ func (c *oandaConnector) SetStatusReporter(report health.StatusReporter) {
 
 func (c *oandaConnector) reportStatus(ok bool, errMsg string) {
 	if c.report != nil {
-		c.report(ok, errMsg)
+		c.report(ok, streamTokenFilter(c.credentials.Token)(errMsg))
 	}
 }
 
@@ -201,7 +201,7 @@ func (c *oandaConnector) SetDiagnosticReporter(report health.DiagnosticReporter)
 
 func (c *oandaConnector) reportDiag(diag health.Diagnostic) {
 	if c.diagReport != nil {
-		c.diagReport(diag)
+		c.diagReport(health.Redact(diag, streamTokenFilter(c.credentials.Token)))
 	}
 }
 
@@ -258,7 +258,7 @@ func (c *oandaConnector) streamQuotes(
 	c.reportStatus(true, "")
 	defer func() {
 		if err := body.Close(); err != nil {
-			slog.Warn("oanda: close pricing stream", "error", err)
+			slog.Warn("oanda: close pricing stream", "error", streamTokenFilter(c.credentials.Token)(err.Error()))
 		}
 	}()
 
@@ -273,7 +273,7 @@ func (c *oandaConnector) streamQuotes(
 		timer = time.AfterFunc(c.idleTimeout, func() {
 			idled.Store(true)
 			if err := body.Close(); err != nil {
-				slog.Warn("oanda: close idle pricing stream", "error", err)
+				slog.Warn("oanda: close idle pricing stream", "error", streamTokenFilter(c.credentials.Token)(err.Error()))
 			}
 		})
 		defer timer.Stop()

@@ -348,16 +348,16 @@ for the generic host contract.
 Money and size values cross the wire as exact decimal strings, not as IEEE 754
 floats.
 
-A Trade's optional `venueTradeId` is the venue's identifier of the fill. Only
-Coinbase connections record it today. It is omitted on trades of other
+A Trade's optional `venueTradeId` is the venue's identifier of the fill.
+Coinbase, Kraken and Bitget connections record it. It is omitted on other
 connections and whenever it is empty, and execution-report callers cannot
 set it. The trade's `id` remains Officer's own public handle.
 
 The trades CSV columns are `id`, `order_id`, `at`, `account_code`, `source`,
 `principal`, `base_asset`, `quote_asset`, `side`, `quantity`, `price`,
 `lock_price`, `commission_amount`, `commission_currency`, and `venue_trade_id`.
-The last column is populated only for Coinbase connections and is empty for
-other connections.
+The last column is populated for Coinbase, Kraken and Bitget connections and
+is empty for other connections.
 
 Officer passes decimal input to the exact OpenPit parser. Use plain decimal
 notation, up to 64 characters and up to 28 fractional digits including
@@ -905,6 +905,10 @@ reports `sealedAt`, when the database was sealed, and `resealedSecrets`, how
 many stored secret values that sealing re-sealed - `null` and `0` for a
 database never sealed; the MCP tool reports neither.
 
+Trading and market-data setting updates match stored names without case.
+A blank string keeps the stored value. A request containing two names that
+differ only by case is refused with `validation`.
+
 Officer refuses to move a symbol mapping to another asset pair or remove it
 while an active order on that connection and asset pair awaits acknowledgement.
 The original symbol is needed for reconciliation. The response is HTTP 409 with
@@ -987,20 +991,39 @@ The `kraken` provider uses spot live keys only. Supply `{apiKey, apiSecret}`
 with the base64 secret as issued by Kraken. Enable account and order queries,
 trade history, Query ledger entries, order creation and WebSocket access.
 Use one API key per sender so its nonce advances in order.
+Trade IDs identify booked fills even when equal-time executions arrive out of
+order. A history missing a booked trade or changing its quantity or price is
+refused. Ledger fees are fetched across all order trades in
+[batches of 20 IDs](https://docs.kraken.com/api-reference/account-data/query-ledgers).
 
 The `bitget` provider uses Classic spot `{apiKey, apiSecret, passphrase}`.
 Use a demo key in paper mode and a live key in live mode. Grant read and trade
 access. Disable BGB fee deduction in the account settings; connections with it
 enabled and fills reporting a deduction are refused. Both providers use private order notifications and reconcile fills
 and fees with the venue's trade history after a disconnect. Neither needs
-withdrawal access.
+withdrawal access. Bitget market sells send `force: "gtc"`, which the
+[venue requires but ignores for market orders](https://www.bitget.com/legacy-docs/classic/spot/trade/Place-Order).
 
-Kraken execution notifications may omit cumulative quantity or order status.
-Missing fields add no progress requirement; supplied fields must be valid.
-Bitget order notifications require `accBaseVolume`. Each connection retains at
-most 4096 unreconciled order progress entries. An entry remains until lookup
-catches up, including across reconnects. At capacity, a new entry stops the
-stream with an error; existing requirements are preserved.
+Kraken execution notifications may omit the client order ID, cumulative quantity
+or order status. IDs anywhere in a frame correlate all its rows; all evidence is
+recorded before delivery. Unmatched rows retain progress and request lookup only
+while tracked orders await an ID. That evidence is pruned when none does.
+Bitget notifications require `accBaseVolume`. Supplied fields must be valid.
+Each connection tracks at most 4096 orders and 4096 progress records; exhaustion
+is an error. Evidence survives reconnects until history catches up or Officer
+releases the order. Unknown client IDs are released.
+
+Lookup uses a remembered venue ID when the stored ID is missing. Without one,
+Kraken reports absence only for present, empty open and closed query objects
+without a positive closed `count`. A matching client ID wins regardless of other
+rows or `count`; unrelated rows alone are an error. Bitget reports absence for
+an empty list or error `43001` only with a stored creation time whose age is
+nonnegative and below 1h55m. The
+[venue limits client ID queries to two hours](https://www.bitget.com/docs/classic/changelog/2025-03).
+Officer waits two minutes before cancelling an absent placement. Stream evidence
+blocks absence; lookup errors retain the hold. A known venue ID is never absent.
+During the worker's lifetime, a venue ID reported after an absence cancellation
+is logged with that ID; routine terminal order notifications stay silent.
 
 The `okx` provider requires `{apiKey, apiSecret, passphrase, site}` credentials.
 All four fields are required. `site` is the OKX site the account is registered
@@ -1039,7 +1062,10 @@ the lot size, limit prices are multiples of the tick size, and currency is INR.
 NSE and BSE symbols use the form `NSE:SYMBOL`. Semi-auto mode queues orders in
 OpenAlgo's Action Center; their outcome stays unknown with a diagnostic.
 Reconciliation reads `orderstatus` and `tradebook` per order, covering the
-current trading day. Fills are booked only at a final status; a closed order's
+current trading day. Placement and order status requests send the same
+`"Pit Officer"` strategy, as required by the
+[order status contract](https://docs.openalgo.in/api-documentation/v1/orders-api/orderstatus).
+Fills are booked only at a final status; a closed order's
 fills require the order
 stream's filled quantity to match the trade book. No commission is reported.
 

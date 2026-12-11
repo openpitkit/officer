@@ -138,7 +138,6 @@ func krakenClientID(value string) string {
 	return value
 }
 
-// A missing client identifier cannot prove that the order was rejected.
 func (k *krakenSpot) resolve(ctx context.Context, clientID string, _ time.Time) (string, error) {
 	params := url.Values{"cl_ord_id": {clientID}}
 	var live struct {
@@ -147,6 +146,9 @@ func (k *krakenSpot) resolve(ctx context.Context, clientID string, _ time.Time) 
 	if err := k.client.Private(ctx, "OpenOrders", params, &live); err != nil {
 		return "", err
 	}
+	if live.Open == nil {
+		return "", errors.New("kraken: incomplete or ambiguous open orders")
+	}
 	for id, row := range live.Open {
 		if krakenClientID(row.Client) == clientID {
 			return id, nil
@@ -154,16 +156,23 @@ func (k *krakenSpot) resolve(ctx context.Context, clientID string, _ time.Time) 
 	}
 	var settled struct {
 		Closed map[string]krakenOrder `json:"closed"`
+		Count  int                    `json:"count"`
 	}
 	if err := k.client.Private(ctx, "ClosedOrders", params, &settled); err != nil {
 		return "", err
+	}
+	if settled.Closed == nil {
+		return "", errors.New("kraken: incomplete or ambiguous closed orders")
 	}
 	for id, row := range settled.Closed {
 		if krakenClientID(row.Client) == clientID {
 			return id, nil
 		}
 	}
-	return "", errors.New("kraken: order not yet confirmed")
+	if len(live.Open) != 0 || len(settled.Closed) != 0 || settled.Count > 0 {
+		return "", errors.New("kraken: order identity mismatch")
+	}
+	return "", errSpotOrderAbsent
 }
 
 func (k *krakenSpot) history(ctx context.Context, ref fwtrading.OrderRef, pair remotePair, clientID string) (fwtrading.Snapshot, error) {
@@ -213,6 +222,8 @@ type krakenTrade struct {
 
 func (k *krakenSpot) trades(ctx context.Context, id string, order krakenOrder, pair remotePair) ([]spotTrade, error) {
 	var result []spotTrade
+	tradeRows := make(map[string]krakenTrade)
+	var ledgerIDs []string
 	for start := 0; start < len(order.Trades); start += 20 {
 		ids := order.Trades[start:min(start+20, len(order.Trades))]
 		var rows map[string]krakenTrade
@@ -227,12 +238,35 @@ func (k *krakenSpot) trades(ctx context.Context, id string, order krakenOrder, p
 			}
 			seconds := at.IntPart()
 			instant := time.Unix(seconds, at.Sub(at.Truncate(0)).Shift(9).IntPart()).UTC()
-			fee, currency, err := k.commission(ctx, row.Ledgers, pair)
-			if err != nil {
-				return nil, err
+			if _, exists := tradeRows[tradeID]; exists || len(row.Ledgers) == 0 {
+				return nil, errors.New("kraken: duplicate trade or missing trade ledgers")
 			}
-			result = append(result, spotTrade{id: tradeID, quantity: row.Volume, price: row.Price, fee: fee, currency: currency, at: instant})
+			tradeRows[tradeID] = row
+			ledgerIDs = append(ledgerIDs, row.Ledgers...)
+			result = append(result, spotTrade{id: tradeID, quantity: row.Volume, price: row.Price, at: instant})
 		}
+	}
+	ledgers := make(map[string]krakenLedger, len(ledgerIDs))
+	for start := 0; start < len(ledgerIDs); start += 20 {
+		batch := ledgerIDs[start:min(start+20, len(ledgerIDs))]
+		var rows map[string]krakenLedger
+		if err := k.client.Private(ctx, "QueryLedgers", url.Values{"id": {strings.Join(batch, ",")}}, &rows); err != nil {
+			return nil, err
+		}
+		for _, id := range batch {
+			row, found := rows[id]
+			if _, duplicate := ledgers[id]; !found || id == "" || duplicate {
+				return nil, errors.New("kraken: missing or duplicate trade ledger")
+			}
+			ledgers[id] = row
+		}
+	}
+	for i := range result {
+		fee, currency, err := k.commission(ctx, tradeRows[result[i].id].Ledgers, ledgers, pair)
+		if err != nil {
+			return nil, err
+		}
+		result[i].fee, result[i].currency = fee, currency
 	}
 	slices.SortFunc(result, func(a, b spotTrade) int {
 		if n := a.at.Compare(b.at); n != 0 {
@@ -243,38 +277,28 @@ func (k *krakenSpot) trades(ctx context.Context, id string, order krakenOrder, p
 	return result, nil
 }
 
-func (k *krakenSpot) commission(ctx context.Context, ids []string, pair remotePair) (string, string, error) {
-	if len(ids) == 0 {
-		return "", "", errors.New("kraken: missing trade ledgers")
-	}
+type krakenLedger struct {
+	Asset string `json:"asset"`
+	Fee   string `json:"fee"`
+}
+
+func (k *krakenSpot) commission(ctx context.Context, ids []string, ledgers map[string]krakenLedger, pair remotePair) (string, string, error) {
 	total := decimal.Zero
 	asset := ""
-	seen := make(map[string]bool)
-	for start := 0; start < len(ids); start += 20 {
-		batch := ids[start:min(start+20, len(ids))]
-		var rows map[string]struct {
-			Asset string `json:"asset"`
-			Fee   string `json:"fee"`
+	for _, id := range ids {
+		row := ledgers[id]
+		fee, err := domain.ParseEngineDecimal(row.Fee)
+		if err != nil {
+			return "", "", errors.New("kraken: invalid trade ledger")
 		}
-		if err := k.client.Private(ctx, "QueryLedgers", url.Values{"id": {strings.Join(batch, ",")}}, &rows); err != nil {
-			return "", "", err
+		if fee.IsZero() {
+			continue
 		}
-		for _, id := range batch {
-			row, ok := rows[id]
-			fee, err := domain.ParseEngineDecimal(row.Fee)
-			if !ok || id == "" || seen[id] || err != nil {
-				return "", "", errors.New("kraken: invalid trade ledger")
-			}
-			seen[id] = true
-			if fee.IsZero() {
-				continue
-			}
-			if row.Asset == "" || (asset != "" && asset != row.Asset) {
-				return "", "", errors.New("kraken: fees in multiple or missing assets")
-			}
-			asset = row.Asset
-			total = total.Add(fee)
+		if row.Asset == "" || (asset != "" && asset != row.Asset) {
+			return "", "", errors.New("kraken: fees in multiple or missing assets")
 		}
+		asset = row.Asset
+		total = total.Add(fee)
 	}
 	if asset == "" {
 		return "0", "", nil
@@ -336,7 +360,7 @@ func (*krakenSpot) pong(raw []byte) bool {
 	}
 	return json.Unmarshal(raw, &msg) == nil && msg.Method == "pong"
 }
-func (*krakenSpot) updates(raw []byte) ([]spotUpdate, error) {
+func (*krakenSpot) updates(raw []byte, orders map[string]string) ([]spotUpdate, error) {
 	var msg krakenFrame
 	if json.Unmarshal(raw, &msg) != nil {
 		return nil, errors.New("kraken: invalid frame")
@@ -348,10 +372,41 @@ func (*krakenSpot) updates(raw []byte) ([]spotUpdate, error) {
 		return nil, errors.New("kraken: invalid execution stream")
 	}
 	var refs []spotUpdate
+	resolved := make(map[string]string)
+	for clientID, venueID := range orders {
+		if venueID != "" {
+			resolved[venueID] = clientID
+		}
+	}
+	identified := make(map[string]bool)
 	for _, row := range msg.Data {
+		if id, own := spotOfficerID(krakenClientID(row.Client)); own && row.Order != "" {
+			resolved[row.Order] = id
+			identified[id] = true
+		}
+	}
+	for _, row := range msg.Data {
+		var lookups []spotUpdate
 		id, own := spotOfficerID(krakenClientID(row.Client))
-		if !own {
+		if row.Client != "" && !own {
 			continue
+		}
+		if row.Client == "" {
+			id = resolved[row.Order]
+			if id == "" {
+				pending := false
+				for clientID, venueID := range orders {
+					if venueID == "" && !identified[clientID] {
+						pending = true
+						lookups = append(lookups, spotUpdate{ref: fwtrading.OrderRef{ClientOrderID: clientID}})
+					}
+				}
+				if !pending {
+					continue
+				}
+			}
+		} else {
+			resolved[row.Order] = id
 		}
 		if row.Order == "" {
 			return nil, errors.New("kraken: missing order reference")
@@ -384,6 +439,7 @@ func (*krakenSpot) updates(raw []byte) ([]spotUpdate, error) {
 			}
 		}
 		refs = append(refs, spotUpdate{ref: fwtrading.OrderRef{ClientOrderID: id, VenueOrderID: row.Order}, status: status, quantity: quantity.String()})
+		refs = append(refs, lookups...)
 	}
 	return refs, nil
 }

@@ -26,7 +26,18 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"go.openpit.dev/officer/framework/secret"
 )
+
+// Credentials can be echoed in data frames as well as dial and close errors.
+func streamTokenFilter(token string) func(string) string {
+	redactor, err := secret.NewRedactor(token)
+	if err != nil {
+		return func(string) string { return err.Error() }
+	}
+	return redactor.Replace
+}
 
 func closeStream(name string, conn interface {
 	Close(websocket.StatusCode, string) error

@@ -20,13 +20,13 @@ package backend
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/engine"
 	"go.openpit.dev/officer/framework/node"
+	"go.openpit.dev/officer/framework/secret"
 	fwsigning "go.openpit.dev/officer/framework/signing"
 )
 
@@ -145,7 +145,7 @@ func (s *Service) decideOrderReview(
 	ctx context.Context, orderID string, force bool,
 ) (order domain.Order, result VenueSendResult, err error) {
 	ctx, finish := node.PostCommitNotifications(ctx)
-	var redact *strings.Replacer
+	var redact *secret.Redactor
 	defer func() {
 		err = redactTradingSend(redact, result.Send, err)
 	}()

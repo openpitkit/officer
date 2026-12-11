@@ -145,7 +145,7 @@ func (w *worker) intakeFee(ctx context.Context, reader FeeReader, fee Fee, accou
 	if err == nil && defaulted {
 		w.r.logger.InfoContext(context.WithoutCancel(w.r.ctx),
 			"venue fee applied to the only account that can send through the connection because the connection has no fee account",
-			"connection", w.connection.ExternalID, "fee_id", fee.ID, "account", account)
+			"connection", w.connection.ExternalID, "fee_id", w.redactor.Replace(fee.ID), "account", account)
 	}
 	return true
 }
@@ -159,7 +159,7 @@ func (w *worker) reportFeeSkip(fee Fee, reason string) bool {
 	}
 	w.r.mu.Unlock()
 
-	if err := w.r.feeSkip(context.WithoutCancel(w.r.ctx), w.connection.ExternalID, fee.ID, reason); err != nil {
+	if err := w.r.feeSkip(context.WithoutCancel(w.r.ctx), w.connection.ExternalID, w.redactor.Replace(fee.ID), w.redactor.Replace(reason)); err != nil {
 		w.logFee(fee, "report skipped venue fee", err)
 		return false
 	}
@@ -202,7 +202,7 @@ func (w *worker) feeAsset(ctx context.Context, reader FeeReader, venueAsset stri
 
 func (w *worker) logFee(fee Fee, detail string, err error) {
 	w.r.logger.ErrorContext(context.WithoutCancel(w.r.ctx),
-		fmt.Sprintf("fee %s not applied: %s", fee.ID, detail),
-		"connection", w.connection.ExternalID, "fee_id", fee.ID,
-		"detail", fee.Detail, "error", err)
+		fmt.Sprintf("fee %s not applied: %s", w.redactor.Replace(fee.ID), w.redactor.Replace(detail)),
+		"connection", w.connection.ExternalID, "fee_id", w.redactor.Replace(fee.ID),
+		"detail", w.redactor.Replace(fee.Detail), "error", w.redactor.ErrorText(err))
 }

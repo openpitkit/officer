@@ -54,7 +54,7 @@ type binanceConnector struct {
 	credentials binance.Credentials
 	restURL     string
 	streamURL   string
-	redact      *strings.Replacer
+	redact      *secret.Redactor
 	lifecycle   streamLifecycle
 	assetsMu    sync.Mutex
 	symbols     map[string]binanceAssets

@@ -49,7 +49,7 @@ type okxConnector struct {
 	client             *okx.Client
 	httpClient         *http.Client
 	restURL, streamURL string
-	redact             *strings.Replacer
+	redact             *secret.Redactor
 	lifecycle          streamLifecycle
 	pingInterval       time.Duration
 	pongTimeout        time.Duration
@@ -85,7 +85,7 @@ func newOKXConnector(
 	if err != nil {
 		return nil, domain.WithValidationPointer("/credentials"+domain.ValidationPointer(err), err)
 	}
-	_, redact, err := secret.CredentialRedactor(connection.Credentials)
+	_, redact, err := fwtrading.ConnectionRedactor(connection)
 	if err != nil {
 		return nil, fmt.Errorf("okx: %w", err)
 	}

@@ -31,9 +31,11 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
 	"go.openpit.dev/officer/framework/health"
 	fwmarketdata "go.openpit.dev/officer/framework/marketdata"
 	"go.openpit.dev/officer/internal/backoff"
+	"go.openpit.dev/officer/internal/vendorhttp"
 )
 
 const (
@@ -113,7 +115,7 @@ func NewKrakenConnector() *krakenConnector {
 }
 
 func dialKraken(ctx context.Context, streamURL string) (krakenConn, error) {
-	conn, _, err := websocket.Dial(ctx, streamURL, nil)
+	conn, err := vendorhttp.DialStream(ctx, "kraken", streamURL)
 	if err != nil {
 		return nil, err
 	}

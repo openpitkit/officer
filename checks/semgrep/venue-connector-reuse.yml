@@ -15,10 +15,41 @@
 #
 # Please see https://officer.openpit.dev and the OWNERS file for details.
 
-# Five excluded market-data files are public feeds without credentials;
-# finnhub.go carries its token in the URL and is excluded as existing debt.
-# A new feed must use vendorhttp.DialStream or be added to these exclusions.
 rules:
+  - id: venue-stream-log-redaction
+    message: Scrub the error through the connection redactor before logging it.
+    severity: ERROR
+    languages: [go]
+    patterns:
+      - pattern-either:
+          - pattern: slog.$LOG(..., "error", $ERR, ...)
+          - pattern: $LOGGER.$LOG(..., "error", $ERR, ...)
+      - metavariable-regex:
+          metavariable: $ERR
+          regex: '^(?:[a-zA-Z_]*[Ee]rr(?:or)?)(?:\.Error\(\))?$'
+    paths:
+      include:
+        - "/internal/trading/**"
+        - "/framework/trading/**"
+        - "/internal/marketdata/finnhub.go"
+        - "/internal/marketdata/oanda.go"
+        - "/internal/marketdata/alpaca.go"
+      exclude:
+        - "**/*_test.go"
+        - "/checks/semgrep/testdata/**"
+
+  - id: okx-current-websocket-port
+    message: Use the default WebSocket port for OKX feeds.
+    severity: ERROR
+    languages: [go]
+    pattern-regex: 'wss://[a-zA-Z0-9.-]*okx\.com:8443\b'
+    paths:
+      include:
+        - "/internal/**"
+      exclude:
+        - "**/*_test.go"
+        - "/checks/semgrep/testdata/**"
+
   - id: shared-vendor-stream-dial
     message: Use vendorhttp.DialStream and vendorhttp.StreamWriter for vendor streams.
     severity: ERROR
@@ -40,12 +71,6 @@ rules:
         - "/internal/**"
       exclude:
         - "/internal/vendorhttp/**"
-        - "/internal/marketdata/binance.go"
-        - "/internal/marketdata/bybit.go"
-        - "/internal/marketdata/okx.go"
-        - "/internal/marketdata/kraken.go"
-        - "/internal/marketdata/coinbase.go"
-        - "/internal/marketdata/finnhub.go"
         - "**/*_test.go"
         - "/checks/semgrep/testdata/**"
 
@@ -94,7 +119,7 @@ rules:
         - "/checks/semgrep/testdata/**"
 
   - id: shared-vendor-http-wrap
-    message: Use vendorhttp.Wrap for a redacted request message with its raw cause.
+    message: Use vendorhttp.Wrap to keep raw causes inside the request boundary.
     severity: ERROR
     languages: [go]
     pattern-either:

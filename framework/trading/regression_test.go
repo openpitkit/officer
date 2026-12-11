@@ -200,9 +200,13 @@ func TestSendRechecksEligibility(t *testing.T) {
 type datedLinkStore struct {
 	trading.Store
 	createdAt time.Time
+	failFind  *atomic.Bool
 }
 
 func (s datedLinkStore) FindVenueOrderByClientID(ctx context.Context, connection domain.ExternalID, coid string) (domain.VenueOrder, bool, error) {
+	if s.failFind != nil && s.failFind.Swap(false) {
+		return domain.VenueOrder{}, false, errors.New("temporary lookup failure")
+	}
 	link, found, err := s.Store.FindVenueOrderByClientID(ctx, connection, coid)
 	link.CreatedAt = s.createdAt
 	return link, found, err
@@ -220,7 +224,8 @@ func TestMissingVenueOrderGrace(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			f.venue.sendErr = errors.New("venue request timed out")
-			st := datedLinkStore{Store: f.st, createdAt: time.Now().Add(-tc.age)}
+			failFind := &atomic.Bool{}
+			st := datedLinkStore{Store: f.st, createdAt: time.Now().Add(-tc.age), failFind: failFind}
 			r, err := trading.NewRuntime(f.registry, st, nil, f.sink, f.adjustmentSink, f.feeSkipSink,
 				slog.New(slog.NewJSONHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 			must(t, err)
@@ -239,6 +244,12 @@ func TestMissingVenueOrderGrace(t *testing.T) {
 			}
 			if tc.want == domain.OrderStatusCancelled {
 				f.assertReleased(order)
+				failFind.Store(true)
+				f.venue.push(trading.Event{Kind: trading.EventOrder, Ref: trading.OrderRef{ClientOrderID: link.ClientOrderID, VenueOrderID: "late-venue-order"}})
+				f.flush()
+				if !strings.Contains(f.logs.text(), "venue execution after Officer order finished") || !strings.Contains(f.logs.text(), "late-venue-order") {
+					t.Fatal("late venue order was silent or missing its venue ID")
+				}
 			} else {
 				if !strings.Contains(f.logs.text(), "within send grace") {
 					t.Fatal("missing venue order did not remain pending during grace")
@@ -248,6 +259,11 @@ func TestMissingVenueOrderGrace(t *testing.T) {
 				f.flush()
 				if f.detail(order).Order.Status != domain.OrderStatusFilled {
 					t.Fatal("delayed venue request was not recovered during grace")
+				}
+				f.venue.push(trading.Event{Kind: trading.EventOrder, Ref: trading.OrderRef{ClientOrderID: link.ClientOrderID, VenueOrderID: "venue:" + link.ClientOrderID}})
+				f.flush()
+				if strings.Contains(f.logs.text(), "venue execution after Officer order finished") {
+					t.Fatal("normal terminal event reported as anomaly")
 				}
 			}
 		})
@@ -767,5 +783,26 @@ func TestPreCheckStoreReadsUseCallerContext(t *testing.T) {
 	<-readCtx.Done()
 	if err := <-result; !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled pre-check = %v", err)
+	}
+}
+
+func TestDirectFinalFillOrderNotificationStaysSilent(t *testing.T) {
+	f := newFixture(t)
+	f.venue.sendErr = errors.New("acknowledgement lost")
+	f.start()
+	order := f.submit("10")
+	link, err := f.runtime.Send(testCtx, order.ExternalID, f.dest)
+	if !errors.Is(err, domain.ErrUpstream) {
+		t.Fatal(err)
+	}
+	f.fill(link, makeFill("10", "10", "0", true))
+	f.flush()
+	if f.detail(order).Order.Status != domain.OrderStatusFilled {
+		t.Fatal("not filled")
+	}
+	f.venue.push(trading.Event{Kind: trading.EventOrder, Ref: trading.OrderRef{ClientOrderID: link.ClientOrderID, VenueOrderID: "direct-fill"}})
+	f.flush()
+	if strings.Contains(f.logs.text(), "venue execution after Officer order finished") {
+		t.Fatal("direct fill reported as late execution")
 	}
 }

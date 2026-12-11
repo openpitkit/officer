@@ -459,10 +459,7 @@ func TestAlpacaConnector_RedactsCredentialsInStatus(t *testing.T) {
 	}
 }
 
-// TestAlpacaDialRefusesRedirect pins that the connector's dial refuses a
-// redirect, as the trading stream's does, so the auth frame cannot reach a
-// host chosen by a redirect response.
-func TestAlpacaDialRefusesRedirect(t *testing.T) {
+func TestFeedDialsRefuseRedirect(t *testing.T) {
 	t.Parallel()
 
 	var reached atomic.Bool
@@ -482,10 +479,33 @@ func TestAlpacaDialRefusesRedirect(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	conn, err := newTestAlpacaConnector(t).dial(ctx, server.URL)
-	if err == nil {
+	if conn, err := newTestAlpacaConnector(t).dial(ctx, server.URL+"?token=marker"); err == nil {
 		_ = conn.Close(websocket.StatusNormalClosure, "")
-		t.Error("stream dial followed a redirect")
+		t.Error("Alpaca followed a redirect")
+	}
+	if conn, err := dialKraken(ctx, server.URL+"?token=marker"); err == nil {
+		_ = conn.Close(websocket.StatusNormalClosure, "")
+		t.Error("Kraken followed a redirect")
+	}
+	if conn, err := dialCoinbase(ctx, server.URL+"?token=marker"); err == nil {
+		_ = conn.Close(websocket.StatusNormalClosure, "")
+		t.Error("Coinbase followed a redirect")
+	}
+	if conn, err := dialOKX(ctx, server.URL+"?token=marker"); err == nil {
+		_ = conn.Close(websocket.StatusNormalClosure, "")
+		t.Error("OKX followed a redirect")
+	}
+	if conn, err := dialBinance(ctx, server.URL+"?token=marker"); err == nil {
+		_ = conn.Close(websocket.StatusNormalClosure, "")
+		t.Error("Binance followed a redirect")
+	}
+	if conn, err := dialBybit(ctx, server.URL+"?token=marker"); err == nil {
+		_ = conn.Close(websocket.StatusNormalClosure, "")
+		t.Error("Bybit followed a redirect")
+	}
+	if conn, err := dialFinnhub(ctx, server.URL+"?token=marker"); err == nil {
+		_ = conn.Close(websocket.StatusNormalClosure, "")
+		t.Error("Finnhub followed a redirect")
 	}
 	if reached.Load() {
 		t.Error("redirect target received the stream dial")

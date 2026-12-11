@@ -134,6 +134,18 @@ func TestCredentialRedactorLongestFirst(t *testing.T) {
 	}
 }
 
+func TestCredentialRedactorOverlapsAndRepeatedEscapes(t *testing.T) {
+	_, redact, err := secret.CredentialRedactor(`{"key":"start-middle","secret":"middle-end","token":"a/b+c"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{"start-middle-end", "a%2fb%2Bc", "a%252fb%252bc", url.QueryEscape(url.QueryEscape("a/b+c"))} {
+		if got := redact.Replace("body=" + value + " (path=%2f)"); got != "body=[redacted] (path=%2f)" {
+			t.Errorf("incomplete redaction: %q", got)
+		}
+	}
+}
+
 func TestCredentialRedactorSettings(t *testing.T) {
 	for _, tc := range []struct {
 		name, credentials, text, want string
@@ -230,4 +242,16 @@ func internalFailureAnswer(err error) bool {
 	}
 	public := httpx.DescribeErr(err)
 	return public.Status == http.StatusInternalServerError && public.Code == "internal"
+}
+
+func TestCredentialRedactorPercentAdjacentSecret(t *testing.T) {
+	_, r, err := secret.CredentialRedactor(`{"key":"abcdef0123"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, prefix := range []string{"100%", "%25"} {
+		if got := r.Replace(prefix + "abcdef0123"); got != prefix+"[redacted]" {
+			t.Fatalf("got %q", got)
+		}
+	}
 }

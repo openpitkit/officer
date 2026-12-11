@@ -49,7 +49,7 @@ const (
 type openAlgoConnector struct {
 	credentials  openalgo.Credentials
 	client       *openalgo.Client
-	redact       *strings.Replacer
+	redact       *secret.Redactor
 	report       health.StatusReporter
 	diagReport   health.DiagnosticReporter
 	cancel       context.CancelFunc

@@ -110,7 +110,8 @@ const (
 // Fill is one execution, preserving venue quantities and commission currency.
 type Fill struct {
 	// VenueTradeID is the venue's identifier of this execution, set by connectors
-	// that record it; empty otherwise.
+	// that record it; empty otherwise. Identified histories must include every
+	// booked ID with its original quantity and price, with no duplicate IDs.
 	VenueTradeID   string
 	Quantity       string // This execution's exact decimal quantity.
 	Price          string // This execution's exact decimal price.
@@ -141,7 +142,9 @@ const (
 	VenueStatusReplaced VenueStatus = "replaced"
 )
 
-// Snapshot contains every execution so far, in execution order.
+// Snapshot contains every execution so far, in execution order. Reconciliation
+// appends unseen VenueTradeIDs even when equal-time executions change order.
+// Histories without trade IDs are reconciled by cumulative quantity.
 type Snapshot struct {
 	VenueOrderID   string
 	Status         VenueStatus

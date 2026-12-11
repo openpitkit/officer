@@ -36,6 +36,7 @@ import (
 
 	"github.com/coder/websocket"
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/framework/secret"
 	"go.openpit.dev/officer/internal/apikey"
 	"go.openpit.dev/officer/internal/vendorhttp"
 )
@@ -60,6 +61,7 @@ type Client struct {
 	secret    []byte
 	seq       *sequence
 	http      *http.Client
+	redactor  *secret.Redactor
 }
 
 func NewClient(base, raw string) (*Client, error) {
@@ -67,12 +69,16 @@ func NewClient(base, raw string) (*Client, error) {
 	if err != nil {
 		return nil, domain.WithValidationPointer("/credentials"+domain.ValidationPointer(err), err)
 	}
+	_, redactor, err := secret.CredentialRedactor(raw)
+	if err != nil {
+		return nil, err
+	}
 	secret, err := base64.StdEncoding.Strict().DecodeString(keys.APISecret)
 	if err != nil || len(secret) == 0 {
 		return nil, domain.NewValidationError("/credentials/apiSecret", "format", "Kraken secret must be base64")
 	}
 	hash := sha256.Sum256([]byte(keys.APIKey))
-	return &Client{base: base, key: keys.APIKey, secret: secret, seq: &sequences[hash[0]], http: vendorhttp.CopyClient(&http.Client{Timeout: 10 * time.Second})}, nil
+	return &Client{base: base, key: keys.APIKey, secret: secret, seq: &sequences[hash[0]], http: vendorhttp.CopyClient(&http.Client{Timeout: 10 * time.Second}), redactor: redactor}, nil
 }
 
 func signature(secret []byte, path, nonce, body string) string {
@@ -87,23 +93,30 @@ type Refusal string
 
 func (e Refusal) Error() string { return "Kraken refused request (" + string(e) + ")" }
 
-func read(client *http.Client, req *http.Request, result any) error {
+func (c *Client) read(req *http.Request, result any) error {
 	var envelope struct {
 		Errors []string        `json:"error"`
 		Result json.RawMessage `json:"result"`
 	}
-	status, err := vendorhttp.ReadEnvelope(client, req, &envelope)
+	status, err := vendorhttp.ReadEnvelope(c.http, req, &envelope)
 	if err != nil {
 		return fmt.Errorf("kraken: %w", err)
 	}
 	if len(envelope.Errors) == 1 {
 		code := envelope.Errors[0]
-		if strings.HasPrefix(code, "EGeneral:Invalid arguments:") {
-			return Refusal(code)
-		}
+		refused := strings.HasPrefix(code, "EGeneral:Invalid arguments:") || strings.HasPrefix(code, "EAccount:Invalid permissions:")
 		switch code {
+		case "EAccount:Invalid permissions", "EAuth:Account temporary disabled", "EAuth:Account unconfirmed", "EAuth:Rate limit exceeded", "EAuth:Too many requests", "ETrade:Invalid request", "EBM:limit exceeded:CAL",
+			"EOrder:Cannot open opposing position", "EOrder:Cannot open position", "EOrder:Margin allowance exceeded", "EOrder:Margin level too low", "EOrder:Margin position size exceeded", "EOrder:Insufficient margin", "EOrder:Positions limit exceeded", "EOrder:Scheduled orders limit exceeded", "EOrder:Unknown position", "EOrder:Reduce only:Non-PC", "EOrder:Reduce only:No position exists":
+			refused = true
 		case "EOrder:Rate limit exceeded", "EOrder:Orders limit exceeded", "EOrder:Domain rate limit exceeded", "EOrder:Tick size check failed", "EGeneral:Invalid arguments", "EGeneral:Temporary lockout", "EAPI:Rate limit exceeded", "EService:Market in cancel_only mode", "EService:Market in post_only mode", "EService:Market in limit_only mode", "EOrder:Insufficient funds", "EOrder:Order minimum not met", "EOrder:Cost minimum not met", "EOrder:Invalid price", "EOrder:Invalid volume", "EQuery:Unknown asset pair", "EAPI:Invalid key", "EAPI:Invalid signature", "EGeneral:Permission denied", "EAPI:Invalid nonce":
-			return Refusal(code)
+			refused = true
+		}
+		if refused {
+			if requestSignature := req.Header.Get("API-Sign"); requestSignature != "" {
+				code = strings.ReplaceAll(code, requestSignature, "[redacted]")
+			}
+			return Refusal(vendorhttp.ErrorMessage(c.redactor.Replace(code)))
 		}
 	}
 	if envelope.Errors == nil || len(envelope.Errors) > 0 || status != http.StatusOK || string(envelope.Result) == "null" || json.Unmarshal(envelope.Result, result) != nil {
@@ -132,7 +145,7 @@ func (c *Client) Private(ctx context.Context, method string, fields url.Values, 
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("API-Key", c.key)
 	req.Header.Set("API-Sign", signature(c.secret, path, nonce, body))
-	return read(c.http, req, result)
+	return c.read(req, result)
 }
 
 type Pair struct {
@@ -153,7 +166,7 @@ func (c *Client) Pairs(ctx context.Context) (map[string]Pair, error) {
 		return nil, err
 	}
 	var rows map[string]Pair
-	if err := read(c.http, req, &rows); err != nil {
+	if err := c.read(req, &rows); err != nil {
 		return nil, err
 	}
 	return rows, nil
@@ -201,7 +214,7 @@ func (c *Client) Assets(ctx context.Context) (map[string]string, error) {
 	var rows map[string]struct {
 		AltName string `json:"altname"`
 	}
-	if err := read(c.http, req, &rows); err != nil {
+	if err := c.read(req, &rows); err != nil {
 		return nil, err
 	}
 	result := make(map[string]string, len(rows))

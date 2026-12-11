@@ -33,6 +33,7 @@ import (
 	"strings"
 	"time"
 
+	"go.openpit.dev/officer/framework/secret"
 	"go.openpit.dev/officer/internal/apikey"
 	"go.openpit.dev/officer/internal/vendorhttp"
 )
@@ -96,7 +97,7 @@ func (e *APIError) Error() string {
 type Client struct {
 	baseURL     string
 	credentials Credentials
-	redact      *strings.Replacer
+	redact      *secret.Redactor
 	httpClient  *http.Client
 	now         func() time.Time
 	nonce       io.Reader
@@ -106,7 +107,7 @@ type Client struct {
 // and TLS policy. redact must come from the stored credentials via
 // secret.CredentialRedactor; both it and httpClient are required by Do.
 func NewClient(baseURL string, credentials Credentials,
-	redact *strings.Replacer, httpClient *http.Client,
+	redact *secret.Redactor, httpClient *http.Client,
 ) *Client {
 	return &Client{
 		baseURL: strings.TrimRight(baseURL, "/"), credentials: credentials,
@@ -175,14 +176,14 @@ func (c *Client) Do(ctx context.Context, method, path string,
 				c.wrap("close response", err))
 		}
 	}()
-	payload, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
+	payload, err := vendorhttp.ReadResponse(resp.StatusCode, io.LimitReader(resp.Body, maxResponseBytes+1))
+	if errors.Is(err, vendorhttp.ErrTruncated) {
+		return resp.StatusCode, &APIError{Status: resp.StatusCode, Message: vendorhttp.ErrTruncated.Error()}
+	}
 	if err != nil {
 		return resp.StatusCode, c.wrap("read response", err)
 	}
 	if len(payload) > maxResponseBytes {
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return resp.StatusCode, &APIError{Status: resp.StatusCode}
-		}
 		return resp.StatusCode, fmt.Errorf("%w: response exceeds size limit",
 			ErrUnparsableResponse)
 	}

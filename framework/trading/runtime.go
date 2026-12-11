@@ -28,6 +28,7 @@ import (
 
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/health"
+	"go.openpit.dev/officer/framework/secret"
 	"go.openpit.dev/officer/framework/store"
 )
 
@@ -132,10 +133,12 @@ type ConnectionStatus struct {
 type worker struct {
 	r                   *Runtime
 	connection          domain.TradingConnection
+	redactor            *secret.Redactor
 	connector           Connector
 	events              <-chan Event
 	tasks               chan task
 	pending             map[string]struct{}
+	absentCancelled     map[string]struct{}
 	reconcileAllPending bool
 	feeCursor           string
 	unavailable         error // Protected by Runtime.mu.
@@ -224,7 +227,6 @@ func (r *Runtime) start(ctx context.Context) error {
 			}
 		}
 	}
-	runCtx, cancel := context.WithCancel(ctx)
 	workers := make(map[domain.ExternalID]*worker)
 	for _, c := range connections {
 		if !c.Enabled && len(open[c.ExternalID]) == 0 && !traded[c.ExternalID] {
@@ -237,6 +239,17 @@ func (r *Runtime) start(ctx context.Context) error {
 		workers[c.ExternalID] = w
 		for _, link := range open[c.ExternalID] {
 			w.pending[link.ClientOrderID] = struct{}{}
+		}
+		_, w.redactor, err = ConnectionRedactor(c)
+		if err != nil {
+			return fmt.Errorf("trading: prepare connection redaction: %w", err)
+		}
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	for _, c := range connections {
+		w, ok := workers[c.ExternalID]
+		if !ok {
+			continue
 		}
 		w.connector, err = r.registry.Build(r.buildContext(c))
 		if err != nil {
@@ -390,7 +403,7 @@ func (r *Runtime) ConnectionStatuses() map[domain.ExternalID]ConnectionStatus {
 		}
 		switch {
 		case w.unavailable != nil:
-			status.State, status.Error = ConnectionUnavailable, w.unavailable.Error()
+			status.State, status.Error = ConnectionUnavailable, w.redactor.Replace(w.unavailable.Error())
 		case w.streamFailed:
 			status.State, status.Error = ConnectionDegraded, w.streamErr
 		}
@@ -446,7 +459,7 @@ func (r *Runtime) submit(ctx context.Context, t task) (link domain.VenueOrder, e
 	if !ok || w.unavailable != nil {
 		cause := "worker is not running"
 		if ok {
-			cause = w.unavailable.Error()
+			cause = w.redactor.Replace(w.unavailable.Error())
 		}
 		r.mu.Unlock()
 		return domain.VenueOrder{}, fmt.Errorf("trading: connection %s unavailable: %s: %w", connection.ExternalID, cause, domain.ErrUpstream)
@@ -772,7 +785,7 @@ func (w *worker) send(id domain.ExternalID, dest domain.TradingDestination) (lin
 		}
 	}
 	if errors.Is(err, ErrRejected) || errors.Is(err, ErrUnsupported) {
-		if doneErr := w.cancelOrder(link); doneErr != nil {
+		if doneErr := w.cancelOrder(link, false); doneErr != nil {
 			w.log(slog.LevelError, link.ClientOrderID, "record definitive send refusal", doneErr)
 		} else {
 			delete(w.pending, link.ClientOrderID)
@@ -782,13 +795,19 @@ func (w *worker) send(id domain.ExternalID, dest domain.TradingDestination) (lin
 	return link, fmt.Errorf("trading: send outcome unknown; reconciliation will resolve it: %w: %w", err, domain.ErrUpstream)
 }
 
-func (w *worker) cancelOrder(link domain.VenueOrder) error {
+func (w *worker) cancelOrder(link domain.VenueOrder, absent bool) error {
 	err := w.r.sink(context.WithoutCancel(w.r.ctx), domain.ExecutionReportInput{
 		ExternalID: reportID(link.ClientOrderID, "done"), Order: link.Order,
 		OrderStatus: domain.OrderStatusCancelled, LeavesQuantity: "0",
 	})
 	if err != nil && !errors.Is(err, domain.ErrAlreadyExists) {
 		return err
+	}
+	if absent {
+		if w.absentCancelled == nil {
+			w.absentCancelled = make(map[string]struct{})
+		}
+		w.absentCancelled[link.ClientOrderID] = struct{}{}
 	}
 	return w.releaseOrder(link)
 }
@@ -814,10 +833,10 @@ func (w *worker) releaseOrder(link domain.VenueOrder) error {
 }
 
 func (w *worker) log(level slog.Level, coid, message string, err error) {
-	w.r.logger.Log(context.WithoutCancel(w.r.ctx), level, message,
+	w.r.logger.Log(context.WithoutCancel(w.r.ctx), level, w.redactor.Replace(message),
 		"connection", w.connection.ExternalID,
-		"client_order_id", coid,
-		"error", err)
+		"client_order_id", w.redactor.Replace(coid),
+		"error", w.redactor.ErrorText(err))
 }
 
 // setUnavailable makes the worker refuse sends with err and records diag at
@@ -843,7 +862,7 @@ func (w *worker) reportStatus(ok bool, errMsg string) {
 		w.streamFailed, w.streamErr = false, ""
 		return
 	}
-	w.streamFailed, w.streamErr = true, errMsg
+	w.streamFailed, w.streamErr = true, w.redactor.Replace(errMsg)
 	w.recordLocked(health.Diagnostic{
 		Level:  health.DiagError,
 		Code:   health.CodeConnectionError,
@@ -869,5 +888,5 @@ func (w *worker) reportDiagnostic(diag health.Diagnostic) {
 // recordLocked records diag in the worker's diagnostics. The caller holds
 // Runtime.mu.
 func (w *worker) recordLocked(diag health.Diagnostic) {
-	w.diagnostics = health.Record(w.r.logger, w.diagnostics, diag, "connection", w.connection.ExternalID)
+	w.diagnostics = health.Record(w.r.logger, w.diagnostics, health.Redact(diag, w.redactor.Replace), "connection", w.connection.ExternalID)
 }

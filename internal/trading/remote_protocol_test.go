@@ -37,8 +37,12 @@ import (
 
 func TestRemoteSpotRuntimeProtocol(t *testing.T) {
 	for _, venue := range []string{"kraken", "bitget"} {
-		for _, outcome := range []string{"filled", "cancelled", "lost-ack", "refused", "reconnect"} {
+		for _, outcome := range []string{"filled", "cancelled", "lost-ack", "refused", "reconnect", "before-ack"} {
+			if venue == "bitget" && outcome == "before-ack" {
+				continue
+			}
 			t.Run(venue+"/"+outcome, func(t *testing.T) {
+				t.Parallel()
 				ctx := t.Context()
 				h := newVenueRuntime(t, ctx)
 				var mu sync.Mutex
@@ -47,6 +51,8 @@ func TestRemoteSpotRuntimeProtocol(t *testing.T) {
 				terminal := false
 				lagReads := 0
 				sockets := make(chan *websocket.Conn, 4)
+				var placementSocket *websocket.Conn
+				streamRead := make(chan struct{}, 10)
 				reply := func(w http.ResponseWriter, data any) {
 					var envelope any
 					if venue == "kraken" {
@@ -115,6 +121,11 @@ func TestRemoteSpotRuntimeProtocol(t *testing.T) {
 								w.WriteHeader(503)
 								return
 							}
+							if outcome == "before-ack" {
+								filled, terminal = "1", true
+								h.must(placementSocket.Write(ctx, websocket.MessageText, []byte(`{"channel":"executions","data":[{"order_id":"123","order_status":"filled","cum_qty":1}]}`)))
+								<-streamRead
+							}
 							reply(w, map[string]any{"txid": []string{"123"}})
 						case "/0/private/OpenOrders":
 							if r.Form.Get("cl_ord_id") != clientID {
@@ -125,7 +136,7 @@ func TestRemoteSpotRuntimeProtocol(t *testing.T) {
 							if r.Form.Get("cl_ord_id") != clientID || r.Form.Get("start") != "" || r.Form.Get("ofs") != "" {
 								t.Error("unexpected recovery filter")
 							}
-							reply(w, map[string]any{"closed": map[string]any{"123": map[string]any{"cl_ord_id": clientID}}})
+							reply(w, map[string]any{"count": 1, "closed": map[string]any{"123": map[string]any{"cl_ord_id": clientID}}})
 						case "/0/private/QueryOrders":
 							if clientID != "" && filled == "0" {
 								lagReads++
@@ -151,17 +162,21 @@ func TestRemoteSpotRuntimeProtocol(t *testing.T) {
 							}
 							rows := map[string]any{}
 							for _, id := range strings.Split(r.Form.Get("txid"), ",") {
-								at := 2
+								price := "9"
 								if id == "b" {
-									at = 1
+									price = "10"
 								}
-								rows[id] = map[string]any{"ordertxid": "123", "pair": "XXBTZUSD", "type": "buy", "time": at, "vol": "0.5", "price": "10", "ledgers": []string{id}}
+								rows[id] = map[string]any{"ordertxid": "123", "pair": "XXBTZUSD", "type": "buy", "time": 1, "vol": "0.5", "price": price, "ledgers": []string{id}}
 							}
 							reply(w, rows)
 						case "/0/private/QueryLedgers":
 							rows := map[string]any{}
 							for _, id := range strings.Split(r.Form.Get("id"), ",") {
-								rows[id] = map[string]any{"asset": "ZUSD", "fee": "0"}
+								fee := "0.01"
+								if id == "b" {
+									fee = "0.02"
+								}
+								rows[id] = map[string]any{"asset": "ZUSD", "fee": fee}
 							}
 							reply(w, rows)
 						default:
@@ -243,18 +258,14 @@ func TestRemoteSpotRuntimeProtocol(t *testing.T) {
 						}
 						wire = &bitgetSpot{c}
 					}
-					return newRemoteSpot(venue, "ws"+strings.TrimPrefix(srv.URL, "http")+"/stream", b.Connection, wire)
+					return newRemoteSpot(venue, "ws"+strings.TrimPrefix(srv.URL, "http")+"/stream", b.Connection, &observedSpotWire{spotWire: wire, read: streamRead})
 				}})
 				h.configureDesk(connection, "BTC", symbol, `{"timeInForce":"GTC"}`, map[string]string{"USD": "1000", "BTC": "10"})
 				h.startVenue(nil, h.unexpectedFee)
-				var socket *websocket.Conn
-				select {
-				case socket = <-sockets:
-				case <-time.After(5 * time.Second):
-					t.Fatal("stream not ready")
-				}
+				socket := <-sockets
 				h.mark("BTC", "10")
 				order := submitHeldOrder(t, ctx, h.service, h.realm, h.caller, domain.Order{Account: "desk", BaseAsset: "BTC", QuoteAsset: "USD", Side: domain.OrderSideBuy, AmountKind: domain.OrderAmountKindQuantity, AmountValue: "1", Price: "10"})
+				placementSocket = socket
 				_, err := h.runtime.Send(ctx, order.ExternalID, h.dest)
 				if outcome == "refused" {
 					if !errors.Is(err, fwtrading.ErrRejected) {
@@ -269,6 +280,14 @@ func TestRemoteSpotRuntimeProtocol(t *testing.T) {
 				} else {
 					h.must(err)
 				}
+				if outcome == "before-ack" && venue == "kraken" {
+					polltest.Until(func() bool {
+						d, e := h.realm.GetOrder(ctx, order.ExternalID)
+						h.must(e)
+						return d.Order.Status == domain.OrderStatusFilled
+					})
+					return
+				}
 				push := func(qty string, closed bool) {
 					mu.Lock()
 					id := clientID
@@ -282,7 +301,7 @@ func TestRemoteSpotRuntimeProtocol(t *testing.T) {
 								state = "canceled"
 							}
 						}
-						raw = fmt.Sprintf(`{"channel":"executions","data":[{"cl_ord_id":%q,"order_id":"123","order_status":%q,"cum_qty":%s}]}`, id, state, qty)
+						raw = fmt.Sprintf(`{"channel":"executions","data":[{"order_id":"123","order_status":%q,"cum_qty":%s}]}`, state, qty)
 					} else {
 						state := "partially_filled"
 						if closed {
@@ -322,11 +341,7 @@ func TestRemoteSpotRuntimeProtocol(t *testing.T) {
 				mu.Unlock()
 				if outcome == "reconnect" {
 					_ = socket.CloseNow()
-					select {
-					case socket = <-sockets:
-					case <-time.After(5 * time.Second):
-						t.Fatal("no reconnect")
-					}
+					socket = <-sockets
 				}
 				push(qty, true)
 				polltest.Until(func() bool {
@@ -340,10 +355,30 @@ func TestRemoteSpotRuntimeProtocol(t *testing.T) {
 				})
 				d, e := h.realm.GetOrder(ctx, order.ExternalID)
 				h.must(e)
+				seen := map[string]bool{}
 				for _, trade := range d.Trades {
-					if trade.Commission != nil {
+					if venue == "kraken" {
+						if seen[trade.VenueTradeID] {
+							t.Fatal("trade booked twice")
+						}
+						seen[trade.VenueTradeID] = true
+						price, fee := "9", "0.01"
+						if trade.VenueTradeID == "b" {
+							price, fee = "10", "0.02"
+						} else if trade.VenueTradeID != "a" {
+							t.Fatal("unknown trade booked")
+						}
+						assertDecimal(t, trade.Price, price)
+						if trade.Commission == nil || trade.Commission.Currency != "USD" {
+							t.Fatal("commission missing")
+						}
+						assertDecimal(t, trade.Commission.Amount, fee)
+					} else if trade.Commission != nil {
 						t.Fatal("zero commission was booked")
 					}
+				}
+				if venue == "kraken" && (!seen["b"] || (outcome != "cancelled" && !seen["a"])) {
+					t.Fatal("execution missing")
 				}
 			})
 		}
@@ -353,7 +388,20 @@ func TestRemoteSpotRuntimeProtocol(t *testing.T) {
 func TestKrakenLedgerCommissions(t *testing.T) {
 	for _, kind := range []string{"base", "quote", "other", "zero", "missing", "unknown", "mixed", "batch"} {
 		t.Run(kind, func(t *testing.T) {
+			ids := []string{"a", "b"}
+			if kind == "batch" {
+				ids = nil
+				for i := 0; i < 41; i++ {
+					ids = append(ids, fmt.Sprint(i))
+				}
+			}
+			ledgerCalls := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/0/private/QueryTrades" {
+					_ = json.NewEncoder(w).Encode(map[string]any{"error": []string{}, "result": map[string]any{"trade": map[string]any{"ordertxid": "order", "pair": "XBTUSD", "type": "buy", "time": 1, "vol": "1", "price": "2", "ledgers": ids}}})
+					return
+				}
+				ledgerCalls++
 				if r.URL.Path == "/0/public/Assets" {
 					_, _ = fmt.Fprint(w, `{"error":[],"result":{"KFEE":{"altname":"FEE"}}}`)
 					return
@@ -396,14 +444,9 @@ func TestKrakenLedgerCommissions(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			ids := []string{"a", "b"}
-			if kind == "batch" {
-				ids = nil
-				for i := 0; i < 41; i++ {
-					ids = append(ids, fmt.Sprint(i))
-				}
-			}
-			amount, asset, e := (&krakenSpot{client}).commission(t.Context(), ids, remotePair{base: "BTC", quote: "USD", baseCode: "XXBT", quoteCode: "ZUSD"})
+			order := krakenOrder{Trades: []string{"trade"}}
+			order.Description.Type = domain.OrderSideBuy
+			trades, e := (&krakenSpot{client}).trades(t.Context(), "order", order, remotePair{name: "XBTUSD", base: "BTC", quote: "USD", baseCode: "XXBT", quoteCode: "ZUSD"})
 			if kind == "missing" || kind == "unknown" || kind == "mixed" {
 				if e == nil {
 					t.Fatal("accepted invalid ledger")
@@ -412,6 +455,10 @@ func TestKrakenLedgerCommissions(t *testing.T) {
 			}
 			if e != nil {
 				t.Fatal(e)
+			}
+			amount, asset := trades[0].fee, trades[0].currency
+			if kind != "other" && ledgerCalls != (len(ids)+19)/20 {
+				t.Fatalf("ledger calls=%d", ledgerCalls)
 			}
 			wantAsset := "USD"
 			switch kind {
@@ -514,5 +561,338 @@ func TestBitgetRejectsDeductedFill(t *testing.T) {
 	order := bitgetOrder{OrderResponse: bitget.OrderResponse{OrderID: "123"}, Symbol: "BTCUSD", Side: domain.OrderSideBuy}
 	if _, err := (&bitgetSpot{c}).trades(t.Context(), order); err == nil {
 		t.Fatal("accepted BGB deduction")
+	}
+}
+
+func TestKrakenOrderLedgerBatching(t *testing.T) {
+	for _, count := range []int{20, 21, 41} {
+		t.Run(fmt.Sprint(count), func(t *testing.T) {
+			ledgerCalls, tradeCalls := 0, 0
+			order := krakenOrder{}
+			order.Description.Type = domain.OrderSideBuy
+			for i := 0; i < count; i++ {
+				order.Trades = append(order.Trades, fmt.Sprint(i))
+			}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if err := r.ParseForm(); err != nil {
+					t.Error(err)
+					return
+				}
+				rows := map[string]any{}
+				switch r.URL.Path {
+				case "/0/private/QueryTrades":
+					tradeCalls++
+					ids := strings.Split(r.Form.Get("txid"), ",")
+					if len(ids) > 20 || r.Form.Get("ledgers") != "true" {
+						t.Error("invalid trade query")
+					}
+					for _, id := range ids {
+						rows[id] = map[string]any{"ordertxid": "order", "pair": "XBTUSD", "type": "buy", "time": 1, "vol": "1", "price": "2", "ledgers": []string{id + "b", id + "q"}}
+					}
+				case "/0/private/QueryLedgers":
+					ledgerCalls++
+					ids := strings.Split(r.Form.Get("id"), ",")
+					if len(ids) > 20 {
+						t.Error("ledger batch exceeds limit")
+					}
+					for _, id := range ids {
+						asset, fee := "XXBT", "0"
+						if strings.HasSuffix(id, "q") {
+							asset, fee = "ZUSD", "0.01"
+						}
+						rows[id] = map[string]string{"asset": asset, "fee": fee}
+					}
+				default:
+					t.Error("unexpected request")
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": []string{}, "result": rows})
+			}))
+			defer srv.Close()
+			client, err := kraken.NewClient(srv.URL, `{"apiKey":"sample","apiSecret":"c2VjcmV0"}`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			trades, err := (&krakenSpot{client}).trades(t.Context(), "order", order, remotePair{name: "XBTUSD", base: "BTC", quote: "USD", baseCode: "XXBT", quoteCode: "ZUSD"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(trades) != count || tradeCalls != (count+19)/20 || ledgerCalls != (2*count+19)/20 {
+				t.Fatalf("fills=%d trade calls=%d ledger calls=%d", len(trades), tradeCalls, ledgerCalls)
+			}
+			for _, trade := range trades {
+				if trade.fee != "0.01" || trade.currency != "USD" {
+					t.Fatal("incorrect fee mapping")
+				}
+			}
+		})
+	}
+}
+
+func TestBitgetValidationRefusalsAndMarketForce(t *testing.T) {
+	for _, code := range []string{"45111", "45112", "45113", "45114", "45115", "40013", "40022", "40024", "40026", "40034", "40053", "40057", "40059", "40078", "40100", "40101", "43128", "45035", "45043", "45107", "40010", "45034", "40015"} {
+		t.Run(code, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body map[string]string
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+				}
+				if body["force"] != "gtc" || body["orderType"] != "market" {
+					t.Error("missing market order fields")
+				}
+				_ = json.NewEncoder(w).Encode(map[string]string{"code": code})
+			}))
+			defer srv.Close()
+			client, err := bitget.NewClient(srv.URL, `{"apiKey":"sample","apiSecret":"secret","passphrase":"phrase"}`, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = (&bitgetSpot{client}).place(t.Context(), fwtrading.Order{Symbol: "BTCUSDT", Side: domain.OrderSideSell, Quantity: "1"}, remotePair{}, "client", "")
+			if err == nil || errors.Is(err, fwtrading.ErrRejected) != (code != "40010" && code != "45034" && code != "40015" && code != "45107") {
+				t.Fatalf("wrong refusal classification: %v", err)
+			}
+		})
+	}
+}
+
+type observedSpotWire struct {
+	spotWire
+	read chan struct{}
+}
+
+func (w *observedSpotWire) updates(raw []byte, orders map[string]string) ([]spotUpdate, error) {
+	updates, err := w.spotWire.updates(raw, orders)
+	if len(updates) > 0 {
+		select {
+		case w.read <- struct{}{}:
+		default:
+		}
+	}
+	return updates, err
+}
+
+func TestRemoteSpotAbsentLookup(t *testing.T) {
+	for _, venue := range []string{"kraken", "bitget"} {
+		for _, answer := range []string{"absent", "empty", "partial", "ambiguous", "error", "found"} {
+			t.Run(venue+"/"+answer, func(t *testing.T) {
+				id, err := domain.NewExternalID()
+				if err != nil {
+					t.Fatal(err)
+				}
+				clientID, err := spotClientID(id.String())
+				if err != nil {
+					t.Fatal(err)
+				}
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if answer == "error" {
+						w.WriteHeader(503)
+						return
+					}
+					var result any
+					if venue == "kraken" {
+						switch r.URL.Path {
+						case "/0/private/OpenOrders":
+							result = map[string]any{"open": map[string]any{}}
+						case "/0/private/ClosedOrders":
+							result = map[string]any{"closed": map[string]any{}, "count": 0}
+							if answer == "partial" {
+								result = map[string]any{"closed": nil, "count": 1}
+							}
+							if answer == "ambiguous" {
+								result = map[string]any{"closed": map[string]any{"other": map[string]any{"cl_ord_id": "other"}}}
+							}
+							if answer == "found" {
+								result = map[string]any{"closed": map[string]any{"123": map[string]any{"cl_ord_id": clientID}}, "count": 1}
+							}
+						case "/0/private/QueryOrders":
+							result = map[string]any{"123": map[string]any{"cl_ord_id": clientID, "status": "open", "vol": "1", "vol_exec": "0", "descr": map[string]any{"pair": "BTCUSD", "type": "buy"}}}
+						}
+						if answer == "empty" {
+							result = map[string]any{}
+						}
+						_ = json.NewEncoder(w).Encode(map[string]any{"error": []string{}, "result": result})
+					} else {
+						code := "00000"
+						result = []any{}
+						if answer == "absent" {
+							code = "43001"
+						}
+						if answer == "partial" {
+							result = nil
+						}
+						if answer == "ambiguous" {
+							code = "45001"
+						}
+						if answer == "found" {
+							result = []any{map[string]any{"orderId": "123", "clientOid": clientID, "symbol": "BTCUSD", "side": "buy", "status": "live", "size": "1", "baseVolume": "0"}}
+						}
+						_ = json.NewEncoder(w).Encode(map[string]any{"code": code, "data": result})
+					}
+				}))
+				defer srv.Close()
+				var wire spotWire
+				if venue == "kraken" {
+					client, err := kraken.NewClient(srv.URL, `{"apiKey":"sample","apiSecret":"c2VjcmV0"}`)
+					if err != nil {
+						t.Fatal(err)
+					}
+					wire = &krakenSpot{client}
+				} else {
+					client, err := bitget.NewClient(srv.URL, `{"apiKey":"sample","apiSecret":"secret","passphrase":"pass"}`, false)
+					if err != nil {
+						t.Fatal(err)
+					}
+					wire = &bitgetSpot{client}
+				}
+				pair := remotePair{base: "BTC", quote: "USD", name: "BTCUSD", key: "BTCUSD"}
+				pairs := map[string]remotePair{"BTCUSD": pair}
+				c := &remoteSpot{wire: wire}
+				c.pairs.Store(&pairs)
+				for _, known := range []bool{false, true} {
+					ref := fwtrading.OrderRef{ClientOrderID: id.String(), Symbol: "BTCUSD", Side: domain.OrderSideBuy, CreatedAt: time.Now()}
+					if known {
+						ref.VenueOrderID = "123"
+					}
+					_, found, err := c.Lookup(t.Context(), ref)
+					absent := !known && (answer == "absent" || (venue == "bitget" && answer == "empty"))
+					wantFound := answer == "found" || (known && venue == "kraken" && answer != "error" && answer != "empty")
+					if absent {
+						if found || err != nil {
+							t.Fatalf("absence: %v %v", found, err)
+						}
+					} else if wantFound {
+						if !found || err != nil {
+							t.Fatalf("found: %v %v", found, err)
+						}
+					} else if err == nil {
+						t.Fatal("ambiguous lookup accepted")
+					}
+				}
+				if answer == "absent" || (venue == "bitget" && answer == "empty") {
+					ref := fwtrading.OrderRef{ClientOrderID: id.String(), Symbol: "BTCUSD", Side: domain.OrderSideBuy, CreatedAt: time.Now()}
+					c.ReleaseOrder(ref.ClientOrderID)
+					c.progress = map[string]spotUpdate{ref.ClientOrderID: {quantity: "0.5"}}
+					if _, _, err := c.Lookup(t.Context(), ref); err == nil {
+						t.Fatal("absence overrode stream progress")
+					}
+					c.ReleaseOrder(ref.ClientOrderID)
+					answer = "found"
+					if _, found, err := c.Lookup(t.Context(), ref); !found || err != nil {
+						t.Fatalf("late order: found=%v err=%v", found, err)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestBitgetClientIDAbsenceWindow(t *testing.T) {
+	for _, code := range []string{"00000", "43001"} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": code, "data": []any{}})
+		}))
+		client, err := bitget.NewClient(srv.URL, `{"apiKey":"sample","apiSecret":"secret","passphrase":"pass"}`, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			name   string
+			at     time.Time
+			absent bool
+		}{
+			{"zero", time.Time{}, false}, {"young", time.Now().Add(-time.Minute), true},
+			{"safe", time.Now().Add(-110 * time.Minute), true},
+			{"margin", time.Now().Add(-116 * time.Minute), false},
+			{"expired", time.Now().Add(-121 * time.Minute), false},
+			{"day-old", time.Now().Add(-24 * time.Hour), false},
+		} {
+			t.Run(code+"/"+tc.name, func(t *testing.T) {
+				_, err := (&bitgetSpot{client}).history(t.Context(), fwtrading.OrderRef{CreatedAt: tc.at}, remotePair{}, "client")
+				if tc.absent {
+					if !errors.Is(err, errSpotOrderAbsent) {
+						t.Fatalf("err=%v", err)
+					}
+				} else if err == nil || !strings.Contains(err.Error(), "no longer answers") {
+					t.Fatalf("err=%v", err)
+				}
+			})
+		}
+		srv.Close()
+	}
+}
+
+func TestKrakenResolveMatchesBeforeAbsence(t *testing.T) {
+	for _, source := range []string{"open", "closed"} {
+		for _, count := range []any{nil, 999} {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				key := "open"
+				if strings.HasSuffix(r.URL.Path, "ClosedOrders") {
+					key = "closed"
+				}
+				rows := map[string]any{}
+				if key == source {
+					rows["foreign"] = map[string]any{"cl_ord_id": "other"}
+					rows["match"] = map[string]any{"cl_ord_id": "client"}
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": []string{}, "result": map[string]any{key: rows, "count": count}})
+			}))
+			client, err := kraken.NewClient(srv.URL, `{"apiKey":"sample","apiSecret":"c2VjcmV0"}`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id, err := (&krakenSpot{client}).resolve(t.Context(), "client", time.Time{})
+			if err != nil || id != "match" {
+				t.Fatalf("source=%s id=%s err=%v", source, id, err)
+			}
+			srv.Close()
+		}
+	}
+}
+
+func TestKrakenResolveContradictoryCount(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := "open"
+		if strings.HasSuffix(r.URL.Path, "ClosedOrders") {
+			key = "closed"
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": []string{}, "result": map[string]any{key: map[string]any{}, "count": 1}})
+	}))
+	defer srv.Close()
+	client, err := kraken.NewClient(srv.URL, `{"apiKey":"sample","apiSecret":"c2VjcmV0"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (&krakenSpot{client}).resolve(t.Context(), "client", time.Time{}); err == nil || errors.Is(err, errSpotOrderAbsent) {
+		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestBitgetLookupRememberedIDAfterClientWindow(t *testing.T) {
+	id, err := domain.NewExternalID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientID, err := spotClientID(id.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("orderId") != "123" || r.URL.Query().Get("clientOid") != "" {
+			t.Errorf("query=%s", r.URL.RawQuery)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": "00000", "data": []any{map[string]any{"clientOid": clientID, "orderId": "123", "symbol": "BTCUSD", "side": "buy", "status": "live", "size": "1", "baseVolume": "0"}}})
+	}))
+	defer srv.Close()
+	client, err := bitget.NewClient(srv.URL, `{"apiKey":"sample","apiSecret":"secret","passphrase":"pass"}`, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &remoteSpot{wire: &bitgetSpot{client}}
+	pairs := map[string]remotePair{"BTCUSD": {base: "BTC", quote: "USD"}}
+	c.pairs.Store(&pairs)
+	if err := c.rememberOrder(id.String(), "123"); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := c.Lookup(t.Context(), fwtrading.OrderRef{ClientOrderID: id.String(), Symbol: "BTCUSD", Side: domain.OrderSideBuy, CreatedAt: time.Now().Add(-3 * time.Hour)}); err != nil || !found {
+		t.Fatalf("found=%v err=%v", found, err)
 	}
 }
