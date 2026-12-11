@@ -160,6 +160,7 @@ const useTradingMock = vi.mocked(useTrading);
 const deleteAccountMock = vi.fn();
 const deleteGroupMock = vi.fn();
 const grantTradingAccessMock = vi.fn();
+const blockGroupMock = vi.fn();
 const revokeTradingAccessMock = vi.fn();
 const fetchAccountStateMock = vi.fn();
 const tradingSnapshot: TradingSnapshot = {
@@ -346,6 +347,7 @@ function renderAccounts(
         grantTradingAccess: grantTradingAccessMock,
         revokeTradingAccess: revokeTradingAccessMock,
         fetchAccountState: fetchAccountStateMock,
+        blockGroup: blockGroupMock,
         ...options.api,
       },
     },
@@ -3115,6 +3117,32 @@ describe("Accounts business CSV", () => {
 
   it("warns that the group block outlives an account unblock", async () => {
     const user = userEvent.setup();
+  it("says what a group block leaves at the venue", async () => {
+    const user = userEvent.setup();
+    blockGroupMock.mockResolvedValue({
+      ...groups[1],
+      blocked: true,
+      blockReason: "Desk halt",
+    });
+    renderAccounts("/accounts?tab=groups");
+
+    await user.click(screen.getByRole("button", { name: "Block" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Block group equity-desks",
+    });
+    expect(
+      within(dialog).getByText(
+        "Blocking halts new orders for all accounts in this group, including " +
+          "orders that close a position. Orders already sent stay at the " +
+          "venue and can still fill: cancel them there. A reason is required " +
+          "and is recorded in the audit log.",
+      ),
+    ).toBeVisible();
+    await user.type(within(dialog).getByLabelText("Reason"), "Desk halt");
+    await user.click(within(dialog).getByRole("button", { name: "Block" }));
+    expect(blockGroupMock).toHaveBeenCalledWith("equity-desks", "Desk halt");
+  });
+
     useAccountsMock.mockReturnValue(
       readyPage([
         {

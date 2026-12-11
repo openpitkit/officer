@@ -564,8 +564,9 @@ Before giving a bot access, try two controls on a paper account.
 [Limit orders to one per minute](https://www.youtube.com/shorts/6E_YQlsxV3Q)
 and repeat a buy to see which request reaches the broker. Then
 [block the account](https://www.youtube.com/shorts/Vp_p7Exm4kI)
-and preview another buy. The block stops new orders and leaves your shares
-in place. Orders already at the broker can still fill.
+and preview another buy. The block refuses new orders, a sale of your shares
+included, and leaves the shares in place. Orders already at the broker stay
+there and can still fill: cancel them at the broker.
 
 Approval signing is off on a fresh Officer. The first-run setup offers to turn
 it on. To turn it on later:

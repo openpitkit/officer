@@ -94,6 +94,13 @@ checks every active balance of the resulting state, then rebuilds the engine.
 Under tighten-only rights it is refused if any rate limit was stored before. See
 [Backups](docs/api.md#backups).
 
+## Block texts
+
+The texts about a block now say what it leaves in place: orders already sent
+stay at the venue, can still fill and must be cancelled there. A blocked account
+refuses every new order, including one that closes a position. Nothing about the
+block itself has changed.
+
 ## Custom hosts and web clients
 
 - Panel library: `PositionLimit` and `PolicyPositionValues` gain `maxShort`,

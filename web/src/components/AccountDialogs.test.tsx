@@ -15,7 +15,7 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState, type ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -106,9 +106,17 @@ describe("BlockAccountDialog", () => {
       />,
     );
 
+    const dialog = screen.getByRole("dialog", {
+      name: "Block account desk-alpha",
+    });
     expect(
-      screen.getByRole("dialog", { name: "Block account desk-alpha" }),
-    ).toBeInTheDocument();
+      within(dialog).getByText(
+        "Blocking halts new orders for this account, including orders that " +
+          "close a position. Orders already sent stay at the venue and can " +
+          "still fill: cancel them there. A reason is required and is " +
+          "recorded in the audit log.",
+      ),
+    ).toBeVisible();
     const submit = screen.getByRole("button", { name: "Block" });
     expect(submit).toBeDisabled();
     const reason = screen.getByLabelText("Reason");

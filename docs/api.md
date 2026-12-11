@@ -613,8 +613,10 @@ These tools map to the following REST operations:
   cause, such as `pnl_kill_switch_triggered`: that answers `409 conflict` until
   the account is unblocked.
   It immediately blocks an existing account, accepts an optional `reason` and
-  returns the stored account. Open orders remain active. Only an operator can
-  unblock the account. Read its status with `get_account_state`.
+  returns the stored account. The block refuses every new order, including one
+  that reduces a position. Orders already sent stay at the venue and can still
+  fill: cancel them there. Only an operator can unblock the account. Read its
+  status with `get_account_state`.
 - `set_account_currency`: `PUT /accounts/{code}/currency`;
 - `set_account_status`: `PUT /accounts/{code}/status`;
 - `get_account_pnl_reset_schedule`: `GET /account-pnl-reset-schedule`;

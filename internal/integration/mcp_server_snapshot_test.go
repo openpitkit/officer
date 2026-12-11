@@ -314,7 +314,7 @@ func TestServerToolSnapshot(t *testing.T) {
 		},
 		{
 			name:        "arm_killswitch",
-			description: "Block an existing account immediately, with an optional reason. An account with its own block is unchanged, including its reason and source. An account blocked only by its group receives its own block and an audit row, which remain after the group is unblocked. This does not cancel open orders. Only an operator can unblock the account. Protected and disabled by default.",
+			description: "Block an existing account immediately, with an optional reason. An account with its own block is unchanged, including its reason and source. An account blocked only by its group receives its own block and an audit row, which remain after the group is unblocked. The block refuses every new order, including one that reduces a position. It does not cancel orders already sent: they stay at the venue, can still fill and must be cancelled there. Only an operator can unblock the account. Protected and disabled by default.",
 		},
 		{
 			name: "set_account_currency",

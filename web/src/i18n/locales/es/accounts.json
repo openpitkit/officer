@@ -295,7 +295,7 @@
   "blockAccount": {
     "applied": "Bloqueo aplicado a la cuenta {{account}}.",
     "titlePrefix": "Bloquear la cuenta",
-    "description": "El bloqueo detiene las órdenes nuevas de esta cuenta. El motivo es obligatorio y queda registrado en el registro de auditoría.",
+    "description": "El bloqueo detiene las órdenes nuevas de esta cuenta, incluidas las que cierran una posición. Las órdenes ya enviadas permanecen en la plataforma y aún pueden ejecutarse: cancélelas allí. El motivo es obligatorio y queda registrado en el registro de auditoría.",
     "reasonLabel": "Motivo",
     "reasonPlaceholder": "Por qué se bloquea la cuenta.",
     "cancel": "Cancelar",
@@ -311,7 +311,7 @@
   },
   "blockGroup": {
     "titlePrefix": "Bloquear el grupo",
-    "description": "El bloqueo detiene las órdenes nuevas de todas las cuentas de este grupo. El motivo es obligatorio y queda registrado en el registro de auditoría.",
+    "description": "El bloqueo detiene las órdenes nuevas de todas las cuentas de este grupo, incluidas las que cierran una posición. Las órdenes ya enviadas permanecen en la plataforma y aún pueden ejecutarse: cancélelas allí. El motivo es obligatorio y queda registrado en el registro de auditoría.",
     "reasonLabel": "Motivo",
     "reasonPlaceholder": "Por qué se bloquea el grupo.",
     "cancel": "Cancelar",

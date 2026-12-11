@@ -68,7 +68,7 @@ const (
 		"account's venue-fee adjustments, so fees it received may be booked " +
 		"again to the connection's current fee account on the next restart. " +
 		"Mutates Officer control-plane config; protected and disabled by default."
-	armKillswitchToolDescription      = "Block an existing account immediately, with an optional reason. An account with its own block is unchanged, including its reason and source. An account blocked only by its group receives its own block and an audit row, which remain after the group is unblocked. This does not cancel open orders. Only an operator can unblock the account. Protected and disabled by default."
+	armKillswitchToolDescription      = "Block an existing account immediately, with an optional reason. An account with its own block is unchanged, including its reason and source. An account blocked only by its group receives its own block and an audit row, which remain after the group is unblocked. The block refuses every new order, including one that reduces a position. It does not cancel orders already sent: they stay at the venue, can still fill and must be cancelled there. Only an operator can unblock the account. Protected and disabled by default."
 	setAccountCurrencyToolDescription = "Set or clear an account's own " +
 		"realized P&L currency; an empty currency clears it, so the account " +
 		"inherits its group's, then the default group's, and tracks no realized " +

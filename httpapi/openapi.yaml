@@ -1221,6 +1221,10 @@ paths:
     post:
       operationId: blockAccount
       summary: Block an account
+      description: >-
+        Refuses every new order of the account, including one that reduces a
+        position. Orders already sent stay at the venue and can still fill:
+        cancel them there.
       tags: [accounts]
       parameters:
         - $ref: "#/components/parameters/MissingAccount"
@@ -2244,6 +2248,10 @@ paths:
     post:
       operationId: blockGroup
       summary: Block all accounts in a group
+      description: >-
+        Refuses every new order of the group's accounts, including one that
+        reduces a position. Orders already sent stay at the venue and can still
+        fill: cancel them there.
       tags: [groups]
       requestBody:
         required: true

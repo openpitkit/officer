@@ -295,7 +295,7 @@
   "blockAccount": {
     "applied": "Block applied to account {{account}}.",
     "titlePrefix": "Block account",
-    "description": "Blocking halts new orders for this account. A reason is required and is recorded in the audit log.",
+    "description": "Blocking halts new orders for this account, including orders that close a position. Orders already sent stay at the venue and can still fill: cancel them there. A reason is required and is recorded in the audit log.",
     "reasonLabel": "Reason",
     "reasonPlaceholder": "Why the account is blocked.",
     "cancel": "Cancel",
@@ -311,7 +311,7 @@
   },
   "blockGroup": {
     "titlePrefix": "Block group",
-    "description": "Blocking halts new orders for all accounts in this group. A reason is required and is recorded in the audit log.",
+    "description": "Blocking halts new orders for all accounts in this group, including orders that close a position. Orders already sent stay at the venue and can still fill: cancel them there. A reason is required and is recorded in the audit log.",
     "reasonLabel": "Reason",
     "reasonPlaceholder": "Why the group is blocked.",
     "cancel": "Cancel",
