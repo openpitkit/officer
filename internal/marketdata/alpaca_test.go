@@ -190,6 +190,8 @@ func TestParseAlpacaQuoteUpdatesKeepLastPricesAcrossFrames(t *testing.T) {
 
 func TestAlpacaConnector_ReconnectsAndResubscribes(t *testing.T) {
 	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 
 	subs := mustNormalizeAlpacaSubscriptions(t, []fwmarketdata.Subscription{
 		{External: "AAPL", Base: testMarketDataAssetID("AAPL"), Quote: testMarketDataAssetID("USD")},
@@ -217,6 +219,10 @@ func TestAlpacaConnector_ReconnectsAndResubscribes(t *testing.T) {
 	connector.dial = func(context.Context, string) (alpacaConn, error) {
 		mu.Lock()
 		defer mu.Unlock()
+		if dials == 2 {
+			cancel()
+			return nil, ctx.Err()
+		}
 		dials++
 		if dials == 1 {
 			return first, nil
@@ -227,8 +233,6 @@ func TestAlpacaConnector_ReconnectsAndResubscribes(t *testing.T) {
 	connector.reconnectMin = time.Millisecond
 	connector.reconnectMax = time.Millisecond
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	ch := make(chan fwmarketdata.QuoteUpdate)
 	done := make(chan struct{})
 	go func() {
@@ -316,6 +320,8 @@ func TestAlpacaConnector_ReportsErrorFrame(t *testing.T) {
 
 func TestAlpacaConnector_ResetsBackoffAfterRead(t *testing.T) {
 	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 
 	subs := mustNormalizeAlpacaSubscriptions(t, []fwmarketdata.Subscription{
 		{External: "AAPL", Base: testMarketDataAssetID("AAPL"), Quote: testMarketDataAssetID("USD")},
@@ -353,6 +359,10 @@ func TestAlpacaConnector_ResetsBackoffAfterRead(t *testing.T) {
 	connector.dial = func(context.Context, string) (alpacaConn, error) {
 		mu.Lock()
 		defer mu.Unlock()
+		if dials == len(conns) {
+			cancel()
+			return nil, ctx.Err()
+		}
 		conn := conns[dials]
 		dials++
 		return conn, nil
@@ -368,7 +378,7 @@ func TestAlpacaConnector_ResetsBackoffAfterRead(t *testing.T) {
 
 	ch := make(chan fwmarketdata.QuoteUpdate)
 	go func() {
-		connector.run(context.Background(), subs, ch)
+		connector.run(ctx, subs, ch)
 		close(ch)
 	}()
 
@@ -379,8 +389,8 @@ func TestAlpacaConnector_ResetsBackoffAfterRead(t *testing.T) {
 	if len(got) != 3 {
 		t.Fatalf("len(got) = %d, want 3", len(got))
 	}
-	if len(delays) != 2 {
-		t.Fatalf("delays = %v, want two reconnect sleeps", delays)
+	if len(delays) != 3 {
+		t.Fatalf("delays = %v, want three reconnect sleeps", delays)
 	}
 	for i, delay := range delays {
 		if delay != time.Millisecond {

@@ -20,7 +20,6 @@ package marketdata
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -270,22 +269,10 @@ func (c *bybitConnector) run(
 		c.reportStatus(false, "bybit: no valid symbols")
 		return
 	}
-	attempt := 0
-	for {
-		delivered, err := c.stream(ctx, subs, out)
-		if err == nil || errors.Is(err, context.Canceled) {
-			return
-		}
-		if delivered {
-			attempt = 0
-		}
-
-		c.reportStatus(false, "stream error: "+err.Error())
-		attempt++
-		if err := c.sleep(ctx, backoff.Delay(attempt, c.reconnectMin, c.reconnectMax)); err != nil {
-			return
-		}
-	}
+	backoff.RunStream(ctx, c.reconnectMin, c.reconnectMax, c.sleep,
+		func() (bool, error) { return c.stream(ctx, subs, out) },
+		func(err error) { c.reportStatus(false, "stream error: "+err.Error()) },
+	)
 }
 
 func (c *bybitConnector) validateSymbols(

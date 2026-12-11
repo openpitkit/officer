@@ -20,7 +20,6 @@ package marketdata
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -256,22 +255,10 @@ func (c *krakenConnector) run(
 		return
 	}
 
-	attempt := 0
-	for {
-		received, err := c.stream(ctx, subs, out)
-		if err == nil || errors.Is(err, context.Canceled) {
-			return
-		}
-
-		c.reportStatus(false, "stream error: "+err.Error())
-		if received {
-			attempt = 0
-		}
-		attempt++
-		if err := c.sleep(ctx, backoff.Delay(attempt, c.reconnectMin, c.reconnectMax)); err != nil {
-			return
-		}
-	}
+	backoff.RunStream(ctx, c.reconnectMin, c.reconnectMax, c.sleep,
+		func() (bool, error) { return c.stream(ctx, subs, out) },
+		func(err error) { c.reportStatus(false, "stream error: "+err.Error()) },
+	)
 }
 
 func (c *krakenConnector) validateSymbols(

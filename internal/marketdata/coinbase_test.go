@@ -163,6 +163,8 @@ func TestParseCoinbaseQuoteUpdateRejectsInvalidFrames(t *testing.T) {
 
 func TestCoinbaseConnector_ReconnectsAndResubscribes(t *testing.T) {
 	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 
 	subs := mustNormalizeCoinbaseSubscriptions(t, []fwmarketdata.Subscription{
 		{External: "BTC-USD", Base: testMarketDataAssetID("BTC"), Quote: testMarketDataAssetID("USD")},
@@ -189,6 +191,10 @@ func TestCoinbaseConnector_ReconnectsAndResubscribes(t *testing.T) {
 		dial: func(_ context.Context, url string) (coinbaseConn, error) {
 			mu.Lock()
 			defer mu.Unlock()
+			if dials == 2 {
+				cancel()
+				return nil, ctx.Err()
+			}
 			dials++
 			urls = append(urls, url)
 			if dials == 1 {
@@ -201,8 +207,6 @@ func TestCoinbaseConnector_ReconnectsAndResubscribes(t *testing.T) {
 		reconnectMax: 2 * time.Millisecond,
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	ch := make(chan fwmarketdata.QuoteUpdate)
 	done := make(chan struct{})
 	go func() {
@@ -314,6 +318,8 @@ func TestCoinbaseDiagnoseUnknownSymbol(t *testing.T) {
 
 func TestCoinbaseConnector_ResetsBackoffAfterRead(t *testing.T) {
 	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 
 	subs := mustNormalizeCoinbaseSubscriptions(t, []fwmarketdata.Subscription{
 		{External: "BTC-USD", Base: testMarketDataAssetID("BTC"), Quote: testMarketDataAssetID("USD")},
@@ -348,6 +354,10 @@ func TestCoinbaseConnector_ResetsBackoffAfterRead(t *testing.T) {
 		dial: func(context.Context, string) (coinbaseConn, error) {
 			mu.Lock()
 			defer mu.Unlock()
+			if dials == len(conns) {
+				cancel()
+				return nil, ctx.Err()
+			}
 			conn := conns[dials]
 			dials++
 			return conn, nil
@@ -364,7 +374,7 @@ func TestCoinbaseConnector_ResetsBackoffAfterRead(t *testing.T) {
 
 	ch := make(chan fwmarketdata.QuoteUpdate)
 	go func() {
-		connector.run(context.Background(), subs, ch)
+		connector.run(ctx, subs, ch)
 		close(ch)
 	}()
 
@@ -375,8 +385,8 @@ func TestCoinbaseConnector_ResetsBackoffAfterRead(t *testing.T) {
 	if len(got) != 3 {
 		t.Fatalf("len(got) = %d, want 3", len(got))
 	}
-	if len(delays) != 2 {
-		t.Fatalf("delays = %v, want two reconnect sleeps", delays)
+	if len(delays) != 3 {
+		t.Fatalf("delays = %v, want three reconnect sleeps", delays)
 	}
 	for i, delay := range delays {
 		if delay != time.Millisecond {

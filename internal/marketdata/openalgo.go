@@ -172,21 +172,10 @@ func (c *openAlgoConnector) Close() {
 }
 
 func (c *openAlgoConnector) run(ctx context.Context, instruments []openalgo.Instrument, subs map[openalgo.Instrument][]fwmarketdata.Subscription, out chan<- fwmarketdata.QuoteUpdate) {
-	attempt := 0
-	for ctx.Err() == nil {
-		delivered, err := c.stream(ctx, instruments, subs, out)
-		if err == nil || ctx.Err() != nil {
-			return
-		}
-		if delivered {
-			attempt = 0
-		}
-		c.reportStatus(false, "stream error: "+err.Error())
-		attempt++
-		if c.sleep(ctx, backoff.Delay(attempt, openAlgoReconnectMin, openAlgoReconnectMax)) != nil {
-			return
-		}
-	}
+	backoff.RunStream(ctx, openAlgoReconnectMin, openAlgoReconnectMax, c.sleep,
+		func() (bool, error) { return c.stream(ctx, instruments, subs, out) },
+		func(err error) { c.reportStatus(false, "stream error: "+err.Error()) },
+	)
 }
 
 func (c *openAlgoConnector) stream(ctx context.Context, instruments []openalgo.Instrument, subs map[openalgo.Instrument][]fwmarketdata.Subscription, out chan<- fwmarketdata.QuoteUpdate) (delivered bool, err error) {

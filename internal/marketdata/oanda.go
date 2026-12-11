@@ -237,21 +237,10 @@ func (c *oandaConnector) Subscribe(
 func (c *oandaConnector) run(
 	ctx context.Context, subs []oandaSubscription, out chan<- fwmarketdata.QuoteUpdate,
 ) {
-	attempt := 0
-	for {
-		delivered, err := c.streamQuotes(ctx, subs, out)
-		if err == nil || errors.Is(err, context.Canceled) {
-			return
-		}
-		if delivered {
-			attempt = 0
-		}
-		c.reportStatus(false, "stream error: "+err.Error())
-		attempt++
-		if err := c.sleep(ctx, backoff.Delay(attempt, c.reconnectMin, c.reconnectMax)); err != nil {
-			return
-		}
-	}
+	backoff.RunStream(ctx, c.reconnectMin, c.reconnectMax, c.sleep,
+		func() (bool, error) { return c.streamQuotes(ctx, subs, out) },
+		func(err error) { c.reportStatus(false, "stream error: "+err.Error()) },
+	)
 }
 
 // streamQuotes reads the pricing stream until error/EOF. The bool reports

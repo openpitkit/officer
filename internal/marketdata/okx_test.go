@@ -301,6 +301,8 @@ func TestOKXDiagnoseUnknownSymbol(t *testing.T) {
 
 func TestOKXConnector_ResetsBackoffAfterRead(t *testing.T) {
 	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 
 	subs := mustNormalizeOKXSubscriptions(t, []fwmarketdata.Subscription{
 		{External: "BTC-USDT", Base: testMarketDataAssetID("BTC"), Quote: testMarketDataAssetID("USDT")},
@@ -338,6 +340,10 @@ func TestOKXConnector_ResetsBackoffAfterRead(t *testing.T) {
 		dial: func(context.Context, string) (okxConn, error) {
 			mu.Lock()
 			defer mu.Unlock()
+			if dials == len(conns) {
+				cancel()
+				return nil, ctx.Err()
+			}
 			conn := conns[dials]
 			dials++
 			return conn, nil
@@ -354,7 +360,7 @@ func TestOKXConnector_ResetsBackoffAfterRead(t *testing.T) {
 
 	ch := make(chan fwmarketdata.QuoteUpdate)
 	go func() {
-		connector.run(context.Background(), subs, ch)
+		connector.run(ctx, subs, ch)
 		close(ch)
 	}()
 
@@ -365,8 +371,8 @@ func TestOKXConnector_ResetsBackoffAfterRead(t *testing.T) {
 	if len(got) != 3 {
 		t.Fatalf("len(got) = %d, want 3", len(got))
 	}
-	if len(delays) != 2 {
-		t.Fatalf("delays = %v, want two reconnect sleeps", delays)
+	if len(delays) != 3 {
+		t.Fatalf("delays = %v, want three reconnect sleeps", delays)
 	}
 	for i, delay := range delays {
 		if delay != time.Millisecond {

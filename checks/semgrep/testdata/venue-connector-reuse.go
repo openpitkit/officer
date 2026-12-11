@@ -38,7 +38,7 @@ import (
 
 func reconnect() {
 	for attempt := 0; ; attempt++ {
-		// ruleid: shared-venue-stream-lifecycle
+		// ruleid: shared-venue-stream-lifecycle, shared-feed-stream-lifecycle
 		time.Sleep(backoff.Delay(attempt, time.Second, time.Minute))
 	}
 }

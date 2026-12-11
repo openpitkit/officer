@@ -381,6 +381,8 @@ func TestOANDAConnector_ReconnectsWithBackoff(t *testing.T) {
 
 func TestOANDAConnector_RetriesStreamOpenError(t *testing.T) {
 	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 
 	subs := mustNormalizeOANDASubscriptions(t, []fwmarketdata.Subscription{
 		{External: "EUR_USD", Base: testMarketDataAssetID("EUR"), Quote: testMarketDataAssetID("USD")},
@@ -394,7 +396,8 @@ func TestOANDAConnector_RetriesStreamOpenError(t *testing.T) {
 			if attempts == 1 {
 				return nil, wantErr
 			}
-			return nil, context.Canceled
+			cancel()
+			return nil, ctx.Err()
 		},
 		sleep:        func(context.Context, time.Duration) error { return nil },
 		reconnectMin: time.Millisecond,
@@ -407,7 +410,7 @@ func TestOANDAConnector_RetriesStreamOpenError(t *testing.T) {
 	}
 
 	ch := make(chan fwmarketdata.QuoteUpdate)
-	connector.run(context.Background(), subs, ch)
+	connector.run(ctx, subs, ch)
 	if attempts != 2 {
 		t.Fatalf("attempts = %d, want 2", attempts)
 	}
@@ -458,6 +461,8 @@ func TestOANDAConnector_IdleTimeoutClosesStream(t *testing.T) {
 
 func TestOANDAConnector_ResetsBackoffAfterRead(t *testing.T) {
 	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 
 	subs := mustNormalizeOANDASubscriptions(t, []fwmarketdata.Subscription{
 		{External: "EUR_USD", Base: testMarketDataAssetID("EUR"), Quote: testMarketDataAssetID("USD")},
@@ -485,7 +490,8 @@ func TestOANDAConnector_ResetsBackoffAfterRead(t *testing.T) {
 			case 2:
 				return second, nil
 			default:
-				return nil, context.Canceled
+				cancel()
+				return nil, ctx.Err()
 			}
 		},
 		sleep: func(_ context.Context, delay time.Duration) error {
@@ -505,7 +511,7 @@ func TestOANDAConnector_ResetsBackoffAfterRead(t *testing.T) {
 
 	ch := make(chan fwmarketdata.QuoteUpdate)
 	go func() {
-		connector.run(context.Background(), subs, ch)
+		connector.run(ctx, subs, ch)
 		close(ch)
 	}()
 

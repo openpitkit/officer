@@ -49,6 +49,19 @@ rules:
         - "**/*_test.go"
         - "/checks/semgrep/testdata/**"
 
+  - id: shared-feed-stream-lifecycle
+    message: Use backoff.RunStream so a cancelled feed cannot start another attempt.
+    severity: ERROR
+    languages: [go]
+    pattern: backoff.Delay(...)
+    paths:
+      include:
+        - "/internal/marketdata/**"
+        - "/framework/marketdata/**"
+      exclude:
+        - "**/*_test.go"
+        - "/checks/semgrep/testdata/**"
+
   - id: shared-venue-stream-lifecycle
     message: Run the stream through streamLifecycle in stream_lifecycle.go for reconnects.
     severity: ERROR
