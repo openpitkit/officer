@@ -95,6 +95,13 @@ just check                # format checks, linters, Semgrep, tests, frontend bun
 
 [开发说明](docs/development.md)还介绍了如何用可导入的包组装自己的 Officer、如何使用本地检出的 Pit 源码进行构建，以及有哪些调试版本。
 
+## 社区
+
+欢迎在[讨论区](https://github.com/openpitkit/officer/discussions)提问，
+或在 [Issues](https://github.com/openpitkit/officer/issues) 报告错误。
+请[私下报告安全漏洞](SECURITY.md)。参与前请先阅读
+[贡献与评审指南](CONTRIBUTING.md)和[行为准则](CODE_OF_CONDUCT.md)。
+
 ## 许可证
 
 Apache 许可证 2.0。请参阅 [LICENSE](LICENSE)。

@@ -119,6 +119,14 @@ Composing your own Officer from the importable packages, building against a
 local Pit checkout, and the debug variants are covered in
 the [development notes](docs/development.md).
 
+## Community
+
+Ask questions in [Discussions](https://github.com/openpitkit/officer/discussions)
+or [report a bug](https://github.com/openpitkit/officer/issues).
+[Report vulnerabilities privately](SECURITY.md). See the
+[contribution and review guide](CONTRIBUTING.md) and
+[code of conduct](CODE_OF_CONDUCT.md) before participating.
+
 ## License
 
 Apache License 2.0. See [LICENSE](LICENSE).

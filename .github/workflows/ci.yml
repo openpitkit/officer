@@ -32,6 +32,37 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  sign-off:
+    name: Developer Certificate of Origin
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check each contribution
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          commits=$(git rev-list --no-merges "$BASE..$HEAD_SHA")
+          status=0
+          for sha in $commits; do
+            author=$(git show -s --format='%an <%ae>' "$sha")
+            if [ "$author" = 'dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>' ]; then
+              continue
+            fi
+            trailers=$(git show -s --format='%(trailers:key=Signed-off-by,valueonly)' "$sha")
+            if ! grep -Fxq -- "$author" <<< "$trailers"; then
+              echo "::error::Missing author sign-off in $sha. See CONTRIBUTING.md."
+              status=1
+            fi
+          done
+          exit "$status"
+
   go:
     name: Go (build / vet / test, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
