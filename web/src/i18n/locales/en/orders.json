@@ -181,6 +181,7 @@
       "limitPriceDropCopyPlaceholder": "required",
       "limitPriceDropCopyHint": "Market orders cannot be submitted as drop-copy.",
       "limitPriceImmediate": "Limit price (required to settle)",
+      "limitPriceBitgetHint": "Enter a limit price. Bitget sizes market buys in quote currency.",
       "limitPriceImmediateHint": "Market orders cannot be settled on submit. Use Submit and wait instead.",
       "submitMode": "Submit mode",
       "submitModeImmediate": "Submit and settle",

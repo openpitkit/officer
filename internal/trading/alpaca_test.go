@@ -65,13 +65,13 @@ func TestProvidersAndEndpoints(t *testing.T) {
 	want := []string{
 		domain.TradingProviderAlpaca, domain.TradingProviderBinance, domain.TradingProviderCoinbase,
 		domain.TradingProviderIB, domain.TradingProviderEtoro, domain.TradingProviderBybit,
-		domain.TradingProviderOKX, domain.TradingProviderOpenAlgo, "test", "execution",
+		domain.TradingProviderOKX, domain.TradingProviderKraken, domain.TradingProviderBitget, domain.TradingProviderOpenAlgo, "test", "execution",
 	}
 	if len(providers) != len(want) {
 		t.Fatalf("got %d providers, want %d", len(providers), len(want))
 	}
 	for i, provider := range providers {
-		if provider.Type != want[i] || provider.LiveOnly != (provider.Type == domain.TradingProviderCoinbase) {
+		if provider.Type != want[i] || provider.LiveOnly != (provider.Type == domain.TradingProviderCoinbase || provider.Type == domain.TradingProviderKraken) {
 			t.Fatalf("provider %d: type = %q, liveOnly = %t", i, provider.Type, provider.LiveOnly)
 		}
 	}

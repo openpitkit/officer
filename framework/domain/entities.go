@@ -521,6 +521,8 @@ const (
 	MarketDataProviderCoinbase = "coinbase"
 	// MarketDataProviderAlpaca is the Alpaca IEX market-data feed.
 	MarketDataProviderAlpaca = "alpaca"
+	// MarketDataProviderBitget is the public Bitget spot feed.
+	MarketDataProviderBitget = "bitget"
 	// MarketDataProviderOKX is the public OKX market-data feed.
 	MarketDataProviderOKX = "okx"
 	// MarketDataProviderBybit is the public Bybit market-data feed.

@@ -257,22 +257,24 @@ func TestRegisterTradingComposition(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(status.Providers) != 10 ||
+	if len(status.Providers) != 12 ||
 		status.Providers[0].Type != domain.TradingProviderAlpaca ||
 		status.Providers[1].Type != domain.TradingProviderBinance ||
-		status.Providers[2].Type != domain.TradingProviderBybit ||
-		status.Providers[3].Type != domain.TradingProviderCoinbase ||
-		status.Providers[4].Type != domain.TradingProviderEtoro ||
-		status.Providers[5].Type != "execution" ||
-		status.Providers[6].Type != domain.TradingProviderIB ||
-		status.Providers[7].Type != domain.TradingProviderOKX ||
-		status.Providers[8].Type != domain.TradingProviderOpenAlgo ||
-		status.Providers[9].Type != "test" ||
+		status.Providers[2].Type != domain.TradingProviderBitget ||
+		status.Providers[3].Type != domain.TradingProviderBybit ||
+		status.Providers[4].Type != domain.TradingProviderCoinbase ||
+		status.Providers[5].Type != domain.TradingProviderEtoro ||
+		status.Providers[6].Type != "execution" ||
+		status.Providers[7].Type != domain.TradingProviderIB ||
+		status.Providers[8].Type != domain.TradingProviderKraken ||
+		status.Providers[9].Type != domain.TradingProviderOKX ||
+		status.Providers[10].Type != domain.TradingProviderOpenAlgo ||
+		status.Providers[11].Type != "test" ||
 		len(status.Connections) != 1 || status.Connections[0].State != "unavailable" {
 		t.Fatal("trading runtime was not wired into the control plane before Start")
 	}
 	for _, provider := range status.Providers {
-		if provider.LiveOnly != (provider.Type == domain.TradingProviderCoinbase) {
+		if provider.LiveOnly != (provider.Type == domain.TradingProviderCoinbase || provider.Type == domain.TradingProviderKraken) {
 			t.Fatalf("provider %q: liveOnly = %t", provider.Type, provider.LiveOnly)
 		}
 	}

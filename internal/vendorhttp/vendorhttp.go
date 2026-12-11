@@ -24,6 +24,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"net/http"
@@ -49,6 +50,13 @@ func DialStream(ctx context.Context, vendor, url string) (*websocket.Conn, error
 		return nil, fmt.Errorf("%s: dial stream: %w", vendor, err)
 	}
 	return conn, nil
+}
+
+// SignBase64 returns the Base64 HMAC-SHA256 used by OKX and Bitget.
+func SignBase64(payload, secret string) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(payload))
+	return base64.StdEncoding.EncodeToString(mac.Sum(nil))
 }
 
 // SignHex returns the lowercase hex HMAC-SHA256 of payload keyed by secret.

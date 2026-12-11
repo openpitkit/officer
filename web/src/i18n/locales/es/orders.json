@@ -181,6 +181,7 @@
       "limitPriceDropCopyPlaceholder": "obligatorio",
       "limitPriceDropCopyHint": "Las órdenes de mercado no pueden enviarse como drop-copy.",
       "limitPriceImmediate": "Precio límite (obligatorio para liquidar)",
+      "limitPriceBitgetHint": "Introduzca un precio límite. Bitget expresa las compras de mercado en la divisa de cotización.",
       "limitPriceImmediateHint": "Las órdenes de mercado no pueden liquidarse en el envío. Use «Enviar y esperar».",
       "submitMode": "Modo de envío",
       "submitModeImmediate": "Enviar y liquidar",

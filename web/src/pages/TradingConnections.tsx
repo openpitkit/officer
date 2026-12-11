@@ -651,6 +651,24 @@ const TRADING_PROVIDER_GUIDES: Record<
       ],
     },
   },
+  kraken: {
+    siteUrl: "https://www.kraken.com",
+    docsUrl: {
+      live: "https://docs.kraken.com/api/docs/guides/spot-rest-auth/",
+    },
+    steps: { live: [{ textKey: "create.kraken.prepare", links: [] }] },
+  },
+  bitget: {
+    siteUrl: "https://www.bitget.com",
+    docsUrl: {
+      paper: "https://www.bitget.com/legacy-docs/classic/demotrading/websocket",
+      live: "https://www.bitget.com/legacy-docs/classic/spot/trade/Place-Order",
+    },
+    steps: {
+      paper: [{ textKey: "create.bitget.paper", links: [] }],
+      live: [{ textKey: "create.bitget.live", links: [] }],
+    },
+  },
   okx: {
     siteUrl: "https://www.okx.com",
     docsUrl: { paper: OKX_PAPER_DOCS_URL, live: OKX_LIVE_DOCS_URL },
@@ -720,6 +738,16 @@ const API_KEY_SECRET_FIELDS: TradingCredentialField[] = [
   },
 ];
 
+const PASSPHRASE_FIELDS: TradingCredentialField[] = [
+  ...API_KEY_SECRET_FIELDS,
+  {
+    key: "passphrase",
+    labelKey: "settings.okx.passphrase",
+    storedKey: "connection.okx.passphraseStored",
+    notSetKey: "connection.okx.passphraseNotSet",
+  },
+];
+
 // A known provider has settings, credentials, or both. Providers with neither
 // are blocked: guessing fields could send the wrong credentials.
 const TRADING_PROVIDER_CREDENTIAL_FIELDS = new Map<
@@ -750,18 +778,9 @@ const TRADING_PROVIDER_CREDENTIAL_FIELDS = new Map<
     ],
   ],
   ["openalgo", [API_KEY_SECRET_FIELDS[0]]],
-  [
-    "okx",
-    [
-      ...API_KEY_SECRET_FIELDS,
-      {
-        key: "passphrase",
-        labelKey: "settings.okx.passphrase",
-        storedKey: "connection.okx.passphraseStored",
-        notSetKey: "connection.okx.passphraseNotSet",
-      },
-    ],
-  ],
+  ["kraken", API_KEY_SECRET_FIELDS],
+  ["bitget", PASSPHRASE_FIELDS],
+  ["okx", PASSPHRASE_FIELDS],
   [
     "etoro",
     [

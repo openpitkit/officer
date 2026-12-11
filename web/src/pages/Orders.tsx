@@ -293,6 +293,17 @@ const VENUE_ORDER_OPTIONS: Record<
     docsUrl?: string;
   }
 > = {
+  kraken: {
+    routeKey: "timeInForce",
+    options: { limit: ["GTC", "IOC"], market: [] },
+    docsUrl: "https://docs.kraken.com/api/docs/rest-api/add-order/",
+  },
+  bitget: {
+    routeKey: "timeInForce",
+    options: { limit: ["GTC", "IOC", "FOK"], market: [] },
+    docsUrl:
+      "https://www.bitget.com/legacy-docs/classic/spot/trade/Place-Order",
+  },
   test: EXECUTION_ORDER_OPTIONS,
   execution: EXECUTION_ORDER_OPTIONS,
   alpaca: {
@@ -803,7 +814,12 @@ function SubmitOrderDialog({
       : undefined;
   const routeOptions =
     selectedVenueOptions?.options[price.trim() ? "limit" : "market"];
+  const bitgetBuy =
+    tab === "venue" &&
+    selectedDestination?.provider === "bitget" &&
+    side === "buy";
   const routeValid =
+    (!bitgetBuy || price.trim() !== "") &&
     routeOptions !== undefined &&
     (routeOptions.length === 0 || routeOptions.includes(routeValue));
   const selectedProviderTitle = selectedDestination
@@ -1365,7 +1381,7 @@ function SubmitOrderDialog({
   // button stays disabled until then so nothing slips through without a mode.
   // Immediate books its fill at the order's own price; drop-copy needs a limit
   // price because the engine cannot value a market order that already executed.
-  const priceRequired = tab === "drop_copy" || tab === "immediate";
+  const priceRequired = bitgetBuy || tab === "drop_copy" || tab === "immediate";
   const commonFieldsValid =
     account !== "" &&
     baseAsset !== "" &&
@@ -1750,7 +1766,9 @@ function SubmitOrderDialog({
             {t(
               tab === "drop_copy"
                 ? "addOrder.dialog.limitPriceDropCopyHint"
-                : "addOrder.dialog.limitPriceImmediateHint",
+                : bitgetBuy
+                  ? "addOrder.dialog.limitPriceBitgetHint"
+                  : "addOrder.dialog.limitPriceImmediateHint",
             )}
           </p>
         )}

@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"go.openpit.dev/officer/internal/kraken"
 	"io"
 	"log/slog"
 	"net/http"
@@ -585,14 +586,4 @@ func canonicalKrakenSymbol(symbol string) string {
 	return base + "/" + quote
 }
 
-func canonicalKrakenAsset(asset string) string {
-	asset = strings.ToUpper(strings.TrimSpace(asset))
-	switch asset {
-	case "XBT":
-		return "BTC"
-	case "XDG":
-		return "DOGE"
-	default:
-		return asset
-	}
-}
+func canonicalKrakenAsset(asset string) string { return kraken.Asset(asset) }

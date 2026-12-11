@@ -179,6 +179,7 @@ func TestService_ListMarketDataBuildsStatus(t *testing.T) {
 		domain.MarketDataProviderCoinbase,
 		domain.MarketDataProviderAlpaca,
 		domain.MarketDataProviderOKX,
+		domain.MarketDataProviderBitget,
 		domain.MarketDataProviderBybit,
 		domain.MarketDataProviderOANDA,
 		domain.MarketDataProviderFinnhub,

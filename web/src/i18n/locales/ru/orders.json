@@ -181,6 +181,7 @@
       "limitPriceDropCopyPlaceholder": "обязательно",
       "limitPriceDropCopyHint": "Рыночные ордера нельзя отправлять в режиме drop-copy.",
       "limitPriceImmediate": "Лимитная цена (обязательна для исполнения)",
+      "limitPriceBitgetHint": "Укажите лимитную цену. Для рыночной покупки Bitget принимает сумму в валюте котировки.",
       "limitPriceImmediateHint": "Рыночные ордера нельзя исполнить при подаче. Используйте режим «Отправить и ожидать».",
       "submitMode": "Режим подачи",
       "submitModeImmediate": "Отправить и исполнить",

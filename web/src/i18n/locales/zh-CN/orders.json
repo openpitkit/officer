@@ -181,6 +181,7 @@
       "limitPriceDropCopyPlaceholder": "必填",
       "limitPriceDropCopyHint": "市价单不能以 drop-copy 模式提交。",
       "limitPriceImmediate": "限价（结算必填）",
+      "limitPriceBitgetHint": "请输入限价。Bitget 的市价买单按计价币种金额下单。",
       "limitPriceImmediateHint": "市价单不能在提交时结算。请使用「提交并等待」模式。",
       "submitMode": "提交模式",
       "submitModeImmediate": "提交并结算",

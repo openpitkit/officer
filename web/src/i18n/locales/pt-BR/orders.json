@@ -181,6 +181,7 @@
       "limitPriceDropCopyPlaceholder": "obrigatório",
       "limitPriceDropCopyHint": "Ordens a mercado não podem ser enviadas como drop-copy.",
       "limitPriceImmediate": "Preço limite (obrigatório para liquidar)",
+      "limitPriceBitgetHint": "Informe um preço limite. A Bitget aceita compras a mercado em moeda de cotação.",
       "limitPriceImmediateHint": "Ordens a mercado não podem ser liquidadas no envio. Use Enviar e aguardar.",
       "submitMode": "Modo de envio",
       "submitModeImmediate": "Enviar e liquidar",

@@ -216,6 +216,13 @@
       "live": {
         "createUserKey": "Crie uma chave de usuário: na eToro, abra Configurações e depois Negociação, role até API Key Management e clique em Create New Key. Selecione o ambiente real - cada chave funciona em apenas um ambiente, e o Officer conecta a conta real no modo real. Selecione a permissão de escrita - a permissão somente de leitura mostra dados da carteira e não permite enviar ordens. Clique em Generate Key e informe o código de verificação que a eToro envia ao seu telefone. O API Key Management só aparece depois que sua conta eToro é verificada."
       }
+    },
+    "kraken": {
+      "prepare": "Crie uma chave separada para operar à vista com dinheiro real. Permita consultar a conta, as ordens e o histórico de negociações, criar e cancelar ordens e usar WebSocket. Mantenha os saques desativados."
+    },
+    "bitget": {
+      "paper": "Crie uma chave de API de demonstração para operar à vista. Ative as permissões de leitura e negociação e guarde a frase secreta.",
+      "live": "Crie uma chave de API real para operar à vista. Ative as permissões de leitura e negociação e guarde a frase secreta. Mantenha os saques desativados."
     }
   },
   "setup": {

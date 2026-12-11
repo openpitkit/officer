@@ -10662,6 +10662,9 @@ components:
         OpenAlgo's url and wsUrl are non-secret settings returned under settings;
         its API key is write-only.
         An OpenAlgo update that changes url is refused; a changed wsUrl must carry apiKey.
+        Kraken spot uses {apiKey, apiSecret} in live mode only. Bitget spot
+        uses {apiKey, apiSecret, passphrase} with demo keys in paper mode
+        and live keys in live mode.
         OKX uses {apiKey, apiSecret, passphrase, site}, all required.
         site is the OKX site the account is registered on: www.okx.com for
         global accounts, my.okx.com for EEA accounts or app.okx.com for US and
@@ -11361,7 +11364,7 @@ components:
         type:
           type: string
           description: Provider type identifier.
-          enum: [ib, binance, kraken, coinbase, alpaca, okx, bybit, oanda, finnhub, openalgo, byo, mock]
+          enum: [ib, binance, kraken, coinbase, alpaca, okx, bitget, bybit, oanda, finnhub, openalgo, byo, mock]
         title:
           type: string
 
@@ -11379,7 +11382,7 @@ components:
         provider:
           type: string
           description: Provider discriminator.
-          enum: [ib, binance, kraken, coinbase, alpaca, okx, bybit, oanda, finnhub, openalgo, byo, mock]
+          enum: [ib, binance, kraken, coinbase, alpaca, okx, bitget, bybit, oanda, finnhub, openalgo, byo, mock]
         label:
           type: string
           description: Unique human-readable label shown in the operator panel.
@@ -11431,6 +11434,7 @@ components:
             - coinbase
             - alpaca
             - okx
+            - bitget
             - bybit
             - oanda
             - finnhub
@@ -11901,7 +11905,11 @@ components:
                     GTC, IOC or FOK for a limit order and an empty object for a
                     market order. Bybit, Coinbase and OKX also require
                     timeInForce GTC, IOC or FOK for a limit order and an empty
-                    object for a market order. eToro uses {} for market or
+                    object for a market order. Kraken accepts GTC or IOC on limits
+                    and {} for market orders. Bitget accepts GTC, IOC or FOK on
+                    limits and {} for market sells. Bitget buys require a limit
+                    price because market buys take a quote budget.
+                    eToro uses {} for market or
                     {"timeInForce":"ioc"} for an IOC limit buy.
                     OpenAlgo requires {"product":"CNC"}
                     or {"product":"MIS"}, with no default or timeInForce field.

@@ -758,6 +758,8 @@ func TestServerToolSnapshot(t *testing.T) {
 				"Coinbase requires GTC, IOC or FOK for a limit order and {} for a market order",
 				`eToro uses {} for market or {"timeInForce":"ioc"} for an IOC limit buy`,
 				"Bybit requires GTC, IOC or FOK for a limit order and {} for a market order",
+				"Kraken requires GTC or IOC for a limit order and {} for a market order",
+				"Bitget requires GTC, IOC or FOK for a limit order and {} for a market sell, buys require a limit price",
 				"OKX requires GTC, IOC or FOK for a limit order and {} for a market order",
 				`OpenAlgo requires {"product":"CNC"} or {"product":"MIS"}, with no default or timeInForce field`,
 			} {
@@ -766,7 +768,7 @@ func TestServerToolSnapshot(t *testing.T) {
 				}
 			}
 			for field, guidance := range map[string]string{
-				"amountKind": "built-in Alpaca, Binance, Bybit, Coinbase, IB, eToro, OKX and OpenAlgo require quantity; OpenAlgo requires whole numbers in multiples of the lot size",
+				"amountKind": "built-in Alpaca, Binance, Bybit, Coinbase, IB, eToro, OKX, Kraken, Bitget and OpenAlgo require quantity; OpenAlgo requires whole numbers in multiples of the lot size",
 				"price":      "IB crypto buys require a limit price",
 			} {
 				property := input.Properties[field]

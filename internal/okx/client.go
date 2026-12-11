@@ -20,9 +20,6 @@ package okx
 import (
 	"bytes"
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -158,12 +155,6 @@ func NewClient(baseURL string, credentials Credentials,
 	}
 }
 
-func sign(payload, secret string) string {
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(payload))
-	return base64.StdEncoding.EncodeToString(mac.Sum(nil))
-}
-
 func (c *Client) redactSigned(value, signature string) string {
 	if signature != "" {
 		value = strings.ReplaceAll(value, signature, "[redacted]")
@@ -200,7 +191,7 @@ func (c *Client) Signed(ctx context.Context, method, path string, body, result a
 		return 0, errors.New("okx: request method is required")
 	}
 	timestamp := c.now().UTC().Format("2006-01-02T15:04:05.000Z")
-	signature := sign(timestamp+method+path+string(encoded), c.credentials.APISecret)
+	signature := vendorhttp.SignBase64(timestamp+method+path+string(encoded), c.credentials.APISecret)
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, bytes.NewReader(encoded))
 	if err != nil {
 		return 0, vendorhttp.Wrap(c.redact, "okx", "create request", err)

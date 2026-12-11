@@ -216,6 +216,13 @@
       "live": {
         "createUserKey": "Cree una clave de usuario: en eToro, abra Configuración y luego Negociación, desplácese hasta API Key Management y haga clic en Create New Key. Seleccione el entorno real - cada clave funciona en un solo entorno y Officer conecta la cuenta real en modo real. Seleccione el permiso de escritura - el permiso de solo lectura muestra datos de la cartera y no permite enviar órdenes. Haga clic en Generate Key e introduzca el código de verificación que eToro envía a su teléfono. API Key Management solo aparece cuando su cuenta de eToro está verificada."
       }
+    },
+    "kraken": {
+      "prepare": "Crea una clave independiente para operar al contado con dinero real. Permite consultar la cuenta, las órdenes y el historial de operaciones, crear y cancelar órdenes y usar WebSocket. Mantén desactivados los retiros."
+    },
+    "bitget": {
+      "paper": "Crea una clave de API de demostración para operar al contado. Activa los permisos de lectura y negociación y guarda la frase de contraseña.",
+      "live": "Crea una clave de API real para operar al contado. Activa los permisos de lectura y negociación y guarda la frase de contraseña. Mantén desactivados los retiros."
     }
   },
   "setup": {

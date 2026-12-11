@@ -943,8 +943,8 @@ second account, needs the fee account there and is refused with
 `fee_account_required` without one.
 
 Paper and live sends require `destination.route`, a JSON object. The built-in
-Alpaca, Binance, Bybit, Coinbase, IB, eToro, OKX and OpenAlgo providers require
-`amountKind: "quantity"`. The first seven support only the `timeInForce` route
+Alpaca, Binance, Bybit, Coinbase, IB, eToro, OKX, Kraken, Bitget and OpenAlgo
+providers require `amountKind: "quantity"`. All except OpenAlgo support only the `timeInForce` route
 field. OpenAlgo requires `product`. Values are case-sensitive and are never
 normalized:
 
@@ -957,6 +957,12 @@ normalized:
   `{"timeInForce":"FOK"}` for a limit order and `{}` for a market order.
 - Bybit, Coinbase and OKX require `{"timeInForce":"GTC"}`, `{"timeInForce":"IOC"}`
   or `{"timeInForce":"FOK"}` for a limit order and `{}` for a market order.
+- Kraken requires `{"timeInForce":"GTC"}` or `{"timeInForce":"IOC"}` for
+  a limit order and `{}` for a market order.
+- Bitget requires `{"timeInForce":"GTC"}`, `{"timeInForce":"IOC"}` or
+  `{"timeInForce":"FOK"}` for a limit order and `{}` for a market sell.
+  A Bitget buy requires a limit price. The venue sizes market buys in quote
+  currency, so a quantity cannot be forwarded as a market buy.
 - IB requires `{"timeInForce":"day"}`, `{"timeInForce":"gtc"}` or
   `{"timeInForce":"ioc"}`. Crypto buys require a limit price; crypto market
   buys are unsupported.
@@ -976,6 +982,25 @@ carry an order. Commissions arrive with their fills. IB returns executions only
 since local midnight: when reconciliation needs older executions, the order
 stays pending and the connection shows a diagnostic. It
 never treats the order as missing and never infers a fill.
+
+The `kraken` provider uses spot live keys only. Supply `{apiKey, apiSecret}`
+with the base64 secret as issued by Kraken. Enable account and order queries,
+trade history, Query ledger entries, order creation and WebSocket access.
+Use one API key per sender so its nonce advances in order.
+
+The `bitget` provider uses Classic spot `{apiKey, apiSecret, passphrase}`.
+Use a demo key in paper mode and a live key in live mode. Grant read and trade
+access. Disable BGB fee deduction in the account settings; connections with it
+enabled and fills reporting a deduction are refused. Both providers use private order notifications and reconcile fills
+and fees with the venue's trade history after a disconnect. Neither needs
+withdrawal access.
+
+Kraken execution notifications may omit cumulative quantity or order status.
+Missing fields add no progress requirement; supplied fields must be valid.
+Bitget order notifications require `accBaseVolume`. Each connection retains at
+most 4096 unreconciled order progress entries. An entry remains until lookup
+catches up, including across reconnects. At capacity, a new entry stops the
+stream with an error; existing requirements are preserved.
 
 The `okx` provider requires `{apiKey, apiSecret, passphrase, site}` credentials.
 All four fields are required. `site` is the OKX site the account is registered

@@ -216,6 +216,13 @@
       "live": {
         "createUserKey": "Create a user key: in eToro, open Settings, then Trading, scroll to API Key Management and click Create New Key. Choose the Real environment - each key works for one environment only, and Officer connects the real account in live mode. Choose Write permission - Read only shows portfolio data and cannot place orders. Click Generate Key and enter the verification code eToro sends to your phone. API Key Management appears only once your eToro account is verified."
       }
+    },
+    "kraken": {
+      "prepare": "Create a separate live spot key for Officer. Allow account and order queries, trade history, order creation and cancellation, and WebSocket access. Leave withdrawals disabled."
+    },
+    "bitget": {
+      "paper": "Create a demo API key for spot trading. Enable read and trade access and save the passphrase.",
+      "live": "Create a live API key for spot trading. Enable read and trade access and save the passphrase. Leave withdrawals disabled."
     }
   },
   "setup": {

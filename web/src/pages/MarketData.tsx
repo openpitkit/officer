@@ -232,6 +232,7 @@ const BINANCE_PROVIDER = "binance";
 const KRAKEN_PROVIDER = "kraken";
 const COINBASE_PROVIDER = "coinbase";
 const ALPACA_PROVIDER = "alpaca";
+const BITGET_PROVIDER = "bitget";
 const OKX_PROVIDER = "okx";
 const BYBIT_PROVIDER = "bybit";
 const OANDA_PROVIDER = "oanda";
@@ -307,6 +308,7 @@ const PROVIDER_ORDER = [
   COINBASE_PROVIDER,
   ALPACA_PROVIDER,
   OKX_PROVIDER,
+  BITGET_PROVIDER,
   BYBIT_PROVIDER,
   OANDA_PROVIDER,
   FINNHUB_PROVIDER,
@@ -321,6 +323,7 @@ const FALLBACK_PROVIDERS: MarketDataProvider[] = [
   { type: COINBASE_PROVIDER, title: "Coinbase" },
   { type: ALPACA_PROVIDER, title: "Alpaca" },
   { type: OKX_PROVIDER, title: "OKX" },
+  { type: BITGET_PROVIDER, title: "Bitget" },
   { type: BYBIT_PROVIDER, title: "Bybit" },
   { type: OANDA_PROVIDER, title: "OANDA" },
   { type: FINNHUB_PROVIDER, title: "Finnhub" },
@@ -353,6 +356,12 @@ const PROVIDER_LINKS: Record<
     siteUrl: ALPACA_SITE_URL,
     docsUrl: ALPACA_DOCS_URL,
     symbolsUrl: ALPACA_SYMBOLS_URL,
+  },
+  [BITGET_PROVIDER]: {
+    siteUrl: "https://www.bitget.com",
+    symbolsUrl: "https://api.bitget.com/api/v2/spot/public/symbols",
+    docsUrl:
+      "https://www.bitget.com/legacy-docs/classic/spot/websocket/public/Tickers-Channel",
   },
   [OKX_PROVIDER]: {
     siteUrl: OKX_SITE_URL,

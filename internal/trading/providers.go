@@ -27,7 +27,7 @@ import (
 func FirstPartyProviders() []fwtrading.Provider {
 	return []fwtrading.Provider{
 		AlpacaProvider(), BinanceProvider(), CoinbaseProvider(), IBProvider(),
-		EtoroProvider(), BybitProvider(), OKXProvider(), OpenAlgoProvider(), TestProvider(), ExecutionProvider(),
+		EtoroProvider(), BybitProvider(), OKXProvider(), KrakenProvider(), BitgetProvider(), OpenAlgoProvider(), TestProvider(), ExecutionProvider(),
 	}
 }
 
@@ -316,4 +316,22 @@ func BybitProvider() fwtrading.Provider {
 			return NewBybitConnector(ctx.Connection)
 		},
 	}
+}
+
+// KrakenProvider accepts live spot keys with apiKey and a base64 apiSecret.
+// Use BTC/USD-style symbols, {} for market or timeInForce GTC/IOC for limit.
+func KrakenProvider() fwtrading.Provider {
+	return fwtrading.Provider{Type: domain.TradingProviderKraken, Title: "Kraken", VerifiesSymbols: true, SearchesSymbols: true, LiveOnly: true,
+		Build: func(ctx fwtrading.BuildContext) (fwtrading.Connector, error) {
+			return NewKrakenConnector(ctx.Connection)
+		}}
+}
+
+// BitgetProvider accepts Classic Spot apiKey, apiSecret and passphrase.
+// Paper mode requires separate demo keys. Symbols are BTCUSDT-style.
+func BitgetProvider() fwtrading.Provider {
+	return fwtrading.Provider{Type: domain.TradingProviderBitget, Title: "Bitget", VerifiesSymbols: true, SearchesSymbols: true,
+		Build: func(ctx fwtrading.BuildContext) (fwtrading.Connector, error) {
+			return NewBitgetConnector(ctx.Connection)
+		}}
 }
