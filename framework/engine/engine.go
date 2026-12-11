@@ -633,7 +633,9 @@ type Engine interface {
 
 	// AccountingMark reads the engine-resolved mark for this account and
 	// instrument, accepting expired quotes. False means no mark; every other
-	// read failure is an error. It never registers or pushes an instrument.
+	// read failure is an error. The engine holds no archived account: for its
+	// position pass an empty one, which reads the quote every account shares. It
+	// never registers or pushes an instrument.
 	AccountingMark(ctx context.Context, account domain.AccountID, base, quote string) (param.Price, bool, error)
 
 	// Stop halts the engine and releases its engine-specific native resources. It

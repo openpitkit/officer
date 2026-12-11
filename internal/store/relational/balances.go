@@ -57,6 +57,7 @@ const BalanceSelect = `
 SELECT a.code, ast.code,
        b.available, b.held, b.incoming, b.realized_pnl,
        b.realized_pnl_halt_reason, b.average_entry_price, b.updated_at,
+       a.archived,
        ` + BalanceAccountCurrency + BalanceFrom
 
 // ReadBalanceRows reads one page and its currencies in the caller's snapshot.
@@ -70,11 +71,11 @@ func ReadBalanceRows(ctx context.Context, tx Tx, suffix string, queryArgs []any,
 
 	result := make([]fwstore.BalanceListRow, 0)
 	for rows.Next() {
-		b, err := scanBalance(rows)
-		if err != nil {
-			return nil, err
+		var row fwstore.BalanceListRow
+		if err := scanBalanceInto(rows.Scan, &row); err != nil {
+			return nil, fmt.Errorf("store: scan balance: %w", err)
 		}
-		result = append(result, fwstore.BalanceListRow{Balance: b})
+		result = append(result, row)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("store: iterate balance rows: %w", err)
@@ -142,28 +143,20 @@ func ReadShortProceeds(ctx context.Context, tx Tx, page []fwstore.BalanceListRow
 	return nil
 }
 
-func scanBalance(rows *sql.Rows) (domain.Balance, error) {
-	var b domain.Balance
-	if err := scanBalanceInto(rows.Scan, &b); err != nil {
-		return domain.Balance{}, fmt.Errorf("store: scan balance: %w", err)
-	}
-	return b, nil
-}
-
 // ScanBalanceRow reads the single-row balance projection.
 func ScanBalanceRow(row *sql.Row) (domain.Balance, error) {
-	var b domain.Balance
-	if err := scanBalanceInto(row.Scan, &b); err != nil {
+	var result fwstore.BalanceListRow
+	if err := scanBalanceInto(row.Scan, &result); err != nil {
 		return domain.Balance{}, err
 	}
-	return b, nil
+	return result.Balance, nil
 }
 
-// scanBalanceInto scans one balance projection into b. Amounts are exact text
+// scanBalanceInto scans one balance projection into row. Amounts are exact text
 // decimals; updated_at is fixed-width UTC text. The three currency tiers are
 // resolved into the single effective account currency that denominates the
 // row's realized P&L and average entry price.
-func scanBalanceInto(scan func(...any) error, b *domain.Balance) error {
+func scanBalanceInto(scan func(...any) error, row *fwstore.BalanceListRow) error {
 	var (
 		accountCode, assetCode                          string
 		available, held, incoming                       string
@@ -175,6 +168,7 @@ func scanBalanceInto(scan func(...any) error, b *domain.Balance) error {
 		&accountCode, &assetCode,
 		&available, &held, &incoming, &realizedPnl, &realizedPnlHaltReason,
 		&avgEntryPrice, &updatedAt,
+		&row.AccountArchived,
 		&accountCurrency,
 	); err != nil {
 		return err
@@ -183,6 +177,7 @@ func scanBalanceInto(scan func(...any) error, b *domain.Balance) error {
 	if err != nil {
 		return fmt.Errorf("store: parse balance updated_at %q: %w", updatedAt, err)
 	}
+	b := &row.Balance
 	b.Account = domain.AccountID(accountCode)
 	b.Asset = assetCode
 	b.Available = available

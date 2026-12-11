@@ -936,7 +936,9 @@ func BalanceSortKeys() map[string]struct{} {
 
 // BalanceListRow is a balance row plus list-only data.
 type BalanceListRow struct {
-	Balance                 domain.Balance
+	Balance domain.Balance
+	// AccountArchived reports an account the engine does not hold.
+	AccountArchived         bool
 	UnrealizedPnl           string
 	UnrealizedPnlHaltReason domain.PnlHaltReason
 }

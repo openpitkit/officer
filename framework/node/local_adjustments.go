@@ -724,9 +724,13 @@ func (n *localNode) ListBalanceRows(
 	if filter.IncludeUnrealizedPnl {
 		for i := range balances.Rows {
 			row := &balances.Rows[i]
+			account := row.Balance.Account
+			if row.AccountArchived {
+				account = ""
+			}
 			row.UnrealizedPnl, row.UnrealizedPnlHaltReason, err = pnl.Unrealized(
 				row.Balance, func(base, quote string) (param.Price, bool, error) {
-					return eng.AccountingMark(ctx, row.Balance.Account, base, quote)
+					return eng.AccountingMark(ctx, account, base, quote)
 				},
 			)
 			if err != nil {

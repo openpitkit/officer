@@ -415,7 +415,9 @@ func (r *memoryRealm) ListBalanceRows(
 	}
 	rows := make([]store.BalanceListRow, 0, len(balances))
 	for _, balance := range balances {
-		row := store.BalanceListRow{Balance: balance}
+		row := store.BalanceListRow{
+			Balance: balance, AccountArchived: r.accounts[balance.Account].Archived,
+		}
 		if !restrictionMatches(filter.Restriction, balance.Account) ||
 			!textMatches(filter.Account, string(balance.Account)) ||
 			!textMatches(filter.Asset, balance.Asset) ||

@@ -1325,17 +1325,22 @@ func (e *openPitEngine) AccountingMark(
 		}
 		return param.Price{}, false, nil
 	}
-	accountID, err := e.res.account(account)
-	if err != nil {
-		return param.Price{}, false, err
-	}
 	async := e.AsyncEngine()
 	if async == nil {
 		return param.Price{}, false, fmt.Errorf("read accounting mark: engine stopped")
 	}
-	group, err := async.Accounts().GroupOf(ctx, accountID).Await(ctx)
-	if err != nil {
-		return param.Price{}, false, fmt.Errorf("resolve accounting quote group: %w", err)
+	// The zero id is never assigned: it reads the quote every account shares.
+	var accountID param.AccountID
+	group := optional.None[param.AccountGroupID]()
+	if account != "" {
+		accountID, err = e.res.account(account)
+		if err != nil {
+			return param.Price{}, false, err
+		}
+		group, err = async.Accounts().GroupOf(ctx, accountID).Await(ctx)
+		if err != nil {
+			return param.Price{}, false, fmt.Errorf("resolve accounting quote group: %w", err)
+		}
 	}
 	resolved, err := service.Get(id, accountID, accountingQuoteAccount{group},
 		bindmd.QuoteResolutionAccountThenGroupThenDefault)

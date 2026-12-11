@@ -151,9 +151,13 @@ func TestProceedsReads(t *testing.T) {
 	if err != nil || page.Total != 1 || len(page.Rows) != 1 || !slices.Equal(page.Rows[0].Balance.ShortProceeds, storetest.ProceedsPair()) {
 		t.Fatalf("restricted %+v: %v", page, err)
 	}
+	if _, err := db.ExecContext(ctx, `UPDATE account SET archived = 1 WHERE code = 'desk-0002'`); err != nil {
+		t.Fatal(err)
+	}
 	f = store.BalanceListFilter{Page: store.PageSpec{Limit: 2}}
 	page, err = r.ListBalanceRows(ctx, f)
 	if err != nil || page.Total != 1200 || len(page.Rows) != 2 ||
+		page.Rows[0].AccountArchived || !page.Rows[1].AccountArchived ||
 		!reflect.DeepEqual(page.Rows[0].Balance, all[0]) || page.Rows[1].Balance.Account != "desk-0002" ||
 		page.Rows[1].Balance.Asset != "AAPL" || !slices.Equal(page.Rows[1].Balance.ShortProceeds, []domain.ShortProceeds{{Currency: "USD", Amount: "0002"}}) {
 		t.Fatalf("two-account page %+v: %v", page, err)

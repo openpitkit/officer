@@ -19,6 +19,9 @@ seconds: Officer logs a warning, closes the connection and goes on. An
 adjustment is now recorded even when its caller disconnects first; that used to
 stop Officer with an error.
 
+The balance list no longer fails when an archived account still holds a position
+in an asset with a quote feed: the position keeps its unrealized P&L.
+
 ## Short sales
 
 A position limit takes a second ceiling, **Max short position** (`maxShort`):

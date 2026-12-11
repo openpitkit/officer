@@ -106,6 +106,25 @@ func TestListBalanceRowsUnrealized(t *testing.T) {
 			t.Fatalf("cash valuation = %+v, want no fields", row)
 		}
 	}
+	if err := realm.SetAccountArchived(ctx, "acc-1", true, nil); err != nil {
+		t.Fatal(err)
+	}
+	eng.accountingMark = func(_ context.Context, account domain.AccountID, _, _ string) (param.Price, bool, error) {
+		if account != "" {
+			t.Fatalf("mark of an archived account asked for %q", account)
+		}
+		price, err := param.NewPriceFromString("13")
+		return price, true, err
+	}
+	archived, err := n.ListBalanceRows(ctx, store.BalanceListFilter{IncludeUnrealizedPnl: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range archived.Rows {
+		if row.Balance.Asset == "AAPL" && row.UnrealizedPnl != "9" {
+			t.Fatalf("archived position valuation = %+v, want 9", row)
+		}
+	}
 	eng.accountingMark = func(context.Context, domain.AccountID, string, string) (param.Price, bool, error) {
 		return param.Price{}, false, bindmd.ErrServiceClosed
 	}

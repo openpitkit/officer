@@ -105,6 +105,13 @@ func TestAccountingMarkResolution(t *testing.T) {
 		if err != nil || !found || mark.String() != target.mark {
 			t.Fatalf("resolved expired mark = %v, %v, %v, want %s", mark, found, err, target.mark)
 		}
+		mark, found, err = e.AccountingMark(ctx, "", testBase, testQuote)
+		if err != nil || !found || mark.String() != "3" {
+			t.Fatalf("shared mark = %v, %v, %v, want 3", mark, found, err)
+		}
+		if _, _, err := e.AccountingMark(ctx, "unknown", testBase, testQuote); err == nil {
+			t.Fatal("an account the engine does not hold was priced")
+		}
 	}
 	service.Clear(id)
 	if err := service.Push(id, bindmd.NewQuote(), 0); err != nil {
@@ -112,6 +119,12 @@ func TestAccountingMarkResolution(t *testing.T) {
 	}
 	if _, found, err := e.AccountingMark(ctx, testAccount, testBase, testQuote); err != nil || found {
 		t.Fatalf("unpriced quote = found %v, %v", found, err)
+	}
+	e.Stop()
+	for _, account := range []domain.AccountID{testAccount, ""} {
+		if _, _, err := e.AccountingMark(ctx, account, testBase, testQuote); err == nil {
+			t.Fatalf("a stopped engine priced %q", account)
+		}
 	}
 	e.CloseMarketDataService()
 	if _, found, err := e.AccountingMark(ctx, testAccount, testBase, testQuote); !errors.Is(err, bindmd.ErrServiceClosed) || found {
