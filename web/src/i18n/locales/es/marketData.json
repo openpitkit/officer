@@ -45,6 +45,11 @@
       "description": "Precios del mercado de contado transmitidos en tiempo real desde Kraken WebSocket v2. Los símbolos externos usan la notación de pares de Kraken, como BTC/USD.",
       "createHint": "Cree una fuente Kraken para precios de contado en tiempo real. Los flujos públicos de cotizaciones no requieren credenciales."
     },
+    "bitget": {
+      "title": "Bitget",
+      "description": "Cotizaciones de contado en tiempo real de Bitget. Los símbolos externos usan la notación de Bitget, como BTCUSDT.",
+      "createHint": "Cree una fuente Bitget para precios de contado en tiempo real. Los flujos públicos de cotizaciones no requieren credenciales."
+    },
     "coinbase": {
       "title": "Coinbase",
       "description": "Cotizaciones de productos en tiempo real de Coinbase Exchange. Los símbolos externos usan identificadores de producto, como BTC-USD.",

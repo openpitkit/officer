@@ -45,6 +45,11 @@
       "description": "Live spot-market prices streamed from Kraken WebSocket v2. External symbols use Kraken pair notation such as BTC/USD.",
       "createHint": "Create a Kraken source for live spot prices. No credentials are needed for public ticker streams."
     },
+    "bitget": {
+      "title": "Bitget",
+      "description": "Live spot tickers from Bitget. External symbols use Bitget notation such as BTCUSDT.",
+      "createHint": "Create a Bitget source for live spot prices. No credentials are needed for public ticker streams."
+    },
     "coinbase": {
       "title": "Coinbase",
       "description": "Live product tickers from Coinbase Exchange. External symbols use product IDs such as BTC-USD.",

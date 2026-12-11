@@ -45,6 +45,11 @@
       "description": "来自 Kraken WebSocket v2 的实时现货价格。外部代码使用 Kraken 交易对格式，例如 BTC/USD。",
       "createHint": "创建 Kraken 来源以接收实时现货价格。公共行情推送不需要凭据。"
     },
+    "bitget": {
+      "title": "Bitget",
+      "description": "来自 Bitget 的实时现货行情。外部代码使用 Bitget 格式，例如 BTCUSDT。",
+      "createHint": "创建 Bitget 来源以接收实时现货价格。公共行情推送不需要凭据。"
+    },
     "coinbase": {
       "title": "Coinbase",
       "description": "来自 Coinbase Exchange 的实时产品行情。外部代码使用产品 ID，例如 BTC-USD。",
