@@ -57,12 +57,11 @@ type TradingConnectionStatus struct {
 	// FeeAccount is the connection's fee account; empty when it has none or
 	// when the account scope does not show it to the caller.
 	FeeAccount domain.AccountID
-	// State is running, degraded, unavailable or stopped, independently of
-	// Enabled.
+	// State is connecting, running, degraded, unavailable or stopped,
+	// independently of Enabled.
 	State string
 	// Error is the runtime's failure text for a degraded or unavailable
-	// connection; the runtime keeps it empty while running, and it is empty
-	// when stopped. Credential values in it are redacted.
+	// connection. Otherwise empty. Credential values in it are redacted.
 	Error string
 	// Diagnostics is the runtime's diagnostic buffer, oldest first, empty
 	// when stopped. Credential values in every human-readable text of a

@@ -64,6 +64,7 @@
     "live": "Live"
   },
   "state": {
+    "connecting": "Connecting",
     "running": "Running",
     "degraded": "Degraded",
     "unavailable": "Unavailable",
@@ -218,13 +219,14 @@
       }
     },
     "kraken": {
-      "prepare": "Create a separate live spot key for Officer. Allow account and order queries, trade history, order creation and cancellation, and WebSocket access. Leave withdrawals disabled."
+      "prepare": "Create a separate live spot key for Officer. Allow account and order queries, trade history, Query ledger entries, order creation and WebSocket access. Leave withdrawals disabled."
     },
     "bitget": {
-      "paper": "Create a demo API key for spot trading. Enable read and trade access and save the passphrase.",
-      "live": "Create a live API key for spot trading. Enable read and trade access and save the passphrase. Leave withdrawals disabled."
+      "paper": "Create a demo API key for spot trading. Enable read and trade access and save the passphrase. Disable BGB fee deduction in the account settings.",
+      "live": "Create a live API key for spot trading. Enable read and trade access and save the passphrase. Leave withdrawals disabled. Disable BGB fee deduction in the account settings."
     }
   },
+
   "setup": {
     "title": "Setup checklist",
     "goToStep": "Go to step: {{step}}",

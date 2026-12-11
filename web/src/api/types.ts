@@ -800,11 +800,12 @@ export interface Overview {
 /** Venue environment used by a trading connection. */
 export type TradingMode = "paper" | "live";
 
-/** Runtime state of a configured trading connection: `running` sends and
+/** `connecting` awaits the first stream report. `running` sends and
  *  receives venue updates; `degraded` sends while its venue stream is failing
  *  and reconnecting; `unavailable` cannot reach the venue and refuses sends;
  *  `stopped` has no worker, so it does not send either. */
 export type TradingConnectionState =
+  | "connecting"
   | "running"
   | "degraded"
   | "unavailable"

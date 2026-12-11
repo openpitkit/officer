@@ -31,6 +31,25 @@ import (
 	"go.openpit.dev/officer/internal/polltest"
 )
 
+func TestConnectionAwaitsFirstStreamReport(t *testing.T) {
+	f := newFixture(t)
+	f.venue.onSubscribe = func() {}
+	f.start()
+	id := f.connection.ExternalID
+	if status := f.runtime.ConnectionStatuses()[id]; status.State != trading.ConnectionConnecting || status.Error != "" {
+		t.Fatalf("status before stream handshake = %+v, want connecting", status)
+	}
+	report, _ := f.venue.reporters(t)
+	report(false, "stream authorization refused")
+	if status := f.runtime.ConnectionStatuses()[id]; status.State != trading.ConnectionDegraded || status.Error != "stream authorization refused" {
+		t.Fatalf("status after refusal = %+v, want degraded", status)
+	}
+	report(true, "")
+	if status := f.runtime.ConnectionStatuses()[id]; status.State != trading.ConnectionRunning || status.Error != "" {
+		t.Fatalf("status after recovery = %+v, want running", status)
+	}
+}
+
 func TestConnectionStreamFailureDegrades(t *testing.T) {
 	f := newFixture(t)
 	f.start()

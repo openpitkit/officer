@@ -157,6 +157,7 @@ const CONNECTION_STATE_BADGE: Record<
   TradingConnectionState,
   "ok" | "warn" | "danger" | "neutral"
 > = {
+  connecting: "neutral",
   running: "ok",
   degraded: "warn",
   unavailable: "danger",

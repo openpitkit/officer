@@ -10641,9 +10641,11 @@ components:
 
     TradingState:
       type: string
-      enum: [running, degraded, unavailable, stopped]
+      enum: [connecting, running, degraded, unavailable, stopped]
       description: |
         Runtime state of a trading connection.
+        - `connecting`: the first stream handshake is pending. The worker
+          accepts send requests.
         - `running`: the connection runs, sends and receives venue updates.
         - `degraded`: the connection runs and sends, but its venue stream is
           failing and reconnecting.

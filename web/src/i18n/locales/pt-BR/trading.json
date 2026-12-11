@@ -64,6 +64,7 @@
     "live": "Real"
   },
   "state": {
+    "connecting": "Conectando",
     "running": "Em execução",
     "degraded": "Degradado",
     "unavailable": "Indisponível",
@@ -218,13 +219,14 @@
       }
     },
     "kraken": {
-      "prepare": "Crie uma chave separada para operar à vista com dinheiro real. Permita consultar a conta, as ordens e o histórico de negociações, criar e cancelar ordens e usar WebSocket. Mantenha os saques desativados."
+      "prepare": "Crie uma chave separada para operar à vista com dinheiro real. Permita consultar a conta, as ordens, o histórico de negociações e os registros contábeis, criar ordens e usar WebSocket. Mantenha os saques desativados."
     },
     "bitget": {
-      "paper": "Crie uma chave de API de demonstração para operar à vista. Ative as permissões de leitura e negociação e guarde a frase secreta.",
-      "live": "Crie uma chave de API real para operar à vista. Ative as permissões de leitura e negociação e guarde a frase secreta. Mantenha os saques desativados."
+      "paper": "Crie uma chave de API de demonstração para operar à vista. Ative as permissões de leitura e negociação e guarde a frase secreta. Desative o pagamento de taxas em BGB nas configurações da conta.",
+      "live": "Crie uma chave de API real para operar à vista. Ative as permissões de leitura e negociação e guarde a frase secreta. Mantenha os saques desativados. Desative o pagamento de taxas em BGB nas configurações da conta."
     }
   },
+
   "setup": {
     "title": "Lista de configuração",
     "goToStep": "Ir para a etapa: {{step}}",

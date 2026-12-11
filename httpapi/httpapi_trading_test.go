@@ -744,7 +744,7 @@ func TestOpenAPITradingContract(t *testing.T) {
 		"TradingCredentials:\n      type: object", "route:\n          type: object",
 		"enum: [acknowledged, refused, unknown]", "SendVenueOrderRequest:",
 		"SendVenueOrderResponse:", "required: [route]", "operationId: sendLiveOrder",
-		"enum: [paper, live]", "enum: [running, degraded, unavailable, stopped]",
+		"enum: [paper, live]", "enum: [connecting, running, degraded, unavailable, stopped]",
 		"non_release_confirmation_required",
 		"nonReleaseConfirmed:",
 		"NonReleaseConfirmationOrForeignRequestError:",

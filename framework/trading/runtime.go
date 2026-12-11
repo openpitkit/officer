@@ -108,6 +108,9 @@ type Runtime struct {
 type ConnectionState string
 
 const (
+	// ConnectionConnecting means the connector has yet to report the
+	// outcome of the initial stream handshake. Sends remain available.
+	ConnectionConnecting ConnectionState = "connecting"
 	// ConnectionRunning means the worker runs and its connector reports no
 	// failure.
 	ConnectionRunning ConnectionState = "running"
@@ -120,7 +123,7 @@ const (
 )
 
 // ConnectionStatus is a held worker's state with its error and diagnostics.
-// Error is empty while State is ConnectionRunning; otherwise it carries the
+// Error is empty while connecting or running. Otherwise it carries the
 // unavailable error or the connector's latest failure message, empty only if
 // a connector breaks its contract to send a non-empty one. Diagnostics are
 // oldest first, at most 20 (the cap health.Record applies).
@@ -142,12 +145,10 @@ type worker struct {
 	reconcileAllPending bool
 	feeCursor           string
 	unavailable         error // Protected by Runtime.mu.
-	// streamFailed is set while the connector's latest status report is a
-	// failure, and streamErr is that report's message. Both protected by
-	// Runtime.mu.
-	streamFailed bool
-	streamErr    string
-	diagnostics  []health.Diagnostic // Protected by Runtime.mu.
+	// Protected by Runtime.mu once the stream reporter has been installed.
+	streamState ConnectionState
+	streamErr   string
+	diagnostics []health.Diagnostic // Protected by Runtime.mu.
 	// retired is set by stop when it removes the worker from
 	// Runtime.workers; a retired worker drops its connector's reports.
 	// Protected by Runtime.mu.
@@ -234,7 +235,7 @@ func (r *Runtime) start(ctx context.Context) error {
 		}
 		w := &worker{
 			r: r, connection: c, tasks: make(chan task),
-			pending: make(map[string]struct{}),
+			pending: make(map[string]struct{}), streamState: ConnectionRunning,
 		}
 		workers[c.ExternalID] = w
 		for _, link := range open[c.ExternalID] {
@@ -288,6 +289,7 @@ func (r *Runtime) start(ctx context.Context) error {
 		// Stop retires the worker, so a report from a previous
 		// generation's connector is dropped, neither recorded nor logged.
 		if sr, ok := w.connector.(health.StatusReporting); ok {
+			w.streamState = ConnectionConnecting
 			sr.SetStatusReporter(w.reportStatus)
 		}
 		if dr, ok := w.connector.(health.DiagnosticReporting); ok {
@@ -395,17 +397,15 @@ func (r *Runtime) ConnectionStatuses() map[domain.ExternalID]ConnectionStatus {
 		// health.Record cannot race the caller and a caller's write
 		// cannot reach the worker's diagnostics.
 		status := ConnectionStatus{
-			State:       ConnectionRunning,
+			State:       w.streamState,
+			Error:       w.streamErr,
 			Diagnostics: slices.Clone(w.diagnostics),
 		}
 		for i := range status.Diagnostics {
 			status.Diagnostics[i].Actions = slices.Clone(status.Diagnostics[i].Actions)
 		}
-		switch {
-		case w.unavailable != nil:
+		if w.unavailable != nil {
 			status.State, status.Error = ConnectionUnavailable, w.redactor.Replace(w.unavailable.Error())
-		case w.streamFailed:
-			status.State, status.Error = ConnectionDegraded, w.streamErr
 		}
 		statuses[id] = status
 	}
@@ -859,10 +859,10 @@ func (w *worker) reportStatus(ok bool, errMsg string) {
 		return
 	}
 	if ok {
-		w.streamFailed, w.streamErr = false, ""
+		w.streamState, w.streamErr = ConnectionRunning, ""
 		return
 	}
-	w.streamFailed, w.streamErr = true, w.redactor.Replace(errMsg)
+	w.streamState, w.streamErr = ConnectionDegraded, w.redactor.Replace(errMsg)
 	w.recordLocked(health.Diagnostic{
 		Level:  health.DiagError,
 		Code:   health.CodeConnectionError,

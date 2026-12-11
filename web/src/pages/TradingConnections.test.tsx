@@ -745,6 +745,16 @@ describe("Trading connections", () => {
     ).toBeInTheDocument();
   });
 
+  it("waits for the first stream report before showing Running", async () => {
+    snapshot.connections = [connection({ enabled: true, state: "connecting" })];
+    renderTrading();
+    const scope = await card();
+    expect(scope.getByText("Connecting", { exact: true })).toBeInTheDocument();
+    expect(
+      scope.queryByText("Running", { exact: true }),
+    ).not.toBeInTheDocument();
+  });
+
   it("shows a degraded connection's warn state, error and diagnostics", async () => {
     snapshot.connections = [
       connection({

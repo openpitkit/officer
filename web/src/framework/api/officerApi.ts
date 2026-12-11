@@ -1656,6 +1656,7 @@ function normalizeTradingMode(v: unknown): TradingMode {
 
 function normalizeTradingConnectionState(v: unknown): TradingConnectionState {
   if (
+    v === "connecting" ||
     v === "running" ||
     v === "degraded" ||
     v === "unavailable" ||

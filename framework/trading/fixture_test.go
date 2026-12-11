@@ -141,6 +141,9 @@ func (c *fakeConnector) Subscribe(ctx context.Context) (<-chan trading.Event, er
 	if nilEvents {
 		return nil, nil
 	}
+	if hook == nil && c.status != nil {
+		c.status(true, "")
+	}
 	go func() { <-ctx.Done(); c.closeEvents() }()
 	return c.events, nil
 }

@@ -64,6 +64,7 @@
     "live": "Real"
   },
   "state": {
+    "connecting": "Conectando",
     "running": "En ejecución",
     "degraded": "Degradado",
     "unavailable": "No disponible",
@@ -218,13 +219,14 @@
       }
     },
     "kraken": {
-      "prepare": "Crea una clave independiente para operar al contado con dinero real. Permite consultar la cuenta, las órdenes y el historial de operaciones, crear y cancelar órdenes y usar WebSocket. Mantén desactivados los retiros."
+      "prepare": "Cree una clave independiente para operar al contado con dinero real. Permita consultar la cuenta, las órdenes, el historial de operaciones y los registros contables, crear órdenes y usar WebSocket. Mantenga desactivados los retiros."
     },
     "bitget": {
-      "paper": "Crea una clave de API de demostración para operar al contado. Activa los permisos de lectura y negociación y guarda la frase de contraseña.",
-      "live": "Crea una clave de API real para operar al contado. Activa los permisos de lectura y negociación y guarda la frase de contraseña. Mantén desactivados los retiros."
+      "paper": "Cree una clave de API de demostración para operar al contado. Active los permisos de lectura y negociación y guarde la frase de contraseña. Desactive el pago de comisiones con BGB en la configuración de la cuenta.",
+      "live": "Cree una clave de API real para operar al contado. Active los permisos de lectura y negociación y guarde la frase de contraseña. Mantenga desactivados los retiros. Desactive el pago de comisiones con BGB en la configuración de la cuenta."
     }
   },
+
   "setup": {
     "title": "Lista de configuración",
     "goToStep": "Ir al paso: {{step}}",
