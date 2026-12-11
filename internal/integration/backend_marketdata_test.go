@@ -869,7 +869,7 @@ func TestService_UpdateMarketDataInstanceSettingsMergesBlankSecret(t *testing.T)
 		systemCtx(),
 		mdID("alpaca-1").String(),
 		"Alpaca live",
-		`{"apiKey":"new-key","apiSecret":""}`,
+		`{"APIKEY":"new-key","APISECRET":""}`,
 	)
 	if err != nil {
 		t.Fatalf("UpdateMarketDataInstanceSettings: %v", err)
@@ -884,6 +884,9 @@ func TestService_UpdateMarketDataInstanceSettingsMergesBlankSecret(t *testing.T)
 	}
 	if credentials["apiKey"] != "new-key" || credentials["apiSecret"] != "old-secret" {
 		t.Fatalf("credentials = %+v, want new key and preserved secret", credentials)
+	}
+	if err := svc.UpdateMarketDataInstanceSettings(systemCtx(), got.ExternalID.String(), "", `{"apiKey":"","APIKEY":"new"}`); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("duplicate names: %v", err)
 	}
 }
 
@@ -960,6 +963,28 @@ func TestMarketDataCredentialObjects(t *testing.T) {
 				}
 			} else if got.Label != "Renamed" || got.Credentials != tc.want {
 				t.Fatalf("stored label = %q, credentials = %q, want Renamed and %q", got.Label, got.Credentials, tc.want)
+			}
+		})
+	}
+}
+
+func TestService_UpdateMarketDataInstanceSettingsAfterNull(t *testing.T) {
+	t.Parallel()
+	for provider, settings := range map[string]string{
+		domain.MarketDataProviderIB:    `{"port":4002}`,
+		domain.MarketDataProviderBybit: `{"category":"inverse"}`,
+	} {
+		t.Run(provider, func(t *testing.T) {
+			svc, fn := newTestService(t)
+			id := mdID("empty-settings")
+			fn.mdInstances = []domain.MarketDataInstance{{
+				ExternalID: id, Provider: provider, Label: provider, Credentials: " null ",
+			}}
+			if err := svc.UpdateMarketDataInstanceSettings(systemCtx(), id.String(), "", settings); err != nil {
+				t.Fatal(err)
+			}
+			if got := fn.mdInstances[0].Credentials; got != settings {
+				t.Fatalf("settings = %s, want %s", got, settings)
 			}
 		})
 	}

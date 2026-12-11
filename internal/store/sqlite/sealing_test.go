@@ -563,6 +563,10 @@ func TestMigrateWithMasterKeySealsAllExistingSecrets(t *testing.T) {
 	if !strings.Contains(logOutput.String(), sealingExposureWarning) {
 		t.Fatal("sealing existing secrets did not log the exposure warning")
 	}
+	report, sealed, err := sealedStore.SealReport(ctx)
+	if err != nil || !sealed || report.ResealedSecrets != len(signingKeys)+len(instances) {
+		t.Fatalf("seal report for signing keys and BYO credentials: %+v, sealed %v, %v", report, sealed, err)
+	}
 	if sealedStore.sealer.Load() == nil {
 		t.Fatal("migration did not install the sealer")
 	}
@@ -702,6 +706,11 @@ func TestMigrateExistingEmptyRealmDoesNotWarnOfExposure(t *testing.T) {
 		t.Fatalf("ForRealm plaintext store: %v", err)
 	}
 	// Empty secrets pass through sealing like any value but expose nothing.
+	if _, err := plaintextRealm.CreateMarketDataInstance(ctx, domain.MarketDataInstance{
+		Provider: domain.MarketDataProviderIB, Label: "settings-only", Credentials: `{"port":4002}`,
+	}); err != nil {
+		t.Fatalf("CreateMarketDataInstance: %v", err)
+	}
 	if _, err := plaintextRealm.CreateMarketDataInstance(ctx, domain.MarketDataInstance{
 		Provider: domain.MarketDataProviderBYO, Label: "credential-free-feed",
 	}); err != nil {

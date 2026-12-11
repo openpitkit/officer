@@ -153,6 +153,20 @@ func TestCredentialStorage(t *testing.T) {
 			want:        CredentialStorage{PlaintextTradingKeys: true},
 		},
 		{
+			name:      "byo-opaque-credential",
+			instances: sources(source(domain.MarketDataProviderBYO, `{"token":"md-token-value"}`)),
+			want:      CredentialStorage{PlaintextMarketDataKeys: true},
+		},
+		{
+			name:      "unlisted-opaque-credential",
+			instances: sources(source("custom", `{"custom":{"client":"secret"}}`)),
+			want:      CredentialStorage{PlaintextMarketDataKeys: true},
+		},
+		{
+			name:      "bybit-settings",
+			instances: sources(source(domain.MarketDataProviderBybit, `{"category":"spot"}`)),
+		},
+		{
 			name:      "keyless-json-null",
 			instances: sources(source(domain.MarketDataProviderBinance, `null`)),
 		},

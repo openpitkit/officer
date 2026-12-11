@@ -331,11 +331,12 @@ func (s *sqliteStore) sealCredentials(
 ) (int, error) {
 	type storedCredential struct {
 		externalID  domain.ExternalID
+		provider    string
 		credentials []byte
 	}
 
 	rows, err := tx.QueryContext(
-		ctx, fmt.Sprintf("SELECT external_id, %s FROM %s", column, table),
+		ctx, fmt.Sprintf("SELECT external_id, provider, %s FROM %s", column, table),
 	)
 	if err != nil {
 		return 0, fmt.Errorf("store: read %s credentials for sealing: %w", noun, err)
@@ -343,7 +344,8 @@ func (s *sqliteStore) sealCredentials(
 	secrets := make([]storedCredential, 0)
 	for rows.Next() {
 		var rawID, credentials []byte
-		if err := rows.Scan(&rawID, &credentials); err != nil {
+		var provider string
+		if err := rows.Scan(&rawID, &provider, &credentials); err != nil {
 			err = errors.Join(err, rows.Close())
 			return 0, fmt.Errorf("store: scan %s credentials for sealing: %w", noun, err)
 		}
@@ -355,7 +357,7 @@ func (s *sqliteStore) sealCredentials(
 			)
 		}
 		secrets = append(secrets, storedCredential{
-			externalID: externalID, credentials: credentials,
+			externalID: externalID, provider: provider, credentials: credentials,
 		})
 	}
 	if err := rows.Err(); err != nil {
@@ -384,7 +386,11 @@ func (s *sqliteStore) sealCredentials(
 		); err != nil {
 			return 0, fmt.Errorf("store: seal %s credentials: %w", noun, err)
 		}
-		if holdsSecret(item.credentials) {
+		exposed := holdsSecret(item.credentials)
+		if table == marketDataInstanceTable {
+			exposed = domain.HasMarketDataSecret(item.provider, string(item.credentials))
+		}
+		if exposed {
 			resealed++
 		}
 	}

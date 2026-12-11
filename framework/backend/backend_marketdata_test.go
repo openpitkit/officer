@@ -19,6 +19,7 @@ package backend
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -382,5 +383,57 @@ func TestSearchMarketDataSymbolsCarriesStatedPair(t *testing.T) {
 		got.Matches[0].BaseAsset != "ETH" ||
 		got.Matches[0].QuoteAsset != "USDT" {
 		t.Fatalf("search = %+v, want ETHUSDT stating ETH/USDT", got)
+	}
+}
+
+func TestMergeMarketDataCredentialsCase(t *testing.T) {
+	for _, tc := range []struct {
+		update, want string
+		invalid      bool
+	}{
+		{`{"token":""}`, `{"Token":"secret"}`, false},
+		{`{"TOKEN":"  "}`, `{"Token":"secret"}`, false},
+		{`{"token":"new"}`, `{"Token":"new"}`, false},
+		{`{"token":"","TOKEN":"new"}`, "", true},
+		{`{"token":"new","TOKEN":""}`, "", true},
+		{`{"token":"","TOKEN":""}`, "", true},
+	} {
+		t.Run(tc.update, func(t *testing.T) {
+			normalized, err := normalizeCredentialNames(`{"Token":"secret"}`, tc.update)
+			var got string
+			if err == nil {
+				got, err = mergeMarketDataCredentials(`{"Token":"secret"}`, normalized)
+			}
+			if tc.invalid {
+				if !errors.Is(err, domain.ErrInvalid) {
+					t.Fatalf("error=%v", err)
+				}
+				return
+			}
+			if err != nil || got != tc.want {
+				t.Fatalf("got=%s err=%v", got, err)
+			}
+		})
+	}
+}
+
+func TestNormalizeCredentialNamesExactStoredSpelling(t *testing.T) {
+	for i := 0; i < 50; i++ {
+		got, err := normalizeCredentialNames(`{"Token":"one","token":"two"}`, `{"token":"new"}`)
+		if err != nil || got != `{"token":"new"}` {
+			t.Fatalf("got=%s err=%v", got, err)
+		}
+	}
+}
+
+func TestMergeMarketDataCredentialsStoredAliases(t *testing.T) {
+	existing := `{"TOKEN":"a","Token":"b","Keep":"c","KEEP":"d"}`
+	normalized, err := normalizeCredentialNames(existing, `{"token":"new"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := mergeMarketDataCredentials(existing, normalized)
+	if err != nil || got != `{"KEEP":"d","Keep":"c","TOKEN":"new"}` {
+		t.Fatalf("got=%s err=%v", got, err)
 	}
 }

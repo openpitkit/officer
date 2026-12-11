@@ -588,6 +588,9 @@ func (s *Service) CreateMarketDataInstance(
 		return domain.MarketDataInstance{},
 			fmt.Errorf("market-data source label %q: %w", instance.Label, domain.ErrAlreadyExists)
 	}
+	if err := s.validateMarketDataSettingsRequest(instance.Provider, instance.Credentials); err != nil {
+		return domain.MarketDataInstance{}, err
+	}
 	if err := validateMarketDataInstance(s.registry, instance); err != nil {
 		return domain.MarketDataInstance{}, err
 	}
@@ -651,7 +654,19 @@ func (s *Service) UpdateMarketDataInstanceSettings(
 	if marketDataLabelTakenExcept(instances, instanceID, label) {
 		return fmt.Errorf("market-data source label %q: %w", label, domain.ErrAlreadyExists)
 	}
-	mergedCredentials, err := mergeMarketDataCredentials(instance.Credentials, credentials)
+	existing := instance.Credentials
+	if (instance.Provider == domain.MarketDataProviderIB || instance.Provider == domain.MarketDataProviderBybit) &&
+		strings.TrimSpace(existing) == "null" && credentials != "" {
+		existing = ""
+	}
+	credentials, err = normalizeCredentialNames(existing, credentials)
+	if err != nil {
+		return err
+	}
+	if err := s.validateMarketDataSettingsRequest(instance.Provider, credentials); err != nil {
+		return err
+	}
+	mergedCredentials, err := mergeMarketDataCredentials(existing, credentials)
 	if err != nil {
 		return err
 	}
@@ -848,6 +863,41 @@ func marketDataLabelTakenExcept(
 	return false
 }
 
+func normalizeCredentialNames(existing, update string) (string, error) {
+	if strings.TrimSpace(update) == "" {
+		return update, nil
+	}
+	var stored, incoming map[string]any
+	if strings.TrimSpace(existing) != "" {
+		if err := decodeCredentialsJSON(existing, &stored); err != nil || stored == nil {
+			return "", fmt.Errorf("market-data stored credentials are not a JSON object")
+		}
+	}
+	if err := decodeCredentialsJSON(update, &incoming); err != nil || incoming == nil {
+		return "", fmt.Errorf("market-data credentials: %w", domain.ErrInvalid)
+	}
+	normalized := make(map[string]any, len(incoming))
+	for key, value := range incoming {
+		for other := range incoming {
+			if other != key && strings.EqualFold(other, key) {
+				return "", fmt.Errorf("duplicate setting names: %w", domain.ErrInvalid)
+			}
+		}
+		name := key
+		for existingName := range stored {
+			if strings.EqualFold(existingName, key) && (name == key || existingName < name) {
+				name = existingName
+			}
+		}
+		if _, exact := stored[key]; exact {
+			name = key
+		}
+		normalized[name] = value
+	}
+	out, err := json.Marshal(normalized)
+	return string(out), err
+}
+
 func mergeMarketDataCredentials(existing, update string) (string, error) {
 	existing = strings.TrimSpace(existing)
 	update = strings.TrimSpace(update)
@@ -856,7 +906,7 @@ func mergeMarketDataCredentials(existing, update string) (string, error) {
 	}
 	merged := make(map[string]any)
 	if existing != "" {
-		if err := decodeCredentialsJSON(existing, &merged); err != nil {
+		if err := decodeCredentialsJSON(existing, &merged); err != nil || merged == nil {
 			return "", fmt.Errorf("market-data stored credentials are not a JSON object")
 		}
 	}
@@ -865,9 +915,14 @@ func mergeMarketDataCredentials(existing, update string) (string, error) {
 		return "", fmt.Errorf("market-data credentials: %w", domain.ErrInvalid)
 	}
 	for key, value := range incoming {
-		if text, ok := value.(string); ok && strings.TrimSpace(text) == "" {
-			if _, exists := merged[key]; exists {
+		if _, exists := merged[key]; exists {
+			if text, ok := value.(string); ok && strings.TrimSpace(text) == "" {
 				continue
+			}
+		}
+		for name := range merged {
+			if name != key && strings.EqualFold(name, key) {
+				delete(merged, name)
 			}
 		}
 		merged[key] = value
@@ -1097,4 +1152,13 @@ func marketDataKey(
 		base:       base,
 		quote:      quote,
 	}
+}
+
+func (s *Service) validateMarketDataSettingsRequest(provider, credentials string) error {
+	if p, ok := s.registry.Lookup(provider); ok && p.ValidateSettings != nil && strings.TrimSpace(credentials) != "" {
+		if err := p.ValidateSettings(credentials); err != nil {
+			return fmt.Errorf("market-data settings: %v: %w", err, domain.ErrInvalid)
+		}
+	}
+	return nil
 }

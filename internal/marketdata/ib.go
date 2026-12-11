@@ -19,7 +19,6 @@ package marketdata
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -1040,7 +1039,7 @@ func parseIBConfig(instanceID, raw string) (ibConfig, error) {
 	}
 
 	var input ibCredentialJSON
-	if err := json.Unmarshal([]byte(raw), &input); err != nil {
+	if err := decodeProviderSettings(raw, &input); err != nil {
 		return cfg, fmt.Errorf("ib credentials: %w", err)
 	}
 	if strings.TrimSpace(input.Host) != "" {

@@ -511,6 +511,8 @@ func TestTradingUpdate(t *testing.T) {
 		{name: "label-only", label: " Renamed ", identity: "venue-1"},
 		{name: "label-only-noncanonical", label: " Renamed ", credentials: `{}`, identity: "venue-1", storedCredentials: `{ "apiSecret": "test-secret-value", "apiKey": "test-key-value" }`},
 		{name: "same-account", credentials: `{"apiKey":"new-key"}`, identity: "venue-1", wantChecks: 1, wantRestarts: 1},
+		{name: "empty-value-case", credentials: `{"APIKEY":" "}`, identity: "venue-1"},
+		{name: "duplicate-case", credentials: `{"apiKey":"","APIKEY":"new-key"}`, wantErr: domain.ErrInvalid},
 		{name: "empty-value", credentials: `{"apiKey":""}`, identity: "venue-1"},
 		{name: "other-account", label: "Renamed", credentials: `{"apiKey":"new-key"}`, identity: "venue-2", wantChecks: 1, wantErr: domain.ErrConflict},
 		{name: "check-failure", credentials: `{"apiKey":"new-key"}`, checkErr: errors.New("test-secret-value"), wantChecks: 1, wantErr: domain.ErrUpstream},

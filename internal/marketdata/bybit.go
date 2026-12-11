@@ -382,7 +382,7 @@ func bybitCategoryFromCredentials(credentials string) (string, error) {
 		return defaultBybitCategory, nil
 	}
 	var parsed bybitCredentials
-	if err := json.Unmarshal([]byte(trimmed), &parsed); err != nil {
+	if err := decodeProviderSettings(trimmed, &parsed); err != nil {
 		return "", fmt.Errorf("bybit credentials: %w", err)
 	}
 	category := strings.ToLower(strings.TrimSpace(parsed.Category))

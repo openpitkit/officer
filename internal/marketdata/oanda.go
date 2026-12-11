@@ -126,13 +126,15 @@ func NewOANDAConnector(
 	}, nil
 }
 
+type oandaSettings struct {
+	Token       string `json:"token"`
+	AccountID   string `json:"accountID"`
+	Environment string `json:"environment"`
+}
+
 func parseOANDACredentials(raw string) (oandaCredentials, error) {
-	var payload struct {
-		Token       string `json:"token"`
-		AccountID   string `json:"accountID"`
-		Environment string `json:"environment"`
-	}
-	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+	var payload oandaSettings
+	if err := decodeProviderSettings(raw, &payload); err != nil {
 		return oandaCredentials{}, fmt.Errorf("oanda credentials: %w", err)
 	}
 	credentials := oandaCredentials{
@@ -167,12 +169,15 @@ func streamOANDA(
 	}
 	if resp.StatusCode != http.StatusOK {
 		// Surface OANDA's JSON errorMessage (bad token/accountID/environment).
-		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, oandaErrorBodyLimit))
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, oandaErrorBodyLimit+1))
 		if err := resp.Body.Close(); err != nil {
 			slog.Warn("oanda pricing stream: close error response body", "error", streamTokenFilter(token)(err.Error()))
 		}
 		if readErr != nil {
 			return nil, fmt.Errorf("oanda pricing stream: unexpected status %d: read error response: %w", resp.StatusCode, readErr)
+		}
+		if len(raw) > oandaErrorBodyLimit {
+			return nil, fmt.Errorf("oanda pricing stream: unexpected status %d: error body too large", resp.StatusCode)
 		}
 		msg := streamTokenFilter(token)(strings.TrimSpace(string(raw)))
 		if msg == "" {

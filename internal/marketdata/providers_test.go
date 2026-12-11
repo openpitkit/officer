@@ -19,11 +19,58 @@ package marketdata
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"go.openpit.dev/officer/framework/domain"
 	fwmarketdata "go.openpit.dev/officer/framework/marketdata"
 )
+
+func TestFirstPartyCredentialParsersRejectUnknownFields(t *testing.T) {
+	t.Parallel()
+	for _, provider := range FirstPartyProviders() {
+		t.Run(provider.Type, func(t *testing.T) {
+			var settings string
+			switch provider.Type {
+			case domain.MarketDataProviderIB:
+				settings = `"port":4002`
+			case domain.MarketDataProviderBybit:
+				settings = `"category":"linear"`
+			case domain.MarketDataProviderOANDA:
+				settings = `"token":"secret-value","accountID":"demo"`
+			case domain.MarketDataProviderFinnhub:
+				settings = `"token":"secret-value"`
+			case domain.MarketDataProviderAlpaca:
+				settings = `"apiKey":"test","apiSecret":"secret-value"`
+			case domain.MarketDataProviderOpenAlgo:
+				settings = `"apiKey":"secret-value","url":"https://example.com","wsUrl":"wss://example.com"`
+			case domain.MarketDataProviderBinance, domain.MarketDataProviderKraken,
+				domain.MarketDataProviderCoinbase, domain.MarketDataProviderOKX,
+				domain.MarketDataProviderBitget, domain.MarketDataProviderBYO, domain.MarketDataProviderMock:
+				return // These connectors do not parse credentials.
+			default:
+				t.Fatalf("classify the credential contract of %s", provider.Type)
+			}
+			instance := domain.MarketDataInstance{Provider: provider.Type, ExternalID: "feed"}
+			registry := firstPartyRegistry(t)
+			instance.Credentials = "{" + settings + "}"
+			if err := registry.Validate(instance); err != nil {
+				t.Fatalf("valid credential fixture: %v", err)
+			}
+			instance.Credentials = "{" + settings + `,"typo":"secret-value"}`
+			if provider.ValidateSettings != nil {
+				if err := provider.ValidateSettings(instance.Credentials); err == nil || strings.Contains(err.Error(), "secret-value") {
+					t.Fatalf("expected request rejection without a credential value, got %v", err)
+				}
+				if err := registry.Validate(instance); err != nil {
+					t.Fatalf("stored settings rejected: %v", err)
+				}
+			} else if err := registry.Validate(instance); err == nil || strings.Contains(err.Error(), "secret-value") {
+				t.Fatalf("expected rejection without a credential value, got %v", err)
+			}
+		})
+	}
+}
 
 func TestFirstPartyRegistryOrderTitlesAndCapabilities(t *testing.T) {
 	t.Parallel()
@@ -206,4 +253,30 @@ func firstPartyRegistry(t *testing.T) *fwmarketdata.Registry {
 		}
 	}
 	return registry
+}
+
+func TestSettingNamesRejectCaseDuplicates(t *testing.T) {
+	for _, tc := range []struct{ provider, raw string }{
+		{domain.MarketDataProviderOANDA, `{"token":"secret","accountID":"a","accountId":"b"}`},
+		{domain.MarketDataProviderIB, `{"contracts":{"BTC":{"symbol":"a","Symbol":"b"}}}`},
+	} {
+		for _, p := range FirstPartyProviders() {
+			if p.Type != tc.provider {
+				continue
+			}
+			if err := p.ValidateSettings(tc.raw); err == nil {
+				t.Fatalf("accepted %s", tc.raw)
+			}
+			if err := firstPartyRegistry(t).Validate(domain.MarketDataInstance{Provider: tc.provider, ExternalID: "feed", Credentials: tc.raw}); err != nil {
+				t.Fatalf("stored settings rejected: %v", err)
+			}
+		}
+	}
+	if err := IBProvider().ValidateSettings(`{"contracts":{"spy":{"symbol":"a"},"SPY":{"symbol":"b"}}}`); err != nil {
+		t.Fatalf("symbols that differ by case refused: %v", err)
+	}
+	var settings oandaSettings
+	if err := decodeProviderSettings(`{"token":"secret","accountID":"a","accountId":"b"}`, &settings); err != nil {
+		t.Fatal(err)
+	}
 }

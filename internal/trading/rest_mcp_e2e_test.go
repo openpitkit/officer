@@ -3104,3 +3104,22 @@ func TestTradingUnparsableUpdateEndToEnd(t *testing.T) {
 		t.Fatalf("broken update diagnostic = %+v", diag)
 	}
 }
+
+func TestTradingUpdateCredentialNamesEndToEnd(t *testing.T) {
+	f := newTradingE2E(t, false)
+	id := f.createREST()
+	for _, credentials := range []map[string]string{
+		{"APIKEY": "test-key-marker", "APISECRET": " "},
+		{"APIKEY": "", "APISECRET": "test-secret-marker"},
+	} {
+		f.rest(http.MethodPut, "/trading/connections/"+id+"/settings", map[string]any{"credentials": credentials}, http.StatusOK)
+		rows, err := f.realm.ListTradingConnections(f.ctx)
+		tradingE2EMust(t, err)
+		var stored map[string]string
+		tradingE2EMust(t, json.Unmarshal([]byte(rows[0].Credentials), &stored))
+		if len(stored) != 2 || stored["apiKey"] != "test-key-marker" || stored["apiSecret"] != "test-secret-marker" {
+			t.Fatalf("credential names or values changed")
+		}
+	}
+	f.rest(http.MethodPut, "/trading/connections/"+id+"/settings", map[string]any{"credentials": map[string]string{"apiKey": "", "APIKEY": ""}}, http.StatusUnprocessableEntity)
+}

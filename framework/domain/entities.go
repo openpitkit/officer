@@ -551,7 +551,7 @@ type MarketDataInstance struct {
 	// Label is a free-form, unique, case-insensitive human-readable name; may be
 	// empty.
 	Label string
-	// Credentials is an opaque provider-specific JSON blob; empty for BYO/mock.
+	// Credentials is an opaque provider-specific JSON blob.
 	Credentials string
 	// Enabled reports whether the instance participates in the runtime.
 	Enabled bool

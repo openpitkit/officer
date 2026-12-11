@@ -376,14 +376,18 @@ func (s *Service) UpdateTradingConnectionSettings(ctx context.Context, id, label
 		c.Label = label
 	}
 	credentials = strings.TrimSpace(credentials)
+	var storedValues, mergedValues map[string]any
+	if err := json.Unmarshal([]byte(c.Credentials), &storedValues); err != nil || storedValues == nil {
+		return fmt.Errorf("stored trading credentials are not a JSON object")
+	}
+	credentials, err = normalizeCredentialNames(c.Credentials, credentials)
+	if err != nil {
+		return err
+	}
 	if credentials != "" {
 		if err := domain.ValidateTradingConnectionSettings(c.Label, credentials); err != nil {
 			return err
 		}
-	}
-	var storedValues, mergedValues map[string]any
-	if err := json.Unmarshal([]byte(c.Credentials), &storedValues); err != nil || storedValues == nil {
-		return fmt.Errorf("stored trading credentials are not a JSON object")
 	}
 	// The market-data merger emits an empty string for two empty objects;
 	// trading must retain its stored JSON object when no fields change.

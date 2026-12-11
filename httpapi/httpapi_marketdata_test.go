@@ -19,8 +19,15 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/go-chi/chi/v5"
+	"go.openpit.dev/officer/engine"
+	"go.openpit.dev/officer/framework/auth"
+	fwmarketdata "go.openpit.dev/officer/framework/marketdata"
+	"go.openpit.dev/officer/framework/node"
+	internalmarketdata "go.openpit.dev/officer/internal/marketdata"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -1360,5 +1367,101 @@ func TestSearchMarketDataSymbols_ValidStrike(t *testing.T) {
 	}
 	if len(svc.mdCalls) != 1 || svc.mdCalls[0] != "search-symbols:bn-1/AAPL" {
 		t.Fatalf("unexpected service calls: %v", svc.mdCalls)
+	}
+}
+
+type storedSettingsNode struct {
+	node.Node
+	instance domain.MarketDataInstance
+}
+
+func (n *storedSettingsNode) GetMarketDataInstance(context.Context, domain.ExternalID) (domain.MarketDataInstance, bool, error) {
+	return n.instance, true, nil
+}
+func (n *storedSettingsNode) ListMarketDataInstances(context.Context) ([]domain.MarketDataInstance, error) {
+	return []domain.MarketDataInstance{n.instance}, nil
+}
+func (n *storedSettingsNode) UpdateMarketDataInstanceSettings(_ context.Context, _ node.MutationKey, _ domain.ExternalID, label, credentials string, _ domain.Caller) error {
+	n.instance.Label = label
+	n.instance.Credentials = credentials
+	return nil
+}
+
+type storedSettingsService struct {
+	*fakeService
+	service *backend.Service
+}
+
+func (s *storedSettingsService) UpdateMarketDataInstanceSettings(ctx context.Context, id, label, credentials string) error {
+	return s.service.UpdateMarketDataInstanceSettings(ctx, id, label, credentials)
+}
+func TestUpdateMarketDataStoredCaseVariantThroughAPI(t *testing.T) {
+	id, err := domain.NewExternalID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := &storedSettingsNode{instance: domain.MarketDataInstance{ExternalID: id, Provider: domain.MarketDataProviderIB, Label: "IB", Credentials: `{"clientID":7,"unknown":true}`}}
+	registry := fwmarketdata.NewRegistry()
+	if err := registry.Register(internalmarketdata.IBProvider()); err != nil {
+		t.Fatal(err)
+	}
+	service, err := backend.New(n, nil, nil, engine.LockSettlementPrice, backend.WithMarketDataRegistry(registry))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := &storedSettingsService{fakeService: &fakeService{marketData: sampleMarketData()}, service: service}
+	for _, tc := range []struct {
+		settings string
+		status   int
+	}{{`{"host":"localhost"}`, 200}, {`{"clientId":9}`, 200}, {`{"clientID":10}`, 200}} {
+		payload, err := json.Marshal(map[string]string{"label": "IB", "credentials": tc.settings})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPut, "/", bytes.NewReader(payload))
+		req = req.WithContext(auth.ContextWithCaller(req.Context(), domain.Caller{Principal: domain.PrincipalOperator, Source: domain.SourceAPI}))
+		// The router supplies the path value before the handler runs.
+		route := chi.NewRouteContext()
+		route.URLParams.Add("id", id.String())
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, route))
+		response := httptest.NewRecorder()
+		handleUpdateMarketDataInstanceSettings(svc)(response, req)
+		if response.Code != tc.status {
+			t.Fatalf("settings %s: %d %s", tc.settings, response.Code, response.Body.String())
+		}
+	}
+	var stored map[string]any
+	if err := json.Unmarshal([]byte(n.instance.Credentials), &stored); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := stored["clientId"]; ok || stored["clientID"] != float64(10) {
+		t.Fatalf("stored settings: %v", stored)
+	}
+}
+
+func TestUpdateFinnhubStoredTokenThroughAPI(t *testing.T) {
+	id, err := domain.NewExternalID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := &storedSettingsNode{instance: domain.MarketDataInstance{ExternalID: id, Provider: domain.MarketDataProviderFinnhub, Label: "Finnhub", Credentials: `{"Token":"old"}`}}
+	registry := fwmarketdata.NewRegistry()
+	if err := registry.Register(internalmarketdata.FinnhubProvider()); err != nil {
+		t.Fatal(err)
+	}
+	service, err := backend.New(n, nil, nil, engine.LockSettlementPrice, backend.WithMarketDataRegistry(registry))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := &storedSettingsService{fakeService: &fakeService{}, service: service}
+	req := httptest.NewRequest(http.MethodPut, "/", strings.NewReader(`{"label":"Finnhub","credentials":"{\"token\":\"new\"}"}`))
+	req = req.WithContext(auth.ContextWithCaller(req.Context(), domain.Caller{Principal: domain.PrincipalOperator, Source: domain.SourceAPI}))
+	route := chi.NewRouteContext()
+	route.URLParams.Add("id", id.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, route))
+	response := httptest.NewRecorder()
+	handleUpdateMarketDataInstanceSettings(svc)(response, req)
+	if response.Code != 200 || n.instance.Credentials != `{"Token":"new"}` {
+		t.Fatalf("response=%d %s stored=%s", response.Code, response.Body.String(), n.instance.Credentials)
 	}
 }

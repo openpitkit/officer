@@ -10546,8 +10546,13 @@ components:
         plaintextMarketDataKeys:
           type: boolean
           description: >-
-            Credentials are not sealed and at least one market-data source holds
-            a key.
+            Credentials are not sealed and at least one market-data source has
+            a non-empty credential outside its public settings. This includes
+            opaque credentials on BYO and custom sources. Null, blank strings
+            and empty containers do not count. IB connection and contract
+            settings, Bybit category, OANDA accountID and environment, and
+            OpenAlgo url and wsUrl are public settings. Sealing encrypts every
+            record and uses this same rule to count exposed sources.
         sealedAt:
           type: [string, "null"]
           format: date-time
@@ -11388,7 +11393,12 @@ components:
           description: Unique human-readable label shown in the operator panel.
         credentials:
           type: string
-          description: Opaque provider-specific connection settings JSON.
+          description: >-
+            Provider-specific connection settings JSON. IB and Bybit accept
+            null for no settings. IB, Bybit, OANDA and Finnhub match field
+            names without regard to case, including fields of IB contract
+            overrides, and refuse unknown fields and names that differ only by
+            case. Alpaca and OpenAlgo require exact field names.
         enabled:
           type: boolean
           description: Whether the source instance should start enabled.

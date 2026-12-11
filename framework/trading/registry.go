@@ -28,6 +28,7 @@ import (
 )
 
 // Provider describes a connector factory and its destination capabilities.
+// Setting names must differ by more than case.
 type Provider struct {
 	ExecutionPolicy bool
 	Type            string

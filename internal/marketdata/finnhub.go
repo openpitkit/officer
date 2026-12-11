@@ -143,11 +143,13 @@ func NewFinnhubConnector(
 	}, nil
 }
 
+type finnhubSettings struct {
+	Token string `json:"token"`
+}
+
 func parseFinnhubToken(raw string) (string, error) {
-	var payload struct {
-		Token string `json:"token"`
-	}
-	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+	var payload finnhubSettings
+	if err := decodeProviderSettings(raw, &payload); err != nil {
 		return "", fmt.Errorf("finnhub credentials: %w", err)
 	}
 	token := strings.TrimSpace(payload.Token)
