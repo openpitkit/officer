@@ -41,6 +41,7 @@ import (
 func (n *localNode) CreateAccount(
 	ctx context.Context, _ MutationKey, account domain.Account, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
 ) (result domain.Account, resultErr error) {
+	defer n.accountBlocksChanged()
 	ctx, finish := PostCommitNotifications(ctx)
 	defer func() {
 		if err := finish(); err != nil {
@@ -542,6 +543,7 @@ func (n *localNode) SetAccountBlocked(
 }
 
 func (n *localNode) auditAccountBlock(ctx context.Context, caller domain.Caller, previous domain.Account, blocked bool, reason string) error {
+	defer n.accountBlocksChanged()
 	action := domain.AuditActionBlock
 	detail := blockDetail(previous.Code, reason)
 	if !blocked {
@@ -572,6 +574,10 @@ func (n *localNode) mirrorEngineBlocksAudit(
 	blocks []domain.AccountBlock,
 	identity domain.EngineAccountID,
 ) error {
+	if len(blocks) == 0 {
+		return nil
+	}
+	defer n.accountBlocksChanged()
 	for _, block := range blocks {
 		// A kill-switch block is engine-initiated: it carries no actor principal
 		// (the store rejects a non-existent principal code, and the audit row's
@@ -597,6 +603,10 @@ func (n *localNode) mirrorEngineBlocksAudit(
 func (n *localNode) mirrorPolicyConfigurationBlocks(
 	ctx context.Context, policy string, blocks []domain.AccountBlock,
 ) error {
+	if len(blocks) == 0 {
+		return nil
+	}
+	defer n.accountBlocksChanged()
 	// The engine has already accepted the update and applied these blocks. A
 	// client disconnect must not cancel the durable mirror and leave the account
 	// appearing tradable to Officer while the engine rejects it.
@@ -1063,6 +1073,7 @@ func (n *localNode) UpdateAccount(
 	account domain.Account,
 	caller domain.Caller,
 ) (domain.Account, error) {
+	defer n.accountBlocksChanged()
 	if err := n.beginLiveIdentityPublication(); err != nil {
 		return domain.Account{}, err
 	}
@@ -1178,6 +1189,7 @@ func (n *localNode) requireActiveAccount(ctx context.Context, code domain.Accoun
 func (n *localNode) SetAccountArchived(
 	ctx context.Context, _ MutationKey, code domain.AccountID, change AccountStatusChange, caller domain.Caller,
 ) (marketdata.Sink, error) {
+	defer n.accountBlocksChanged()
 	archived := change.Archived
 	check := func() (domain.Account, error) {
 		if caller.TightenOnly() && !archived {
@@ -1238,6 +1250,7 @@ func (n *localNode) SetAccountArchived(
 func (n *localNode) DeleteAccount(
 	ctx context.Context, _ MutationKey, code domain.AccountID, force bool, caller domain.Caller,
 ) error {
+	defer n.accountBlocksChanged()
 	if err := n.beginEngineRestart(); err != nil {
 		return err
 	}

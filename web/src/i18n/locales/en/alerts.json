@@ -17,6 +17,12 @@
     "openOrder": "Open order",
     "invalid": "The order review alert has an invalid payload."
   },
+  "accountBlocked": {
+    "title": "Account blocked: {{account}}",
+    "detail": "Account {{account}} is blocked: Officer refuses its new orders. The alert closes when the account is unblocked.",
+    "openAccount": "Go to account",
+    "invalid": "The blocked account alert has an invalid payload."
+  },
   "mixedTradingAccess": {
     "title": "Paper and live access: {{account}}",
     "detail": "Account {{account}} now has access to both paper and live venue accounts. Group access and disabled connections are included. Acknowledgement records awareness and leaves access unchanged.",

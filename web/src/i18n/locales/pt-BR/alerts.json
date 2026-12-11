@@ -17,6 +17,12 @@
     "openOrder": "Abrir ordem",
     "invalid": "O alerta de revisão da ordem contém dados inválidos."
   },
+  "accountBlocked": {
+    "title": "Conta bloqueada: {{account}}",
+    "detail": "A conta {{account}} está bloqueada: o Officer rejeita suas novas ordens. O alerta será fechado quando a conta for desbloqueada.",
+    "openAccount": "Ir para a conta",
+    "invalid": "O alerta de conta bloqueada contém dados inválidos."
+  },
   "mixedTradingAccess": {
     "title": "Acesso simulado e real: {{account}}",
     "detail": "A conta {{account}} agora tem acesso a contas simuladas e reais de plataformas de negociação. O acesso do grupo e as conexões desativadas estão incluídos. A confirmação registra a ciência e não altera o acesso.",

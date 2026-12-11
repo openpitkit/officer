@@ -39,7 +39,10 @@ has an input validator and a resolution handler returning a JSON result. Unknown
 types, unknown actions, malformed payloads and invalid action inputs are refused.
 `Config.AlertServiceReady` connects event producers to the constructed service.
 Producers call `Service.Publish` with a stable event ID, type, timestamp, source
-and payload and an explicitly stamped trusted caller context.
+and payload and an explicitly stamped trusted caller context. A producer that
+follows a state reads its open events with `Service.Open` and closes them with
+`Service.Complete`, which accepts the system caller and ignores reader
+visibility.
 
 A type can supply `Visible` to restrict reads and decisions under the caller's
 account scope. Hidden events contribute neither totals nor unread counts; detail,
@@ -147,6 +150,26 @@ and its alert publication or close, a restore that splits orders from alerts, an
 account or instrument cascade delete, and a race where a review decision commits
 before alert creation (the decision reports `alertFailure` with step `close`,
 the late alert stays open, and the operator's Close succeeds).
+
+The standalone composition also registers `account_blocked`. Every active
+account with a block of its own has one open alert, whoever set the block: a
+risk policy, the operator, an agent or Officer itself. A block of an account
+group raises none. The payload holds `account` (the account code) and `reason`;
+a policy block adds `policy`, `code` and `details`, and the details of a loss
+limit state the P&L and the bound. The time and the source are those of the
+latest block record under this account code in the audit log, or the current time
+and `system` when there is none, as after a rename or a restore without history.
+
+The producer compares open alerts with the blocked accounts at start and after
+every change of a block, account code, archive state or restore. It publishes
+the missing ones and resolves through `close`, with system attribution, those
+that no longer match: the account was unblocked, archived, renamed or deleted,
+or is blocked for another reason, which gets an alert of its own. The comparison
+runs after the change and outside its locks, so it delays no order; a failed one
+is logged and repeated. The only action is `close`, taking an empty object;
+while the account stays blocked for the stated reason it returns 409 `conflict`.
+Visibility follows the account as above. Custom node hosts may implement
+`node.AccountBlockObserverHost` to attach this producer.
 
 Normal all-section backups preserve open events, every principal's read marks
 and delivery outcomes. These live under `activity_history`, like orders and

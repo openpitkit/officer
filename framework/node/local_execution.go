@@ -973,6 +973,7 @@ func (n *localNode) CheckOrder(
 // Close stops the engine and closes the store. It is idempotent: the engine's
 // Stop and the store's Close are both idempotent.
 func (n *localNode) Close() error {
+	n.stopAccountBlockObserver()
 	var schedulerErr error
 	if n.pnlResetOwner != nil {
 		schedulerErr = n.pnlResetOwner.Close()

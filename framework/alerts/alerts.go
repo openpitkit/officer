@@ -354,6 +354,40 @@ func (s *Service) Resolve(ctx context.Context, id, name string, input json.RawMe
 	if _, err := s.Detail(ctx, id); err != nil {
 		return Resolution{}, err
 	}
+	return s.resolve(ctx, caller, id, name, input)
+}
+
+// Open returns the unresolved events of one type to their trusted producer,
+// whatever their reader visibility.
+func (s *Service) Open(ctx context.Context, name string) ([]Event, error) {
+	caller, err := auth.CallerFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.store.ListAlerts(ctx, caller.Principal)
+	if err != nil {
+		return nil, err
+	}
+	var events []Event
+	for _, row := range rows {
+		if row.Type == name {
+			events = append(events, row.Event)
+		}
+	}
+	return events, nil
+}
+
+// Complete is Resolve for the trusted producer of the event: its caller may be
+// the system, and reader visibility does not apply.
+func (s *Service) Complete(ctx context.Context, id, name string, input json.RawMessage) (Resolution, error) {
+	caller, err := auth.CallerFromContext(ctx)
+	if err != nil {
+		return Resolution{}, err
+	}
+	return s.resolve(ctx, caller, id, name, input)
+}
+
+func (s *Service) resolve(ctx context.Context, caller domain.Caller, id, name string, input json.RawMessage) (Resolution, error) {
 	if !json.Valid(input) {
 		return Resolution{}, fmt.Errorf("alerts: malformed action input: %w", domain.ErrInvalid)
 	}

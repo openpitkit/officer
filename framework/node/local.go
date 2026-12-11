@@ -88,6 +88,7 @@ type localNode struct {
 	tradingAccessObserver   func(context.Context, domain.Account, domain.Caller) error
 	liveConnectionsObserver func(context.Context, domain.Account, domain.Caller) error
 	orderReviewObserver     OrderReviewObserver
+	accountBlocks           *accountBlockWorker
 	orderAuthorizer         OrderAuthorizer
 	orderAttestor           atomic.Pointer[OrderAttestorFactory]
 
@@ -577,6 +578,7 @@ func (n *localNode) RestoreBackup(
 	opts backup.RestoreOptions,
 	caller domain.Caller,
 ) (restoredSummary backup.RestoreSummary, restoredSink marketdata.Sink, resultErr error) {
+	defer n.accountBlocksChanged()
 	ctx, finish := PostCommitNotifications(ctx)
 	defer func() {
 		if err := finish(); err != nil {
@@ -845,6 +847,7 @@ func (n *localNode) ResetDatabase(
 	ctx context.Context, _ MutationKey,
 	caller domain.Caller,
 ) (resetSink marketdata.Sink, resultErr error) {
+	defer n.accountBlocksChanged()
 	if caller.TightenOnly() {
 		return n.currentMarketDataSink(), fmt.Errorf("reset database: %w", domain.ErrLoosening)
 	}

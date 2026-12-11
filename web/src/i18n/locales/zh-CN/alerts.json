@@ -17,6 +17,12 @@
     "openOrder": "打开订单",
     "invalid": "订单审核提醒的数据无效。"
   },
+  "accountBlocked": {
+    "title": "账户已封锁：{{account}}",
+    "detail": "账户 {{account}} 已封锁：Officer 将拒绝其新订单。账户解封后，此提醒将关闭。",
+    "openAccount": "前往账户",
+    "invalid": "账户封锁提醒的数据无效。"
+  },
   "mixedTradingAccess": {
     "title": "模拟与实盘访问权限：{{account}}",
     "detail": "账户 {{account}} 现在同时拥有交易平台模拟账户和实盘账户的访问权限。包括群组权限和已停用的连接。确认仅记录已知悉，不会更改访问权限。",

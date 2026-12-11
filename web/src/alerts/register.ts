@@ -19,6 +19,10 @@ import { Bell } from "lucide-react";
 import { createElement } from "react";
 
 import { registerNav } from "@/framework/registries/nav";
+import {
+  summary as accountBlockedSummary,
+  Detail as AccountBlockedDetail,
+} from "./AccountBlockedAlert";
 import { agentMessage } from "./AgentMessage";
 import { AlertsLauncher } from "./AlertsLauncher";
 import { registerAlertRenderer } from "./registry";
@@ -37,6 +41,10 @@ export function registerAlerts(): void {
   registerAlertRenderer("order_awaiting_review", {
     summary: orderReviewSummary,
     Detail: OrderReviewDetail,
+  });
+  registerAlertRenderer("account_blocked", {
+    summary: accountBlockedSummary,
+    Detail: AccountBlockedDetail,
   });
   registerAlertRenderer("mixed_trading_access", mixedTradingAccess);
   registerAlertRenderer("multiple_live_connections", multipleLiveConnections);

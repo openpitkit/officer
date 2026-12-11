@@ -250,6 +250,7 @@ func Register(b *frameworkapp.Builder, cfg Config) error {
 			tradingAccessAlertType(mixedTradingAccessAlert, "mixed trading access", alertAccountVisible),
 			tradingAccessAlertType(multipleLiveConnectionsAlert, "multiple live connections", alertAccountVisible),
 			orderAwaitingReviewType(alertAccountVisible, n),
+			accountBlockedType(alertAccountVisible, n),
 			agentMessageType(),
 		}, cfg.AlertTypes...)
 		alertService, err = alerts.New(alertState, alertTypes, cfg.AlertChannels)
@@ -276,6 +277,11 @@ func Register(b *frameworkapp.Builder, cfg Config) error {
 		if host, ok := n.(node.OrderReviewObserverHost); ok {
 			if err := host.InstallOrderReviewObserver(orderReviewAlertProducer{service: alertService}); err != nil {
 				return fmt.Errorf("officer: attach order review alert producer: %w", err)
+			}
+		}
+		if host, ok := n.(node.AccountBlockObserverHost); ok {
+			if err := host.InstallAccountBlockObserver(accountBlockedAlertProducer{service: alertService, accounts: n}.sync); err != nil {
+				return fmt.Errorf("officer: attach blocked account alert producer: %w", err)
 			}
 		}
 		if cfg.AlertServiceReady != nil {
