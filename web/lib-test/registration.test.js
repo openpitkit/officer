@@ -117,6 +117,24 @@ describe("published officer defaults", () => {
     }
   });
 
+  it("contains render errors and reports them to the host", () => {
+    const failure = new Error("render failed");
+    const onError = vi.fn();
+    function Broken() {
+      throw failure;
+    }
+    const view = render(
+      React.createElement(
+        officer.ShellErrorBoundary,
+        { fallback: "Unavailable", onError },
+        React.createElement(Broken),
+      ),
+      { onCaughtError: () => {} },
+    );
+    expect(view.getByText("Unavailable")).toBeTruthy();
+    expect(onError).toHaveBeenCalledWith(failure, expect.anything());
+  });
+
   it("explicitly initializes the shared i18next with the panel detector", async () => {
     await officer.initOfficerI18n();
 
@@ -124,6 +142,17 @@ describe("published officer defaults", () => {
     expect(i18next.modules.languageDetector).toBeDefined();
     expect(i18next.t("common:nav.accounts", { lng: "en" })).toBe("Accounts");
     expect(localStorage.getItem("pit-officer-lang")).toBe(i18next.language);
+    const host = render(React.createElement(officer.LocaleProvider));
+    expect(document.documentElement.lang).toBe(i18next.language);
+    host.unmount();
+    for (const language of ["en", "ru"]) {
+      officer.registerLocaleResources(language, "host", { title: language });
+    }
+    officer.unregisterLocaleResources("en", "host");
+    expect(i18next.hasResourceBundle("en", "host")).toBe(false);
+    expect(i18next.hasResourceBundle("ru", "host")).toBe(true);
+    expect(i18next.hasResourceBundle("en", "common")).toBe(true);
+    officer.unregisterLocaleResources("ru", "host");
   });
 
   it("registers the same entries as the open panel", () => {

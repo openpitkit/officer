@@ -19,7 +19,7 @@
     "test": "vitest run",
     "test:lib": "vitest run --config vitest.lib.config.ts",
     "preview": "vite preview",
-    "build:lib": "vite build --config vite.lib.config.ts && tsc -p tsconfig.lib.json"
+    "build:lib": "vite build --config vite.lib.config.ts && tsc -p tsconfig.lib.json && node scripts/resolve-declarations.mjs && tsc -p tsconfig.consumer.json"
   },
   "dependencies": {
     "@fontsource/jetbrains-mono": "5.1.1",

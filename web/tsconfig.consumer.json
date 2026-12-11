@@ -1,0 +1,12 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "noEmit": true,
+    "strict": true,
+    "skipLibCheck": false,
+    "types": ["react", "react-dom"]
+  },
+  "files": ["lib-test/consumer.ts"]
+}

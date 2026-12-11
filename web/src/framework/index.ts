@@ -344,6 +344,12 @@ export {
   registerLocaleResources,
   resetLocales,
   unregisterLocale,
+  unregisterLocaleResources,
 } from "../i18n";
+export { LocaleProvider } from "../i18n/LocaleProvider";
+export {
+  ShellErrorBoundary,
+  type ShellErrorBoundaryProps,
+} from "./ShellErrorBoundary";
 export { policyFieldLabel, policyLabel, scopeLabel } from "../i18n/codeLabel";
 export type * from "../api/types";
