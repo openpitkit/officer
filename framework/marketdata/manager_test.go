@@ -621,6 +621,7 @@ func TestManagerStopTimesOutStuckConnectorClose(t *testing.T) {
 	if err := manager.Start(context.Background()); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
+	run := manager.runWG
 
 	done := make(chan struct{})
 	go func() {
@@ -630,6 +631,7 @@ func TestManagerStopTimesOutStuckConnectorClose(t *testing.T) {
 
 	<-connector.closeEntered
 	<-done
+	run.Wait()
 }
 
 func TestManagerStartAppliesConfiguredManualQuotesOutsideLock(t *testing.T) {

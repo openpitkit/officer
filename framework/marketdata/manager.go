@@ -919,8 +919,8 @@ func (m *Manager) recordDiagLocked(instanceID string, diag health.Diagnostic) {
 // drain forwards every quote from ch into the sink. Errors are recorded as
 // diagnostics (and thus logged via recordDiag) without stopping the loop: one
 // bad quote must not tear down a feed. It records each delivered instrument key
-// into received so the watchdog goroutine can check coverage. It ends when ch
-// closes.
+// into received so the watchdog goroutine can check coverage. A stalled Close
+// must not keep the manager waiting for the connector to close its channel.
 func (m *Manager) drain(
 	ctx context.Context,
 	runWG *sync.WaitGroup,
@@ -934,9 +934,19 @@ func (m *Manager) drain(
 ) {
 	defer runWG.Done()
 	instanceID := instance.String()
-	for update := range ch {
+	for {
+		var update QuoteUpdate
+		select {
+		case <-ctx.Done():
+			return
+		case next, ok := <-ch:
+			if !ok {
+				return
+			}
+			update = next
+		}
 		if !waitForSinkBarrier(ctx, sinkBarrier) {
-			continue
+			return
 		}
 		if update.clear {
 			err := m.applyManualClear(ctx, instanceID, update)
