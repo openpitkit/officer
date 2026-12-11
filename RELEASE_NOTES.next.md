@@ -76,11 +76,22 @@ trade booked P&L from it. With an adjustment that turns a position over, send
 the entry price of the new side: without it the next reduction can stop the
 account P&L with `missing_cost_basis`. The account currency gets 1 by itself.
 
+An execution that leaves a position without an average entry price, for example
+a purchase whose currency has no quote, now clears the stored one too. Positions
+used to show unrealized P&L against the old price.
+
+An online restore that leaves an open position without an average entry price,
+and does not halt its P&L, now takes the price from the running engine too, by
+rebuilding the engine. A sale after such a restore used to book P&L from the old
+price until the next restart. Realized P&L that the restored position does not
+have now also leaves the running engine.
+
 A restore seeds the balances it wrote, and those of accounts it reactivated,
 into an isolated engine before it commits, and is refused if the engine does
-not take them. An online restore that changes active short proceeds checks
-every active balance of the resulting state, then rebuilds the engine. Under
-tighten-only rights it is refused if any rate limit was stored before. See
+not take them. An online restore that changes active short proceeds, or clears
+the average entry price or P&L halt of an open position and leaves neither,
+checks every active balance of the resulting state, then rebuilds the engine.
+Under tighten-only rights it is refused if any rate limit was stored before. See
 [Backups](docs/api.md#backups).
 
 ## Custom hosts and web clients
@@ -106,10 +117,11 @@ tighten-only rights it is refused if any rate limit was stored before. See
   backups: `RestoreOptions.CheckBalanceSeed`, or the new option
   `node.WithBalanceSeedCheck` of a local node. A restore that needs the check
   is refused without it: one that writes balances or changes an account status
-  and, online, one that changes active short proceeds while any active balance
-  remains. The check gets the balances the restore wrote, those of
-  accounts it reactivated and, for such an online restore, every active balance
-  of the resulting state. It is not called for an empty set.
+  and, online, one that changes active short proceeds, or clears the average
+  entry price or P&L halt of an open position and leaves neither, while any
+  active balance remains. The check gets the balances the restore wrote, those
+  of accounts it reactivated and, for such an online restore, every active
+  balance of the resulting state. It is not called for an empty set.
   `backuprestore.FirstPartyOptions` installs a check that builds an isolated
   OpenPit instance for a non-empty set. See
   [Development](docs/development.md).

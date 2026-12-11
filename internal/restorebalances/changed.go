@@ -15,8 +15,9 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-// Package restoreproceeds compares active short-sale proceeds across a restore.
-package restoreproceeds
+// Package restorebalances finds the balance changes of an online restore that a
+// running engine cannot take without a rebuild.
+package restorebalances
 
 import (
 	"fmt"
@@ -28,9 +29,13 @@ import (
 
 // Entry represents one active balance, including an empty bucket.
 type Entry struct {
-	Account  domain.AccountID
-	Asset    string
-	Proceeds []domain.ShortProceeds
+	Account           domain.AccountID
+	Asset             string
+	Proceeds          []domain.ShortProceeds
+	Available         string
+	Held              string
+	AverageEntryPrice string
+	PnlHalted         bool
 }
 
 type key struct {
@@ -70,8 +75,63 @@ func amounts(entries []Entry) (map[key]decimal.Decimal, error) {
 	return out, nil
 }
 
-// Changed compares amounts numerically, independent of row and currency order.
-func Changed(before, after []Entry) (bool, error) {
+// RebuildReason says why the active balances of a restore need an engine
+// rebuild. It is empty when they need none.
+func RebuildReason(before, after []Entry) (string, error) {
+	changed, err := proceedsChanged(before, after)
+	if err != nil {
+		return "", err
+	}
+	if changed {
+		return "restore changes short-sale proceeds", nil
+	}
+	dropped, err := averageDropped(before, after)
+	if err != nil {
+		return "", err
+	}
+	if dropped {
+		return "restore clears the average price or P&L halt of an open position", nil
+	}
+	return "", nil
+}
+
+// averageDropped reports an open position that ends without an average price
+// and had one or was open with its P&L halted. The engine reads a balance without a price
+// as "keep it", and remembers that a halted position lost its price even after
+// the halt is gone.
+func averageDropped(before, after []Entry) (bool, error) {
+	accounted := make(map[[2]string]bool)
+	for _, e := range before {
+		open, err := isOpen(e)
+		if err != nil {
+			return false, err
+		}
+		if e.AverageEntryPrice != "" || e.PnlHalted && open {
+			accounted[[2]string{e.Account.String(), e.Asset}] = true
+		}
+	}
+	for _, e := range after {
+		if e.AverageEntryPrice != "" || e.PnlHalted || !accounted[[2]string{e.Account.String(), e.Asset}] {
+			continue
+		}
+		if open, err := isOpen(e); err != nil || open {
+			return open, err
+		}
+	}
+	return false, nil
+}
+
+func isOpen(e Entry) (bool, error) {
+	owned, err := domain.AddDecimals(e.Available, e.Held)
+	if err != nil {
+		return false, fmt.Errorf("balance %q/%q: %w", e.Account, e.Asset, err)
+	}
+	return owned != "0", nil
+}
+
+// proceedsChanged compares amounts numerically, independent of row and
+// currency order.
+func proceedsChanged(before, after []Entry) (bool, error) {
 	left, err := amounts(before)
 	if err != nil {
 		return false, err

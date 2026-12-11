@@ -272,8 +272,9 @@ still apply to its stored balance of realized P&L.
 An operator's status change rebuilds the engine and resets rate-limit windows
 for all accounts, including other accounts. An online restore that rebuilds
 the engine has the same cost. An online restore that changes any active
-balance's short-sale proceeds rebuilds the engine. In that case the isolated
-SDK seed check before commit includes every active balance in the resulting
+balance's short-sale proceeds, or clears the average entry price or P&L halt of
+an open position and leaves neither, rebuilds the engine. In that case the
+isolated SDK seed check before commit includes every active balance in the resulting
 state. A refusal can name an untouched balance. This check covers balance
 seeding only. A rebuild replaces live average prices with stored values and
 loses the average on a halted position. A cleared P&L kill-switch block can
@@ -292,8 +293,9 @@ archived accounts. Repeating `archived` is a no-op. Requesting `active` always
 returns `loosening_refused` for an agent, even when already active. An agent
 cannot delete an archived account. A tighten-only restore cannot reactivate
 an account or change its status with rate limits present before or after
-restore. A tighten-only restore cannot change active short-sale proceeds if
-any rate limit existed beforehand, even on an archived account. A newly added
+restore. A tighten-only restore cannot change active short-sale proceeds, nor
+clear the average entry price or P&L halt of an open position and leave neither,
+if any rate limit existed beforehand, even on an archived account. A newly added
 limit alone does not trigger this refusal. A tighten-only restore cannot raise
 or remove a stored `maxPosition`, nor add, raise or remove a `maxShort`.
 
@@ -857,27 +859,27 @@ only into a non-release build.
 
 Before it commits, a restore seeds balances into an isolated engine: those it
 wrote, the stored balances of every account it reactivated and, for an online
-restore that changes the short-sale proceeds of any active balance, also by
-only deleting balances, every active balance of the resulting state. With none
+restore that rebuilds the engine because of its balances, every active balance
+of the resulting state. It does so when the restore changes the short-sale
+proceeds of any active balance, also by only deleting balances, or clears the
+average entry price or P&L halt of an open position and leaves neither. With none
 to seed no engine is started. A balance the engine refuses to seed, for example
 its short-sale proceeds, fails the whole restore with `422` `validation`, and
 nothing is stored. The answer names the account and asset, the proceeds
 currency when the engine refused proceeds, and the engine's code, reason and
-details; after changed proceeds that can be a balance the archive did not
-touch.
+details; after such a change that can be a balance the archive did not touch.
 
 Officer installs this check itself; a custom host must
 [install it](development.md). Without it a restore is refused when it writes
 balances or changes an account status, and an online restore also when it
-changes active proceeds, even by only deleting balances, while any active
-balance remains.
+rebuilds the engine because of its balances, even by only deleting them, while
+any active balance remains.
 
-An online restore that changes active proceeds then rebuilds the engine, at the
-costs listed in [Account status](#account-status). A tighten-only restore is
-refused with `loosening_refused` when it changes active proceeds while any rate
-limit was stored before it, because the rebuild resets every rate-limit window,
-and when it raises or removes a stored `maxPosition` or adds, raises or removes
-a `maxShort`.
+The rebuild has the costs listed in [Account status](#account-status). A
+tighten-only restore is refused with `loosening_refused` when it needs one for
+its balances while any rate limit was stored before it, because the rebuild
+resets every rate-limit window, and when it raises or removes a stored
+`maxPosition` or adds, raises or removes a `maxShort`.
 
 A row restored from an archive written before short-sale proceeds were recorded
 has none, as does a short opened by such a version. Officer does not

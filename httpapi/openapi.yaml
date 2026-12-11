@@ -223,8 +223,10 @@ paths:
         The trading runtime stops before restore and restarts afterwards,
         after both success and failure.
         Trading scope restrictions are described by BackupScope.
-        Changing active short-sale proceeds checks all resulting active balances
-        before commit, including untouched rows, then rebuilds the engine.
+        Changing active short-sale proceeds, or clearing the average entry price
+        or P&L halt of an open position and leaving neither, checks all resulting
+        active balances before commit, including untouched rows, then rebuilds
+        the engine.
         Tighten-only callers cannot do this if any rate limit existed before
         restore, including on archived accounts. They also cannot raise or
         remove a stored maxPosition, nor add, raise or remove maxShort.

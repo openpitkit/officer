@@ -39,7 +39,8 @@ type Connector = relational.Connector
 // inside tx, which holds SQLite's single connection. The check must use
 // only its arguments and must never call the store or a running engine.
 // SDK refusal is a validation error. A missing or failed check is internal.
-// A direct online restore changing active short-sale proceeds also
+// A direct online restore that changes active short-sale proceeds, or clears
+// the average price or P&L halt of an open position and leaves neither, also
 // requires the check for every remaining active balance, even untouched
 // ones. Status changes require the check even for an empty set.
 func Apply(ctx context.Context, tx Tx, plan backup.RestorePlan, opts backup.RestoreOptions, connector Connector) (backup.RestoreSummary, error) {

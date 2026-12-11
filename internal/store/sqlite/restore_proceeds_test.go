@@ -243,6 +243,59 @@ func TestRestoreProceedsSeedRows(t *testing.T) {
 	}
 }
 
+// Taking the price from an open position rebuilds the engine after the commit,
+// so the protections of a rebuild apply to an online restore before it.
+func TestRestoreDroppedAverageGuards(t *testing.T) {
+	t.Parallel()
+	operator := domain.Caller{Source: domain.SourcePanel, Principal: domain.PrincipalOperator}
+	agent := domain.Caller{Source: domain.SourceMCP, Principal: domain.PrincipalOperator}
+	for _, tc := range []struct {
+		name, average string
+		caller        domain.Caller
+		rate, broken  bool
+		refusal       string
+	}{
+		{"untouched balance", "", operator, false, true, `seed balance "desk"/"AAPL"`},
+		{"price kept", "2", operator, false, true, ""},
+		{"agent with rate limits", "", agent, true, false, "restore clears the average price or P&L halt of an open position with rate limits"},
+		{"agent without rate limits", "", agent, false, false, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			r, _, opts := proceedsRestoreFixture(t, "-1")
+			if err := r.UpsertBalance(ctx, domain.Balance{Account: "desk", Asset: "EUR", Available: "10", AverageEntryPrice: "2"}); err != nil {
+				t.Fatal(err)
+			}
+			opts.Scope = backup.Scope{Sections: []backup.Section{backup.SectionPositions}}
+			opts.OnlineCaller = &tc.caller
+			a, err := r.ExportBackup(ctx, opts.Scope)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a.Data.Balances = slices.DeleteFunc(a.Data.Balances, func(b backup.Balance) bool { return b.Asset != "EUR" })
+			a.Data.Balances[0].Available, a.Data.Balances[0].AverageEntryPrice = "5", tc.average
+			if tc.rate {
+				if err := r.PutRateLimit(ctx, domain.LimitRate{
+					Mode: domain.RuleModeReject, Scope: domain.ScopeAccount, Account: "desk", Window: time.Hour, MaxOrders: 1,
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.broken {
+				storetest.PutProceeds(t, r, "desk", domain.Balance{Available: "0"})
+			}
+			if tc.refusal != "" {
+				refuseRestore(t, r, a, opts, tc.broken, tc.refusal)
+				return
+			}
+			if _, err := r.RestoreBackup(ctx, a, opts); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestRestoreProceedsEmptyFields(t *testing.T) {
 	t.Parallel()
 	r, a, opts := proceedsRestoreFixture(t, "-1")

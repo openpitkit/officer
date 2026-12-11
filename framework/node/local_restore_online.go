@@ -34,7 +34,7 @@ import (
 	"go.openpit.dev/officer/framework/engine"
 	"go.openpit.dev/officer/framework/marketdata"
 	"go.openpit.dev/officer/framework/store"
-	"go.openpit.dev/officer/internal/restoreproceeds"
+	"go.openpit.dev/officer/internal/restorebalances"
 )
 
 type restoreBalanceChainState struct {
@@ -276,13 +276,13 @@ func classifyRestoreRuntimeDelta(
 		plan.reason = "restore changes the order-size mode set"
 		return plan, nil
 	}
-	changed, err := restoreproceeds.Changed(activeProceeds(before.data.Balances), activeProceeds(after.data.Balances))
+	reason, err := restorebalances.RebuildReason(activeBalances(before.data.Balances), activeBalances(after.data.Balances))
 	if err != nil {
 		return restoreRuntimePlan{}, domain.Internal(err)
 	}
-	if changed {
+	if reason != "" {
 		plan.rebuild = true
-		plan.reason = "restore changes short-sale proceeds"
+		plan.reason = reason
 		return plan, nil
 	}
 	plan.marketDataChanged = !reflect.DeepEqual(
@@ -297,10 +297,14 @@ func classifyRestoreRuntimeDelta(
 	return plan, nil
 }
 
-func activeProceeds(rows []backup.Balance) []restoreproceeds.Entry {
-	entries := make([]restoreproceeds.Entry, len(rows))
+func activeBalances(rows []backup.Balance) []restorebalances.Entry {
+	entries := make([]restorebalances.Entry, len(rows))
 	for i, b := range rows {
-		entries[i] = restoreproceeds.Entry{Account: b.Account, Asset: b.Asset, Proceeds: b.ShortProceeds}
+		entries[i] = restorebalances.Entry{
+			Account: b.Account, Asset: b.Asset, Proceeds: b.ShortProceeds,
+			Available: b.Available, Held: b.Held, AverageEntryPrice: b.AverageEntryPrice,
+			PnlHalted: b.RealizedPnlHaltReason != "",
+		}
 	}
 	return entries
 }
@@ -962,6 +966,11 @@ func (n *localNode) applyRestoredBalances(
 		sort.Slice(balances, func(i, j int) bool { return balances[i].Asset < balances[j].Asset })
 		reqs := make([]domain.AdjustmentRequest, 0, len(balances))
 		for _, balance := range balances {
+			if balance.RealizedPnl == "" && balance.RealizedPnlHaltReason == "" {
+				// The engine reads a balance without P&L as "keep it", and it can
+				// hold a P&L or a halt for a position storage no longer lists.
+				balance.RealizedPnl = "0"
+			}
 			reqs = append(reqs, snapshotAdjustmentRequest(balance))
 		}
 		storedAccount, found, err := n.realm.GetAccount(ctx, account)

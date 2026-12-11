@@ -565,8 +565,9 @@ func effectiveRestoreScope(
 }
 
 // RestoreBackup imports an archive and publishes the committed runtime delta.
-// A change to active short-sale proceeds rebuilds the engine. Tighten-only
-// callers cannot make this change if any rate limit existed before restore.
+// A change to active short-sale proceeds, or an open position losing its
+// average price or P&L halt and keeping neither, rebuilds the engine.
+// Tighten-only callers cannot do this if any rate limit existed before restore.
 // Rebuilding resets all windows, replaces live averages with stored values,
 // loses halted averages, can latch a cleared P&L breach again and can resume
 // halted P&L on a closed position in another account.
@@ -1254,7 +1255,8 @@ func (n *localNode) rollbackStore(
 // must never call the store or a running engine.
 // SDK refusal is a validation error. A missing or failed check is internal.
 //
-// A direct online restore changing active short-sale proceeds also
+// A direct online restore that changes active short-sale proceeds, or clears
+// the average price or P&L halt of an open position and leaves neither, also
 // requires the check for every remaining active balance, even untouched
 // ones. Status changes require the check even for an empty set.
 func WithBalanceSeedCheck(check backup.BalanceSeedCheck) LocalOption {

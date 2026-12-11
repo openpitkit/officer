@@ -29,7 +29,7 @@ import (
 	"go.openpit.dev/officer/framework/backup"
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/store"
-	"go.openpit.dev/officer/internal/restoreproceeds"
+	"go.openpit.dev/officer/internal/restorebalances"
 )
 
 type sqlQueryer interface {
@@ -125,10 +125,10 @@ func Apply(ctx context.Context, tx Tx, plan backup.RestorePlan, opts backup.Rest
 			return backup.RestoreSummary{}, fmt.Errorf("read position limits before restore: %w", err)
 		}
 	}
-	var before []restoreproceeds.Entry
+	var before []restorebalances.Entry
 	if opts.OnlineCaller != nil {
 		var err error
-		before, err = rt.activeProceeds(ctx)
+		before, err = rt.activeBalances(ctx)
 		if err != nil {
 			return backup.RestoreSummary{}, err
 		}
@@ -158,17 +158,17 @@ func Apply(ctx context.Context, tx Tx, plan backup.RestorePlan, opts backup.Rest
 		}
 	}
 	if opts.OnlineCaller != nil {
-		after, err := rt.activeProceeds(ctx)
+		after, err := rt.activeBalances(ctx)
 		if err != nil {
 			return backup.RestoreSummary{}, err
 		}
-		changed, err := restoreproceeds.Changed(before, after)
+		reason, err := restorebalances.RebuildReason(before, after)
 		if err != nil {
 			return backup.RestoreSummary{}, domain.Internal(err)
 		}
-		if changed {
+		if reason != "" {
 			if opts.OnlineCaller.TightenOnly() && hadRates {
-				return backup.RestoreSummary{}, fmt.Errorf("restore changes short-sale proceeds with rate limits: %w", domain.ErrLoosening)
+				return backup.RestoreSummary{}, fmt.Errorf("%s with rate limits: %w", reason, domain.ErrLoosening)
 			}
 			// A rebuild seeds even untouched active balances.
 			for _, b := range after {
@@ -216,15 +216,19 @@ func positionLimitsNoLooserThan(limits, refs []domain.LimitPosition) error {
 	return nil
 }
 
-func (rt *restoreTx) activeProceeds(ctx context.Context) ([]restoreproceeds.Entry, error) {
+func (rt *restoreTx) activeBalances(ctx context.Context) ([]restorebalances.Entry, error) {
 	rows, err := ReadBalanceRows(ctx, rt.tx, " WHERE a.archived = 0", nil, false)
 	if err != nil {
 		return nil, domain.Internal(err)
 	}
-	entries := make([]restoreproceeds.Entry, len(rows))
+	entries := make([]restorebalances.Entry, len(rows))
 	for i, row := range rows {
 		b := row.Balance
-		entries[i] = restoreproceeds.Entry{Account: b.Account, Asset: b.Asset, Proceeds: b.ShortProceeds}
+		entries[i] = restorebalances.Entry{
+			Account: b.Account, Asset: b.Asset, Proceeds: b.ShortProceeds,
+			Available: b.Available, Held: b.Held, AverageEntryPrice: b.AverageEntryPrice,
+			PnlHalted: b.RealizedPnlHaltReason != "",
+		}
 	}
 	return entries, nil
 }

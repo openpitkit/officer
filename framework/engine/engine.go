@@ -552,7 +552,8 @@ type ExecutionReportResult struct {
 // must never call the store or a running engine.
 // SDK refusal is a validation error. A missing or failed check is internal.
 //
-// A direct online restore changing active short-sale proceeds also
+// A direct online restore that changes active short-sale proceeds, or clears
+// the average price or P&L halt of an open position and leaves neither, also
 // requires the check for every remaining active balance, even untouched
 // ones. Status changes require the check even for an empty set.
 type BuildFunc func(snap Snapshot) (Engine, error)

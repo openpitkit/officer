@@ -216,17 +216,19 @@ A host that restores backups must install a balance seed check. A
 does so already, and `backuprestore.FirstPartyOptions` sets the check for an
 offline restore. The check receives the balances the restore wrote and the
 stored balances of every account it reactivated, and for a direct online
-restore that changes active short-sale proceeds also every active balance of
-the resulting state. It is not called for an empty set. Without the option, a
-restore is refused when it writes balances or changes an account status, and a
-direct online restore also when it changes active proceeds, even by only
-deleting balances, while any active balance remains.
+restore that rebuilds the engine because of its balances also every active
+balance of the resulting state. That is a restore that changes active
+short-sale proceeds, or clears the average entry price or P&L halt of an open
+position and leaves neither. The check is not called for an empty set. Without the
+option, a restore is refused when it writes balances or changes an account
+status, and a direct online restore also when it rebuilds the engine because of
+its balances, even by only deleting them, while any active balance remains.
 
-A tighten-only online restore that changes active proceeds is refused if any
-rate limit was stored before it, as the engine rebuild it needs resets every
-rate-limit window. A restore does not reconstruct the proceeds of a short
-opened by a version that did not record them, and changes no balance for it.
-The operator reconciles such shorts with adjustments, as
+A tighten-only online restore that needs this rebuild is refused if any rate
+limit was stored before it, as the rebuild resets every rate-limit window. A
+restore does not reconstruct the proceeds of a short opened by a version that
+did not record them, and changes no balance for it. The operator reconciles such
+shorts with adjustments, as
 [Backups](api.md#backups) describes.
 
 The dashboard is optional: leave `SetSPAFactory` unset, or pass nil to remove

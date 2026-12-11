@@ -1468,8 +1468,7 @@ type TradingJournal interface {
 	// callers write it separately after a successful commit.
 	// Apply the operation results as for RecordAccountAdjustment. Reject a
 	// repeated (asset, currency) across all entries before writing any balance.
-	// Executions clear an omitted average on a flat balance and when
-	// domain.AverageDropped.
+	// Executions also clear an omitted average on a flat balance.
 	RecordOrderSettlement(
 		ctx context.Context, st domain.OrderSettlement,
 	) (domain.ExternalID, error)
@@ -1925,9 +1924,8 @@ type RealmStore interface {
 	// Exactly one of Accepted and Rejected must be set. Rejection writes
 	// only history and audit. In the same transaction apply Adjustment.Accepted
 	// to (Adjustment.Account, Adjustment.Asset). Keep omitted fields, but clear
-	// an omitted average when Request.ReportsAverage or
-	// domain.AverageDropped: the position then has none. A halt clears
-	// realized P&L. Each reported
+	// the average when BalanceSettlement.AverageDropped. A halt clears realized
+	// P&L. Each reported
 	// proceeds currency must be nonempty, known and unique per asset across
 	// the operation. Require a signed delta (zero allowed) and nonnegative
 	// absolute. Replace by absolute, delete at zero and keep unreported
@@ -2277,7 +2275,8 @@ type RealmStore interface {
 	// or a running engine.
 	// SDK refusal is a validation error. A missing or failed check is internal.
 	//
-	// A direct online restore changing active short-sale proceeds also
+	// A direct online restore that changes active short-sale proceeds, or clears
+	// the average price or P&L halt of an open position and leaves neither, also
 	// requires the check for every remaining active balance, even untouched
 	// ones. Status changes require the check even for an empty set.
 	RestoreBackup(

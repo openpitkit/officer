@@ -15,7 +15,7 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-package restoreproceeds
+package restorebalances
 
 import (
 	"fmt"
@@ -26,15 +26,15 @@ import (
 	"go.openpit.dev/officer/framework/domain"
 )
 
-func TestChangedCurrencySwap(t *testing.T) {
-	usd := []Entry{{"A", "X", []domain.ShortProceeds{{Currency: "USD", Amount: "5"}}}}
-	eur := []Entry{{"A", "X", []domain.ShortProceeds{{Currency: "EUR", Amount: "5"}}}}
-	if changed, err := Changed(usd, eur); err != nil || !changed {
+func TestProceedsChangedCurrencySwap(t *testing.T) {
+	usd := []Entry{{Account: "A", Asset: "X", Proceeds: []domain.ShortProceeds{{Currency: "USD", Amount: "5"}}}}
+	eur := []Entry{{Account: "A", Asset: "X", Proceeds: []domain.ShortProceeds{{Currency: "EUR", Amount: "5"}}}}
+	if changed, err := proceedsChanged(usd, eur); err != nil || !changed {
 		t.Fatalf("USD to EUR: changed=%t err=%v", changed, err)
 	}
 }
 
-func FuzzChanged(f *testing.F) {
+func FuzzProceedsChanged(f *testing.F) {
 	f.Add([]byte{28, 4, 1, 2, 3})
 	f.Add([]byte{0, 0, 0})
 	f.Add([]byte{18, 2, 3, 5, 8, 13, 21, 34})
@@ -57,9 +57,9 @@ func FuzzChanged(f *testing.F) {
 		check := func(a, b []Entry, want, invalid bool) {
 			t.Helper()
 			for range 2 {
-				got, err := Changed(a, b)
+				got, err := proceedsChanged(a, b)
 				if (err != nil) != invalid || !invalid && got != want {
-					t.Fatalf("Changed = %t,%v want changed=%t invalid=%t", got, err, want, invalid)
+					t.Fatalf("proceedsChanged = %t,%v want changed=%t invalid=%t", got, err, want, invalid)
 				}
 				a, b = b, a
 			}
@@ -91,7 +91,7 @@ func FuzzChanged(f *testing.F) {
 		moved := rows[0]
 		moved.Asset = rows[1].Asset
 		check(rows[:1], []Entry{moved}, true, false)
-		empty := Entry{"B", "Y", nil}
+		empty := Entry{Account: "B", Asset: "Y"}
 		rows = append(rows, empty)
 		check(rows, rows, false, false)
 		check(nil, rows, true, false)
@@ -117,13 +117,13 @@ func FuzzChanged(f *testing.F) {
 		y := rows[0]
 		y.Proceeds = y.Proceeds[1:]
 		check(rows, append([]Entry{y}, rows[1:]...), true, false)
-		emptyParent := Entry{x.Account, x.Asset, nil}
+		emptyParent := Entry{Account: x.Account, Asset: x.Asset}
 		check(rows, []Entry{x, y}, false, true)
 		check(rows, []Entry{x, emptyParent}, false, true)
 		duplicate := x
 		duplicate.Proceeds = slices.Repeat(x.Proceeds, 2)
 		check(rows, []Entry{duplicate}, false, true)
-		for _, bad := range []Entry{{"", x.Asset, nil}, {x.Account, "", nil}} {
+		for _, bad := range []Entry{{Asset: x.Asset}, {Account: x.Account}} {
 			check(rows, []Entry{bad}, false, true)
 		}
 		for _, bad := range []domain.ShortProceeds{
@@ -132,7 +132,42 @@ func FuzzChanged(f *testing.F) {
 			{Currency: x.Proceeds[0].Currency, Amount: "-" + value},
 			{Currency: x.Proceeds[0].Currency, Amount: value + "e2"},
 		} {
-			check(rows, []Entry{{x.Account, x.Asset, []domain.ShortProceeds{bad}}}, false, true)
+			check(rows, []Entry{{Account: x.Account, Asset: x.Asset, Proceeds: []domain.ShortProceeds{bad}}}, false, true)
 		}
 	})
+}
+
+func TestRebuildReasonAverage(t *testing.T) {
+	row := func(available, held, average string, halted bool) []Entry {
+		return []Entry{{
+			Account: "A", Asset: "X", Available: available, Held: held, AverageEntryPrice: average, PnlHalted: halted,
+		}}
+	}
+	const want = "restore clears the average price or P&L halt of an open position"
+	for _, tc := range []struct {
+		name          string
+		before, after []Entry
+		want          string
+	}{
+		{"dropped", row("10", "0", "50", false), row("4", "1", "", false), want},
+		{"dropped from a short", row("-10", "0", "50", false), row("-10", "0", "", false), want},
+		{"replaced", row("10", "0", "50", false), row("10", "0", "60", false), ""},
+		{"closed", row("10", "0", "50", false), row("0.00", "0", "", false), ""},
+		{"closed with held", row("10", "0", "50", false), row("3", "-3", "", false), ""},
+		{"halted", row("10", "0", "50", false), row("10", "0", "", true), ""},
+		{"halt lifted", row("10", "0", "", true), row("10", "0", "", false), want},
+		{"halt lifted at a price", row("10", "0", "", true), row("10", "0", "50", false), ""},
+		{"halt lifted from a closed position", row("10", "0", "", true), row("0", "0", "", false), ""},
+		{"opened after a halt", row("3", "-3", "", true), row("10", "0", "", false), ""},
+		{"never priced", row("10", "0", "", false), row("5", "0", "", false), ""},
+		{"new", nil, row("5", "0", "", false), ""},
+		{"deleted", row("10", "0", "50", false), nil, ""},
+	} {
+		if got, err := RebuildReason(tc.before, tc.after); err != nil || got != tc.want {
+			t.Errorf("%s: %q %v, want %q", tc.name, got, err, tc.want)
+		}
+	}
+	if _, err := RebuildReason(row("1", "0", "50", false), row("bad", "0", "", false)); err == nil {
+		t.Error("accepted a malformed amount")
+	}
 }

@@ -38,7 +38,8 @@ import (
 //
 // FirstPartyOptions sets opts.CheckBalanceSeed (backup.BalanceSeedCheck),
 // required when a restore writes balances or changes account status.
-// A direct online restore changing active short-sale proceeds also
+// A direct online restore that changes active short-sale proceeds, or clears
+// the average price or P&L halt of an open position and leaves neither, also
 // requires the check for every remaining active balance, even untouched
 // ones. Status changes require the check even for an empty set.
 // The check runs synchronously inside the restore transaction holding

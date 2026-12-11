@@ -1953,7 +1953,8 @@ func balanceSeedRequests(balance domain.Balance) []domain.AdjustmentRequest {
 // running engine. SQLite holds its single connection. Balance writes and
 // status changes require this check. Only an SDK refusal is a validation
 // error. Missing capability and execution failures are internal.
-// A direct online restore changing active short-sale proceeds also
+// A direct online restore that changes active short-sale proceeds, or clears
+// the average price or P&L halt of an open position and leaves neither, also
 // requires the check for every remaining active balance, even untouched
 // ones. Status changes require the check even for an empty set.
 func CheckBalanceSeed(balances []domain.Balance, accounts []domain.Account, assets []domain.Asset) error {

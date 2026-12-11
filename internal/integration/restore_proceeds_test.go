@@ -28,12 +28,16 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/shopspring/decimal"
 
 	"go.openpit.dev/officer/backuprestore"
 	"go.openpit.dev/officer/engine"
 	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/backup"
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/framework/marketdata"
 	"go.openpit.dev/officer/framework/node"
 	"go.openpit.dev/officer/framework/store"
 	"go.openpit.dev/officer/internal/store/sqlite"
@@ -265,5 +269,257 @@ func TestRestoreProceedsCompensation(t *testing.T) {
 				t.Fatalf("after rollback %+v: %v", b, err)
 			}
 		})
+	}
+}
+
+// usdDesk is a node whose account "desk" counts P&L in USD and holds ten AAPL
+// bought at 50.
+type usdDesk struct {
+	*shortLimitNode
+	orders int
+}
+
+func newUSDDesk(t *testing.T) *usdDesk {
+	t.Helper()
+	h := &usdDesk{shortLimitNode: newShortLimitNode(t)}
+	ctx, caller := systemCtx(), auth.SystemCaller()
+	_, err := h.n.CreateAsset(ctx, node.NewMutationKey(), domain.Asset{Code: "EUR"}, caller)
+	must(t, "asset", err)
+	must(t, "currency", h.n.SetAccountCurrency(ctx, node.NewMutationKey(), "desk", "USD", caller, domain.MissingAssetReject))
+	h.set("10", domain.AdjustmentRequest{Asset: "AAPL", AverageEntryPrice: "50"})
+	return h
+}
+
+// set applies an operator's adjustment that leaves quantity of its asset.
+func (h *usdDesk) set(quantity string, req domain.AdjustmentRequest) {
+	h.t.Helper()
+	req.Balance = &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: quantity}
+	h.adjust(req)
+}
+
+func (h *usdDesk) adjust(req domain.AdjustmentRequest) {
+	h.t.Helper()
+	req.Type = domain.AdjustmentTypeCorrection
+	rec, err := h.n.ApplyAdjustment(systemCtx(), node.NewMutationKey(), "desk", "", req,
+		domain.MissingAccountReject, auth.SystemCaller(), domain.MissingAssetReject)
+	if err != nil || rec.Rejected != nil {
+		h.t.Fatalf("adjust %+v: %+v %v", req, rec.Rejected, err)
+	}
+}
+
+func (h *usdDesk) order(side domain.OrderSide, base, quote, quantity, price string) domain.Order {
+	h.orders++
+	return domain.Order{
+		ExternalID: domain.ExternalID(fmt.Sprintf("order-%d", h.orders)), Account: "desk", BaseAsset: base, QuoteAsset: quote,
+		Side: side, AmountKind: domain.OrderAmountKindQuantity, AmountValue: quantity, Price: price,
+	}
+}
+
+func (h *usdDesk) trade(o domain.Order) {
+	h.t.Helper()
+	out, _, err := h.n.SubmitImmediate(systemCtx(), node.NewMutationKey(), o, domain.MissingAccountReject, auth.SystemCaller(), nil)
+	if err != nil || out.Status != domain.OrderStatusFilled {
+		h.t.Fatalf("trade %+v: %+v %v", o, out, err)
+	}
+}
+
+func (h *usdDesk) open(o domain.Order) {
+	h.t.Helper()
+	out, err := h.n.SubmitOrder(systemCtx(), node.NewMutationKey(), o, domain.MissingAccountReject, auth.SystemCaller(), nil)
+	if err != nil || out.Verdict != domain.VerdictAccept {
+		h.t.Fatalf("open %+v: %+v %v", o, out, err)
+	}
+}
+
+func (h *usdDesk) balance(asset string) (domain.Balance, bool) {
+	h.t.Helper()
+	b, ok, err := h.r.GetBalance(systemCtx(), "desk", asset)
+	must(h.t, "read balance", err)
+	return b, ok
+}
+
+func (h *usdDesk) requireAccountHalt(want domain.PnlHaltReason) {
+	h.t.Helper()
+	account, ok, err := h.r.GetAccount(systemCtx(), "desk")
+	must(h.t, "read account", err)
+	if !ok || account.PnlHaltReason != want {
+		h.t.Fatalf("account P&L=%q halt=%q found=%t, want halt %q", account.Pnl, account.PnlHaltReason, ok, want)
+	}
+}
+
+// An archive made before a position had P&L takes it back out of the running
+// engine, so the next sale counts from nothing.
+func TestRestoreDropsRealizedPnl(t *testing.T) {
+	t.Parallel()
+	h := newUSDDesk(t)
+	a, opts := h.export(backup.SectionPositions)
+	sell := func(when string) {
+		t.Helper()
+		h.trade(h.order(domain.OrderSideSell, "AAPL", "USD", "5", "60"))
+		if b, ok := h.balance("AAPL"); !ok || b.RealizedPnl != "50" {
+			t.Fatalf("%s: P&L=%q found=%t, want 50", when, b.RealizedPnl, ok)
+		}
+	}
+	sell("before the restore")
+	must(t, "restore", h.restore(a, opts, auth.SystemCaller()))
+	if b, ok := h.balance("AAPL"); !ok || b.RealizedPnl != "" || b.AverageEntryPrice != "50" {
+		t.Fatalf("restored %+v found=%t", b, ok)
+	}
+	sell("after the restore")
+}
+
+// A position closed with its P&L halted leaves no row in storage, but the engine
+// still remembers the halt. An archive that opens it again takes the halt away.
+func TestRestoreDropsHaltOfClosedPosition(t *testing.T) {
+	t.Parallel()
+	h := newUSDDesk(t)
+	a, opts := h.export(backup.SectionPositions)
+	h.trade(h.order(domain.OrderSideSell, "AAPL", "EUR", "5", "60"))
+	if b, ok := h.balance("AAPL"); !ok || b.RealizedPnlHaltReason != domain.PnlHaltReasonMissingFx {
+		t.Fatalf("sold without a rate %+v found=%t", b, ok)
+	}
+	h.set("0", domain.AdjustmentRequest{Asset: "AAPL"})
+	if b, ok := h.balance("AAPL"); ok {
+		t.Fatalf("closed position still listed %+v", b)
+	}
+	must(t, "restore", h.restore(a, opts, auth.SystemCaller()))
+	h.trade(h.order(domain.OrderSideSell, "AAPL", "USD", "5", "60"))
+	if b, ok := h.balance("AAPL"); !ok || b.RealizedPnl != "50" || b.RealizedPnlHaltReason != "" {
+		t.Fatalf("sale after the restore %+v found=%t, want P&L 50", b, ok)
+	}
+}
+
+// An archive takes the price away from an open position. The sale that follows
+// has no cost basis, so it books no P&L from the price the engine held before.
+func TestRestoreDropsAveragePrice(t *testing.T) {
+	t.Parallel()
+	h := newUSDDesk(t)
+	a, opts := h.export(backup.SectionPositions)
+	for i, b := range a.Data.Balances {
+		if b.Account == "desk" && b.Asset == "AAPL" {
+			a.Data.Balances[i].Available, a.Data.Balances[i].AverageEntryPrice = "5", ""
+		}
+	}
+	must(t, "restore", h.restore(a, opts, auth.SystemCaller()))
+	h.trade(h.order(domain.OrderSideSell, "AAPL", "USD", "5", "60"))
+	h.requireAccountHalt(domain.PnlHaltReasonMissingCostBasis)
+}
+
+// Cash deposited without a price has no cost basis to lose, so paying with it
+// only moves the quantity. After a halt the engine takes the price for lost and
+// stops the account; an archive made before the halt takes that away too.
+func TestRestoreDropsLostCostBasis(t *testing.T) {
+	t.Parallel()
+	for _, restored := range []bool{false, true} {
+		t.Run(fmt.Sprintf("restored=%v", restored), func(t *testing.T) {
+			t.Parallel()
+			h := newUSDDesk(t)
+			h.set("10", domain.AdjustmentRequest{Asset: "EUR"})
+			a, opts := h.export(backup.SectionPositions)
+			h.set("10", domain.AdjustmentRequest{Asset: "EUR", RealizedPnlHaltReason: domain.PnlHaltReasonMissingFx})
+			want := domain.PnlHaltReasonMissingCostBasis
+			if restored {
+				must(t, "restore", h.restore(a, opts, auth.SystemCaller()))
+				want = ""
+			}
+			ids := make(map[string]domain.EngineAssetID)
+			assets, err := h.n.ListAssets(systemCtx())
+			must(t, "assets", err)
+			for _, asset := range assets {
+				ids[asset.Code] = asset.EngineAssetID
+			}
+			must(t, "quote", h.n.CurrentMarketDataSink().Push(marketdata.QuoteUpdate{
+				Base: ids["EUR"], Quote: ids["USD"], Mark: "1.1", Bid: "1.1", Ask: "1.1", AsOf: time.Now(),
+			}))
+			h.trade(h.order(domain.OrderSideBuy, "MSFT", "EUR", "1", "1"))
+			h.requireAccountHalt(want)
+		})
+	}
+}
+
+// A sale by volume reserves a quantity with more digits than the engine keeps
+// for the rest. Neither the reservation nor its cancel changes the position, so
+// it keeps its price.
+func TestReservationKeepsAveragePrice(t *testing.T) {
+	t.Parallel()
+	h := newUSDDesk(t)
+	h.set("100", domain.AdjustmentRequest{Asset: "AAPL"})
+	o := h.order(domain.OrderSideSell, "AAPL", "USD", "200", "60")
+	o.AmountKind = domain.OrderAmountKindVolume
+	h.open(o)
+	b, ok := h.balance("AAPL")
+	if sum := decimal.RequireFromString(b.Available).Add(decimal.RequireFromString(b.Held)); !ok || sum.Equal(decimal.NewFromInt(100)) {
+		t.Fatalf("reserved %+v found=%t, want a rounded rest", b, ok)
+	}
+	if b.AverageEntryPrice != "50" {
+		t.Fatalf("average after the reservation %q, want 50", b.AverageEntryPrice)
+	}
+	_, err := h.n.ApplyExecutionReport(systemCtx(), node.NewMutationKey(), domain.ExecutionReportInput{
+		ExternalID: "cancel", Order: o.ExternalID, OrderStatus: domain.OrderStatusCancelled, LeavesQuantity: "0",
+	}, auth.SystemCaller())
+	must(t, "cancel", err)
+	if b, ok := h.balance("AAPL"); !ok || !decimal.RequireFromString(b.Held).IsZero() || b.AverageEntryPrice != "50" {
+		t.Fatalf("after the cancel %+v found=%t, want average 50", b, ok)
+	}
+}
+
+// An adjustment that turns the position over through held alone takes the price
+// of the old side away. The account currency is always worth one.
+func TestHeldTurnsPositionOver(t *testing.T) {
+	t.Parallel()
+	h := newUSDDesk(t)
+	h.set("100", domain.AdjustmentRequest{Asset: "USD", AverageEntryPrice: "0.99"})
+	for _, tc := range []struct{ asset, held, average string }{
+		{"AAPL", "-4", "50"}, {"AAPL", "-15", ""}, {"USD", "-150", "1"},
+	} {
+		h.adjust(domain.AdjustmentRequest{
+			Asset: tc.asset, Held: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: tc.held},
+		})
+		if b, ok := h.balance(tc.asset); !ok || b.Held != tc.held || b.AverageEntryPrice != tc.average {
+			t.Fatalf("%s after held %s: %+v found=%t, want average %q", tc.asset, tc.held, b, ok, tc.average)
+		}
+	}
+	h.trade(h.order(domain.OrderSideBuy, "AAPL", "USD", "1", "60"))
+	h.requireAccountHalt(domain.PnlHaltReasonMissingCostBasis)
+}
+
+// A report with an empty fill only brings a fee, so the position keeps its price.
+func TestEmptyFillKeepsAveragePrice(t *testing.T) {
+	t.Parallel()
+	h := newUSDDesk(t)
+	o := h.order(domain.OrderSideSell, "AAPL", "USD", "2", "60")
+	h.open(o)
+	for i, fill := range []struct {
+		quantity string
+		fee      *domain.Commission
+	}{{"1", nil}, {"0_0", &domain.Commission{Currency: "USD", Amount: "1"}}} {
+		_, err := h.n.ApplyExecutionReport(systemCtx(), node.NewMutationKey(), domain.ExecutionReportInput{
+			ExternalID: domain.ExternalID(fmt.Sprintf("fill-%d", i)), Order: o.ExternalID,
+			OrderStatus:  domain.OrderStatusPartiallyFilled,
+			FillQuantity: fill.quantity, FillPrice: "60", LeavesQuantity: "1", Commission: fill.fee,
+		}, auth.SystemCaller())
+		must(t, "fill", err)
+	}
+	if b, ok := h.balance("AAPL"); !ok || b.Available != "8" || b.Held != "1" || b.AverageEntryPrice != "50" || b.RealizedPnl != "9" {
+		t.Fatalf("after an empty fill %+v found=%t, want 8 and 1 held at 50, P&L 9", b, ok)
+	}
+}
+
+// A purchase without a rate loses the price of the position even when its fee
+// takes the bought quantity back.
+func TestFeeCancellingFillDropsAveragePrice(t *testing.T) {
+	t.Parallel()
+	h := newUSDDesk(t)
+	h.set("100", domain.AdjustmentRequest{Asset: "EUR"})
+	o := h.order(domain.OrderSideBuy, "AAPL", "EUR", "1", "60")
+	h.open(o)
+	_, err := h.n.ApplyExecutionReport(systemCtx(), node.NewMutationKey(), domain.ExecutionReportInput{
+		ExternalID: "fill", Order: o.ExternalID, OrderStatus: domain.OrderStatusFilled,
+		FillQuantity: "1", FillPrice: "60", LeavesQuantity: "0",
+		Commission: &domain.Commission{Currency: "AAPL", Amount: "1"},
+	}, auth.SystemCaller())
+	must(t, "fill", err)
+	if b, ok := h.balance("AAPL"); !ok || b.Available != "10" || b.AverageEntryPrice != "" {
+		t.Fatalf("after the fill %+v found=%t, want 10 without a price", b, ok)
 	}
 }

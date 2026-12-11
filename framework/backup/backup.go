@@ -149,7 +149,8 @@ type Scope struct {
 // and asset identities, including proceeds currencies. Each dictionary
 // contains one entry per code and engine id. Return an error wrapping
 // domain.ErrInvalid only for a seed refusal.
-// A direct online restore changing active short-sale proceeds also
+// A direct online restore that changes active short-sale proceeds, or clears
+// the average price or P&L halt of an open position and leaves neither, also
 // requires the check for every remaining active balance, even untouched
 // ones. Status changes require the check even for an empty set.
 type BalanceSeedCheck func([]domain.Balance, []domain.Account, []domain.Asset) error
@@ -161,7 +162,8 @@ type RestoreOptions struct {
 	// to run it is internal. It runs synchronously on nonempty input inside
 	// the open transaction, with SQLite's single connection held. Use only
 	// the supplied values. Never re-enter the store or touch a live engine.
-	// A direct online restore changing active short-sale proceeds also
+	// A direct online restore that changes active short-sale proceeds, or clears
+	// the average price or P&L halt of an open position and leaves neither, also
 	// requires the check for every remaining active balance, even untouched
 	// ones. Status changes require the check even for an empty set.
 	CheckBalanceSeed BalanceSeedCheck `json:"-"`
@@ -193,8 +195,9 @@ type RestoreOptions struct {
 // RestoreSummary reports the restore outcome per section. RestartRequired is
 // true only when the node actually replaced the engine because the restored
 // delta crossed a lifecycle boundary the live adapter cannot publish online.
-// A change to active short-sale proceeds causes replacement unless refused
-// under tighten-only rights with pre-existing rate limits. Replacement resets
+// A change to active short-sale proceeds, or an open position losing its
+// average price or P&L halt and keeping neither, causes replacement unless
+// refused under tighten-only rights with pre-existing rate limits. It resets
 // all windows, seeds stored averages, loses halted averages, can relatch a
 // cleared P&L breach and resume halted P&L on another account's closed position.
 // Restarting the market-data manager is a separate control-plane concern and

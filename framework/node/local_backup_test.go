@@ -353,7 +353,7 @@ func TestLocalNode_RestoreBackupPublishesInsertedAccountOnline(t *testing.T) {
 	oldEngine.enforceResolver = true
 	oldEngine.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{
 		BalanceDelta: "1", BalanceResult: "1", HeldDelta: "0", HeldResult: "0",
-		IncomingDelta: "0", IncomingResult: "0",
+		IncomingDelta: "0", IncomingResult: "0", RealizedPnlDelta: "0", RealizedPnlResult: "0",
 	}
 	n, st := newTestNode(t, oldEngine)
 	oldSink := oldEngine.MarketDataSink()
