@@ -27,7 +27,11 @@ import {
 } from "@/api/spotFundsPnlPolicies";
 import type { Account, Limit, RuleMode } from "@/api/types";
 import { barrierCount } from "@/api/useLimits";
-import { validateKindValue, validateLimit } from "@/api/validate";
+import {
+  validateKindValue,
+  validateLimit,
+  type FieldError,
+} from "@/api/validate";
 import {
   getAllowedScopes,
   getPolicies,
@@ -470,6 +474,13 @@ export function LimitDialog({
   ]);
 
   const validation = validateLimit(candidate, editing);
+  // Validation names a policy and a field by code; the form names them by label.
+  const validationText = ({ key, values }: FieldError) =>
+    tv(key, {
+      ...values,
+      policy: policyCatalogLabel(t, form.policy),
+      kind: values?.kind && policyFieldLabel(t, form.policy, `${values.kind}`),
+    });
   const policyCount = barrierCount(form, policyCounts, orderSizeCounts);
   const requiresEngineRebuild =
     !isEdit &&
@@ -502,7 +513,7 @@ export function LimitDialog({
 
   const requestSubmit = () => {
     if (validation) {
-      setError(tv(validation.key, validation.values));
+      setError(validationText(validation));
       return;
     }
     if (requiresEngineRebuild) {
@@ -520,7 +531,7 @@ export function LimitDialog({
     missingAsset: MissingAssetPolicy = "reject",
   ) => {
     if (validation) {
-      setError(tv(validation.key, validation.values));
+      setError(validationText(validation));
       setConfirmOpen(false);
       return;
     }
@@ -899,9 +910,7 @@ export function LimitDialog({
                               // save, so a refused edit must not look like that.
                               keepInvalidText={kind !== "max_orders"}
                               customValidity={
-                                refusal
-                                  ? tv(refusal.key, refusal.values)
-                                  : undefined
+                                refusal ? validationText(refusal) : undefined
                               }
                               valueType={
                                 kind === "max_quantity" ? "quantity" : undefined
@@ -942,7 +951,7 @@ export function LimitDialog({
                     {pnlAccount &&
                     validation.key === "limit.pnlCurrencyRequired"
                       ? t("dialog.accountCurrencyMissingHint")
-                      : tv(validation.key, validation.values)}
+                      : validationText(validation)}
                   </p>
                 )}
                 {error && !confirmOpen && (

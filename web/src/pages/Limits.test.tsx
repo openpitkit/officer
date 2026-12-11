@@ -1530,7 +1530,7 @@ describe("LimitDialog framework controls", () => {
         `${label} profit and loss kill switch`,
       );
       const currencyValidationMessage = within(dialog).getByText(
-        `Enter Currency for ${policy}`,
+        `Enter Currency for ${label} profit and loss kill switch`,
       );
       const currencyWithValidation = within(dialog).getByLabelText("Currency");
       expect(currencyValidationMessage).toHaveAttribute(
@@ -3213,7 +3213,7 @@ describe("LimitDialog position ceilings", () => {
         "Enter a valid number.",
       );
       expect(within(dialog).getByRole("alert")).toHaveTextContent(
-        `Enter a number of 0 or greater for ${kind}`,
+        `Enter a number of 0 or greater for ${label}`,
       );
       expect(save).toBeDisabled();
       await user.type(field, "{Enter}");
