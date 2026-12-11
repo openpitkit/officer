@@ -6357,6 +6357,98 @@ describe("Order review panel", () => {
     },
   );
 
+  const marketBuyHint =
+    "Without a price this is a market order. A market buy is checked and reserved at the mark price plus 15%, or at the ask if the ask is higher.";
+  const marketBuyShortage =
+    "The order had no price, so the engine asked for the mark price plus 15%, or the ask if the ask is higher. With a limit price it asks for that price.";
+  const fundsReject = {
+    code: "insufficient_funds",
+    scope: "account",
+    policy: "SpotFundsPolicy",
+    reason: "spot funds insufficient",
+    details: "asset USD: available 1100, requested 1161.5",
+  };
+
+  it("says what money a market buy needs", async () => {
+    const user = userEvent.setup();
+    checkOrderMock.mockResolvedValue({
+      verdict: "reject",
+      held: false,
+      passed: false,
+      reviews: [],
+      rejects: [fundsReject],
+      wouldDisplayPrice: "",
+      wouldBlock: null,
+    });
+    renderOrders("/orders");
+    const dialog = await openDialog(user, false);
+    await user.click(
+      within(dialog).getByRole("tab", { name: "Submit and wait" }),
+    );
+    await fillOrderFields(user, dialog);
+    expect(within(dialog).getByText(marketBuyHint)).toBeVisible();
+    expect(await within(dialog).findByText(marketBuyShortage)).toBeVisible();
+
+    await user.type(
+      within(dialog).getByLabelText("Limit price (optional)"),
+      "101",
+    );
+    expect(await within(dialog).findByText(fundsReject.reason)).toBeVisible();
+    expect(within(dialog).queryByText(marketBuyHint)).not.toBeInTheDocument();
+    expect(
+      within(dialog).queryByText(marketBuyShortage),
+    ).not.toBeInTheDocument();
+
+    await user.clear(within(dialog).getByLabelText("Limit price (optional)"));
+    expect(within(dialog).getByText(marketBuyHint)).toBeVisible();
+    await user.click(within(dialog).getByRole("button", { name: "Sell" }));
+    expect(within(dialog).queryByText(marketBuyHint)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["a market buy by quantity", {}, 1],
+    ["a limit buy", { price: "101" }, 0],
+    ["a market buy by volume", { amountKind: "volume" }, 0],
+    ["a market sale", { side: "sell" }, 0],
+  ] as const)(
+    "explains the refusal of %s in the order detail",
+    async (_, fields, count) => {
+      const user = userEvent.setup();
+      const order: Order = {
+        ...sampleOrder,
+        price: "",
+        status: "rejected",
+        ...fields,
+      };
+      useOrdersMock.mockReturnValue(readyPage<Order>([order]));
+      fetchOrderDetailMock.mockResolvedValueOnce({
+        order,
+        events: [
+          {
+            id: "evt-refused",
+            order: order.id,
+            at: order.at,
+            type: "pre_trade_rejected",
+            source: "panel",
+            principal: "",
+            rejectCode: fundsReject.code,
+            rejectReason: fundsReject.reason,
+            rejectDetails: fundsReject.details,
+            signed: false,
+          },
+        ],
+        trades: [],
+      });
+      renderOrders("/orders");
+      await user.click(screen.getByText(order.id));
+      const dialog = await screen.findByRole("dialog");
+      expect(await within(dialog).findByText(fundsReject.reason)).toBeVisible();
+      expect(within(dialog).queryAllByText(marketBuyShortage)).toHaveLength(
+        count,
+      );
+    },
+  );
+
   it.each([
     ["reject", "Preview: would reject"],
     ["review", "Preview: would wait for review"],

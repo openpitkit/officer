@@ -5870,6 +5870,9 @@ describe("Add trading connection dialog", () => {
           name: `Prepare your ${venue.title} account`,
         }),
       ).toBeInTheDocument();
+      expect(
+        dialog.getByText(/^Officer tracks only the orders sent through it\./),
+      ).toBeVisible();
       expect(dialog.getAllByRole("listitem")).toHaveLength(3);
       for (const text of steps) {
         expect(dialog.getByText(text, { exact: true })).toBeInTheDocument();

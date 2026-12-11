@@ -177,6 +177,7 @@
       "amountPlaceholder": "ex.: 100",
       "limitPrice": "Preço limite (opcional)",
       "limitPricePlaceholder": "em branco = a mercado",
+      "marketBuyHint": "Sem preço, esta é uma ordem a mercado. Uma compra a mercado é verificada e reservada ao preço de marcação mais 15%, ou ao preço de venda se este for maior.",
       "limitPriceDropCopy": "Preço limite (obrigatório para drop-copy)",
       "limitPriceDropCopyPlaceholder": "obrigatório",
       "limitPriceDropCopyHint": "Ordens a mercado não podem ser enviadas como drop-copy.",
@@ -267,6 +268,7 @@
     "wouldPass": "Prévia: seria aprovada",
     "wouldReject": "Prévia: seria rejeitada",
     "displayPrice": "Preço travado: {{price}}",
+    "marketBuyShortage": "A ordem não tinha preço, portanto o motor exigiu o preço de marcação mais 15%, ou o preço de venda se este for maior. Com um preço limite, ele exige recursos a esse preço.",
     "wouldBlock": "Bloquearia a conta {{account}}",
     "wouldBlockUnnamed": "Bloquearia a conta",
     "wouldBlockReason": "Bloquearia a conta {{account}} - {{reason}}",
@@ -363,7 +365,7 @@
         "rolled_back": "Encerra a ordem como revertida e libera o restante da trava pré-negociação, qualquer que seja a quantidade restante informada; uma comissão informada ainda é processada pelo motor.",
         "filled": "Registra uma execução e encerra a ordem. A quantidade executada e a quantidade restante são obrigatórias.",
         "partially_filled": "Registra uma execução e mantém a ordem aberta. A quantidade executada e a quantidade restante são obrigatórias.",
-        "cancelled": "Encerra a ordem e libera o restante da trava pré-negociação, qualquer que seja a quantidade restante informada; uma comissão informada ainda é processada pelo motor."
+        "cancelled": "Encerra a ordem e libera o restante da trava pré-negociação, qualquer que seja a quantidade restante informada; uma comissão informada ainda é processada pelo motor. Registre este status somente depois que a plataforma confirmar o encerramento da ordem."
       },
       "finalFill": "Execução final (encerra a ordem)",
       "force": "Forçar: ignorar a verificação que impede relatórios sobre ordens finalizadas",
@@ -416,7 +418,7 @@
       },
       "workflow": {
         "title": "Atalhos do fluxo",
-        "description": "O Officer registrou uma aprovação pré-negociação quando esta ordem foi enviada, portanto os atalhos podem confirmá-la ou cancelá-la somente enquanto ela não tiver atividade de relatórios de execução. Após qualquer relatório, envie um relatório de execução explícito.",
+        "description": "O Officer registrou uma aprovação pré-negociação quando esta ordem foi enviada, portanto os atalhos podem confirmá-la ou cancelá-la somente enquanto ela não tiver atividade de relatórios de execução. Após qualquer relatório, envie um relatório de execução explícito. Cancele aqui somente depois que a plataforma confirmar o cancelamento: o Officer não envia nada à plataforma e libera a reserva imediatamente.",
         "confirm": "Confirmar",
         "confirmBusy": "Confirmando…",
         "cancel": "Cancelar ordem",

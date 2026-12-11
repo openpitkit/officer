@@ -63,11 +63,11 @@
   "policy": {
     "rate_limit": {
       "label": "Límite de frecuencia",
-      "description": "Cuenta los intentos de envío de órdenes dentro de una ventana de tiempo. Si se supera el tope, el modo de rechazo rechaza la orden y los modos de revisión la dejan pendiente de revisión por el operador. Los intentos rechazados también cuentan, por lo que los reintentos no pueden eludir el límite."
+      "description": "Cuenta los intentos de envío de órdenes dentro de una ventana de tiempo. Si se supera el tope, el modo de rechazo rechaza la orden y los modos de revisión la dejan pendiente de revisión por el operador. Los intentos rechazados también cuentan, por lo que los reintentos no pueden eludir el límite. Los ámbitos Activo y Cuenta + activo cuentan el activo de liquidación de la orden, no el negociado: un límite sobre BTC no detiene las órdenes BTC/USD. La ventana de los ámbitos Bróker y Activo es fija, no móvil: un límite de 5 cada 10 segundos puede dejar pasar hasta 10 órdenes seguidas."
     },
     "order_size_limit": {
       "label": "Límite de tamaño de orden",
-      "description": "Limita el tamaño de una sola orden por cantidad y por valor nocional para evitar errores de introducción."
+      "description": "Limita el tamaño de una sola orden por cantidad y por valor nocional para evitar errores de introducción. El precio de la orden no se compara con el mercado, por lo que una orden limitada muy alejada del precio de mercado se acepta. Cada orden cuenta por separado: el límite no ve el total de varias órdenes. Una orden de mercado se rechaza con «Error al calcular el valor de la orden» si el límite tiene Nocional máx. y la orden se indica por cantidad, o si tiene Cantidad máx. y la orden se indica por volumen: utilice una orden limitada."
     },
     "position_limit": {
       "label": "Límite de posición",
@@ -75,15 +75,15 @@
     },
     "spot_funds_pnl_bounds_kill_switch": {
       "label": "Interruptor de emergencia por pérdidas y ganancias realizadas",
-      "description": "Utiliza el P&L realizado en la moneda de la cuenta, descontando la comisión si se indicó en la operación. El motor bloquea la cuenta si no puede calcular el P&L realizado porque falta un dato necesario (una cotización FX, la moneda de la cuenta, la base de costo de la posición o el P&L inicial) o porque el cálculo supera el rango numérico admitido."
+      "description": "Utiliza el P&L realizado en la moneda de la cuenta, descontando la comisión si se indicó en la operación. El motor bloquea la cuenta si no puede calcular el P&L realizado porque falta un dato necesario (una cotización FX, la moneda de la cuenta, la base de costo de la posición o el P&L inicial) o porque el cálculo supera el rango numérico admitido. Las comisiones de la plataforma no vinculadas a órdenes, como las de Alpaca, modifican el saldo, pero no se cuentan como costo en el P&L. OpenAlgo no informa comisiones y eToro no las informa en las ventas, por lo que su P&L no las incluye. Las ejecuciones de OpenAlgo entran en el P&L solo cuando la orden termina."
     },
     "spot_funds_unrealized_pnl_bounds_kill_switch": {
       "label": "Interruptor de emergencia por pérdidas y ganancias no realizadas",
-      "description": "Utiliza las pérdidas y ganancias (P&L) no realizadas de las posiciones de la cuenta que calcula el motor en la moneda de la cuenta, al precio de mercado actual. Cuando el P&L sale de sus límites, el modo de rechazo rechaza la siguiente orden y bloquea la cuenta. Los modos de revisión dejan la orden pendiente de revisión por el operador sin bloquear la cuenta."
+      "description": "Utiliza las pérdidas y ganancias (P&L) no realizadas de las posiciones de la cuenta que calcula el motor en la moneda de la cuenta, al precio de mercado actual. Cuando el P&L sale de sus límites, el modo de rechazo rechaza la siguiente orden y bloquea la cuenta. Los modos de revisión dejan la orden pendiente de revisión por el operador sin bloquear la cuenta. Las ejecuciones de OpenAlgo entran en el P&L solo cuando la orden termina."
     },
     "spot_funds_total_pnl_bounds_kill_switch": {
       "label": "Interruptor de emergencia por pérdidas y ganancias totales",
-      "description": "Utiliza las pérdidas y ganancias (P&L) totales que calcula el motor en la moneda de la cuenta: el P&L realizado más el P&L no realizado de las posiciones de la cuenta al precio de mercado actual. Cuando el P&L sale de sus límites, el modo de rechazo rechaza la siguiente orden y bloquea la cuenta. Los modos de revisión dejan la orden pendiente de revisión por el operador sin bloquear la cuenta."
+      "description": "Utiliza las pérdidas y ganancias (P&L) totales que calcula el motor en la moneda de la cuenta: el P&L realizado más el P&L no realizado de las posiciones de la cuenta al precio de mercado actual. Cuando el P&L sale de sus límites, el modo de rechazo rechaza la siguiente orden y bloquea la cuenta. Los modos de revisión dejan la orden pendiente de revisión por el operador sin bloquear la cuenta. Las comisiones de la plataforma no vinculadas a órdenes, como las de Alpaca, modifican el saldo, pero no se cuentan como costo en el P&L. OpenAlgo no informa comisiones y eToro no las informa en las ventas, por lo que su P&L no las incluye. Las ejecuciones de OpenAlgo entran en el P&L solo cuando la orden termina."
     },
     "spot_funds_limit_mode": {
       "label": "Modo de límite de fondos",

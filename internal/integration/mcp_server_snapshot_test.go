@@ -46,6 +46,14 @@ const positionCeilingsText = "A position_limit barrier carries maxPosition, maxS
 	"While free money in a currency is negative, a sale that opens or extends a short settled in it " +
 	"triggers short_sale_restriction per the funds mode. "
 
+// limitGapsText is the text every tool that writes a limit carries.
+const limitGapsText = "What the limits do not see: a rate_limit asset is the settlement asset of an order, " +
+	"so a limit on BTC does not stop BTC/USD orders; order_size_limit bounds one order at a time, does not compare its price " +
+	"with the market, and refuses a market order with order_value_calculation_failed when maxNotional applies to an amount " +
+	"given as a quantity or maxQuantity to one given as a volume; P&L leaves out venue fees booked as adjustments, " +
+	"such as those of Alpaca; OpenAlgo reports no commission and its fills only when the order ends, and eToro " +
+	"reports no commission on sells. "
+
 func TestDisabledToolErrorsAreTextOnly(t *testing.T) {
 	t.Parallel()
 	ctx := testCtx(t)
@@ -245,6 +253,7 @@ func TestServerToolSnapshot(t *testing.T) {
 				"bound currency or no resolved currency is refused with pnl_bound_currency_mismatch. " +
 				"A new position barrier carries no maxShort: a maxShort here, zero included, is refused with loosening_refused. " +
 				"The first reject order-size barrier is refused while any rate-limit barrier is configured. " +
+				limitGapsText +
 				"Mutates Officer control-plane config; protected and disabled by default.",
 		},
 		{
@@ -276,8 +285,9 @@ func TestServerToolSnapshot(t *testing.T) {
 				"loosening_refused. review_with_hold and review_without_hold are set through " +
 				"REST or the panel; this tool returns validation for either. Switching to enforce " +
 				"resets no balance. P&L-bound, rate, order-size and position barriers apply in " +
-				"all four modes. No barrier can be removed. Mutates Officer control-plane config; " +
-				"protected and disabled by default.",
+				"all four modes. No barrier can be removed. " +
+				limitGapsText +
+				"Mutates Officer control-plane config; protected and disabled by default.",
 		},
 		{
 			name: "create_account",
@@ -441,7 +451,10 @@ func TestServerToolSnapshot(t *testing.T) {
 		{
 			name: "cancel",
 			description: "Cancel an untouched workflow order from the signed hold " +
-				"approval Officer recorded at submit. Optional caller-reported " +
+				"approval Officer recorded at submit. Call only after the venue " +
+				"has confirmed the cancellation: Officer sends nothing to the venue and " +
+				"releases the reserve at once, so while the order still trades there the same " +
+				"money can pay for another one. Optional caller-reported " +
 				"leavesQuantity is recorded verbatim when supplied. For quantity " +
 				"orders, the SDK receives the stored base reserve. For volume orders, " +
 				"it receives the quote budget left after recorded trades, capped by " +

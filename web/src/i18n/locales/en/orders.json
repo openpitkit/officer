@@ -177,6 +177,7 @@
       "amountPlaceholder": "e.g. 100",
       "limitPrice": "Limit price (optional)",
       "limitPricePlaceholder": "leave empty = market",
+      "marketBuyHint": "Without a price this is a market order. A market buy is checked and reserved at the mark price plus 15%, or at the ask if the ask is higher.",
       "limitPriceDropCopy": "Limit price (required for drop-copy)",
       "limitPriceDropCopyPlaceholder": "required",
       "limitPriceDropCopyHint": "Market orders cannot be submitted as drop-copy.",
@@ -267,6 +268,7 @@
     "wouldPass": "Preview: would pass",
     "wouldReject": "Preview: would reject",
     "displayPrice": "Lock price: {{price}}",
+    "marketBuyShortage": "The order had no price, so the engine asked for the mark price plus 15%, or the ask if the ask is higher. With a limit price it asks for that price.",
     "wouldBlock": "Would block account {{account}}",
     "wouldBlockUnnamed": "Would block the account",
     "wouldBlockReason": "Would block account {{account}} - {{reason}}",
@@ -363,7 +365,7 @@
         "rolled_back": "Closes the order as rolled back and releases the rest of its pre-trade lock, whatever leaves quantity is reported; a supplied commission is still processed.",
         "filled": "Records a fill and closes the order. Fill and leaves quantity are required.",
         "partially_filled": "Records a fill and leaves the order open. Fill and leaves quantity are required.",
-        "cancelled": "Closes the order and releases the rest of its pre-trade lock, whatever leaves quantity is reported; a supplied commission is still processed."
+        "cancelled": "Closes the order and releases the rest of its pre-trade lock, whatever leaves quantity is reported; a supplied commission is still processed. Record it only after the venue has confirmed that the order is closed."
       },
       "finalFill": "Final fill (closes the order)",
       "force": "Force: bypass the check that prevents reports on finalized orders",
@@ -416,7 +418,7 @@
       },
       "workflow": {
         "title": "Workflow shortcuts",
-        "description": "Officer recorded a pre-trade approval when this order was submitted, so the shortcuts can confirm or cancel it only while it has no execution-report activity. After any report, submit an explicit execution report instead.",
+        "description": "Officer recorded a pre-trade approval when this order was submitted, so the shortcuts can confirm or cancel it only while it has no execution-report activity. After any report, submit an explicit execution report instead. Cancel here only after the venue has confirmed the cancellation: Officer sends nothing to the venue and releases the reserve at once.",
         "confirm": "Confirm",
         "confirmBusy": "Confirming…",
         "cancel": "Cancel order",

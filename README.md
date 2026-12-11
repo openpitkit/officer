@@ -84,7 +84,8 @@ repository root. Use `healthcheck` to check the running service.
 
 The subcommands, environment variables, flags, and authorization model are
 in the [configuration reference](docs/configuration.md). See the
-[API notes](docs/api.md) for REST and MCP integration.
+[API notes](docs/api.md) for REST and MCP integration, and
+[what Officer does not know](docs/limitations.md) before trading real money.
 Use the [test trading guide](docs/test_trading.md) to trade without a venue.
 
 ### Local container build

@@ -88,7 +88,7 @@
       "description": "Record confirmation history for a workflow order with no execution-report activity."
     },
     "cancel": {
-      "description": "Cancel a workflow order with no execution-report activity. For quantity orders, the SDK receives the stored base reserve. For volume orders, it receives the quote budget left after recorded trades, capped by the stored base reserve at the lock price."
+      "description": "Cancel a workflow order with no execution-report activity. For quantity orders, the SDK receives the stored base reserve. For volume orders, it receives the quote budget left after recorded trades, capped by the stored base reserve at the lock price. Call only after the venue has confirmed the cancellation: Officer sends nothing to the venue and releases the reserve at once."
     },
     "report_fill": {
       "description": "Apply an execution report - a fill, a commission or a lifecycle status - to an order. For quantity orders, the SDK receives the stored base reserve. For volume orders, it receives the quote budget left after recorded trades, capped by the stored base reserve at the lock price. Attested on an ordinary order, signed unless eSign is off, and unattested on a drop-copy order."

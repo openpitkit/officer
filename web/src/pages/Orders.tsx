@@ -577,7 +577,30 @@ function CheckRejectList<Reason extends CheckReject>({
   );
 }
 
-function CheckPreview({ state }: { state: CheckState }) {
+/** Says what money a refused market buy had to have; empty for other refusals. */
+function MarketBuyShortage({
+  code,
+  order,
+}: {
+  code: string;
+  order: { side: string; amountKind: string; price: string };
+}) {
+  const { t } = useTranslation("orders");
+  return code === "insufficient_funds" &&
+    order.side === "buy" &&
+    order.amountKind === "quantity" &&
+    order.price === "" ? (
+    <span className="text-muted-lt">{t("check.marketBuyShortage")}</span>
+  ) : null;
+}
+
+function CheckPreview({
+  state,
+  order,
+}: {
+  state: CheckState;
+  order: { side: string; amountKind: string; price: string };
+}) {
   const { t } = useTranslation("orders");
 
   if (state.phase === "idle") {
@@ -652,6 +675,9 @@ function CheckPreview({ state }: { state: CheckState }) {
         <span className={`${textClass} font-medium`}>{t(headlineKey)}</span>
       </div>
       <CheckRejectList reasons={result.rejects} tone="danger" />
+      {result.rejects.map(({ code }, i) => (
+        <MarketBuyShortage key={i} code={code} order={order} />
+      ))}
       {outcome === "review" && <ReviewMarkList marks={result.reviews} />}
       {result.wouldDisplayPrice !== "" && (
         <div className="text-muted-lt">
@@ -1765,6 +1791,14 @@ function SubmitOrderDialog({
           onClear={() => setPrice("")}
           clearLabel={tc("filters.clearField")}
         />
+        {!priceRequired &&
+          side === "buy" &&
+          amountKind === "quantity" &&
+          price === "" && (
+            <p className="text-xs text-muted">
+              {t("addOrder.dialog.marketBuyHint")}
+            </p>
+          )}
         {priceRequired && (
           <p className="text-xs text-muted">
             {t(
@@ -1778,7 +1812,9 @@ function SubmitOrderDialog({
         )}
       </div>
 
-      {tab !== "drop_copy" && canCheck && <CheckPreview state={checkState} />}
+      {tab !== "drop_copy" && canCheck && (
+        <CheckPreview state={checkState} order={{ side, price, amountKind }} />
+      )}
     </div>
   );
 
@@ -3662,6 +3698,12 @@ function OrderDetailDialog({
                                   {ev.rejectDetails}
                                 </span>
                               )}
+                            {ev.rejectCode !== undefined && (
+                              <MarketBuyShortage
+                                code={ev.rejectCode}
+                                order={state.order}
+                              />
+                            )}
                             {blockReason !== null && (
                               <div className="w-full rounded-card border border-[var(--danger)] bg-[var(--danger-dim)] px-3 py-2 text-[var(--danger)]">
                                 <span className="font-medium">

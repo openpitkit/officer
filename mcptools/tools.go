@@ -123,7 +123,10 @@ const confirmExecutionToolDescription = "Record confirmation history for a " +
 
 const cancelToolName = "cancel"
 const cancelToolDescription = "Cancel an untouched workflow order from the " +
-	"signed hold approval Officer recorded at submit. Optional caller-reported " +
+	"signed hold approval Officer recorded at submit. Call only after the venue " +
+	"has confirmed the cancellation: Officer sends nothing to the venue and " +
+	"releases the reserve at once, so while the order still trades there the same " +
+	"money can pay for another one. Optional caller-reported " +
 	"leavesQuantity is recorded verbatim when supplied. For quantity " +
 	"orders, the SDK receives the stored base reserve. For volume orders, " +
 	"it receives the quote budget left after recorded trades, capped by " +
@@ -783,7 +786,7 @@ type checkOrderInput struct {
 	Side        string `json:"side" jsonschema:"buy or sell"`
 	AmountKind  string `json:"amountKind" jsonschema:"quantity or volume"`
 	AmountValue string `json:"amountValue" jsonschema:"Order size as an exact decimal string"`
-	Price       string `json:"price,omitempty" jsonschema:"Limit price as an exact decimal string; omitted for an unpriced market order"`
+	Price       string `json:"price,omitempty" jsonschema:"Limit price as an exact decimal string; omitted for an unpriced market order; a market buy given as a quantity is checked at the mark price plus 15%, or at the ask if the ask is higher"`
 }
 
 type checkOrderOutput struct {
@@ -815,7 +818,7 @@ type submitOrderInput struct {
 	Side        string `json:"side" jsonschema:"buy or sell"`
 	AmountKind  string `json:"amountKind" jsonschema:"quantity or volume"`
 	AmountValue string `json:"amountValue" jsonschema:"Order size as an exact decimal string"`
-	Price       string `json:"price,omitempty" jsonschema:"Limit price as an exact decimal string; required in immediate mode and omitted for a market order in hold mode"`
+	Price       string `json:"price,omitempty" jsonschema:"Limit price as an exact decimal string; required in immediate mode and omitted for a market order in hold mode; a market buy given as a quantity is checked and reserved at the mark price plus 15%, or at the ask if the ask is higher"`
 	Mode        string `json:"mode" jsonschema:"Required: immediate commits and settles at the order price and requires price, hold waits for execution reports"`
 	ExternalID  string `json:"id,omitempty" jsonschema:"Optional caller-supplied unique order id; the server generates one if omitted"`
 
@@ -2070,7 +2073,7 @@ type sendVenueOrderInput struct {
 	Side        string               `json:"side" jsonschema:"buy or sell"`
 	AmountKind  string               `json:"amountKind" jsonschema:"quantity or volume; the paper Execution Simulator accepts volume in the quote asset and fills the quantity it covers at the execution price, rounded down; consult the destination volumeOrders capability; built-in Alpaca, Binance, Bybit, Coinbase, IB, eToro, OKX, Kraken, Bitget and OpenAlgo require quantity; OpenAlgo requires whole numbers in multiples of the lot size"`
 	AmountValue string               `json:"amountValue" jsonschema:"Order size as an exact decimal string"`
-	Price       string               `json:"price,omitempty" jsonschema:"Limit price as an exact decimal string; omitted for market orders; IB crypto buys require a limit price"`
+	Price       string               `json:"price,omitempty" jsonschema:"Limit price as an exact decimal string; omitted for market orders; a market buy given as a quantity is checked and reserved at the mark price plus 15%, or at the ask if the ask is higher; IB crypto buys require a limit price"`
 	Destination sendDestinationInput `json:"destination" jsonschema:"Venue destination of the tool's mode (paper or live) with an explicit route"`
 }
 

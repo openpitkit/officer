@@ -165,6 +165,7 @@
     "title": "Añadir conexión {{provider}}",
     "chooseVenue": "Elegir plataforma",
     "prepareAccount": "Prepare su cuenta de {{provider}}",
+    "scope": "Officer solo sigue las órdenes enviadas a través de él. No ve otras órdenes ni posiciones de la cuenta en la plataforma y no cancela órdenes: cancélelas en la plataforma. No se comprueban los requisitos de margen ni la disponibilidad de acciones en préstamo para una venta en corto.",
     "mode": "Modo",
     "apiKeyGuide": "Cómo crear claves de API",
     "alpaca": {

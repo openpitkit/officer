@@ -88,7 +88,7 @@
       "description": "Registrar o histórico de confirmação de uma ordem do fluxo sem atividade de relatórios de execução."
     },
     "cancel": {
-      "description": "Cancelar uma ordem do fluxo sem atividade de relatórios de execução. Para ordens por quantidade, o SDK recebe a reserva registrada no ativo base. Para ordens por volume, recebe o orçamento no ativo de cotação que resta após as negociações registradas, limitado pelo valor da reserva base registrada ao preço travado."
+      "description": "Cancelar uma ordem do fluxo sem atividade de relatórios de execução. Para ordens por quantidade, o SDK recebe a reserva registrada no ativo base. Para ordens por volume, recebe o orçamento no ativo de cotação que resta após as negociações registradas, limitado pelo valor da reserva base registrada ao preço travado. Chame somente depois que a plataforma confirmar o cancelamento: o Officer não envia nada à plataforma e libera a reserva imediatamente."
     },
     "report_fill": {
       "description": "Aplicar um relatório de execução - uma execução, uma comissão ou uma situação do ciclo de vida - a uma ordem. Para ordens por quantidade, o SDK recebe a reserva registrada no ativo base. Para ordens por volume, recebe o orçamento no ativo de cotação que resta após as negociações registradas, limitado pelo valor da reserva base registrada ao preço travado. É atestado em uma ordem comum, assinado a menos que o eSign esteja desativado, e não atestado em uma ordem drop-copy."

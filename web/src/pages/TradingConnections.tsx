@@ -1145,6 +1145,9 @@ function AddTradingConnectionDialog({
               </div>
             </fieldset>
           )}
+          {provider.type !== "test" && (
+            <p className="text-xs text-muted">{t("create.scope")}</p>
+          )}
           {fields?.length !== 0 && (
             <UnsealedKeysWarning storage={credentialStorage} />
           )}

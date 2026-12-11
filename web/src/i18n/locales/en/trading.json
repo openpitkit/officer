@@ -165,6 +165,7 @@
     "title": "Add {{provider}} connection",
     "chooseVenue": "Choose venue",
     "prepareAccount": "Prepare your {{provider}} account",
+    "scope": "Officer tracks only the orders sent through it. It does not see other orders or positions of the venue account, and it does not cancel orders: cancel them at the venue. Margin requirements and the availability of shares to borrow for a short sale are not checked.",
     "mode": "Mode",
     "apiKeyGuide": "How to create API keys",
     "alpaca": {

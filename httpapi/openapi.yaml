@@ -2912,7 +2912,11 @@ paths:
                   description: Exact decimal string.
                 price:
                   type: string
-                  description: Exact decimal string. Omit for market orders.
+                  description: >
+                    Exact decimal string. Omit for market orders. A market buy
+                    given as a quantity is checked at the mark price plus 15%,
+                    or at the ask if the ask is higher, so an account that can
+                    pay the market price but not that one lacks funds.
       responses:
         "200":
           description: Dry-run outcome (would-pass or would-reject).
@@ -5447,6 +5451,9 @@ paths:
       operationId: cancelOrder
       summary: Cancel an untouched order from Officer's stored signed approval
       description: >
+        Call only after the venue has confirmed the cancellation. Officer sends
+        nothing to the venue and releases the reserve at once: while the order
+        still trades there, the same money can pay for another one.
         Authorizes the shortcut from the signed hold-mode accept approval
         Officer recorded at submit, then records a terminal cancellation report
         for an order with no prior execution-report activity. Optional
@@ -9894,7 +9901,8 @@ components:
       type: string
       description: >
         Rate-limit scope discriminator: `broker` (global), `asset`, `account`,
-        or `account_asset`.
+        or `account_asset`. The asset is the settlement asset of an order, not
+        the traded one: a limit on BTC does not stop BTC/USD orders.
       enum: [broker, asset, account, account_asset]
 
     OrderSizeLimitScope:
@@ -9946,6 +9954,8 @@ components:
           description: >
             Rate-limit window in milliseconds: a fixed window for the broker and
             asset scopes, a rolling one for the account and account_asset scopes.
+            Around the end of a fixed window up to `2 * maxOrders` orders can pass
+            in a row.
         maxOrders:
           type: integer
           minimum: 1
@@ -9954,6 +9964,12 @@ components:
 
     OrderSizeLimit:
       type: object
+      description: >
+        Bounds one order at a time: the total of several orders is not bounded,
+        and the order price is not compared with the market. A market order is
+        refused with `order_value_calculation_failed` when `maxNotional` applies
+        and its amount is a quantity, or `maxQuantity` applies and its amount is
+        a volume; send a limit order instead.
       additionalProperties: false
       required: [scope, asset, maxQuantity, maxNotional]
       properties:
@@ -10045,6 +10061,11 @@ components:
 
     SpotFundsPnlBoundsLimit:
       type: object
+      description: >
+        P&L includes the commission reported with a fill. Venue fees booked as
+        account adjustments, such as those of Alpaca, change the balance and are
+        not counted as a cost. OpenAlgo reports no commission, and eToro none on
+        sells. OpenAlgo fills are recorded when the order ends.
       additionalProperties: false
       required: [scope, accountGroup, currency, lowerBound, upperBound]
       properties:
@@ -11899,7 +11920,12 @@ components:
           description: Exact decimal string.
         price:
           type: string
-          description: Exact decimal string. Omit for market orders.
+          description: >
+            Exact decimal string. Omit for market orders. A market buy given as
+            a quantity is checked and reserved at the mark price plus 15%, or at
+            the ask if the ask is higher, so an account that can pay the market
+            price but not that one lacks funds, and the funds mode decides the
+            order.
 
     SubmitMode:
       type: string

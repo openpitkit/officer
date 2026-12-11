@@ -775,6 +775,18 @@ execution report. This is an incompatible REST and MCP change in 0.1: before
 it, a market order in `immediate` settled at the engine's reservation lock
 price.
 
+Officer checks a market buy given as a quantity, and reserves the money for it,
+at the mark price plus 15%, or at the ask if the ask is higher. An account that
+can pay the market price but not that one lacks funds, and the funds mode decides
+the order; a limit order needs the money for its own price.
+
+Call `POST /orders/{id}/cancel` and the MCP `cancel` tool only after the venue
+has confirmed the cancellation. Officer sends nothing to the venue and releases
+the reserve at once: while the order still trades there, the same money can pay
+for another one.
+
+[What Officer does not know](limitations.md) lists what no check covers.
+
 ## Order review
 
 When a submission returns `verdict: review`, `reviews` contains the rule marks

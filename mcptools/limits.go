@@ -103,6 +103,13 @@ const positionCeilingsDescription = "A position_limit barrier carries maxPositio
 	"While free money in a currency is negative, a sale that opens or extends a short settled in it " +
 	"triggers short_sale_restriction per the funds mode. "
 
+const limitGapsDescription = "What the limits do not see: a rate_limit asset is the settlement asset of an order, " +
+	"so a limit on BTC does not stop BTC/USD orders; order_size_limit bounds one order at a time, does not compare its price " +
+	"with the market, and refuses a market order with order_value_calculation_failed when maxNotional applies to an amount " +
+	"given as a quantity or maxQuantity to one given as a volume; P&L leaves out venue fees booked as adjustments, " +
+	"such as those of Alpaca; OpenAlgo reports no commission and its fills only when the order ends, and eToro " +
+	"reports no commission on sells. "
+
 const limitAccountCurrencyDescription = "An account P&L bound must use the account's effective " +
 	"currency: its own, else its group's, else the default group's. A different " +
 	"bound currency or no resolved currency is refused with pnl_bound_currency_mismatch. "
@@ -123,6 +130,7 @@ const addLimitToolDescription = "Create a risk barrier at a new address and retu
 	"over from its currently applicable bound. " + limitAccountCurrencyDescription +
 	"A new position barrier carries no maxShort: a maxShort here, zero included, is refused with loosening_refused. " +
 	"The first reject order-size barrier is refused while any rate-limit barrier is configured. " +
+	limitGapsDescription +
 	"Mutates Officer control-plane config; protected and disabled by default."
 
 const updateLimitToolDescription = "Change the risk barrier stored at the given address and return it as stored. " +
@@ -144,7 +152,7 @@ const updateLimitToolDescription = "Change the risk barrier stored at the given 
 	"loosening_refused. review_with_hold and review_without_hold are set through " +
 	"REST or the panel; this tool returns validation for either. Switching to enforce " +
 	"resets no balance. P&L-bound, rate, order-size and position barriers apply in " +
-	"all four modes. No barrier can be removed. Mutates " +
+	"all four modes. No barrier can be removed. " + limitGapsDescription + "Mutates " +
 	"Officer control-plane config; protected and disabled by default."
 
 // limitWriteInput is the REST body of the named policy's write, flattened next
@@ -157,7 +165,7 @@ type limitWriteInput struct {
 	Account        string `json:"account,omitempty" jsonschema:"Account code, for a scope with an account axis; omitted otherwise"`
 	Asset          string `json:"asset,omitempty" jsonschema:"rate_limit and order_size_limit: asset code, for a scope with an asset axis - the underlying asset for a quantity cap, the settlement asset for a notional cap; position_limit: the asset whose position is bounded; omitted otherwise"`
 	AccountGroup   string `json:"accountGroup,omitempty" jsonschema:"P&L-bound kill switches: account group code, for the account_group scope"`
-	WindowMs       int64  `json:"windowMs,omitempty" jsonschema:"rate_limit: window in milliseconds, fixed on the broker and asset scopes and rolling on the account and account_asset scopes"`
+	WindowMs       int64  `json:"windowMs,omitempty" jsonschema:"rate_limit: window in milliseconds, fixed on the broker and asset scopes, where up to twice maxOrders can pass around its end, and rolling on the account and account_asset scopes"`
 	MaxOrders      uint64 `json:"maxOrders,omitempty" jsonschema:"rate_limit: most orders admitted within the window"`
 	MaxQuantity    string `json:"maxQuantity,omitempty" jsonschema:"order_size_limit: per-order quantity cap as an exact decimal string; a broker barrier carries either cap or both, the underlying-asset scopes this one only"`
 	MaxNotional    string `json:"maxNotional,omitempty" jsonschema:"order_size_limit: per-order notional cap as an exact decimal string; the settlement-asset scopes carry this one only"`

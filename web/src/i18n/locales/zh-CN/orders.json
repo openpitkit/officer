@@ -177,6 +177,7 @@
       "amountPlaceholder": "如 100",
       "limitPrice": "限价（可选）",
       "limitPricePlaceholder": "留空 = 市价",
+      "marketBuyHint": "不填写价格即为市价订单。市价买单按标记价格加 15% 进行检查和预留；卖价更高时按卖价。",
       "limitPriceDropCopy": "限价（drop-copy 必填）",
       "limitPriceDropCopyPlaceholder": "必填",
       "limitPriceDropCopyHint": "市价单不能以 drop-copy 模式提交。",
@@ -267,6 +268,7 @@
     "wouldPass": "预览：将通过",
     "wouldReject": "预览：将被拒绝",
     "displayPrice": "锁定价格：{{price}}",
+    "marketBuyShortage": "订单未填写价格，因此引擎按标记价格加 15% 要求资金；卖价更高时按卖价。填写限价后，将按该价格要求资金。",
     "wouldBlock": "将封锁账户 {{account}}",
     "wouldBlockUnnamed": "将封锁账户",
     "wouldBlockReason": "将封锁账户 {{account}} - {{reason}}",
@@ -363,7 +365,7 @@
         "rolled_back": "关闭并回滚订单，同时释放其交易前锁定的剩余部分，与报告的剩余数量无关；如填写佣金，仍会由引擎处理。",
         "filled": "记录一笔成交并关闭订单。必须填写成交数量和剩余数量。",
         "partially_filled": "记录一笔成交，订单保持开放。必须填写成交数量和剩余数量。",
-        "cancelled": "关闭订单，并释放其交易前锁定的剩余部分，与报告的剩余数量无关；如填写佣金，仍会由引擎处理。"
+        "cancelled": "关闭订单，并释放其交易前锁定的剩余部分，与报告的剩余数量无关；如填写佣金，仍会由引擎处理。请仅在交易场所确认订单已关闭后再记录此状态。"
       },
       "finalFill": "最终成交（关闭订单）",
       "force": "强制：绕过防止对已终结订单提交执行报告的检查",
@@ -416,7 +418,7 @@
       },
       "workflow": {
         "title": "工作流快捷操作",
-        "description": "Officer 在提交此订单时记录了交易前批准，因此只有在尚无执行报告活动时，才能使用快捷操作确认或取消订单。出现任何报告后，必须改为提交明确的执行报告。",
+        "description": "Officer 在提交此订单时记录了交易前批准，因此只有在尚无执行报告活动时，才能使用快捷操作确认或取消订单。出现任何报告后，必须改为提交明确的执行报告。请仅在交易场所确认取消后再在此处取消：Officer 不会向交易场所发送任何内容，并会立即释放预留量。",
         "confirm": "确认",
         "confirmBusy": "确认中…",
         "cancel": "取消订单",
