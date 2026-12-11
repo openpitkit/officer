@@ -30,6 +30,23 @@ func databaseInUse() error {
 	return fmt.Errorf("%w; connect to its HTTP API or /mcp endpoint", ErrDatabaseInUse)
 }
 
+// DatabaseInUse reports whether an Officer instance owns the database file.
+// A file with several hard links cannot be owned, so it is not in use.
+func DatabaseInUse(path string) (bool, error) {
+	file, err := openOwnershipFile(path)
+	if errors.Is(err, errFileHardLinked) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("store: open database lock at %q: %w", path, err)
+	}
+	err = lockDatabase(file)
+	if errors.Is(err, ErrDatabaseInUse) {
+		return true, file.Close()
+	}
+	return false, errors.Join(err, file.Close())
+}
+
 // errFileHardLinked refuses a SQLite file, the database or a sidecar, that has
 // more than one name.
 var errFileHardLinked = errors.New("the file has multiple hard links and cannot be exclusively owned; " +
