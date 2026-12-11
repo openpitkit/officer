@@ -9140,13 +9140,18 @@ components:
           description: Asset whose spot-funds balances are adjusted.
         averageEntryPrice:
           type: string
-          description: Exact decimal string.
+          description: >
+            Exact decimal string. When omitted, the position keeps its average
+            entry price while `available + held` stays on the same side of zero
+            and loses it once that sum reaches zero or changes sign. After a
+            change of sign the position has no cost basis, so its next reduction
+            can stop the account P&L with `missing_cost_basis`. The account
+            currency gets 1 on its new side instead, if it had a price.
         realizedPnl:
           type: string
           description: >
-            Optional exact decimal snapshot for persisted cumulative realized
-            P&L on the adjusted asset. This is recorded with the adjustment
-            history and is not sent to the SDK account-adjustment API.
+            Optional exact decimal value that replaces the realized P&L of the
+            adjusted asset, in the engine and in the stored balance.
         balance:
           description: Requested available-balance change or target.
           $ref: "#/components/schemas/AdjustmentAmount"
