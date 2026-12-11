@@ -73,6 +73,10 @@ const mcpPath = "/mcp"
 // forced closed.
 const shutdownTimeout = 10 * time.Second
 
+// forcedCloseTimeout bounds the wait for handlers whose connections were forced
+// closed.
+const forcedCloseTimeout = 5 * time.Second
+
 type lifecycleAction string
 
 const (
@@ -236,19 +240,14 @@ func runServe(args []string, logger *slog.Logger, buf *logtail.Buffer) error {
 		WriteTimeout:      30 * time.Second,
 	}
 	srv.RegisterOnShutdown(handler.OnShutdown)
+	connections := countConnections(srv)
 	httpStopped := false
 	shutdownHTTP := func() error {
 		if httpStopped {
 			return nil
 		}
 		httpStopped = true
-		shutdownCtx, cancel := context.WithTimeout(context.Background(),
-			shutdownTimeout)
-		defer cancel()
-		if err := srv.Shutdown(shutdownCtx); err != nil {
-			return errors.Join(err, srv.Close())
-		}
-		return nil
+		return drainHTTP(srv, connections, shutdownTimeout, forcedCloseTimeout, logger)
 	}
 	// Drain HTTP before closing the gate and its asynchronously built app,
 	// including when startup or Serve fails.
@@ -351,6 +350,53 @@ func runServe(args []string, logger *slog.Logger, buf *logtail.Buffer) error {
 		}
 	}
 	return nil
+}
+
+// countConnections counts the connections srv serves until their handlers
+// return, which srv.Close does not wait for. Call it before serving.
+func countConnections(srv *http.Server) *sync.WaitGroup {
+	var connections sync.WaitGroup
+	srv.ConnState = func(_ net.Conn, state http.ConnState) {
+		switch state {
+		case http.StateNew:
+			connections.Add(1)
+		case http.StateClosed, http.StateHijacked:
+			connections.Done()
+		}
+	}
+	return &connections
+}
+
+// drainHTTP waits up to timeout for running requests, then forces the rest
+// closed and gives their handlers up to forced to return, so that they are off
+// the engine and the store before those close. An MCP tool runs apart from its
+// request and is not waited for. A request that outlives both is logged and is
+// not an error: it must not keep an accepted stop or restart from finishing.
+func drainHTTP(
+	srv *http.Server, connections *sync.WaitGroup, timeout, forced time.Duration, logger *slog.Logger,
+) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	err := srv.Shutdown(ctx)
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		logger.Warn("http drain timed out, closing the remaining connections", "timeout", timeout)
+		err := srv.Close()
+		returned := make(chan struct{})
+		go func() {
+			connections.Wait()
+			close(returned)
+		}()
+		select {
+		case <-returned:
+		case <-time.After(forced):
+			logger.Warn("http requests are still running after their connections closed", "timeout", forced)
+		}
+		return err
+	}
+	return errors.Join(err, srv.Close())
 }
 
 func buildIdentity() (release bool, commit string, err error) {

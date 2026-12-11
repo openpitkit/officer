@@ -6718,7 +6718,9 @@ paths:
       description: >
         Records the restart request in the audit log, drains HTTP, closes the
         current app runtime, and replaces the running process with the same
-        executable and arguments.
+        executable and arguments. A request still running 10 seconds later loses
+        its connection without an answer, and the restart goes on: read the
+        state again before repeating such a request.
       tags: [dashboard]
       responses:
         "202":
@@ -6743,8 +6745,10 @@ paths:
       operationId: stopService
       summary: Request graceful service shutdown
       description: >
-        Requests the running serve process to drain HTTP and exit normally. The
-        service may remain offline until an administrator starts it manually.
+        Requests the running serve process to drain HTTP and exit normally. A
+        request still running 10 seconds later loses its connection without an
+        answer, and the exit is still normal. The service may remain offline
+        until an administrator starts it manually.
       tags: [dashboard]
       responses:
         "202":

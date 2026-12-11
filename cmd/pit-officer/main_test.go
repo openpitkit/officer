@@ -34,6 +34,7 @@ import (
 	"reflect"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"testing/fstest"
@@ -1030,6 +1031,79 @@ func TestLifecycleAuditMapsKnownActionsAndRejectsUnknown(t *testing.T) {
 	if !strings.Contains(err.Error(), `"pause"`) {
 		t.Fatalf("lifecycleAudit error = %v, want it to name the action", err)
 	}
+}
+
+func TestDrainHTTPForcesHungRequestClosed(t *testing.T) {
+	t.Parallel()
+	drain := func(t *testing.T, forced time.Duration, handler http.HandlerFunc, during func(drained <-chan error)) string {
+		t.Helper()
+		started := make(chan struct{})
+		server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			close(started)
+			handler(w, r)
+		}))
+		connections := countConnections(server.Config)
+		server.Start()
+		t.Cleanup(server.Close)
+		answered := make(chan error, 1)
+		go func() {
+			resp, err := http.Get(server.URL)
+			if err == nil {
+				err = resp.Body.Close()
+			}
+			answered <- err
+		}()
+		<-started
+
+		var logs bytes.Buffer
+		logger := slog.New(slog.NewTextHandler(&logs, nil))
+		drained := make(chan error, 1)
+		go func() {
+			drained <- drainHTTP(server.Config, connections, time.Millisecond, forced, logger)
+		}()
+		during(drained)
+		if err := <-drained; err != nil {
+			t.Fatalf("drainHTTP = %v, want a hung request to end the drain without an error", err)
+		}
+		if err := <-answered; err == nil {
+			t.Error("the hung request was answered, want its connection closed")
+		}
+		return logs.String()
+	}
+	t.Run("handler returns once its connection closes", func(t *testing.T) {
+		t.Parallel()
+		closed, finish := make(chan struct{}), make(chan struct{})
+		release := sync.OnceFunc(func() { close(finish) })
+		defer release()
+		logs := drain(t, time.Minute, func(_ http.ResponseWriter, r *http.Request) {
+			<-r.Context().Done()
+			close(closed)
+			// The work a handler still does after its caller is gone.
+			<-finish
+		}, func(drained <-chan error) {
+			<-closed
+			select {
+			case err := <-drained:
+				t.Fatalf("drainHTTP = %v while the handler was running", err)
+			case <-time.After(50 * time.Millisecond):
+			}
+			release()
+		})
+		if !strings.Contains(logs, "level=WARN") || !strings.Contains(logs, "http drain timed out") ||
+			strings.Contains(logs, "still running") {
+			t.Errorf("log = %q, want only a warning about the timed-out drain", logs)
+		}
+	})
+	t.Run("handler never returns", func(t *testing.T) {
+		t.Parallel()
+		release := make(chan struct{})
+		// Before the cleanup that waits for the handler.
+		defer close(release)
+		logs := drain(t, time.Millisecond, func(http.ResponseWriter, *http.Request) { <-release }, func(<-chan error) {})
+		if !strings.Contains(logs, "still running") {
+			t.Errorf("log = %q, want a warning about the running request", logs)
+		}
+	})
 }
 
 func TestRestartProcessArgsPinsHTTPAddr(t *testing.T) {

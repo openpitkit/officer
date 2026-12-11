@@ -14,6 +14,9 @@ startup. Databases with multiple hard links are refused. Remove the other links
 or replace the database with a copy of the file. Mount the data directory into
 a container, including the journal and lock, rather than the database file alone.
 
+A stop or a restart no longer fails when a request is still running after 10
+seconds: Officer logs a warning, closes the connection and goes on.
+
 ## Short sales
 
 A position limit takes a second ceiling, **Max short position** (`maxShort`):
