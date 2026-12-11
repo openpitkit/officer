@@ -1468,7 +1468,8 @@ type TradingJournal interface {
 	// callers write it separately after a successful commit.
 	// Apply the operation results as for RecordAccountAdjustment. Reject a
 	// repeated (asset, currency) across all entries before writing any balance.
-	// Unlike adjustments, executions clear the average on a flat balance.
+	// Executions clear an omitted average on a flat balance and when
+	// domain.AverageDropped.
 	RecordOrderSettlement(
 		ctx context.Context, st domain.OrderSettlement,
 	) (domain.ExternalID, error)
@@ -1923,8 +1924,10 @@ type RealmStore interface {
 	// RecordAccountAdjustment writes history and audit in one transaction.
 	// Exactly one of Accepted and Rejected must be set. Rejection writes
 	// only history and audit. In the same transaction apply Adjustment.Accepted
-	// to (Adjustment.Account, Adjustment.Asset). Keep omitted fields, including
-	// the average even when flat. A halt clears realized P&L. Each reported
+	// to (Adjustment.Account, Adjustment.Asset). Keep omitted fields, but clear
+	// an omitted average when Request.ReportsAverage or
+	// domain.AverageDropped: the position then has none. A halt clears
+	// realized P&L. Each reported
 	// proceeds currency must be nonempty, known and unique per asset across
 	// the operation. Require a signed delta (zero allowed) and nonnegative
 	// absolute. Replace by absolute, delete at zero and keep unreported

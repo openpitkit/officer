@@ -324,6 +324,18 @@ func (h *proceedsOracle) apply(account domain.AccountID, c changes, execution bo
 		if execution && net.IsZero() && f["incoming"] == "0" {
 			delete(f, "average")
 		}
+		// A report publishes the average of every position it changed that has one.
+		if _, ok := c.fields[k.asset+"/average"]; execution && !ok && k.account == account {
+			moved := decimal.Zero
+			for _, field := range []string{"/available", "/held"} {
+				if m, ok := c.fields[k.asset+field]; ok {
+					moved = moved.Add(number(h.t, m.delta))
+				}
+			}
+			if !moved.IsZero() {
+				delete(f, "average")
+			}
+		}
 		if net.IsZero() && f["average"] != "" {
 			h.t.Fatalf("unsafe read of flat average %+v %v", k, f)
 		}
@@ -753,6 +765,9 @@ func (h *proceedsOracle) adjust(asset, value string, accept bool) {
 		m := want.fields[asset+"/available"]
 		if m.delta == "0" || m.absolute != value {
 			t.Fatalf("adjustment %+v", m)
+		}
+		if _, ok := want.fields[asset+"/average"]; !ok {
+			delete(h.fields[positionKey{"A", asset}], "average")
 		}
 		h.apply("A", want, false)
 	} else {

@@ -877,17 +877,17 @@ func (r *memoryRealm) settleBalances(account domain.AccountID, balances []domain
 		current := r.balances[key]
 		current.Account = account
 		current.Asset = balance.Asset
-		if balance.Outcome.BalanceResult != "" {
-			current.Available = balance.Outcome.BalanceResult
-		}
 		if current.Available == "" {
 			current.Available = "0"
 		}
-		if balance.Outcome.HeldResult != "" {
-			current.Held = balance.Outcome.HeldResult
-		}
 		if current.Held == "" {
 			current.Held = "0"
+		}
+		if balance.Outcome.BalanceResult != "" {
+			current.Available = balance.Outcome.BalanceResult
+		}
+		if balance.Outcome.HeldResult != "" {
+			current.Held = balance.Outcome.HeldResult
 		}
 		if balance.Outcome.IncomingResult != "" {
 			current.Incoming = balance.Outcome.IncomingResult
@@ -904,6 +904,13 @@ func (r *memoryRealm) settleBalances(account domain.AccountID, balances []domain
 		}
 		if balance.Outcome.AverageEntryPrice != "" {
 			current.AverageEntryPrice = balance.Outcome.AverageEntryPrice
+		}
+		dropped, err := balance.AverageDropped()
+		if err != nil {
+			return domain.Internal(err)
+		}
+		if dropped {
+			current.AverageEntryPrice = ""
 		}
 		if execution && decimalZeroOrEmpty(current.Available) &&
 			decimalZeroOrEmpty(current.Held) &&

@@ -766,6 +766,14 @@ func (r AdjustmentRequest) HasValue() bool {
 		r.RealizedPnl != "" || r.RealizedPnlHaltReason != "" || r.AverageEntryPrice != ""
 }
 
+// ReportsAverage reports whether the engine answers an accepted request with
+// the resulting average entry price, so that an outcome without one means the
+// position has none.
+func (r AdjustmentRequest) ReportsAverage() bool {
+	return r.Balance != nil || r.Held != nil || r.AverageEntryPrice != "" ||
+		r.RealizedPnl != "" || r.RealizedPnlHaltReason != ""
+}
+
 // ShortProceedsOutcome reports a signed change and the resulting amount
 // held in one currency for the enclosing asset.
 type ShortProceedsOutcome struct {
@@ -1671,6 +1679,36 @@ type BalanceSettlement struct {
 	Asset string
 	// Outcome carries the per-asset deltas and results from the engine.
 	Outcome AdjustmentOutcomeAccepted
+	// AverageReported means the engine answers with the resulting average, so an
+	// Outcome without one leaves the position without a stored average too.
+	AverageReported bool
+}
+
+// AverageDropped reports whether the settlement leaves the position without the
+// average price it had.
+//
+// The engine also reports the average with every change of available plus held.
+// The deltas tell that change from a reservation, which only moves the quantity
+// between the two; the stored sums cannot, because the engine rounds them.
+func (b BalanceSettlement) AverageDropped() (bool, error) {
+	if b.Outcome.AverageEntryPrice != "" {
+		return false, nil
+	}
+	if b.AverageReported {
+		return true, nil
+	}
+	moved := decimal.Zero
+	for _, delta := range []string{b.Outcome.BalanceDelta, b.Outcome.HeldDelta} {
+		if delta == "" {
+			continue
+		}
+		value, err := ParseEngineDecimal(delta)
+		if err != nil {
+			return false, fmt.Errorf("quantity %q: %w", delta, err)
+		}
+		moved = moved.Add(value)
+	}
+	return !moved.IsZero(), nil
 }
 
 // OrderSettlement is one atomic fill/settlement persisted in a single store
@@ -2006,5 +2044,7 @@ func (a AccountAdjustmentRecord) BalanceChanges() ([]BalanceSettlement, error) {
 	if a.Accepted == nil {
 		return nil, nil
 	}
-	return []BalanceSettlement{{Asset: a.Asset, Outcome: *a.Accepted}}, nil
+	return []BalanceSettlement{{
+		Asset: a.Asset, Outcome: *a.Accepted, AverageReported: a.Request.ReportsAverage(),
+	}}, nil
 }

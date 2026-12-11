@@ -2702,3 +2702,33 @@ func TestAdjustmentProceedsDecimalParity(t *testing.T) {
 		}
 	}
 }
+
+func TestAverageDropped(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		out      domain.AdjustmentOutcomeAccepted
+		reported bool
+		want     bool
+	}{
+		{"reserved", domain.AdjustmentOutcomeAccepted{
+			BalanceDelta: "-3.3333333333333333333333333333", HeldDelta: "3.3333333333333333333333333333",
+		}, false, false},
+		{"released", domain.AdjustmentOutcomeAccepted{BalanceDelta: "2", HeldDelta: "-2.0"}, false, false},
+		{"expected more", domain.AdjustmentOutcomeAccepted{IncomingDelta: "2"}, false, false},
+		{"took a fee into its P&L", domain.AdjustmentOutcomeAccepted{RealizedPnlDelta: "-1", RealizedPnlResult: "-1"}, false, false},
+		{"filled from held", domain.AdjustmentOutcomeAccepted{HeldDelta: "-2"}, false, true},
+		{"filled at a price", domain.AdjustmentOutcomeAccepted{BalanceDelta: "2", AverageEntryPrice: "50"}, true, false},
+		// A fee in the bought asset takes back all of it.
+		{"bought for its fee", domain.AdjustmentOutcomeAccepted{IncomingDelta: "-1"}, true, true},
+	} {
+		got, err := domain.BalanceSettlement{Outcome: tc.out, AverageReported: tc.reported}.AverageDropped()
+		if err != nil || got != tc.want {
+			t.Errorf("%s: %v %v, want %v", tc.name, got, err, tc.want)
+		}
+	}
+	for _, out := range []domain.AdjustmentOutcomeAccepted{{BalanceDelta: "bad"}, {HeldDelta: "bad"}} {
+		if _, err := (domain.BalanceSettlement{Outcome: out}).AverageDropped(); !errors.Is(err, domain.ErrInvalid) {
+			t.Errorf("bad delta %+v: %v", out, err)
+		}
+	}
+}

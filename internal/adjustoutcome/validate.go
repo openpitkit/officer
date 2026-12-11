@@ -26,7 +26,7 @@ import (
 
 // Validate checks which fields an accepted request may report.
 // An absent average is always allowed.
-// Only Balance, AverageEntryPrice or numeric RealizedPnl can yield an
+// Only Balance, Held, AverageEntryPrice or numeric RealizedPnl can yield an
 // average. A halt clears it even when the request sets a price.
 func Validate(req domain.AdjustmentRequest, got domain.AdjustmentOutcomeAccepted) error {
 	switch {
@@ -39,8 +39,7 @@ func Validate(req domain.AdjustmentRequest, got domain.AdjustmentOutcomeAccepted
 	case req.RealizedPnlHaltReason != got.RealizedPnlHaltReason ||
 		(req.RealizedPnl != "" && req.RealizedPnlHaltReason == "") != (got.RealizedPnlResult != ""):
 		return fmt.Errorf("realized P&L outcome mismatch")
-	case got.AverageEntryPrice != "" && (req.RealizedPnlHaltReason != "" ||
-		(req.Balance == nil && req.AverageEntryPrice == "" && req.RealizedPnl == "")):
+	case got.AverageEntryPrice != "" && (req.RealizedPnlHaltReason != "" || !req.ReportsAverage()):
 		return fmt.Errorf("unexpected average entry price outcome")
 	}
 	return ValidateProceeds(req, got)

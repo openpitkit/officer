@@ -2142,21 +2142,28 @@ func executionReportPersistenceFrom(
 		AccountPnl:           accountPnl,
 		AccountPnlHaltReason: accountPnlHaltReason,
 		Leaves:               in.LeavesQuantity,
-		Balances:             executionBalanceSettlementsFrom(outcomes),
+		Balances:             executionBalanceSettlementsFrom(outcomes, trade),
 		Events:               events,
 		Blocks:               blocks,
 	}
 }
 
-func executionBalanceSettlementsFrom(outcomes []fwengine.BalanceOutcome) []domain.BalanceSettlement {
+// executionBalanceSettlementsFrom marks the traded asset: a fill always answers
+// with its resulting average, even when a fee in it cancels the quantity. A
+// fill of zero leaves the position alone.
+func executionBalanceSettlementsFrom(
+	outcomes []fwengine.BalanceOutcome, trade *domain.Trade,
+) []domain.BalanceSettlement {
 	if len(outcomes) == 0 {
 		return nil
 	}
+	filled := trade != nil && strings.ContainsAny(trade.Quantity, "123456789")
 	settlements := make([]domain.BalanceSettlement, 0, len(outcomes))
 	for _, outcome := range outcomes {
 		settlements = append(settlements, domain.BalanceSettlement{
-			Asset:   outcome.Asset,
-			Outcome: outcome.Outcome,
+			Asset:           outcome.Asset,
+			Outcome:         outcome.Outcome,
+			AverageReported: filled && outcome.Asset == trade.BaseAsset,
 		})
 	}
 	return settlements

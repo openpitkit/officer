@@ -170,6 +170,24 @@ func TestProceedsOrdinaryAdjustment(t *testing.T) {
 	h.checkpoint("adjusted cover")
 }
 
+// An operator empties a position and sets it short without a price. The short
+// has no cost basis: neither storage nor a rebuilt engine may bring back the
+// price of the closed position, or covering the short books an invented P&L.
+func TestAdjustmentDropsClosedCostBasis(t *testing.T) {
+	h := newProceedsOracle(t, false, false, nil)
+	h.buy("A", "X", "USD", "1", "100")
+	h.adjust("X", "0", true)
+	if b, ok, err := h.r.GetBalance(systemCtx(), "A", "X"); err != nil || (ok && b.AverageEntryPrice != "") {
+		t.Fatalf("emptied position %+v %v, want no average entry price", b, err)
+	}
+	h.adjust("X", "-1", true)
+	b, ok, err := h.r.GetBalance(systemCtx(), "A", "X")
+	if err != nil || !ok || b.Available != "-1" || b.AverageEntryPrice != "" {
+		t.Fatalf("short set without a price %+v %v, want -1 and no average entry price", b, err)
+	}
+	h.rebuild()
+}
+
 func TestProceedsDeletionAxes(t *testing.T) {
 	for _, reverse := range []bool{false, true} {
 		t.Run(fmt.Sprintf("reverse=%v", reverse), func(t *testing.T) {
@@ -238,7 +256,13 @@ func storedBlock(t *testing.T, r store.RealmStore, blocked bool) domain.AccountB
 
 func TestProceedsMissingFX(t *testing.T) {
 	h := newProceedsOracle(t, false, true, nil)
-	h.adjust("X", "1", true)
+	// Bought at a known price, grown at an unknown one: no average is left.
+	h.buy("A", "Y", "USD", "1", "100")
+	if c := h.buy("A", "Y", "EUR", "1", "70"); c.fields["Y/average"].absolute != "" {
+		t.Fatalf("average of a purchase without a rate %+v", c)
+	}
+	// Sold through zero without a rate, the short keeps no price of the long.
+	h.buy("A", "X", "USD", "1", "100")
 	c := h.sell("A", "X", "EUR", "2", "80")
 	if c.fields["/pnl"].absolute != "missing_fx" || c.fields["X/pnl"].absolute != "missing_fx" || c.fields["X/average"].absolute != "" || h.buckets[bucketKey{"A", "X", "EUR"}] != "80" {
 		t.Fatalf("missing FX %+v", c)

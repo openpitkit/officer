@@ -295,7 +295,7 @@ func TestBalanceOutcomesFromList_ReturnsHumanAssetCode(t *testing.T) {
 	if len(outcomes) != 1 || outcomes[0].Asset != "USD" {
 		t.Fatalf("balance outcomes = %+v, want human USD asset code", outcomes)
 	}
-	settlements := executionBalanceSettlementsFrom(outcomes)
+	settlements := executionBalanceSettlementsFrom(outcomes, nil)
 	if len(settlements) != 1 || settlements[0].Asset != "USD" {
 		t.Fatalf("balance settlements = %+v, want human USD asset code", settlements)
 	}
@@ -4086,9 +4086,9 @@ func TestExecutionBalanceSettlementsFrom_KeepsPositionPnl(t *testing.T) {
 			RealizedPnlDelta:  "2",
 			RealizedPnlResult: "7",
 		},
-	}})
-	if len(settlements) != 1 {
-		t.Fatalf("settlements = %+v, want one", settlements)
+	}, {Asset: "BTC"}}, &domain.Trade{BaseAsset: "BTC", QuoteAsset: "USD", Quantity: "1"})
+	if len(settlements) != 2 || settlements[0].AverageReported || !settlements[1].AverageReported {
+		t.Fatalf("settlements = %+v, want the average reported for the traded asset alone", settlements)
 	}
 	if settlements[0].Outcome.BalanceResult != "100" ||
 		settlements[0].Outcome.RealizedPnlDelta != "2" ||

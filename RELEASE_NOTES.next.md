@@ -67,6 +67,13 @@ in a server error, a network error or an unreadable answer is now shown as an
 unknown outcome, and Positions and the history are read again. An accepted
 result stays on the page when that read removes the row it was made from.
 
+An adjustment without an average entry price that empties a position or turns it
+from long to short, or back, now drops the old price. It used to stay with the
+new side, or return with the next position in that asset, and the next closing
+trade booked P&L from it. With an adjustment that turns a position over, send
+the entry price of the new side: without it the next reduction can stop the
+account P&L with `missing_cost_basis`. The account currency gets 1 by itself.
+
 A restore seeds the balances it wrote, and those of accounts it reactivated,
 into an isolated engine before it commits, and is refused if the engine does
 not take them. An online restore that changes active short proceeds checks

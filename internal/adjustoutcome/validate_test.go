@@ -36,8 +36,8 @@ func TestValidate(t *testing.T) {
 		{"incoming", domain.AdjustmentRequest{Incoming: amount}, domain.AdjustmentOutcomeAccepted{}},
 		{"realized P&L", domain.AdjustmentRequest{RealizedPnl: "1"}, domain.AdjustmentOutcomeAccepted{}},
 		{"halt", domain.AdjustmentRequest{RealizedPnlHaltReason: domain.PnlHaltReasonMissingFx}, domain.AdjustmentOutcomeAccepted{}},
-		{"average", domain.AdjustmentRequest{Held: amount}, domain.AdjustmentOutcomeAccepted{
-			HeldResult: "1", HeldDelta: "1", AverageEntryPrice: "1",
+		{"average", domain.AdjustmentRequest{Incoming: amount}, domain.AdjustmentOutcomeAccepted{
+			IncomingResult: "1", IncomingDelta: "1", AverageEntryPrice: "1",
 		}},
 		{"unrequested proceeds", domain.AdjustmentRequest{AverageEntryPrice: "1"}, domain.AdjustmentOutcomeAccepted{
 			ShortProceeds: []domain.ShortProceedsOutcome{{Currency: "USD", Delta: "1", Absolute: "1"}},

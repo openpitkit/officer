@@ -2356,7 +2356,8 @@ func settleBalancesTx(
 }
 
 // settleBalanceTx applies one execution or adjustment result. Omitted
-// absolutes survive, except that a flat execution clears the average.
+// absolutes survive, except the average: a flat execution clears it, and so
+// does BalanceSettlement.AverageDropped.
 // Apply proceeds before pruning so a remaining currency keeps its parent.
 func settleBalanceTx(
 	ctx context.Context,
@@ -2394,8 +2395,14 @@ func settleBalanceTx(
 	if pnlHaltReason != "" {
 		realized = ""
 	}
-	averageEntryPrice := settlementResultOrPrevious(
-		bal.Outcome.AverageEntryPrice, prevAvgPx)
+	averageEntryPrice := settlementResultOrPrevious(bal.Outcome.AverageEntryPrice, prevAvgPx)
+	dropped, err := bal.AverageDropped()
+	if err != nil {
+		return domain.Internal(fmt.Errorf("store: settle balance %q: %w", bal.Asset, err))
+	}
+	if dropped {
+		averageEntryPrice = ""
+	}
 	if execution && decimalZeroOrEmpty(available) &&
 		decimalZeroOrEmpty(held) &&
 		decimalZeroOrEmpty(incoming) {

@@ -537,9 +537,18 @@ func TestShortProceedsHeldAdjustment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	corrupt := cloneAdjustmentBatch(batch)
+	averaged := cloneAdjustmentBatch(batch)
+	averaged.Outcomes[0].Entry.AverageEntryPrice.Set(price)
+	results, refused, err := e.AppliedAccountAdjustmentBatch(testAccount, reqs, averaged)
+	if err != nil || refused != nil || len(results) != 1 || results[0].Accepted == nil || results[0].Accepted.AverageEntryPrice != "101" {
+		t.Fatalf("held with average: %+v, refusal %+v, error %v", results, refused, err)
+	}
+	reqs = []domain.AdjustmentRequest{{
+		Asset: testBase, Incoming: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeDelta, Value: "1"},
+	}}
+	corrupt := cloneAdjustmentBatch(rawRequestBatch(t, e, testAccount, reqs...))
 	corrupt.Outcomes[0].Entry.AverageEntryPrice.Set(price)
-	requireAdjustmentError(t, e, reqs, corrupt, "held with average", "unexpected average entry price outcome")
+	requireAdjustmentError(t, e, reqs, corrupt, "incoming with average", "unexpected average entry price outcome")
 }
 
 func TestShortProceedsHaltedAdjustment(t *testing.T) {

@@ -202,6 +202,50 @@ func CheckProceedsSettlement(t *testing.T, r store.RealmStore, st domain.OrderSe
 	if cash, ok, err := r.GetBalance(ctx, st.Account, "EUR"); err != nil || !ok || cash.Available != "40" {
 		t.Fatalf("EUR outside order pair: available=%q ok=%v err=%v, want 40", cash.Available, ok, err)
 	}
+	// An execution reports the average of every position it changes, so one it
+	// leaves out is gone; a reservation changes no position, even when the
+	// engine rounds what is left available.
+	st = domain.OrderSettlement{
+		Order: st.Order, Account: st.Account, OrderStatus: st.OrderStatus, Leaves: st.Leaves,
+		AllowedFrom: []domain.OrderStatus{st.OrderStatus},
+	}
+	for _, tc := range []struct {
+		name          string
+		before        domain.Balance
+		out           domain.AdjustmentOutcomeAccepted
+		reported      bool
+		average, left string
+	}{
+		{"reserved with rounding", domain.Balance{Available: "-100", AverageEntryPrice: "33"}, domain.AdjustmentOutcomeAccepted{
+			BalanceDelta: "-3.3333333333333333333333333333", BalanceResult: "-103.33333333333333333333333333",
+			HeldDelta: "3.3333333333333333333333333333", HeldResult: "3.3333333333333333333333333333",
+		}, false, "", "33"},
+		{"traded for its own fee", domain.Balance{Available: "-2", Incoming: "1", AverageEntryPrice: "33"}, domain.AdjustmentOutcomeAccepted{
+			IncomingDelta: "-1", IncomingResult: "0", RealizedPnlHaltReason: domain.PnlHaltReasonMissingFx,
+		}, true, "", ""},
+		{"reserved", domain.Balance{Available: "-2", AverageEntryPrice: "33"}, domain.AdjustmentOutcomeAccepted{
+			BalanceDelta: "-1", BalanceResult: "-3", HeldDelta: "1", HeldResult: "1",
+		}, false, "", "33"},
+		{"grown", domain.Balance{Available: "-2", AverageEntryPrice: "33"}, domain.AdjustmentOutcomeAccepted{
+			BalanceDelta: "-1", BalanceResult: "-3",
+		}, false, "", ""},
+		{"grown at a price", domain.Balance{Available: "-2", AverageEntryPrice: "33"}, domain.AdjustmentOutcomeAccepted{
+			BalanceDelta: "-1", BalanceResult: "-3",
+		}, false, "34", "34"},
+		{"turned over with an order still open", domain.Balance{Available: "-2", Incoming: "5", AverageEntryPrice: "33"}, domain.AdjustmentOutcomeAccepted{
+			BalanceDelta: "3", BalanceResult: "1", IncomingDelta: "-3", IncomingResult: "2",
+		}, false, "", ""},
+	} {
+		PutProceeds(t, r, st.Account, tc.before)
+		tc.out.AverageEntryPrice = tc.average
+		st.Balances = []domain.BalanceSettlement{{Asset: "AAPL", Outcome: tc.out, AverageReported: tc.reported}}
+		if _, err := r.RecordOrderSettlement(ctx, st); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if b := CheckProceeds(t, r, st.Account, ProceedsPair()); b.AverageEntryPrice != tc.left {
+			t.Fatalf("%s: average %q, want %q", tc.name, b.AverageEntryPrice, tc.left)
+		}
+	}
 	if err := r.UpsertBalance(ctx, domain.Balance{Account: st.Account, Asset: "AAPL", Available: "0"}); err != nil {
 		t.Fatal(err)
 	}
@@ -278,10 +322,40 @@ func CheckProceedsDecision(t *testing.T, r store.RealmStore) {
 	if got := CheckProceeds(t, r, "acc-1", ProceedsPair()); got.Available != "-1" || got.AverageEntryPrice != "41" {
 		t.Fatalf("available=%q average=%q, want -1 and 41", got.Available, got.AverageEntryPrice)
 	}
+	apply(domain.AdjustmentOutcomeAccepted{HeldDelta: "-1", HeldResult: "-1", AverageEntryPrice: "41"})
+	if got := CheckProceeds(t, r, "acc-1", ProceedsPair()); got.Held != "-1" || got.AverageEntryPrice != "41" {
+		t.Fatalf("held=%q average=%q, want -1 and 41", got.Held, got.AverageEntryPrice)
+	}
+	apply(domain.AdjustmentOutcomeAccepted{HeldDelta: "4", HeldResult: "3"})
+	if got := CheckProceeds(t, r, "acc-1", ProceedsPair()); got.Held != "3" || got.AverageEntryPrice != "" {
+		t.Fatalf("held=%q average=%q, want 3 and none", got.Held, got.AverageEntryPrice)
+	}
+	apply(domain.AdjustmentOutcomeAccepted{HeldDelta: "-3", HeldResult: "0"})
+	apply(domain.AdjustmentOutcomeAccepted{BalanceDelta: "0", BalanceResult: "-1", AverageEntryPrice: "41"})
+	apply(domain.AdjustmentOutcomeAccepted{BalanceDelta: "-1", BalanceResult: "-2"})
+	if got := CheckProceeds(t, r, "acc-1", ProceedsPair()); got.Available != "-2" || got.AverageEntryPrice != "" {
+		t.Fatalf("available=%q average=%q, want -2 and none", got.Available, got.AverageEntryPrice)
+	}
+	apply(domain.AdjustmentOutcomeAccepted{BalanceDelta: "0", BalanceResult: "-2", AverageEntryPrice: "41"})
+	// The engine drops a price sent with a held change that empties the position.
+	dropped, err := adjustmentPair("acc-1", domain.AdjustmentRequest{
+		Type: domain.AdjustmentTypeCorrection, Asset: "AAPL", AverageEntryPrice: "42",
+		Held: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "2"},
+	}, domain.AdjustmentOutcomeAccepted{HeldDelta: "2", HeldResult: "2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.RecordAccountAdjustment(ctx, dropped); err != nil {
+		t.Fatal(err)
+	}
+	if got := CheckProceeds(t, r, "acc-1", ProceedsPair()); got.Held != "2" || got.AverageEntryPrice != "" {
+		t.Fatalf("held=%q average=%q, want 2 and none", got.Held, got.AverageEntryPrice)
+	}
+	apply(domain.AdjustmentOutcomeAccepted{BalanceDelta: "0", BalanceResult: "-2", AverageEntryPrice: "41"})
 	apply(domain.AdjustmentOutcomeAccepted{RealizedPnlHaltReason: domain.PnlHaltReasonMissingFx, ShortProceeds: []domain.ShortProceedsOutcome{{Currency: "USD", Delta: "-1", Absolute: "6"}}})
 	want := ProceedsPair()
 	want[1].Amount = "6"
-	if got := CheckProceeds(t, r, "acc-1", want); got.RealizedPnl != "" || got.RealizedPnlHaltReason != domain.PnlHaltReasonMissingFx {
+	if got := CheckProceeds(t, r, "acc-1", want); got.RealizedPnl != "" || got.RealizedPnlHaltReason != domain.PnlHaltReasonMissingFx || got.AverageEntryPrice != "" {
 		t.Fatalf("halt %+v", got)
 	}
 	apply(domain.AdjustmentOutcomeAccepted{ShortProceeds: []domain.ShortProceedsOutcome{{Currency: "USD", Delta: "-6", Absolute: "0.00"}}})
