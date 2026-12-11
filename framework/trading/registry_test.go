@@ -212,7 +212,7 @@ func TestRuntimeCheckAccount(t *testing.T) {
 	var callErr error
 	must(t, f.registry.Register(trading.Provider{
 		ExecutionPolicy: false,
-		Type:            "fake", Build: func(build trading.BuildContext) (trading.Connector, error) {
+		Type:            "check", Build: func(build trading.BuildContext) (trading.Connector, error) {
 			c := build.Connection
 
 			if !reflect.DeepEqual(c, expected) {
@@ -228,8 +228,8 @@ func TestRuntimeCheckAccount(t *testing.T) {
 			}}, nil
 		},
 	}))
-	draft := domain.TradingConnection{ExternalID: "not-stored", Provider: "fake", Mode: domain.TradingModeLive, Credentials: "draft credentials"}
-	for _, connection := range []domain.TradingConnection{f.connection, draft} {
+	draft := domain.TradingConnection{ExternalID: "not-stored", Provider: "check", Mode: domain.TradingModeLive, Credentials: "draft credentials"}
+	for _, connection := range []domain.TradingConnection{f.addConnection("check", "check", false), draft} {
 		expected = connection
 		result, err := r.CheckAccount(testCtx, connection)
 		must(t, err)
@@ -257,7 +257,7 @@ func TestRuntimeSearchSymbols(t *testing.T) {
 	var callErr error
 	must(t, f.registry.Register(trading.Provider{
 		ExecutionPolicy: false,
-		Type:            "fake", Build: func(build trading.BuildContext) (trading.Connector, error) {
+		Type:            "search", Build: func(build trading.BuildContext) (trading.Connector, error) {
 			c := build.Connection
 
 			if !reflect.DeepEqual(c, f.connection) {
@@ -273,6 +273,7 @@ func TestRuntimeSearchSymbols(t *testing.T) {
 			}}, nil
 		},
 	}))
+	f.connection = f.addConnection("search", "search", false)
 	for _, enabled := range []bool{true, false} {
 		must(t, f.st.SetTradingConnectionEnabled(testCtx, f.connection.ExternalID, enabled))
 		f.connection.Enabled = enabled
@@ -380,6 +381,19 @@ func TestRegistryNilConnectorIsInternal(t *testing.T) {
 	}
 }
 
+func TestRegistryRejectsDuplicateType(t *testing.T) {
+	registry := trading.NewRegistry()
+	original, replacement := newVenue(), newVenue()
+	must(t, registry.Register(trading.Provider{Type: "same", Title: "Original", Build: original.build}))
+	if err := registry.Register(trading.Provider{Type: "same", Title: "Replacement", Build: replacement.build}); err == nil {
+		t.Fatal("duplicate provider accepted")
+	}
+	got, ok := registry.Lookup("same")
+	if !ok || got.Title != "Original" {
+		t.Fatalf("provider changed after duplicate: %+v", got)
+	}
+}
+
 func TestRegistryAndFreshSymbolVerification(t *testing.T) {
 	registry := trading.NewRegistry()
 	if err := registry.Register(trading.Provider{}); !internalFailureAnswer(err) {
@@ -416,8 +430,9 @@ func TestRegistryAndFreshSymbolVerification(t *testing.T) {
 	}
 	must(t, registry.Register(trading.Provider{
 		ExecutionPolicy: false,
-		Type:            "verify", Build: venue.build,
+		Type:            "plain", Build: venue.build,
 	}))
+	connection.Provider = "plain"
 	_, supported, err = registry.VerifySymbol(testCtx, trading.BuildContext{Connection: connection}, "AAPL")
 	must(t, err)
 	if supported {
@@ -436,7 +451,7 @@ func TestRuntimeSymbolVerification(t *testing.T) {
 	}
 	must(t, f.registry.Register(trading.Provider{
 		ExecutionPolicy: false,
-		Type:            "fake", VerifiesSymbols: true,
+		Type:            "verify", VerifiesSymbols: true,
 		Build: func(build trading.BuildContext) (trading.Connector, error) {
 			c := build.Connection
 
@@ -450,6 +465,7 @@ func TestRuntimeSymbolVerification(t *testing.T) {
 			return verifyingConnector{raw.(*fakeConnector)}, nil
 		},
 	}))
+	f.connection = f.addConnection("verify", "verify", false)
 	must(t, f.st.SetTradingConnectionEnabled(testCtx, f.connection.ExternalID, false))
 	f.connection.Enabled = false
 	result, err := r.VerifySymbol(testCtx, f.connection, "AAPL")

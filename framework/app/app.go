@@ -242,7 +242,7 @@ func (b *Builder) RegisterMarketDataProvider(provider marketdata.Provider) error
 	return b.mdRegistry.Register(provider)
 }
 
-// RegisterTradingProvider adds or replaces a trading provider.
+// RegisterTradingProvider adds a trading provider. Duplicate types are rejected.
 func (b *Builder) RegisterTradingProvider(provider trading.Provider) error {
 	if b.tradingRegistry == nil {
 		b.tradingRegistry = trading.NewRegistry()

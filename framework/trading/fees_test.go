@@ -189,6 +189,7 @@ func TestFeeProducerFailuresAreInternal(t *testing.T) {
 			}
 			venue.fees = []trading.Fee{fee}
 			if defect == "pagination" {
+				f.registry = trading.NewRegistry()
 				must(t, f.registry.Register(trading.Provider{
 					Type: "fake", UnlinkedFees: true,
 					Build: func(build trading.BuildContext) (trading.Connector, error) {

@@ -56,6 +56,7 @@ func TestRuntimePassesBuildContext(t *testing.T) {
 	f := newFixture(t)
 	quotes := &testQuoteSource{}
 	var builds []trading.BuildContext
+	f.registry = trading.NewRegistry()
 	must(t, f.registry.Register(trading.Provider{
 		Type: "fake", ExecutionPolicy: false,
 		Build: func(ctx trading.BuildContext) (trading.Connector, error) {
