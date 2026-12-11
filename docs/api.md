@@ -1026,8 +1026,12 @@ nonnegative and below 1h55m. The
 [venue limits client ID queries to two hours](https://www.bitget.com/docs/classic/changelog/2025-03).
 Officer waits two minutes before cancelling an absent placement. Stream evidence
 blocks absence; lookup errors retain the hold. A known venue ID is never absent.
-During the worker's lifetime, a venue ID reported after an absence cancellation
-is logged with that ID; routine terminal order notifications stay silent.
+An order cancelled as absent can still reach the venue. When a notification
+or a lookup after a reconnect shows it, Officer reads its state at the venue
+and, unless it ended there with no further fill, blocks the account: Officer
+holds neither the order's reservation nor its fills. The reason names the order,
+the connection, the venue order ID and its state there; correct the balances
+before unblocking. After a restart only a notification reveals such an order.
 
 The `okx` provider requires `{apiKey, apiSecret, passphrase, site}` credentials.
 All four fields are required. `site` is the OKX site the account is registered

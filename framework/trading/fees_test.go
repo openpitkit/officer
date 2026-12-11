@@ -213,7 +213,7 @@ func TestFeeProducerFailuresAreInternal(t *testing.T) {
 					return attr
 				},
 			}))
-			r, err := trading.NewRuntime(f.registry, f.st, nil, f.sink, f.adjustmentSink, f.feeSkipSink, logger)
+			r, err := trading.NewRuntime(f.registry, f.st, nil, f.sink, f.adjustmentSink, f.feeSkipSink, f.blockSink, logger)
 			must(t, err)
 			f.runtime = r
 			must(t, r.Start(testCtx))
@@ -481,7 +481,7 @@ func TestFeeAccountSnapshotPreventsMixedTarget(t *testing.T) {
 		must(t, f.n.RemoveTradingAccess(testCtx, node.NewMutationKey(), f.connection.ExternalID, "desk", "", true, testCaller))
 		must(t, f.n.PutTradingAccess(testCtx, node.NewMutationKey(), domain.TradingAccess{Account: "other", Connection: f.connection.ExternalID}, true, testCaller))
 	}
-	r, err := trading.NewRuntime(f.registry, st, nil, f.sink, f.adjustmentSink, f.feeSkipSink,
+	r, err := trading.NewRuntime(f.registry, st, nil, f.sink, f.adjustmentSink, f.feeSkipSink, f.blockSink,
 		slog.New(slog.NewJSONHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	must(t, err)
 	f.runtime = r
@@ -513,7 +513,7 @@ func TestAppliedFeeReplayAfterTargetOrMappingRemoval(t *testing.T) {
 				applied.Add(1)
 				return f.adjustmentSink(ctx, account, id, req)
 			}
-			r, err := trading.NewRuntime(f.registry, f.st, nil, f.sink, sink, f.feeSkipSink,
+			r, err := trading.NewRuntime(f.registry, f.st, nil, f.sink, sink, f.feeSkipSink, f.blockSink,
 				slog.New(slog.NewJSONHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 			must(t, err)
 			f.runtime = r
@@ -546,7 +546,7 @@ func TestAppliedFeeReplayAfterTargetOrMappingRemoval(t *testing.T) {
 
 func TestRuntimeRequiresFeeSkipSink(t *testing.T) {
 	f := newFixture(t)
-	r, err := trading.NewRuntime(f.registry, f.st, nil, f.sink, f.adjustmentSink, nil, slog.Default())
+	r, err := trading.NewRuntime(f.registry, f.st, nil, f.sink, f.adjustmentSink, nil, f.blockSink, slog.Default())
 	if r != nil || !internalFailureAnswer(err) {
 		t.Fatalf("runtime without fee skip sink = %v, err=%v", r, err)
 	}
@@ -568,7 +568,7 @@ func TestFeeSkipSinkFailureRetries(t *testing.T) {
 					}
 					return f.feeSkipSink(ctx, connection, feeID, reason)
 				}
-				r, err := trading.NewRuntime(f.registry, f.st, nil, f.sink, f.adjustmentSink, sink,
+				r, err := trading.NewRuntime(f.registry, f.st, nil, f.sink, f.adjustmentSink, sink, f.blockSink,
 					slog.New(slog.NewJSONHandler(f.logs, nil)))
 				must(t, err)
 				f.runtime = r
@@ -619,7 +619,7 @@ func TestFeeAccountReadFailuresRetry(t *testing.T) {
 		f, v := newFeeFixture(t)
 		v.fees = []trading.Fee{postedFee("retry", "USD", "-1")}
 		st := &feeAccountReadFailureStore{Store: f.st}
-		r, err := trading.NewRuntime(f.registry, st, nil, f.sink, f.adjustmentSink, f.feeSkipSink,
+		r, err := trading.NewRuntime(f.registry, st, nil, f.sink, f.adjustmentSink, f.feeSkipSink, f.blockSink,
 			slog.New(slog.NewJSONHandler(f.logs, nil)))
 		must(t, err)
 		f.runtime = r
@@ -697,7 +697,7 @@ func TestFeeIntakeRefusesAmbiguity(t *testing.T) {
 				applied.Add(1)
 				return f.adjustmentSink(ctx, account, id, req)
 			}
-			r, err := trading.NewRuntime(f.registry, st, nil, f.sink, sink, f.feeSkipSink,
+			r, err := trading.NewRuntime(f.registry, st, nil, f.sink, sink, f.feeSkipSink, f.blockSink,
 				slog.New(slog.NewJSONHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 			must(t, err)
 			f.runtime = r
@@ -747,7 +747,7 @@ func TestFeeIntakePollRetries(t *testing.T) {
 				if failure == "reader" {
 					v.err = errors.New("venue fee read failed")
 				}
-				r, err := trading.NewRuntime(f.registry, f.st, nil, f.sink, sink, f.feeSkipSink,
+				r, err := trading.NewRuntime(f.registry, f.st, nil, f.sink, sink, f.feeSkipSink, f.blockSink,
 					slog.New(slog.NewJSONHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 				must(t, err)
 				f.runtime = r
@@ -852,7 +852,7 @@ func TestFeeCursorResumesAfterFailure(t *testing.T) {
 					}
 					return f.adjustmentSink(ctx, account, id, req)
 				}
-				r, err := trading.NewRuntime(f.registry, &feeRetryStore{Store: f.st, failure: failure}, nil, f.sink, sink, f.feeSkipSink,
+				r, err := trading.NewRuntime(f.registry, &feeRetryStore{Store: f.st, failure: failure}, nil, f.sink, sink, f.feeSkipSink, f.blockSink,
 					slog.New(slog.NewJSONHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 				must(t, err)
 				f.runtime = r
@@ -938,7 +938,7 @@ func TestFeeCoreRejectionIsFinal(t *testing.T) {
 			}
 			return f.adjustmentSink(ctx, account, id, req)
 		}
-		r, err := trading.NewRuntime(f.registry, f.st, nil, f.sink, sink, f.feeSkipSink,
+		r, err := trading.NewRuntime(f.registry, f.st, nil, f.sink, sink, f.feeSkipSink, f.blockSink,
 			slog.New(slog.NewJSONHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 		must(t, err)
 		f.runtime = r
@@ -981,7 +981,7 @@ func TestPersistedFeeCoreRejectionRetriesSkipReport(t *testing.T) {
 					}
 					return f.feeSkipSink(ctx, connection, feeID, reason)
 				}
-				r, err := trading.NewRuntime(f.registry, f.st, nil, f.sink, adjust, skip,
+				r, err := trading.NewRuntime(f.registry, f.st, nil, f.sink, adjust, skip, f.blockSink,
 					slog.New(slog.NewJSONHandler(f.logs, nil)))
 				must(t, err)
 				f.runtime = r
@@ -1041,7 +1041,7 @@ func TestFeeAdjustmentOutlivesReadDeadline(t *testing.T) {
 			}
 			return f.adjustmentSink(ctx, account, id, req)
 		}
-		r, err := trading.NewRuntime(f.registry, f.st, nil, f.sink, sink, f.feeSkipSink,
+		r, err := trading.NewRuntime(f.registry, f.st, nil, f.sink, sink, f.feeSkipSink, f.blockSink,
 			slog.New(slog.NewJSONHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 		must(t, err)
 		f.runtime = r

@@ -155,7 +155,7 @@ func TestTestBookReleaseAfterConfirmedTerminal(t *testing.T) {
 				}
 				var err error
 				f.runtime, err = trading.NewRuntime(f.registry, st, nil, sink,
-					f.adjustmentSink, f.feeSkipSink, slog.New(slog.NewJSONHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+					f.adjustmentSink, f.feeSkipSink, f.blockSink, slog.New(slog.NewJSONHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 				must(t, err)
 				t.Cleanup(f.runtime.Stop)
 				must(t, f.runtime.Start(testCtx))

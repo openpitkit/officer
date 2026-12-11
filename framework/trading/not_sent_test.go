@@ -94,7 +94,7 @@ func TestSendNotSentBeforeLink(t *testing.T) {
 					must(t, runtimeRegistry.Register(provider))
 				}
 			}
-			r, err := trading.NewRuntime(runtimeRegistry, st, nil, f.sink, f.adjustmentSink, f.feeSkipSink,
+			r, err := trading.NewRuntime(runtimeRegistry, st, nil, f.sink, f.adjustmentSink, f.feeSkipSink, f.blockSink,
 				slog.New(slog.NewJSONHandler(f.logs, nil)))
 			must(t, err)
 			t.Cleanup(r.Stop)
@@ -196,7 +196,7 @@ func TestSendNotSentAfterClaimCleanup(t *testing.T) {
 					}
 					return nil
 				}
-				r, err := trading.NewRuntime(f.registry, st, nil, sink, f.adjustmentSink, f.feeSkipSink,
+				r, err := trading.NewRuntime(f.registry, st, nil, sink, f.adjustmentSink, f.feeSkipSink, f.blockSink,
 					slog.New(slog.NewJSONHandler(f.logs, nil)))
 				must(t, err)
 				must(t, r.Start(testCtx))
@@ -258,7 +258,7 @@ func TestSendNotSentBeforeHandoff(t *testing.T) {
 				return nil
 			}
 			st := &notSentStore{Store: f.st, detachRead: true}
-			r, err := trading.NewRuntime(f.registry, st, nil, f.sink, f.adjustmentSink, f.feeSkipSink,
+			r, err := trading.NewRuntime(f.registry, st, nil, f.sink, f.adjustmentSink, f.feeSkipSink, f.blockSink,
 				slog.New(slog.NewJSONHandler(f.logs, nil)))
 			must(t, err)
 			t.Cleanup(r.Stop)

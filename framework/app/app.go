@@ -26,6 +26,8 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"strings"
+	"sync"
 
 	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/backend"
@@ -352,6 +354,7 @@ func (b *Builder) Build(
 
 	mcpRegistry := frameworkmcp.NewToolRegistry()
 	var service backend.ControlPlane
+	var joinBlock sync.Mutex // Connections of one account may stop it at once.
 	runtime, err := trading.NewRuntime(b.tradingRegistry, realm, manager,
 		func(ctx context.Context, in domain.ExecutionReportInput) error {
 			_, _, err := service.ApplyExecutionReport(auth.ContextWithCaller(ctx, auth.SystemCaller()), in)
@@ -366,6 +369,22 @@ func (b *Builder) Build(
 		},
 		func(ctx context.Context, connection domain.ExternalID, feeID, reason string) error {
 			return localNode.RecordVenueFeeSkipped(ctx, node.NewMutationKey(), connection, feeID, reason, auth.SystemCaller())
+		},
+		func(ctx context.Context, account domain.AccountID, reason string) error {
+			ctx = auth.ContextWithCaller(ctx, auth.SystemCaller())
+			joinBlock.Lock()
+			defer joinBlock.Unlock()
+			current, _, err := service.GetAccountState(ctx, account)
+			if err != nil {
+				return err
+			}
+			// A block keeps one reason, and the operator needs every one.
+			if strings.Contains(current.BlockReason, reason) {
+				reason = current.BlockReason
+			} else if current.BlockReason != "" {
+				reason = current.BlockReason + "; " + reason
+			}
+			return service.BlockAccount(ctx, account, domain.NormalizeReason(reason), domain.MissingAccountReject)
 		}, logger)
 	if err != nil {
 		manager.Stop()

@@ -191,7 +191,7 @@ func TestRuntimeProviders(t *testing.T) {
 func TestRuntimeCheckAccount(t *testing.T) {
 	f := newFixture(t)
 	readErr, buildErr, venueErr := errors.New("store failure"), errors.New("build failure"), errors.New("venue failure")
-	r, err := trading.NewRuntime(f.registry, connectionErrorStore{Store: f.st, err: readErr}, nil, f.sink, f.adjustmentSink, f.feeSkipSink, slog.Default())
+	r, err := trading.NewRuntime(f.registry, connectionErrorStore{Store: f.st, err: readErr}, nil, f.sink, f.adjustmentSink, f.feeSkipSink, f.blockSink, slog.Default())
 	must(t, err)
 	t.Cleanup(r.Stop)
 	if _, err := r.CheckAccount(testCtx, f.connection); !errors.Is(err, trading.ErrUnsupported) {
@@ -297,7 +297,7 @@ func TestRuntimeSearchSymbols(t *testing.T) {
 		t.Fatalf("build error symbol search=%v", err)
 	}
 	readErr := errors.New("store failure")
-	r, err := trading.NewRuntime(f.registry, connectionErrorStore{Store: f.st, err: readErr}, nil, f.sink, f.adjustmentSink, f.feeSkipSink, slog.Default())
+	r, err := trading.NewRuntime(f.registry, connectionErrorStore{Store: f.st, err: readErr}, nil, f.sink, f.adjustmentSink, f.feeSkipSink, f.blockSink, slog.Default())
 	must(t, err)
 	t.Cleanup(r.Stop)
 	callErr = nil
@@ -341,12 +341,13 @@ func TestRegistryMissingBuilderIsInternal(t *testing.T) {
 
 func TestRuntimeMissingDependenciesAreInternal(t *testing.T) {
 	f := newFixture(t)
-	for _, missing := range []string{"registry", "store", "reports", "adjustments", "fee skips", "logger"} {
+	for _, missing := range []string{"registry", "store", "reports", "adjustments", "fee skips", "blocks", "logger"} {
 		t.Run(missing, func(t *testing.T) {
 			registry, st := f.registry, f.st
 			var sink trading.ReportSink = f.sink
 			var adjust trading.AdjustmentSink = f.adjustmentSink
 			var feeSkip trading.FeeSkipSink = f.feeSkipSink
+			var block trading.BlockSink = f.blockSink
 			logger := slog.Default()
 			switch missing {
 			case "registry":
@@ -359,10 +360,12 @@ func TestRuntimeMissingDependenciesAreInternal(t *testing.T) {
 				adjust = nil
 			case "fee skips":
 				feeSkip = nil
+			case "blocks":
+				block = nil
 			case "logger":
 				logger = nil
 			}
-			_, err := trading.NewRuntime(registry, st, nil, sink, adjust, feeSkip, logger)
+			_, err := trading.NewRuntime(registry, st, nil, sink, adjust, feeSkip, block, logger)
 			if !internalFailureAnswer(err) {
 				t.Fatalf("missing %s = %v, want internal error", missing, err)
 			}
@@ -443,7 +446,7 @@ func TestRegistryAndFreshSymbolVerification(t *testing.T) {
 func TestRuntimeSymbolVerification(t *testing.T) {
 	f := newFixture(t)
 	readErr := errors.New("store failure")
-	r, err := trading.NewRuntime(f.registry, connectionErrorStore{Store: f.st, err: readErr}, nil, f.sink, f.adjustmentSink, f.feeSkipSink, slog.Default())
+	r, err := trading.NewRuntime(f.registry, connectionErrorStore{Store: f.st, err: readErr}, nil, f.sink, f.adjustmentSink, f.feeSkipSink, f.blockSink, slog.Default())
 	must(t, err)
 	t.Cleanup(r.Stop)
 	if _, err := r.VerifySymbol(testCtx, f.connection, "AAPL"); !errors.Is(err, trading.ErrUnsupported) {
@@ -518,7 +521,7 @@ func TestAlreadyAppliedSinkResultAndLateTerminalFill(t *testing.T) {
 		}
 		return err
 	}
-	r, err := trading.NewRuntime(f.registry, f.st, nil, sink, f.adjustmentSink, f.feeSkipSink,
+	r, err := trading.NewRuntime(f.registry, f.st, nil, sink, f.adjustmentSink, f.feeSkipSink, f.blockSink,
 		slog.New(slog.NewJSONHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	must(t, err)
 	must(t, r.Start(testCtx))

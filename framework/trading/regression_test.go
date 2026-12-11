@@ -20,12 +20,14 @@ package trading_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/node"
 	"go.openpit.dev/officer/framework/trading"
@@ -66,7 +68,7 @@ func TestVenueDataFailuresAreInternal(t *testing.T) {
 			if defect == "stored trade quantity" {
 				st = corrupt
 			}
-			r, err := trading.NewRuntime(f.registry, st, nil, f.sink, f.adjustmentSink, f.feeSkipSink, logger)
+			r, err := trading.NewRuntime(f.registry, st, nil, f.sink, f.adjustmentSink, f.feeSkipSink, f.blockSink, logger)
 			must(t, err)
 			f.runtime = r
 			must(t, r.Start(testCtx))
@@ -151,7 +153,7 @@ func TestSendRechecksEligibility(t *testing.T) {
 						}
 						return f.sink(ctx, in)
 					}
-					r, err := trading.NewRuntime(f.registry, f.st, nil, sink, f.adjustmentSink, f.feeSkipSink,
+					r, err := trading.NewRuntime(f.registry, f.st, nil, sink, f.adjustmentSink, f.feeSkipSink, f.blockSink,
 						slog.New(slog.NewJSONHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 					must(t, err)
 					must(t, r.Start(testCtx))
@@ -226,7 +228,7 @@ func TestMissingVenueOrderGrace(t *testing.T) {
 			f.venue.sendErr = errors.New("venue request timed out")
 			failFind := &atomic.Bool{}
 			st := datedLinkStore{Store: f.st, createdAt: time.Now().Add(-tc.age), failFind: failFind}
-			r, err := trading.NewRuntime(f.registry, st, nil, f.sink, f.adjustmentSink, f.feeSkipSink,
+			r, err := trading.NewRuntime(f.registry, st, nil, f.sink, f.adjustmentSink, f.feeSkipSink, f.blockSink,
 				slog.New(slog.NewJSONHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 			must(t, err)
 			must(t, r.Start(testCtx))
@@ -247,8 +249,17 @@ func TestMissingVenueOrderGrace(t *testing.T) {
 				failFind.Store(true)
 				f.venue.push(trading.Event{Kind: trading.EventOrder, Ref: trading.OrderRef{ClientOrderID: link.ClientOrderID, VenueOrderID: "late-venue-order"}})
 				f.flush()
+				// The failed read keeps the evidence for the next attempt.
+				if account := f.account(); account.Blocked {
+					t.Fatalf("account stopped before the order was read: %+v", account)
+				}
+				f.venue.push(trading.Event{Kind: trading.EventConnected})
+				f.flush()
 				if !strings.Contains(f.logs.text(), "venue execution after Officer order finished") || !strings.Contains(f.logs.text(), "late-venue-order") {
 					t.Fatal("late venue order was silent or missing its venue ID")
+				}
+				if account := f.account(); !account.Blocked || !strings.Contains(account.BlockReason, "late-venue-order") {
+					t.Fatalf("late venue order did not stop the account: %+v", account)
 				}
 			} else {
 				if !strings.Contains(f.logs.text(), "within send grace") {
@@ -265,6 +276,137 @@ func TestMissingVenueOrderGrace(t *testing.T) {
 				if strings.Contains(f.logs.text(), "venue execution after Officer order finished") {
 					t.Fatal("normal terminal event reported as anomaly")
 				}
+			}
+		})
+	}
+}
+
+// A venue that answers late has an order whose reservation and fills Officer no
+// longer holds, so the account stops until an operator corrects its balances.
+func TestLateVenueOrder(t *testing.T) {
+	const venueID = "late-venue-order"
+	event := func(link domain.VenueOrder) trading.Event {
+		return trading.Event{Kind: trading.EventOrder, Ref: trading.OrderRef{ClientOrderID: link.ClientOrderID, VenueOrderID: venueID}}
+	}
+	for _, tc := range []struct {
+		name     string
+		status   trading.VenueStatus // Empty: the venue does not show the order.
+		filled   string
+		restart  bool
+		noEvent  bool // The venue only answers when it is asked.
+		noID     bool // The first event does not name the venue order.
+		fill     bool // The first event is a fill.
+		refusals int  // Attempts to stop the account that fail first.
+		hidden   bool // The venue shows the order to the first attempt only.
+		want     string
+	}{
+		{name: "open", status: trading.VenueStatusOpen, filled: "0", want: "open, 0 filled there"},
+		{name: "filled", status: trading.VenueStatusFilled, filled: "10", want: "filled, 10 filled there"},
+		{name: "fill-event", status: trading.VenueStatusFilled, filled: "10", fill: true, want: "filled, 10 filled there"},
+		{name: "cancelled-after-fill", status: trading.VenueStatusCancelled, filled: "4", want: "cancelled, 4 filled there"},
+		{name: "cancelled-empty", status: trading.VenueStatusCancelled, filled: "0"},
+		{name: "unreadable", want: "in an unknown state"},
+		{name: "after-restart", status: trading.VenueStatusOpen, filled: "0", restart: true, want: "open, 0 filled there"},
+		{name: "after-restart-without-id", status: trading.VenueStatusOpen, filled: "0", restart: true, noID: true, want: "open, 0 filled there"},
+		{name: "found-after-reconnect", status: trading.VenueStatusOpen, filled: "0", noEvent: true, want: "open, 0 filled there"},
+		{name: "absent-after-reconnect", noEvent: true},
+		{name: "held-by-policy", status: trading.VenueStatusOpen, filled: "0", refusals: 2, want: "open, 0 filled there"},
+		{name: "hidden-after-refusal", status: trading.VenueStatusOpen, filled: "0", noEvent: true, refusals: 1, hidden: true, want: "in an unknown state"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.venue.sendErr = errors.New("venue request timed out")
+			st := datedLinkStore{Store: f.st, createdAt: time.Now().Add(-3 * time.Minute)}
+			refusals := tc.refusals
+			block := func(ctx context.Context, account domain.AccountID, reason string) error {
+				if refusals > 0 {
+					refusals--
+					return fmt.Errorf("held by a policy: %w", domain.ErrConflict)
+				}
+				return f.blockSink(ctx, account, reason)
+			}
+			r, err := trading.NewRuntime(f.registry, st, nil, f.sink, f.adjustmentSink, f.feeSkipSink, block,
+				slog.New(slog.NewJSONHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+			must(t, err)
+			must(t, r.Start(testCtx))
+			f.runtime = r
+			t.Cleanup(r.Stop)
+			order := f.submit("10")
+			link, err := r.Send(testCtx, order.ExternalID, f.dest)
+			if !errors.Is(err, domain.ErrUpstream) {
+				t.Fatalf("unknown send = %v", err)
+			}
+			f.orderEvent(link)
+			f.flush()
+			f.assertReleased(order)
+			if account := f.account(); account.Blocked {
+				t.Fatalf("giving up stopped the account: %+v", account)
+			}
+			if tc.restart {
+				must(t, r.Restart())
+			}
+			if tc.status != "" {
+				var fills []trading.Fill
+				if tc.filled != "0" {
+					fills = append(fills, makeFill(tc.filled, tc.filled, "0", tc.status == trading.VenueStatusFilled))
+				}
+				f.venue.mu.Lock()
+				f.venue.snapshots[link.ClientOrderID] = trading.Snapshot{VenueOrderID: venueID, Status: tc.status, FilledQuantity: tc.filled, Fills: fills}
+				f.venue.mu.Unlock()
+			}
+			switch late := event(link); {
+			case tc.noEvent:
+				f.venue.push(trading.Event{Kind: trading.EventConnected})
+			case tc.noID:
+				late.Ref.VenueOrderID = ""
+				f.venue.push(late)
+			case tc.fill:
+				late.Kind, late.Fill = trading.EventFill, makeFill("10", "10", "0", true)
+				f.venue.push(late)
+			default:
+				f.venue.push(late)
+			}
+			f.flush()
+			for range tc.refusals {
+				if account := f.account(); account.Blocked {
+					t.Fatalf("refused stop took effect: %+v", account)
+				}
+				if tc.hidden {
+					f.venue.mu.Lock()
+					delete(f.venue.snapshots, link.ClientOrderID)
+					f.venue.mu.Unlock()
+				}
+				f.venue.push(trading.Event{Kind: trading.EventConnected})
+				f.flush()
+			}
+			account := f.account()
+			if account.Blocked != (tc.want != "") {
+				t.Fatalf("account after a late venue order: %+v, want stop %t", account, tc.want != "")
+			}
+			if account.Blocked {
+				for _, part := range []string{string(order.ExternalID), domain.NormalizeReason(f.connection.Label), venueID, tc.want} {
+					if !strings.Contains(account.BlockReason, part) {
+						t.Errorf("reason %q does not name %q", account.BlockReason, part)
+					}
+				}
+			}
+			if status := f.detail(order).Order.Status; status != domain.OrderStatusCancelled {
+				t.Fatalf("finished order became %s", status)
+			}
+
+			// One late order stops the account once: the operator's unblock holds.
+			_, before := f.venue.counts()
+			must(t, f.svc.UnblockAccount(auth.ContextWithCaller(testCtx, testCaller), "desk", domain.MissingAccountReject))
+			if !tc.noEvent || tc.want != "" {
+				f.venue.push(event(link))
+			}
+			f.venue.push(trading.Event{Kind: trading.EventConnected})
+			f.flush()
+			if account := f.account(); account.Blocked {
+				t.Fatalf("handled order stopped the account again: %+v", account)
+			}
+			if _, after := f.venue.counts(); after != before {
+				t.Fatalf("handled order was looked up %d more times", after-before)
 			}
 		})
 	}
@@ -426,7 +568,7 @@ func TestLookupInstrumentStoreError(t *testing.T) {
 	_, before := f.venue.counts()
 	storeErr := errors.New("instrument mapping read failed")
 	r, err := trading.NewRuntime(f.registry, failingStore{Store: f.st, instrumentErr: storeErr}, nil,
-		f.sink, f.adjustmentSink, f.feeSkipSink,
+		f.sink, f.adjustmentSink, f.feeSkipSink, f.blockSink,
 		slog.New(slog.NewJSONHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	must(t, err)
 	f.runtime = r
@@ -653,7 +795,7 @@ func TestInvalidCommissionPendingRetry(t *testing.T) {
 				}
 				return nil
 			}
-			r, err := trading.NewRuntime(f.registry, f.st, nil, sink, f.adjustmentSink, f.feeSkipSink,
+			r, err := trading.NewRuntime(f.registry, f.st, nil, sink, f.adjustmentSink, f.feeSkipSink, f.blockSink,
 				slog.New(slog.NewJSONHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 			must(t, err)
 			must(t, r.Start(testCtx))
@@ -762,7 +904,7 @@ func (s preCheckReadStore) ListTradingAccess(ctx context.Context, _ domain.Accou
 func TestPreCheckStoreReadsUseCallerContext(t *testing.T) {
 	f := newFixture(t)
 	st := preCheckReadStore{Store: f.st, readContext: make(chan context.Context, 1)}
-	r, err := trading.NewRuntime(f.registry, st, nil, f.sink, f.adjustmentSink, f.feeSkipSink,
+	r, err := trading.NewRuntime(f.registry, st, nil, f.sink, f.adjustmentSink, f.feeSkipSink, f.blockSink,
 		slog.New(slog.NewJSONHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	must(t, err)
 	must(t, r.Start(testCtx))

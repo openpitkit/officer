@@ -50,7 +50,7 @@ func TestPendingUnknownOrderReleasesConnector(t *testing.T) {
 		c, err := f.venue.build(ctx)
 		return &releaseRecorder{Connector: c, released: released}, err
 	}}))
-	r, err := trading.NewRuntime(registry, unknownOrderStore{f.st}, nil, f.sink, f.adjustmentSink, f.feeSkipSink, slog.New(slog.NewJSONHandler(f.logs, nil)))
+	r, err := trading.NewRuntime(registry, unknownOrderStore{f.st}, nil, f.sink, f.adjustmentSink, f.feeSkipSink, f.blockSink, slog.New(slog.NewJSONHandler(f.logs, nil)))
 	must(t, err)
 	must(t, r.Start(testCtx))
 	t.Cleanup(r.Stop)

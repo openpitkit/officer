@@ -486,7 +486,7 @@ func venueCopies(ch byte, raw string) {
 	// ruleid: shared-venue-digits
 	_ = ch < '0' || ch > '9'
 	// ruleid: shared-venue-runtime
-	_, _ = fwtrading.NewRuntime(registry, realm, nil, sink, adjust, skip, logger)
+	_, _ = fwtrading.NewRuntime(registry, realm, nil, sink, adjust, skip, block, logger)
 	var route map[string]string
 	// ruleid: shared-venue-route
 	_ = json.Unmarshal([]byte(raw), &route)

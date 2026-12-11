@@ -53,6 +53,12 @@ type AdjustmentSink func(ctx context.Context, account domain.AccountID, id domai
 // writes an audit record.
 type FeeSkipSink func(ctx context.Context, connection domain.ExternalID, feeID, reason string) error
 
+// BlockSink stops an account whose venue orders Officer cannot account for.
+// The application stamps the system caller into ctx and rejects missing
+// accounts. The runtime repeats a failed call until it succeeds, one refused
+// because a policy already holds the account included.
+type BlockSink func(ctx context.Context, account domain.AccountID, reason string) error
+
 // Store is the runtime's subset of store.RealmStore. Its trading methods retain
 // that interface's not-found, conflict and already-exists contracts.
 type Store interface {
@@ -91,6 +97,7 @@ type Runtime struct {
 	sink     ReportSink
 	adjust   AdjustmentSink
 	feeSkip  FeeSkipSink
+	block    BlockSink
 	logger   *slog.Logger
 
 	lifecycleMu sync.Mutex
@@ -134,14 +141,16 @@ type ConnectionStatus struct {
 }
 
 type worker struct {
-	r                   *Runtime
-	connection          domain.TradingConnection
-	redactor            *secret.Redactor
-	connector           Connector
-	events              <-chan Event
-	tasks               chan task
-	pending             map[string]struct{}
-	absentCancelled     map[string]struct{}
+	r          *Runtime
+	connection domain.TradingConnection
+	redactor   *secret.Redactor
+	connector  Connector
+	events     <-chan Event
+	tasks      chan task
+	pending    map[string]struct{}
+	// late holds the orders that may be cancelled as unknown to the venue, each
+	// with the venue order ID an event named for it since, or none.
+	late                map[string]string
 	reconcileAllPending bool
 	feeCursor           string
 	unavailable         error // Protected by Runtime.mu.
@@ -170,14 +179,14 @@ type taskResult struct {
 }
 
 // NewRuntime requires a registry, durable store, both core sinks, a fee skip
-// sink and a logger. Quotes may be nil; only a connector that needs quotes
-// rejects nil when its Build is called.
-func NewRuntime(registry *Registry, st Store, quotes QuoteSource, sink ReportSink, adjust AdjustmentSink, feeSkip FeeSkipSink, logger *slog.Logger) (*Runtime, error) {
-	if registry == nil || st == nil || sink == nil || adjust == nil || feeSkip == nil || logger == nil {
-		return nil, fmt.Errorf("trading: registry, store, report sink, adjustment sink, fee skip sink and logger required")
+// sink, a block sink and a logger. Quotes may be nil; only a connector that
+// needs quotes rejects nil when its Build is called.
+func NewRuntime(registry *Registry, st Store, quotes QuoteSource, sink ReportSink, adjust AdjustmentSink, feeSkip FeeSkipSink, block BlockSink, logger *slog.Logger) (*Runtime, error) {
+	if registry == nil || st == nil || sink == nil || adjust == nil || feeSkip == nil || block == nil || logger == nil {
+		return nil, fmt.Errorf("trading: registry, store, report sink, adjustment sink, fee skip sink, block sink and logger required")
 	}
 	return &Runtime{
-		registry: registry, store: st, quotes: quotes, sink: sink, adjust: adjust, feeSkip: feeSkip, logger: logger,
+		registry: registry, store: st, quotes: quotes, sink: sink, adjust: adjust, feeSkip: feeSkip, block: block, logger: logger,
 		feeSkips: make(map[domain.ExternalID]map[string]struct{}),
 	}, nil
 }
@@ -235,7 +244,8 @@ func (r *Runtime) start(ctx context.Context) error {
 		}
 		w := &worker{
 			r: r, connection: c, tasks: make(chan task),
-			pending: make(map[string]struct{}), streamState: ConnectionRunning,
+			pending: make(map[string]struct{}), late: make(map[string]string),
+			streamState: ConnectionRunning,
 		}
 		workers[c.ExternalID] = w
 		for _, link := range open[c.ExternalID] {
@@ -691,6 +701,8 @@ func reportID(coid, suffix string) domain.ExternalID {
 	return domain.ExternalID(domain.TradingRuntimeIDPrefix + coid + ":" + suffix)
 }
 
+func absentReportID(coid string) domain.ExternalID { return reportID(coid, "absent") }
+
 func (w *worker) send(id domain.ExternalID, dest domain.TradingDestination) (link domain.VenueOrder, err error) {
 	linked := false
 	defer func() {
@@ -795,19 +807,22 @@ func (w *worker) send(id domain.ExternalID, dest domain.TradingDestination) (lin
 	return link, fmt.Errorf("trading: send outcome unknown; reconciliation will resolve it: %w: %w", err, domain.ErrUpstream)
 }
 
+// cancelOrder records the order as cancelled. The ID of that report sets apart
+// an order the venue did not know, which the venue may still report later.
 func (w *worker) cancelOrder(link domain.VenueOrder, absent bool) error {
+	report := reportID(link.ClientOrderID, "done")
+	if absent {
+		report = absentReportID(link.ClientOrderID)
+	}
 	err := w.r.sink(context.WithoutCancel(w.r.ctx), domain.ExecutionReportInput{
-		ExternalID: reportID(link.ClientOrderID, "done"), Order: link.Order,
+		ExternalID: report, Order: link.Order,
 		OrderStatus: domain.OrderStatusCancelled, LeavesQuantity: "0",
 	})
 	if err != nil && !errors.Is(err, domain.ErrAlreadyExists) {
 		return err
 	}
 	if absent {
-		if w.absentCancelled == nil {
-			w.absentCancelled = make(map[string]struct{})
-		}
-		w.absentCancelled[link.ClientOrderID] = struct{}{}
+		w.late[link.ClientOrderID] = ""
 	}
 	return w.releaseOrder(link)
 }

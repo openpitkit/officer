@@ -18,6 +18,7 @@
 package trading
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -157,6 +158,10 @@ func (w *worker) applyFill(link domain.VenueOrder, order domain.Order, fill Fill
 func (w *worker) handleEvent(event Event) {
 	if event.Kind == EventConnected {
 		w.reconcileAll()
+		// The outage that lost an answer may have lost the stream with it.
+		for coid := range w.late {
+			w.reconcileClientID(coid)
+		}
 		w.intakeFees()
 		return
 	}
@@ -172,15 +177,10 @@ func (w *worker) handleEvent(event Event) {
 			"venue_order_id", w.redactor.Replace(event.Ref.VenueOrderID))
 		return
 	}
-	if _, absent := w.absentCancelled[coid]; absent && event.Ref.VenueOrderID != "" {
-		w.r.logger.ErrorContext(context.WithoutCancel(w.r.ctx), "venue execution after Officer order finished",
-			"connection", w.connection.ExternalID,
-			"client_order_id", w.redactor.Replace(coid),
-			"venue_order_id", w.redactor.Replace(event.Ref.VenueOrderID))
-	}
 	link, found, err := w.r.store.FindVenueOrderByClientID(w.r.ctx, w.connection.ExternalID, coid)
 	if err != nil {
 		w.pending[coid] = struct{}{}
+		w.late[coid] = cmp.Or(event.Ref.VenueOrderID, w.late[coid])
 		w.log(slog.LevelError, coid, "find stream venue order", err)
 		return
 	}
@@ -188,6 +188,14 @@ func (w *worker) handleEvent(event Event) {
 		w.releaseUnknownOrder(coid)
 		w.log(slog.LevelDebug, coid, "ignore unknown client order id", nil)
 		return
+	}
+	if link.VenueOrderID == "" {
+		absent, err := w.r.store.ExecutionReportExists(w.r.ctx, absentReportID(coid))
+		if err != nil || absent {
+			w.late[coid] = cmp.Or(event.Ref.VenueOrderID, w.late[coid])
+			w.finishAttempt(coid, errors.Join(err, w.reconcile(link)))
+			return
+		}
 	}
 	if event.Kind == EventOrder {
 		w.trackReconcile(link)
@@ -280,6 +288,7 @@ func (w *worker) reconcileClientID(coid string) {
 
 func (w *worker) releaseUnknownOrder(coid string) {
 	delete(w.pending, coid)
+	delete(w.late, coid)
 	if releaser, ok := w.connector.(orderReleaser); ok {
 		releaser.ReleaseOrder(coid)
 	}
@@ -338,6 +347,95 @@ func (w *worker) releaseConfirmedOrder(link domain.VenueOrder) {
 	}
 }
 
+func (w *worker) lookup(link domain.VenueOrder, order domain.Order) (Snapshot, bool, error) {
+	instrument, mapped, err := w.r.store.FindTradingInstrument(w.r.ctx, w.connection.ExternalID,
+		order.BaseAsset, order.QuoteAsset)
+	if err != nil {
+		return Snapshot{}, false, err
+	}
+	ref := OrderRef{ClientOrderID: link.ClientOrderID, VenueOrderID: link.VenueOrderID,
+		Side: order.Side, CreatedAt: link.CreatedAt}
+	if mapped {
+		ref.Symbol = instrument.ExternalSymbol
+	}
+	ctx, cancel := context.WithTimeout(w.r.ctx, connectorTimeout)
+	defer cancel()
+	return w.connector.Lookup(ctx, ref)
+}
+
+// stopForLateOrder stops the account when the venue has an order that Officer
+// cancelled because the venue did not know it. Its reservation is released and
+// a finished order takes no fills, so Officer's balances no longer match the
+// venue's until an operator corrects them. Storing the venue order ID marks the
+// order as handled.
+func (w *worker) stopForLateOrder(link domain.VenueOrder, detail domain.OrderDetail) error {
+	coid := link.ClientOrderID
+	venueID, late := w.late[coid]
+	if !late {
+		return nil
+	}
+	absent, err := w.r.store.ExecutionReportExists(w.r.ctx, absentReportID(coid))
+	if err != nil {
+		return err
+	}
+	if !absent || link.VenueOrderID != "" {
+		delete(w.late, coid)
+		return nil
+	}
+	link.VenueOrderID = venueID
+	snapshot, found, err := w.lookup(link, detail.Order)
+	if venueID == "" {
+		if err != nil {
+			w.log(slog.LevelWarn, coid, "ask again after the next connection for an order the venue did not know", err)
+			return nil
+		}
+		if !found {
+			delete(w.late, coid)
+			return nil
+		}
+		venueID = snapshot.VenueOrderID
+	}
+	if venueID == "" {
+		return fmt.Errorf("trading: snapshot has no venue order id: %w", domain.ErrUpstream)
+	}
+	// A repeated attempt must not lose the order when the venue then shows none.
+	w.late[coid] = venueID
+	// The report alone proves that the order exists: without a readable state
+	// the account stops too.
+	state := "in an unknown state"
+	if err == nil && found {
+		filled, filledErr := validateSnapshot(snapshot)
+		booked, bookedErr := cumulative(detail)
+		if err := errors.Join(filledErr, bookedErr); err != nil {
+			w.log(slog.LevelWarn, coid, "read the state of a late venue order", err)
+		} else if snapshot.Status == VenueStatusOpen || snapshot.Status == VenueStatusReplaced || filled.GreaterThan(booked) {
+			state = fmt.Sprintf("%s, %s filled there", snapshot.Status, filled)
+		} else {
+			state = ""
+		}
+	}
+	if state != "" {
+		// The label and the venue's ID may hold what a reason may not.
+		reason := domain.NormalizeReason(w.redactor.Replace(fmt.Sprintf(
+			"order %s reached %s after Officer cancelled it as unknown there: venue order %q is %s; "+
+				"Officer holds neither its reservation nor its fills; check it at the venue, correct the balances, then unblock the account",
+			link.Order, w.connection.Label, venueID, state,
+		)))
+		if err := w.r.block(context.WithoutCancel(w.r.ctx), detail.Order.Account, reason); err != nil {
+			return fmt.Errorf("trading: stop account for a late venue order: %w", err)
+		}
+		w.r.logger.ErrorContext(context.WithoutCancel(w.r.ctx), "venue execution after Officer order finished",
+			"connection", w.connection.ExternalID,
+			"client_order_id", w.redactor.Replace(coid),
+			"venue_order_id", w.redactor.Replace(venueID))
+	}
+	if err := w.r.store.SetVenueOrderID(w.r.ctx, link.Order, venueID); err != nil {
+		return err
+	}
+	delete(w.late, coid)
+	return nil
+}
+
 func (w *worker) reconcile(link domain.VenueOrder) error {
 	ctx := w.r.ctx
 	detail, err := w.r.store.GetOrder(ctx, link.Order)
@@ -358,22 +456,14 @@ func (w *worker) reconcile(link domain.VenueOrder) error {
 		return w.cancelOrder(link, false)
 	}
 	if domain.OrderStatusTerminal(detail.Order.Status) {
+		if err := w.stopForLateOrder(link, detail); err != nil {
+			return err
+		}
 		w.releaseConfirmedOrder(link)
 		return nil
 	}
-	instrument, mapped, err := w.r.store.FindTradingInstrument(ctx, w.connection.ExternalID,
-		detail.Order.BaseAsset, detail.Order.QuoteAsset)
-	if err != nil {
-		return err
-	}
-	ref := OrderRef{ClientOrderID: link.ClientOrderID, VenueOrderID: link.VenueOrderID,
-		Side: detail.Order.Side, CreatedAt: link.CreatedAt}
-	if mapped {
-		ref.Symbol = instrument.ExternalSymbol
-	}
-	lookupCtx, cancel := context.WithTimeout(ctx, connectorTimeout)
-	snapshot, found, err := w.connector.Lookup(lookupCtx, ref)
-	cancel()
+	delete(w.late, link.ClientOrderID)
+	snapshot, found, err := w.lookup(link, detail.Order)
 	if errors.Is(err, ErrOrderGone) {
 		return w.cancelOrder(link, false)
 	}

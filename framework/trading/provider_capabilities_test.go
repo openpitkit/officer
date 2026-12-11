@@ -64,7 +64,7 @@ func TestRuntimePassesBuildContext(t *testing.T) {
 			return f.venue.build(ctx)
 		},
 	}))
-	runtime, err := trading.NewRuntime(f.registry, f.st, quotes, f.sink, f.adjustmentSink, f.feeSkipSink, slog.Default())
+	runtime, err := trading.NewRuntime(f.registry, f.st, quotes, f.sink, f.adjustmentSink, f.feeSkipSink, f.blockSink, slog.Default())
 	must(t, err)
 	t.Cleanup(runtime.Stop)
 	draft := f.connection

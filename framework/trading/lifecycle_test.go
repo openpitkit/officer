@@ -194,7 +194,7 @@ func (s *startupStore) EarliestVenueOrderTime(ctx context.Context, id domain.Ext
 func TestRuntimeRestartUsesBaseContext(t *testing.T) {
 	f := newFixture(t)
 	st := &startupStore{Store: f.st}
-	r, err := trading.NewRuntime(f.registry, st, nil, f.sink, f.adjustmentSink, f.feeSkipSink, slog.New(slog.NewJSONHandler(f.logs, nil)))
+	r, err := trading.NewRuntime(f.registry, st, nil, f.sink, f.adjustmentSink, f.feeSkipSink, f.blockSink, slog.New(slog.NewJSONHandler(f.logs, nil)))
 	must(t, err)
 	t.Cleanup(r.Stop)
 	type contextKey struct{}
@@ -223,7 +223,7 @@ func TestRuntimeStartReadFailures(t *testing.T) {
 			c := f.addConnection("fake", "disabled", false)
 			must(t, f.st.SetTradingConnectionEnabled(testCtx, c.ExternalID, false))
 			st := &startupStore{Store: f.st, fail: fail}
-			r, err := trading.NewRuntime(f.registry, st, nil, f.sink, f.adjustmentSink, f.feeSkipSink, slog.New(slog.NewJSONHandler(f.logs, nil)))
+			r, err := trading.NewRuntime(f.registry, st, nil, f.sink, f.adjustmentSink, f.feeSkipSink, f.blockSink, slog.New(slog.NewJSONHandler(f.logs, nil)))
 			must(t, err)
 			t.Cleanup(r.Stop)
 			if err := r.Start(testCtx); !errors.Is(err, errStartupRead) {
@@ -246,7 +246,7 @@ func TestRuntimeRestartReadFailure(t *testing.T) {
 	f := newFixture(t)
 	f.addConnection("fake", "secondary", false)
 	st := &startupStore{Store: f.st}
-	r, err := trading.NewRuntime(f.registry, st, nil, f.sink, f.adjustmentSink, f.feeSkipSink,
+	r, err := trading.NewRuntime(f.registry, st, nil, f.sink, f.adjustmentSink, f.feeSkipSink, f.blockSink,
 		slog.New(slog.NewJSONHandler(f.logs, nil)))
 	must(t, err)
 	t.Cleanup(r.Stop)
@@ -335,7 +335,7 @@ func TestRuntimeSendStoppedDuringDestinationRead(t *testing.T) {
 		defer releaseCaller()
 		caller := &stoppedSendContext{Context: testCtx, release: release}
 		st := &stoppedSendStore{Store: f.st, caller: caller, entered: make(chan struct{})}
-		r, err := trading.NewRuntime(f.registry, st, nil, f.sink, f.adjustmentSink, f.feeSkipSink,
+		r, err := trading.NewRuntime(f.registry, st, nil, f.sink, f.adjustmentSink, f.feeSkipSink, f.blockSink,
 			slog.New(slog.NewJSONHandler(f.logs, nil)))
 		must(t, err)
 		t.Cleanup(r.Stop)

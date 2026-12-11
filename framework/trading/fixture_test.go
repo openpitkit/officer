@@ -327,7 +327,7 @@ func (f *fixture) fund(account domain.AccountID, amount string) {
 func (f *fixture) addConnection(provider, label string, access bool) domain.TradingConnection {
 	f.t.Helper()
 	c, err := f.st.CreateTradingConnection(testCtx, domain.TradingConnection{
-		Provider: provider, Label: label, Mode: domain.TradingModePaper, VenueIdentity: label,
+		Provider: provider, Label: label + "\u3000desk", Mode: domain.TradingModePaper, VenueIdentity: label,
 		Credentials: "{\"key\":\"do-not-log-key\",\"secret\":\"do-not-log-secret\"}", Enabled: true,
 	})
 	must(f.t, err)
@@ -358,6 +358,10 @@ func (f *fixture) feeSkipSink(ctx context.Context, connection domain.ExternalID,
 	return f.n.RecordVenueFeeSkipped(ctx, node.NewMutationKey(), connection, feeID, reason, auth.SystemCaller())
 }
 
+func (f *fixture) blockSink(ctx context.Context, account domain.AccountID, reason string) error {
+	return f.svc.BlockAccount(auth.ContextWithCaller(ctx, auth.SystemCaller()), account, reason, domain.MissingAccountReject)
+}
+
 func (f *fixture) start() {
 	f.t.Helper()
 	f.newRuntime()
@@ -366,7 +370,7 @@ func (f *fixture) start() {
 
 func (f *fixture) newRuntime() {
 	f.t.Helper()
-	r, err := trading.NewRuntime(f.registry, f.st, nil, f.sink, f.adjustmentSink, f.feeSkipSink,
+	r, err := trading.NewRuntime(f.registry, f.st, nil, f.sink, f.adjustmentSink, f.feeSkipSink, f.blockSink,
 		slog.New(slog.NewJSONHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	must(f.t, err)
 	f.runtime = r
@@ -405,6 +409,15 @@ func (f *fixture) detail(order domain.Order) domain.OrderDetail {
 	detail, err := f.st.GetOrder(testCtx, order.ExternalID)
 	must(f.t, err)
 	return detail
+}
+func (f *fixture) account() domain.Account {
+	f.t.Helper()
+	account, found, err := f.st.GetAccount(testCtx, "desk")
+	must(f.t, err)
+	if !found {
+		f.t.Fatal("account desk is missing")
+	}
+	return account
 }
 func (f *fixture) flush() {
 	f.t.Helper()
