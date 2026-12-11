@@ -18,11 +18,8 @@
 package trading
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
-	"io"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -32,27 +29,13 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/shopspring/decimal"
-	"go.openpit.dev/officer/engine"
-	"go.openpit.dev/officer/framework/auth"
-	"go.openpit.dev/officer/framework/backend"
 	"go.openpit.dev/officer/framework/domain"
-	"go.openpit.dev/officer/framework/marketdata"
-	"go.openpit.dev/officer/framework/node"
-	"go.openpit.dev/officer/framework/store"
 	fwtrading "go.openpit.dev/officer/framework/trading"
 	"go.openpit.dev/officer/internal/polltest"
-	"go.openpit.dev/officer/internal/store/sqlite"
-	"go.openpit.dev/officer/signing"
 )
 
 type coinbaseRuntimeTest struct {
-	t             *testing.T
-	ctx           context.Context
-	n             node.Node
-	realm         store.RealmStore
-	service       *backend.Service
-	runtime       *fwtrading.Runtime
-	dest          domain.TradingDestination
+	*venueRuntime
 	sockets       chan *websocket.Conn
 	stream        *websocket.Conn
 	sequence      int
@@ -66,93 +49,26 @@ type coinbaseRuntimeTest struct {
 	ready         bool
 }
 
-func (h *coinbaseRuntimeTest) must(err error) {
-	h.t.Helper()
-	if err != nil {
-		h.t.Fatal(err)
-	}
-}
-
 func newCoinbaseRuntimeTest(t *testing.T) *coinbaseRuntimeTest {
 	t.Helper()
 	ctx := t.Context()
-	h := &coinbaseRuntimeTest{t: t, ctx: ctx, sockets: make(chan *websocket.Conn, 4), ready: true, order: coinbaseRESTOrder(), fills: []any{}}
+	h := &coinbaseRuntimeTest{venueRuntime: newVenueRuntime(t, ctx), sockets: make(chan *websocket.Conn, 4), ready: true, order: coinbaseRESTOrder(), fills: []any{}}
 	h.order["filled_size"] = "0"
 	server := httptest.NewServer(http.HandlerFunc(h.serve))
 	t.Cleanup(server.Close)
-	st, err := sqlite.New(t.TempDir()+"/officer.db?_pragma=journal_mode(MEMORY)&_pragma=synchronous(OFF)", domain.DefaultRealm)
-	h.must(err)
-	h.must(st.Migrate(ctx))
-	registry := fwtrading.NewRegistry()
-	h.must(registry.Register(fwtrading.Provider{Type: domain.TradingProviderCoinbase, Title: "Coinbase", LiveOnly: true, Build: func(ctx fwtrading.BuildContext) (fwtrading.Connector, error) {
+	t.Cleanup(h.close)
+	h.openVenue(fwtrading.Provider{Type: domain.TradingProviderCoinbase, Title: "Coinbase", LiveOnly: true, Build: func(ctx fwtrading.BuildContext) (fwtrading.Connector, error) {
 		return newCoinbaseConnector(ctx.Connection, server.URL, "ws"+strings.TrimPrefix(server.URL, "http")+"/stream")
-	}}))
-	h.must(st.BindExecutionPolicyProviders(registry.SupportsExecutionPolicy))
-	h.n, _, err = node.NewLocalNode(ctx, domain.DefaultRealm, st, engine.NewOpenPitEngineBuildFunc(), func(err error) { t.Errorf("fatal node shutdown: %v", err) })
-	h.must(err)
-	t.Cleanup(func() {
-		if h.runtime != nil {
-			h.runtime.Stop()
-		}
-		h.must(h.n.Close())
-		h.must(st.Close())
-	})
-	h.realm, err = st.ForRealm(ctx, domain.DefaultRealm)
-	h.must(err)
-	caller := domain.Caller{Principal: domain.PrincipalOperator, Source: domain.SourceAPI}
-	_, err = h.n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk", Currency: "USD"}, caller, domain.MissingAssetCreate)
-	h.must(err)
-	_, err = h.n.CreateAsset(ctx, node.NewMutationKey(), domain.Asset{Code: "BTC"}, caller)
-	h.must(err)
-	for asset, amount := range map[string]string{"USD": "1000", "BTC": "10"} {
-		id, err := domain.NewExternalID()
-		h.must(err)
-		result, err := h.n.ApplyAdjustment(ctx, node.NewMutationKey(), "desk", id, domain.AdjustmentRequest{Type: domain.AdjustmentTypeDeposit, Asset: asset, AverageEntryPrice: "1", RealizedPnl: "0", Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: amount}}, domain.MissingAccountReject, caller, domain.MissingAssetCreate)
-		h.must(err)
-		if result.Accepted == nil {
-			t.Fatal("funding rejected")
-		}
-	}
+	}})
 	connection := coinbaseTestConnection(t)
 	connection.Provider = domain.TradingProviderCoinbase
 	connection.Label = "live"
 	connection.VenueIdentity = "portfolio"
 	connection.Enabled = true
-	connection, err = h.realm.CreateTradingConnection(ctx, connection)
-	h.must(err)
-	h.must(h.realm.UpsertTradingInstrument(ctx, domain.TradingInstrument{Connection: connection.ExternalID, ExternalSymbol: "BTC-USD", BaseAsset: "BTC", QuoteAsset: "USD", Enabled: true}))
-	h.must(h.realm.PutTradingAccess(ctx, domain.TradingAccess{Account: "desk", Connection: connection.ExternalID}))
-	h.dest = domain.TradingDestination{Connection: connection.ExternalID, Route: `{"timeInForce":"GTC"}`}
-	signer, err := signing.New(h.ctx, h.realm)
-	h.must(err)
-	h.service, err = backend.New(h.n, nil, signer, engine.LockSettlementPrice)
-	h.must(err)
-	h.runtime, err = fwtrading.NewRuntime(registry, h.realm, nil, func(ctx context.Context, in domain.ExecutionReportInput) error {
-		_, _, err := h.service.ApplyExecutionReport(auth.ContextWithCaller(ctx, auth.SystemCaller()), in)
-		return err
-	},
-		func(context.Context, domain.AccountID, domain.ExternalID, domain.AdjustmentRequest) error {
-			t.Error("unexpected separate fee adjustment")
-			return errors.New("unexpected fee adjustment")
-		},
-		func(context.Context, domain.ExternalID, string, string) error {
-			t.Error("unexpected unlinked fee")
-			return errors.New("unexpected unlinked fee")
-		}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	h.must(err)
-	h.must(h.runtime.Start(auth.ContextWithCaller(ctx, caller)))
+	h.configureDesk(connection, "BTC", "BTC-USD", `{"timeInForce":"GTC"}`, map[string]string{"USD": "1000", "BTC": "10"})
+	h.startVenue(nil, h.unexpectedFee)
 	h.nextSocket()
-	base, found, err := h.realm.GetAsset(ctx, "BTC")
-	h.must(err)
-	if !found {
-		t.Fatal("BTC missing")
-	}
-	quote, found, err := h.realm.GetAsset(ctx, "USD")
-	h.must(err)
-	if !found {
-		t.Fatal("USD missing")
-	}
-	h.must(h.n.CurrentMarketDataSink().Push(marketdata.QuoteUpdate{Base: base.EngineAssetID, Quote: quote.EngineAssetID, AsOf: time.Now(), Mark: "10", Bid: "10", Ask: "10"}))
+	h.mark("BTC", "10")
 	return h
 }
 

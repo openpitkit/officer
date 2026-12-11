@@ -30,7 +30,7 @@ import (
 )
 
 func ibNonAlphanumeric(ch rune) bool {
-	return (ch < 'A' || ch > 'Z') && (ch < 'a' || ch > 'z') && (ch < '0' || ch > '9')
+	return (ch < 'A' || ch > 'Z') && (ch < 'a' || ch > 'z') && !decimalDigit(ch)
 }
 
 func ibSymbolPart(s string) bool {

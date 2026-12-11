@@ -19,7 +19,6 @@ package trading
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -103,8 +102,8 @@ type openAlgoOrderInput struct {
 }
 
 func openAlgoOrder(order fwtrading.Order) (openAlgoOrderInput, error) {
-	var route map[string]string
-	if json.Unmarshal([]byte(order.Route), &route) != nil || len(route) != 1 ||
+	route, ok := decodeRoute[string](order.Route)
+	if !ok || len(route) != 1 ||
 		(route["product"] != "CNC" && route["product"] != "MIS") {
 		return openAlgoOrderInput{}, fmt.Errorf("%w: OpenAlgo route requires product CNC or MIS", fwtrading.ErrRejected)
 	}

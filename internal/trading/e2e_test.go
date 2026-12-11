@@ -88,13 +88,8 @@ func assertDecimal(t *testing.T, got, want string) {
 
 func TestAlpacaRuntimeEndToEnd(t *testing.T) {
 	ctx := t.Context()
-	caller := domain.Caller{Principal: domain.PrincipalOperator, Source: domain.SourceAPI}
-	must := func(err error) {
-		t.Helper()
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
+	h := newVenueRuntime(t, ctx)
+	caller, must := h.caller, h.must
 
 	var venueMu sync.Mutex
 	var posts []map[string]string
@@ -173,78 +168,23 @@ func TestAlpacaRuntimeEndToEnd(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	// Persist across app restarts without testing power-loss durability.
-	dbPath := t.TempDir() + "/officer.db?_pragma=journal_mode(MEMORY)&_pragma=synchronous(OFF)"
-	st, err := sqlite.New(dbPath, domain.DefaultRealm)
-	must(err)
-	closeStore := st.Close
-	t.Cleanup(func() { must(closeStore()) })
-	registry := fwtrading.NewRegistry()
+	t.Cleanup(h.close)
 	provider := AlpacaProvider()
 	provider.Build = func(ctx fwtrading.BuildContext) (fwtrading.Connector, error) {
 		c := ctx.Connection
 
 		return newAlpacaConnector(c, server.URL, "ws"+strings.TrimPrefix(server.URL, "http")+"/stream")
 	}
-	must(registry.Register(provider))
-	must(st.BindExecutionPolicyProviders(registry.SupportsExecutionPolicy))
-	must(st.Migrate(ctx))
-	n, _, err := node.NewLocalNode(ctx, domain.DefaultRealm, st,
-		engine.NewOpenPitEngineBuildFunc(), func(err error) { t.Errorf("fatal node shutdown: %v", err) })
-	must(err)
-	closeNode := n.Close
-	t.Cleanup(func() { must(closeNode()) })
-	realm, err := st.ForRealm(ctx, domain.DefaultRealm)
-	must(err)
-	signer, err := signing.New(ctx, realm)
-	must(err)
-	service, err := backend.New(n, nil, signer, engine.LockSettlementPrice)
-	must(err)
-	_, err = n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk", Currency: "USD"}, caller, domain.MissingAssetCreate)
-	must(err)
-	fundingID, err := domain.NewExternalID()
-	must(err)
-	funding, err := n.ApplyAdjustment(ctx, node.NewMutationKey(), "desk", fundingID, domain.AdjustmentRequest{
-		Type:  domain.AdjustmentTypeDeposit,
-		Asset: "USD", AverageEntryPrice: "1", RealizedPnl: "0",
-		Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "1000"},
-	}, domain.MissingAccountReject, caller, domain.MissingAssetCreate)
-	must(err)
-	if funding.Accepted == nil {
-		t.Fatalf("funding rejected: %+v", funding)
-	}
-	_, err = n.CreateAsset(ctx, node.NewMutationKey(), domain.Asset{Code: "AAPL"}, caller)
-	must(err)
-	connection, err := realm.CreateTradingConnection(ctx, domain.TradingConnection{
+	h.openVenue(provider)
+	dbPath, st, n, realm, service := h.dbPath, h.st, h.n, h.realm, h.service
+	connection := h.configureDesk(domain.TradingConnection{
 		Provider: domain.TradingProviderAlpaca, Label: "paper", Mode: domain.TradingModePaper, VenueIdentity: "paper-account",
 		Credentials: tradingCredentials, Enabled: true,
+	}, "AAPL", "AAPL", `{"timeInForce":"day"}`, map[string]string{"USD": "1000"})
+	dest := h.dest
+	h.startVenue(nil, func(ctx context.Context, connection domain.ExternalID, feeID, reason string) error {
+		return n.RecordVenueFeeSkipped(ctx, node.NewMutationKey(), connection, feeID, reason, auth.SystemCaller())
 	})
-	must(err)
-	must(realm.UpsertTradingInstrument(ctx, domain.TradingInstrument{
-		Connection: connection.ExternalID, ExternalSymbol: "AAPL", BaseAsset: "AAPL", QuoteAsset: "USD", Enabled: true,
-	}))
-	must(realm.PutTradingAccess(ctx, domain.TradingAccess{Account: "desk", Connection: connection.ExternalID}))
-	dest := domain.TradingDestination{Connection: connection.ExternalID, Route: `{"timeInForce":"day"}`}
-	reportSink := func(ctx context.Context, in domain.ExecutionReportInput) error {
-		_, _, err := service.ApplyExecutionReport(auth.ContextWithCaller(ctx, auth.SystemCaller()), in)
-		return err
-	}
-	start := func() (*fwtrading.Runtime, *websocket.Conn) {
-		t.Helper()
-		runtime, err := fwtrading.NewRuntime(registry, realm, nil, reportSink,
-			func(context.Context, domain.AccountID, domain.ExternalID, domain.AdjustmentRequest) error {
-				t.Error("venue fee arrived before the app restart")
-				return fmt.Errorf("unexpected fee before restart")
-			},
-			func(ctx context.Context, connection domain.ExternalID, feeID, reason string) error {
-				return n.RecordVenueFeeSkipped(ctx, node.NewMutationKey(), connection, feeID, reason, auth.SystemCaller())
-			}, slog.Default())
-		must(err)
-		t.Cleanup(runtime.Stop)
-		must(runtime.Start(auth.ContextWithCaller(ctx, caller)))
-		stream := <-streams // Venue stream connected.
-		return runtime, stream
-	}
 	draft := func(quantity string) domain.Order {
 		return domain.Order{Account: "desk", BaseAsset: "AAPL", QuoteAsset: "USD",
 			Side: domain.OrderSideBuy, AmountKind: domain.OrderAmountKindQuantity, AmountValue: quantity, Price: "2"}
@@ -280,7 +220,7 @@ func TestAlpacaRuntimeEndToEnd(t *testing.T) {
 		}
 	}
 
-	runtime, stream := start()
+	runtime, stream := h.runtime, <-streams
 	must(runtime.PreCheck(ctx, draft("10"), dest))
 	first := submit("10")
 	link, err := runtime.Send(ctx, first.ExternalID, dest)
@@ -370,7 +310,7 @@ func TestAlpacaRuntimeEndToEnd(t *testing.T) {
 	if detail(second).Order.Status != domain.OrderStatusCommitted {
 		t.Fatal("missed fill reached the stopped runtime")
 	}
-	must(n.Close())
+	h.close()
 	var logs bytes.Buffer
 	startApp := func() *app.App {
 		t.Helper()

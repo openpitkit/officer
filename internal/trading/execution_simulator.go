@@ -146,8 +146,8 @@ func (c *testConnector) PreCheck(ctx context.Context, order fwtrading.Order) err
 		return fmt.Errorf("%w: %w", fwtrading.ErrUnsupported,
 			domain.NewValidationError("/amountKind", "enum", name+" requires quantity orders"))
 	}
-	var route map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(order.Route), &route); err != nil || route == nil {
+	route, ok := decodeRoute[json.RawMessage](order.Route)
+	if !ok {
 		return domain.NewValidationError("/destination/route", "type", name+" route must be an empty object")
 	}
 	if len(route) != 0 {

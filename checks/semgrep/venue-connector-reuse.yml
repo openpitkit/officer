@@ -232,3 +232,61 @@ rules:
         - "/internal/apikey/**"
         - "**/*_test.go"
         - "/checks/semgrep/testdata/**"
+
+  - id: shared-stream-ping
+    message: Send venue pings with vendorhttp.PingLoop.
+    severity: ERROR
+    languages: [go]
+    patterns:
+      - pattern-inside: |
+          func $NAME(...) {
+            ...
+          }
+      - metavariable-regex:
+          metavariable: $NAME
+          regex: "(?i).*ping.*"
+      - pattern: time.NewTicker(...)
+    paths:
+      include: ["/internal/**"]
+      exclude: ["/internal/vendorhttp/**", "**/*_test.go"]
+
+  - id: shared-venue-digits
+    message: Use isDecimalID for a decimal venue identifier.
+    severity: ERROR
+    languages: [go]
+    pattern-regex: >-
+      \b(\w+)\s*<\s*'0'\s*\|\|\s*\1\s*>\s*'9'
+    paths:
+      include: ["/internal/trading/**"]
+      exclude: ["/internal/trading/venue_parse.go", "**/*_test.go"]
+
+  - id: shared-venue-runtime
+    message: Use venueRuntime for connector tests backed by a running node.
+    severity: ERROR
+    languages: [go]
+    pattern: fwtrading.NewRuntime(...)
+    paths:
+      include: ["/internal/trading/*_test.go"]
+      exclude: ["/internal/trading/venue_runtime_test.go"]
+
+  - id: shared-venue-route
+    message: Use decodeRoute in route.go for venue route JSON.
+    severity: ERROR
+    languages: [go]
+    patterns:
+      - pattern: json.Unmarshal([]byte($VALUE), &$DEST)
+      - metavariable-regex:
+          metavariable: $DEST
+          regex: "(?i).*route.*"
+    paths:
+      include: ["/internal/trading/**"]
+      exclude: ["/internal/trading/route.go", "**/*_test.go"]
+
+  - id: shared-venue-decimal
+    message: Parse venue values via the bounded domain parser.
+    severity: ERROR
+    languages: [go]
+    pattern: decimal.NewFromString($NUM.String())
+    paths:
+      include: ["/internal/trading/**"]
+      exclude: ["/internal/trading/ib_contract.go", "/internal/trading/ib_lookup.go", "/internal/trading/ib_stream.go", "**/*_test.go"]

@@ -467,3 +467,23 @@ var localRequestErrorLiteral = func() {
 	}
 	_ = privateRequestError{}
 }
+
+func copiedPingLoop() {
+	// ruleid: shared-stream-ping
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+}
+
+func venueCopies(ch byte, raw string) {
+	// ruleid: shared-venue-digits
+	_ = ch < '0' || ch > '9'
+	// ruleid: shared-venue-runtime
+	_, _ = fwtrading.NewRuntime(registry, realm, nil, sink, adjust, skip, logger)
+	var route map[string]string
+	// ruleid: shared-venue-route
+	_ = json.Unmarshal([]byte(raw), &route)
+	// ruleid: shared-venue-decimal
+	_, _ = decimal.NewFromString(number.String())
+	// ok: shared-venue-route
+	_ = json.Unmarshal([]byte(raw), &credentials)
+}

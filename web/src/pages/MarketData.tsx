@@ -57,6 +57,8 @@ import {
   StaleState,
   TableSkeleton,
 } from "@/components/PageStates";
+import { ConnectionSettingFields } from "@/components/ConnectionSettingFields";
+import { ibConnectionFields } from "@/components/connectionSettings";
 import { SecretInput } from "@/components/SecretInput";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -1114,42 +1116,13 @@ function ProviderSettingsFields({
   if (providerType === IB_PROVIDER) {
     return (
       <div className="flex flex-col gap-y-4">
-        <div className="grid gap-3 md:grid-cols-2">
-          <div className="flex flex-col gap-y-2">
-            <Label htmlFor="md-settings-host">{t("settings.host")}</Label>
-            <Input
-              trim={true}
-              id="md-settings-host"
-              value={draft.host ?? ""}
-              onValueChange={(next) => set("host", next)}
-              disabled={busy}
-            />
-          </div>
-          <div className="flex flex-col gap-y-2">
-            <Label htmlFor="md-settings-port">{t("settings.port")}</Label>
-            <NumberStepper
-              id="md-settings-port"
-              integerOnly
-              min="1"
-              max={65535}
-              value={draft.port ?? ""}
-              onChange={(value) => set("port", value)}
-              disabled={busy}
-            />
-          </div>
-          <div className="flex flex-col gap-y-2">
-            <Label htmlFor="md-settings-client-id">
-              {t("settings.clientId")}
-            </Label>
-            <NumberStepper
-              id="md-settings-client-id"
-              integerOnly
-              value={draft.clientId ?? ""}
-              placeholder={t("settings.autoClientId")}
-              onChange={(value) => set("clientId", value)}
-              disabled={busy}
-            />
-          </div>
+        <ConnectionSettingFields
+          id="md-settings"
+          fields={ibConnectionFields}
+          draft={draft}
+          busy={busy}
+          onChange={onChange}
+        >
           <div className="flex flex-col gap-y-2">
             <Label>{t("settings.marketDataType")}</Label>
             <Select
@@ -1176,7 +1149,7 @@ function ProviderSettingsFields({
               </SelectContent>
             </Select>
           </div>
-        </div>
+        </ConnectionSettingFields>
       </div>
     );
   }

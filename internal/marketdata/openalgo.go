@@ -236,7 +236,7 @@ func (c *openAlgoConnector) stream(ctx context.Context, instruments []openalgo.I
 	sessionCtx, cancelSession := context.WithCancel(ctx)
 	defer cancelSession()
 	pingErr := make(chan error, 1)
-	go pingLoop(sessionCtx, c.pingInterval, func(ctx context.Context) error {
+	go vendorhttp.PingLoop(sessionCtx, c.pingInterval, func(ctx context.Context) error {
 		return openalgo.WriteStreamFrame(ctx, conn, struct {
 			Action string `json:"action"`
 		}{"ping"})

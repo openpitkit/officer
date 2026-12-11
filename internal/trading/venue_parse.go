@@ -17,12 +17,16 @@
 
 package trading
 
+func decimalDigit(ch rune) bool {
+	return ch >= '0' && ch <= '9'
+}
+
 func isDecimalID(id string) bool {
 	if id == "" {
 		return false
 	}
 	for _, char := range id {
-		if char < '0' || char > '9' {
+		if !decimalDigit(char) {
 			return false
 		}
 	}

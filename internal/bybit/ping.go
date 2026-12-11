@@ -20,6 +20,8 @@ package bybit
 import (
 	"context"
 	"time"
+
+	"go.openpit.dev/officer/internal/vendorhttp"
 )
 
 // PingLoop writes a ping each interval until cancellation or a write error.
@@ -31,24 +33,7 @@ func PingLoop(
 	interval time.Duration,
 	errs chan<- error,
 ) {
-	if interval <= 0 {
-		return
-	}
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if err := write(ctx, []byte(`{"op":"ping"}`)); err != nil {
-				select {
-				case errs <- err:
-				default:
-				}
-				return
-			}
-		}
-	}
+	vendorhttp.PingLoop(ctx, interval, func(ctx context.Context) error {
+		return write(ctx, []byte(`{"op":"ping"}`))
+	}, errs)
 }

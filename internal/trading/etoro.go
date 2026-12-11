@@ -96,20 +96,14 @@ func newEtoroConnector(connection domain.TradingConnection, restURL string) (*et
 }
 
 func parseEtoroRoute(raw string) (string, error) {
-	var route map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(raw), &route); err != nil || route == nil {
-		return "", fmt.Errorf("%w: invalid eToro route JSON", fwtrading.ErrRejected)
+	tif, present, err := decodeTimeInForce(raw, "eToro")
+	if err != nil {
+		return "", err
 	}
-	for field := range route {
-		if field != "timeInForce" {
-			return "", fmt.Errorf("%w: unknown eToro route field", fwtrading.ErrRejected)
-		}
-	}
-	if len(route) == 0 {
+	if !present {
 		return "mkt", nil
 	}
-	var tif string
-	if err := json.Unmarshal(route["timeInForce"], &tif); err != nil || tif != "ioc" {
+	if tif != "ioc" {
 		return "", fmt.Errorf("%w: unsupported eToro timeInForce", fwtrading.ErrRejected)
 	}
 	return "limitIOC", nil
@@ -171,13 +165,8 @@ func validateEtoroOrder(order fwtrading.Order) (etoroOrderInput, error) {
 }
 
 func etoroInstrumentID(external string) (json.Number, error) {
-	if external == "" || external[0] < '1' || external[0] > '9' {
+	if !isDecimalID(external) || external[0] == '0' {
 		return "", fmt.Errorf("%w: eToro symbol must be a positive integer instrument id", fwtrading.ErrRejected)
-	}
-	for _, digit := range external {
-		if digit < '0' || digit > '9' {
-			return "", fmt.Errorf("%w: eToro symbol must be a positive integer instrument id", fwtrading.ErrRejected)
-		}
 	}
 	return json.Number(external), nil
 }

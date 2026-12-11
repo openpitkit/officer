@@ -55,6 +55,11 @@ import { useTrading } from "@/api/useTrading";
 import { Autocomplete } from "@/components/Autocomplete";
 import { ClearableInput } from "@/components/ClearableInput";
 import { CodeSuggestionFailure } from "@/components/CodeSuggestionFailure";
+import { ConnectionSettingFields } from "@/components/ConnectionSettingFields";
+import {
+  ibConnectionFields,
+  type TradingSettingField,
+} from "@/components/connectionSettings";
 import { SecretInput } from "@/components/SecretInput";
 import { SecretTextarea } from "@/components/SecretTextarea";
 import { ChoiceCards } from "@/components/ChoiceCards";
@@ -790,29 +795,8 @@ const IB_GATEWAY_PORTS: Record<TradingMode, string> = {
   live: "4001",
 };
 
-type TradingSettingField = {
-  key: string;
-  labelKey: string;
-  kind: "text" | "port" | "optionalInt64";
-  placeholderKey?: string;
-  hint?: { create?: string; settings: string };
-  fixed?: boolean;
-};
-
 const TRADING_PROVIDER_SETTING_FIELDS = new Map<string, TradingSettingField[]>([
-  [
-    "ib",
-    [
-      { key: "host", labelKey: "marketData:settings.host", kind: "text" },
-      { key: "port", labelKey: "marketData:settings.port", kind: "port" },
-      {
-        key: "clientId",
-        labelKey: "marketData:settings.clientId",
-        kind: "optionalInt64",
-        placeholderKey: "marketData:settings.autoClientId",
-      },
-    ],
-  ],
+  ["ib", ibConnectionFields],
   [
     "openalgo",
     [
@@ -909,69 +893,6 @@ function putSettingIfFilled(
 ) {
   if (field.kind === "text") putIfFilled(credentials, field.key, value);
   else putNumberIfFilled(credentials, field.key, value);
-}
-
-function ConnectionSettingFields({
-  id,
-  fields,
-  draft,
-  busy,
-  onChange,
-  existing = false,
-}: {
-  id: string;
-  fields: TradingSettingField[];
-  draft: Record<string, string>;
-  busy: boolean;
-  onChange: (patch: Record<string, string>) => void;
-  existing?: boolean;
-}) {
-  const { t } = useTranslation("trading");
-  return (
-    <div className="grid gap-3 md:grid-cols-2">
-      {fields.map((field) => {
-        const fieldId = `${id}-${field.key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`;
-        const hint = field.hint?.[existing ? "settings" : "create"];
-        return (
-          <div key={field.key} className="flex flex-col gap-y-2">
-            <Label htmlFor={fieldId}>{t(field.labelKey)}</Label>
-            {field.kind === "text" ? (
-              <Input
-                trim={true}
-                id={fieldId}
-                value={draft[field.key]}
-                placeholder={
-                  field.placeholderKey ? t(field.placeholderKey) : undefined
-                }
-                readOnly={existing && field.fixed}
-                aria-describedby={hint ? `${fieldId}-hint` : undefined}
-                onValueChange={(next) => onChange({ [field.key]: next })}
-                disabled={busy}
-              />
-            ) : (
-              <NumberStepper
-                id={fieldId}
-                integerOnly
-                min={field.kind === "port" ? "1" : undefined}
-                max={field.kind === "port" ? 65535 : undefined}
-                value={draft[field.key]}
-                placeholder={
-                  field.placeholderKey ? t(field.placeholderKey) : undefined
-                }
-                onChange={(value) => onChange({ [field.key]: value })}
-                disabled={busy}
-              />
-            )}
-            {hint && (
-              <p id={`${fieldId}-hint`} className="text-xs text-muted">
-                {t(hint)}
-              </p>
-            )}
-          </div>
-        );
-      })}
-    </div>
-  );
 }
 
 /** Card links of a connection: the venue docs for its trading mode. */

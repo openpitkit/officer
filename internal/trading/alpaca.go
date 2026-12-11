@@ -41,7 +41,7 @@ const (
 	alpacaPaperStreamURL   = "wss://paper-api.alpaca.markets/stream"
 	alpacaLiveStreamURL    = "wss://api.alpaca.markets/stream"
 	alpacaFillPageSize     = 100
-	alpacaDecimalMaxLength = 40
+	alpacaDecimalMaxLength = plainDecimalMaxLength
 )
 
 type alpacaConnector struct {
@@ -112,7 +112,7 @@ func positiveDecimal(raw, field string) (decimal.Decimal, error) {
 		return decimal.Decimal{}, fmt.Errorf("%w: %s decimal exceeds %d characters",
 			fwtrading.ErrRejected, field, alpacaDecimalMaxLength)
 	}
-	value, err := domain.ParseOpenQuantity(raw)
+	value, err := parseVenueQuantity(raw)
 	if err != nil || !value.IsPositive() {
 		return decimal.Decimal{}, fmt.Errorf("%w: %s must be a positive plain decimal", fwtrading.ErrRejected, field)
 	}
@@ -137,7 +137,7 @@ func parseAlpacaDecimal(raw, field string, positive bool) (decimal.Decimal, erro
 	if len(raw) > alpacaDecimalMaxLength {
 		return decimal.Decimal{}, fmt.Errorf("alpaca: invalid venue %s: decimal exceeds %d characters: %w", field, alpacaDecimalMaxLength, domain.ErrUpstream)
 	}
-	value, err := domain.ParseOpenQuantity(raw)
+	value, err := parseVenueQuantity(raw)
 	if err != nil {
 		return decimal.Decimal{}, fmt.Errorf("alpaca: invalid venue %s: expected a non-negative plain decimal: %w", field, domain.ErrUpstream)
 	}

@@ -23,45 +23,25 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/coder/websocket"
-	"go.openpit.dev/officer/engine"
-	"go.openpit.dev/officer/framework/auth"
-	"go.openpit.dev/officer/framework/backend"
 	"go.openpit.dev/officer/framework/domain"
-	"go.openpit.dev/officer/framework/marketdata"
-	"go.openpit.dev/officer/framework/node"
-	"go.openpit.dev/officer/framework/store"
 	fwtrading "go.openpit.dev/officer/framework/trading"
 	"go.openpit.dev/officer/internal/polltest"
-	"go.openpit.dev/officer/internal/store/sqlite"
-	"go.openpit.dev/officer/signing"
 )
 
 type etoroRuntimeTest struct {
-	t        *testing.T
-	ctx      context.Context
-	caller   domain.Caller
-	dbPath   string
-	st       store.Store
-	realm    store.RealmStore
-	n        node.Node
-	service  *backend.Service
-	runtime  *fwtrading.Runtime
-	registry *fwtrading.Registry
-	server   *httptest.Server
-	streams  chan *websocket.Conn
-	stream   *websocket.Conn
-	c        *etoroConnector
-	dest     domain.TradingDestination
+	*venueRuntime
+	server  *httptest.Server
+	streams chan *websocket.Conn
+	stream  *websocket.Conn
+	c       *etoroConnector
 
 	mu           sync.Mutex
 	posts        []etoroTestRequest
@@ -77,64 +57,28 @@ type etoroRuntimeTest struct {
 	reports      []domain.ExecutionReportInput
 }
 
-func (h *etoroRuntimeTest) must(err error) {
-	h.t.Helper()
-	if err != nil {
-		h.t.Fatal(err)
-	}
-}
-
 func newEtoroRuntimeTest(t *testing.T) *etoroRuntimeTest {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	h := &etoroRuntimeTest{
-		t: t, ctx: ctx, caller: domain.Caller{Principal: domain.PrincipalOperator, Source: domain.SourceAPI},
-		dbPath:  t.TempDir() + "/officer.db?_pragma=journal_mode(MEMORY)&_pragma=synchronous(OFF)",
-		streams: make(chan *websocket.Conn, 4), status: 1, lookupReady: true,
+		venueRuntime: newVenueRuntime(t, ctx),
+		streams:      make(chan *websocket.Conn, 4), status: 1, lookupReady: true,
 	}
 	h.server = httptest.NewServer(http.HandlerFunc(h.serve))
 	t.Cleanup(h.server.Close)
 	t.Cleanup(h.close)
 	h.open()
-	_, err := h.n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk", Currency: "USD"}, h.caller, domain.MissingAssetCreate)
-	h.must(err)
-	_, err = h.n.CreateAsset(ctx, node.NewMutationKey(), domain.Asset{Code: "AAPL"}, h.caller)
-	h.must(err)
-	for asset, amount := range map[string]string{"USD": "1000", "EUR": "100", "AAPL": "10"} {
-		id, err := domain.NewExternalID()
-		h.must(err)
-		funding, err := h.n.ApplyAdjustment(ctx, node.NewMutationKey(), "desk", id, domain.AdjustmentRequest{
-			Type: domain.AdjustmentTypeDeposit, Asset: asset, AverageEntryPrice: "1", RealizedPnl: "0",
-			Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: amount},
-		}, domain.MissingAccountReject, h.caller, domain.MissingAssetCreate)
-		h.must(err)
-		if funding.Accepted == nil {
-			t.Fatalf("funding rejected: %+v", funding)
-		}
-	}
-	connection, err := h.realm.CreateTradingConnection(ctx, domain.TradingConnection{
+	h.configureDesk(domain.TradingConnection{
 		Provider: "etoro", Label: "demo", Mode: domain.TradingModePaper, VenueIdentity: "demo-account",
 		Credentials: etoroTestCredentials, Enabled: true,
-	})
-	h.must(err)
-	h.must(h.realm.UpsertTradingInstrument(ctx, domain.TradingInstrument{
-		Connection: connection.ExternalID, ExternalSymbol: "1001", BaseAsset: "AAPL", QuoteAsset: "USD", Enabled: true,
-	}))
-	h.must(h.realm.PutTradingAccess(ctx, domain.TradingAccess{Account: "desk", Connection: connection.ExternalID}))
-	h.dest = domain.TradingDestination{Connection: connection.ExternalID, Route: "{}"}
+	}, "AAPL", "1001", "{}", map[string]string{"USD": "1000", "EUR": "100", "AAPL": "10"})
 	h.start()
 	return h
 }
 
 func (h *etoroRuntimeTest) open() {
-	var err error
-	h.st, err = sqlite.New(h.dbPath, domain.DefaultRealm)
-	h.must(err)
-	h.registry = fwtrading.NewRegistry()
-	// C4 intentionally registers only in this test's registry; C5 owns the
-	// production provider and domain constant.
-	h.must(h.registry.Register(fwtrading.Provider{
+	h.openVenue(fwtrading.Provider{
 		ExecutionPolicy: false,
 		Type:            "etoro", Title: "eToro", Build: func(ctx fwtrading.BuildContext) (fwtrading.Connector, error) {
 			connection := ctx.Connection
@@ -147,69 +91,17 @@ func (h *etoroRuntimeTest) open() {
 			h.c = c
 			return c, nil
 		},
-	}))
-	h.must(h.st.BindExecutionPolicyProviders(h.registry.SupportsExecutionPolicy))
-	h.must(h.st.Migrate(h.ctx))
-	h.n, _, err = node.NewLocalNode(h.ctx, domain.DefaultRealm, h.st,
-		engine.NewOpenPitEngineBuildFunc(), func(err error) { h.t.Errorf("fatal node shutdown: %v", err) })
-	h.must(err)
-	h.realm, err = h.st.ForRealm(h.ctx, domain.DefaultRealm)
-	h.must(err)
+	})
 }
 
 func (h *etoroRuntimeTest) start() {
-	signer, err := signing.New(h.ctx, h.realm)
-	h.must(err)
-	service, err := backend.New(h.n, nil, signer, engine.LockSettlementPrice)
-	h.must(err)
-	h.service = service
-	h.runtime, err = fwtrading.NewRuntime(h.registry, h.realm, nil,
-		func(ctx context.Context, in domain.ExecutionReportInput) error {
-			h.mu.Lock()
-			h.reports = append(h.reports, in)
-			h.mu.Unlock()
-			_, _, err := service.ApplyExecutionReport(auth.ContextWithCaller(ctx, auth.SystemCaller()), in)
-			return err
-		},
-		func(context.Context, domain.AccountID, domain.ExternalID, domain.AdjustmentRequest) error {
-			h.t.Error("eToro emitted a separate fee adjustment")
-			return errors.New("unexpected fee adjustment")
-		}, func(context.Context, domain.ExternalID, string, string) error {
-			h.t.Error("eToro emitted an unlinked fee")
-			return errors.New("unexpected fee")
-		}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	h.must(err)
-	h.must(h.runtime.Start(auth.ContextWithCaller(h.ctx, h.caller)))
-	h.stream = <-h.streams // eToro runtime stream connected.
-	base, found, err := h.realm.GetAsset(h.ctx, "AAPL")
-	h.must(err)
-	if !found {
-		h.t.Fatal("AAPL asset missing")
-	}
-	quote, found, err := h.realm.GetAsset(h.ctx, "USD")
-	h.must(err)
-	if !found {
-		h.t.Fatal("USD asset missing")
-	}
-	h.must(h.n.CurrentMarketDataSink().Push(marketdata.QuoteUpdate{
-		Base: base.EngineAssetID, Quote: quote.EngineAssetID,
-		AsOf: time.Now(), Mark: "2", Bid: "2", Ask: "2",
-	}))
-}
-
-func (h *etoroRuntimeTest) close() {
-	if h.runtime != nil {
-		h.runtime.Stop()
-		h.runtime = nil
-	}
-	if h.n != nil {
-		h.must(h.n.Close())
-		h.n = nil
-	}
-	if h.st != nil {
-		h.must(h.st.Close())
-		h.st = nil
-	}
+	h.startVenue(func(in domain.ExecutionReportInput) {
+		h.mu.Lock()
+		h.reports = append(h.reports, in)
+		h.mu.Unlock()
+	}, h.unexpectedFee)
+	h.stream = <-h.streams
+	h.mark("AAPL", "2")
 }
 
 func (h *etoroRuntimeTest) restart() {

@@ -20,6 +20,8 @@ package okx
 import (
 	"context"
 	"time"
+
+	"go.openpit.dev/officer/internal/vendorhttp"
 )
 
 // StreamWriter is the write surface PingLoop needs on an OKX stream.
@@ -36,24 +38,7 @@ func PingLoop(
 	interval time.Duration,
 	errs chan<- error,
 ) {
-	if interval <= 0 {
-		return
-	}
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if err := conn.Write(ctx, []byte("ping")); err != nil {
-				select {
-				case errs <- err:
-				default:
-				}
-				return
-			}
-		}
-	}
+	vendorhttp.PingLoop(ctx, interval, func(ctx context.Context) error {
+		return conn.Write(ctx, []byte("ping"))
+	}, errs)
 }
