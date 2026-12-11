@@ -147,7 +147,8 @@
     "heading": "Contas",
     "clearFilter": "(limpar filtro)",
     "pnlHalt": {
-      "missingFx": "Cálculo de P&L interrompido: uma cotação FX obrigatória não está disponível.",
+      "missingFx": "Cálculo de P&L interrompido: faltava a cotação para a moeda da conta exigida por um negócio ou comissão.",
+      "missingFxNow": "Cálculo de P&L interrompido: faltava a cotação para a moeda da conta exigida por um negócio ou comissão. Adicione o par a uma fonte em Dados de mercado, reinicie os fluxos de dados, aguarde a cotação e depois reponha o P&L realizado. Se uma posição perdeu o preço médio de entrada, defina-o com um ajuste. Se esta interrupção bloqueou a conta, desbloqueie-a por último.",
       "missingAccountCurrency": "Cálculo de P&L interrompido: a moeda da conta não está disponível.",
       "missingInitialPnl": "Cálculo de P&L interrompido: um valor inicial de P&L de referência não está disponível.",
       "missingCostBasis": "Cálculo de P&L interrompido: o custo de aquisição da posição não está disponível.",
@@ -335,6 +336,7 @@
     "unblockGroupBlocked": "O bloqueio vem do grupo {{group}}. Desbloqueie o grupo para remover esse bloqueio.",
     "reason": "Motivo",
     "noReason": "Nenhum motivo registrado.",
+    "missingQuotes": "Ativos em carteira sem cotação agora: {{pairs}}.",
     "audit": "Auditoria",
     "auditLoading": "Carregando registros de auditoria…",
     "noAudit": "Nenhum registro de auditoria encontrado.",

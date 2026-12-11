@@ -147,7 +147,8 @@
     "heading": "Accounts",
     "clearFilter": "(clear filter)",
     "pnlHalt": {
-      "missingFx": "P&L calculation stopped: a required FX quote is unavailable.",
+      "missingFx": "P&L calculation stopped: a trade or a commission needed a quote to the account currency that was missing.",
+      "missingFxNow": "P&L calculation stopped: a trade or a commission needed a quote to the account currency that was missing. Add the pair to a source under Market data, restart the feeds, wait for its quote, then reset the realized P&L. If a position lost its average entry price, set it with an adjustment. If this stop blocked the account, unblock it last.",
       "missingAccountCurrency": "P&L calculation stopped: the account currency is unavailable.",
       "missingInitialPnl": "P&L calculation stopped: an authoritative initial P&L value is unavailable.",
       "missingCostBasis": "P&L calculation stopped: the position cost basis is unavailable.",
@@ -335,6 +336,7 @@
     "unblockGroupBlocked": "The block comes from group {{group}}. Unblock the group to remove this block.",
     "reason": "Reason",
     "noReason": "No reason recorded.",
+    "missingQuotes": "Held assets without a quote now: {{pairs}}.",
     "audit": "Audit",
     "auditLoading": "Loading audit records…",
     "noAudit": "No audit records found.",

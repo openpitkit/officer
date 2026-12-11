@@ -2163,8 +2163,17 @@ function BalanceEditRow({
   const canShowHistory = can("adjustments.list.get");
   const { showsAccounts } = accountScope();
   const b = balance;
-  const haltText = pnlHaltText(t, b.realizedPnlHaltReason);
-  const unrealizedHaltText = pnlHaltText(t, b.unrealizedPnlHaltReason);
+  const haltText =
+    b.realizedPnlHaltReason === "missing_fx"
+      ? t("balances.pnlHalt.missingFxNow")
+      : pnlHaltText(t, b.realizedPnlHaltReason);
+  const unrealizedHaltText =
+    b.unrealizedPnlHaltReason === "missing_fx"
+      ? t("balances.pnlHalt.missingQuote", {
+          asset: b.asset,
+          currency: b.accountCurrency,
+        })
+      : pnlHaltText(t, b.unrealizedPnlHaltReason);
   const openOrders = () =>
     navigate(`/orders?account=${encodeURIComponent(b.account)}`);
   const activeOrders = activeOrdersPath(b.account);

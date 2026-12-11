@@ -139,7 +139,11 @@
     "atLeastOneFootnote": "At least one value is required.",
     "pnlBoundsFootnote": "Currency and at least one P&L bound are required.",
     "modeFootnote": "A mode is required.",
-    "fxFailSafeNote": "FX fail-safe: an FX quote is required only for an asset outside the account currency, and only on accounts under P&L control.",
+    "fxFailSafeNote": "FX fail-safe: on an account under P&L control, settling a trade or a commission in an asset other than the account currency needs a quote of that asset to the account currency. If it is missing, the P&L calculation stops and the account can be blocked. Add the quotes under Market data before setting a bound.",
+    "heldWithoutQuoteRealized": "Held assets without a quote now: {{pairs}}. Settling a trade or a commission in one of them can stop the P&L calculation of the account, and this bound then blocks it. First add the pairs to a source under Market data and restart the feeds.",
+    "heldWithoutQuoteOpen": "Held assets without a quote now: {{pairs}}. While the quote is missing, this bound can block an account with an open position in one of them. First add the pairs to a source under Market data and restart the feeds.",
+    "heldQuotesPartlyChecked": "Only the first {{checked}} of {{total}} balances were checked.",
+    "heldQuotesNotChecked": "Held assets were not checked for quotes: {{error}}",
     "positionFailSafeNote": "Price fail-safe: an account under P&L control is blocked when a required input is missing, for example the current price of a held asset or an FX quote needed to value the open position in the account currency. FX is required only when needed, not for assets already in the account currency and not for accounts outside P&L control.",
     "save": "Save"
   },

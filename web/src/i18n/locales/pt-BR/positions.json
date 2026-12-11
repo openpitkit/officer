@@ -71,7 +71,9 @@
     },
     "noAccountCurrencyHint": "A conta não define uma moeda, portanto este valor não tem unidade.",
     "pnlHalt": {
-      "missingFx": "Cálculo de P&L interrompido: uma cotação FX obrigatória não está disponível.",
+      "missingFx": "Cálculo de P&L interrompido: faltava a cotação para a moeda da conta exigida por um negócio ou comissão.",
+      "missingFxNow": "Cálculo de P&L interrompido: faltava a cotação para a moeda da conta exigida por um negócio ou comissão. Adicione o par a uma fonte em Dados de mercado, reinicie os fluxos de dados, aguarde a cotação e depois defina o P&L realizado da posição e, se estiver vazio, o preço médio de entrada.",
+      "missingQuote": "Não há cotação de {{asset}} em {{currency}}, portanto o P&L não realizado não é calculado. Adicione o par {{asset}}/{{currency}} a uma fonte em Dados de mercado e reinicie os fluxos de dados.",
       "missingAccountCurrency": "Cálculo de P&L interrompido: a moeda da conta não está disponível.",
       "missingInitialPnl": "Cálculo de P&L interrompido: um valor inicial de P&L de referência não está disponível.",
       "missingCostBasis": "Cálculo de P&L interrompido: o custo de aquisição da posição não está disponível.",

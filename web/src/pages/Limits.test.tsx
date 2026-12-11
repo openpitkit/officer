@@ -100,7 +100,11 @@ vi.mock("@/api/useCredentialStorage", () => ({
 }));
 vi.mock("@/api/useMarketData", () => ({
   useMarketData: () => ({
-    load: { state: "ready", data: { restartRequired: false }, error: null },
+    load: {
+      state: "ready",
+      data: { restartRequired: false, instances: [] },
+      error: null,
+    },
     reload: () => {},
   }),
 }));
@@ -218,6 +222,7 @@ const useSpotFundsModeMock = vi.mocked(useSpotFundsLimitMode);
 const fetchAccountsMock = vi.fn();
 const fetchAssetsMock = vi.fn();
 const fetchGroupsMock = vi.fn();
+const fetchBalancesPageMock = vi.fn();
 const addLimitMock = vi.fn();
 const putLimitMock = vi.fn();
 const deleteLimitMock = vi.fn();
@@ -291,6 +296,7 @@ function renderLimits(
       api: {
         fetchAccounts: fetchAccountsMock,
         fetchAssets: fetchAssetsMock,
+        fetchBalancesPage: fetchBalancesPageMock,
         addLimit: addLimitMock,
         putLimit: options.putLimit ?? putLimitMock,
         deleteLimit: deleteLimitMock,
@@ -316,6 +322,7 @@ it("keeps an unlisted policy account local", async () => {
 function renderLimitDialog(
   editing: Limit | null,
   api: Partial<Pick<OfficerApi, "addLimit" | "putLimit">> = {},
+  auth: RenderWithApiOptions["auth"] = {},
 ) {
   const onOpenChange = vi.fn();
   const onSaved = vi.fn();
@@ -334,9 +341,11 @@ function renderLimitDialog(
       />
     </I18nextProvider>,
     {
+      auth,
       api: {
         fetchAccounts: fetchAccountsMock,
         fetchAssets: fetchAssetsMock,
+        fetchBalancesPage: fetchBalancesPageMock,
         addLimit: addLimitMock,
         putLimit: putLimitMock,
         ...api,
@@ -381,6 +390,7 @@ beforeEach(async () => {
   fetchAccountsMock.mockResolvedValue([]);
   fetchAssetsMock.mockResolvedValue([]);
   fetchGroupsMock.mockResolvedValue([]);
+  fetchBalancesPageMock.mockResolvedValue({ items: [], total: 0 });
   addLimitMock.mockResolvedValue(undefined);
   putLimitMock.mockResolvedValue(undefined);
   deleteLimitMock.mockResolvedValue(undefined);
@@ -1591,6 +1601,138 @@ describe("LimitDialog framework controls", () => {
       );
     },
   );
+
+  it("names the held assets without a quote on the account a P&L bound covers", async () => {
+    const user = userEvent.setup();
+    fetchAccountsMock.mockResolvedValue([
+      { code: "acc-usd", effectiveCurrency: "USD" },
+    ]);
+    fetchBalancesPageMock.mockResolvedValue({
+      items: [
+        {
+          asset: "BNB",
+          available: "1",
+          held: "0",
+          accountCurrency: "USD",
+          unrealizedPnl: "",
+          unrealizedPnlHaltReason: "",
+        },
+      ],
+      total: 1,
+    });
+    renderLimits();
+    await user.click(screen.getAllByRole("button", { name: "Add policy" })[0]);
+    const dialog = screen.getByRole("dialog");
+    await chooseInDialog(
+      user,
+      dialog,
+      0,
+      "Realized profit and loss kill switch",
+    );
+    await user.click(within(dialog).getAllByRole("combobox")[0]);
+    await user.click(within(dialog).getByRole("option", { name: "Account" }));
+    expect(fetchBalancesPageMock).not.toHaveBeenCalled();
+
+    await user.type(within(dialog).getByLabelText("Account"), "acc");
+    await user.click(await screen.findByRole("option", { name: "acc-usd" }));
+
+    expect(
+      await within(dialog).findByText(
+        "Held assets without a quote now: BNB/USD. Settling a trade or a " +
+          "commission in one of them can stop the P&L calculation of the " +
+          "account, and this bound then blocks it. First add the pairs to a " +
+          "source under Market data and restart the feeds.",
+      ),
+    ).toBeVisible();
+    expect(fetchBalancesPageMock).toHaveBeenCalledWith(
+      { account: "acc-usd", groupCode: undefined, limit: 1000 },
+      expect.any(AbortSignal),
+    );
+  });
+
+  const unquoted = (asset: string) => ({
+    items: [
+      {
+        asset,
+        available: "1",
+        held: "0",
+        accountCurrency: "USD",
+        unrealizedPnl: "",
+        unrealizedPnlHaltReason: "",
+      },
+    ],
+    total: 1,
+  });
+  const bound = (fields: Partial<Limit>): Limit => ({
+    policy: "spot_funds_unrealized_pnl_bounds_kill_switch",
+    mode: "reject",
+    scope: "account",
+    account: "acc-usd",
+    accountGroup: "",
+    asset: "",
+    values: { currency: "USD", lower_bound: "-100" },
+    ...fields,
+  });
+
+  it("checks held assets when the account lookup fails", async () => {
+    fetchAccountsMock.mockRejectedValue(new Error("no rights"));
+    fetchBalancesPageMock.mockResolvedValue(unquoted("BNB"));
+    renderLimitDialog(bound({}));
+
+    expect(
+      await screen.findByText(
+        /BNB\/USD\. While the quote is missing, this bound can block an account with an open position in one of them\./,
+      ),
+    ).toBeVisible();
+  });
+
+  it.each(["balances.list.get", "market-data.list.get"])(
+    "does not check held assets without the right to %s",
+    async (denied) => {
+      renderLimitDialog(
+        bound({}),
+        {},
+        { can: (routeId: string) => routeId !== denied },
+      );
+
+      expect(screen.getByText(/^Price fail-safe:/)).toBeVisible();
+      expect(fetchBalancesPageMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it("drops the held assets of the previous group at once", async () => {
+    const user = userEvent.setup();
+    fetchGroupsMock.mockResolvedValue([{ code: "desk-a" }, { code: "desk-b" }]);
+    fetchBalancesPageMock.mockResolvedValueOnce(unquoted("BNB"));
+    const second = deferred<ReturnType<typeof unquoted>>();
+    fetchBalancesPageMock.mockReturnValueOnce(second.promise);
+    renderLimits("/policies", { includeGroupsApi: true });
+    const dialog = await openAddDialog(user);
+    await chooseInDialog(
+      user,
+      dialog,
+      0,
+      "Realized profit and loss kill switch",
+    );
+    await chooseInDialog(user, dialog, 1, "Account group");
+    const form = within(dialog);
+    await user.type(form.getByLabelText("Currency"), "USD");
+    const group = form.getByLabelText("Account group");
+    await user.type(group, "desk-a");
+    expect(await form.findByText(/BNB\/USD/)).toBeVisible();
+
+    await user.type(group, "{Backspace}b");
+    expect(form.queryByText(/BNB\/USD/)).toBeNull();
+    await waitFor(() =>
+      expect(fetchBalancesPageMock).toHaveBeenLastCalledWith(
+        { account: undefined, groupCode: "desk-b", limit: 1000 },
+        expect.any(AbortSignal),
+      ),
+    );
+    expect(form.queryByText(/BNB\/USD/)).toBeNull();
+    await act(async () => second.resolve(unquoted("SOL")));
+    expect(form.getByText(/SOL\/USD/)).toBeVisible();
+  });
 
   it("closes after a PnL add when the account lookup finishes during the write", async () => {
     const user = userEvent.setup();

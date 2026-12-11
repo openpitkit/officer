@@ -18,10 +18,23 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import i18n from "@/i18n";
-import { codeLabel } from "@/i18n/codeLabel";
+import { codeLabel, currentPnlHaltText } from "@/i18n/codeLabel";
 import { LOCALE_CODES } from "@/i18n/locales";
 import { ALL_ORDER_STATUSES } from "@/lib/orderStatus";
 import { auditActionMeta } from "@/pages/dashboardActivity";
+
+describe("currentPnlHaltText", () => {
+  it("advises a reset only where one is possible", () => {
+    const text = (status: "active" | "archived") =>
+      currentPnlHaltText(i18n.t, { status, pnlHaltReason: "missing_fx" });
+
+    expect(text("active")).toContain("then reset the realized P&L");
+    expect(text("archived")).toBe(
+      "P&L calculation stopped: a trade or a commission needed a quote to " +
+        "the account currency that was missing.",
+    );
+  });
+});
 
 describe("codeLabel", () => {
   afterEach(async () => {

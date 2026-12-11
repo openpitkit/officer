@@ -8842,7 +8842,20 @@ components:
         pnlHaltReason:
           type: string
           enum: ["", missing_fx, missing_account_currency, missing_initial_pnl, missing_cost_basis, arithmetic_overflow]
-          description: Engine-reported reason account P&L calculation is halted; empty when the P&L value is current.
+          description: >-
+            Engine-reported reason account P&L calculation is halted; empty
+            when the P&L value is current. missing_fx: a trade or a commission
+            needed a quote to the account currency that was missing. A Spot
+            Funds bound on realized or total P&L then blocks the account. The
+            engine does not name the pair. GET /balances shows missing_fx in
+            unrealizedPnlHaltReason of a position whose asset still has no quote
+            to accountCurrency; a balance with neither averageEntryPrice nor
+            realizedPnlHaltReason reports nothing there, so look its asset up in
+            GET /market-data. To resume, add the pair to a market-data source,
+            apply it with POST /market-data/restart, wait for its quote and
+            reset the realized P&L. Give a position that lost its
+            averageEntryPrice a new one with an adjustment. Unblock the account
+            only if this stop blocked it.
         group:
           type: string
           description: Group code, or empty string when not in a group.

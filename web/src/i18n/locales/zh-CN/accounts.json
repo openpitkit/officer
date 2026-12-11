@@ -147,7 +147,8 @@
     "heading": "账户",
     "clearFilter": "（清除筛选）",
     "pnlHalt": {
-      "missingFx": "P&L 计算已停止：缺少所需的 FX 报价。",
+      "missingFx": "P&L 计算已停止：某笔成交或佣金需要兑账户货币的报价，但当时缺少该报价。",
+      "missingFxNow": "P&L 计算已停止：某笔成交或佣金需要兑账户货币的报价，但当时缺少该报价。请在“行情数据”中将该交易对添加到来源，重启数据源，等待报价到达，然后重置已实现 P&L。如果某个持仓失去了平均建仓价，请通过调整设置该价格。如果账户因此次停止而被封锁，请最后解封。",
       "missingAccountCurrency": "P&L 计算已停止：账户货币不可用。",
       "missingInitialPnl": "P&L 计算已停止：缺少权威初始 P&L 值。",
       "missingCostBasis": "P&L 计算已停止：缺少持仓成本基础。",
@@ -335,6 +336,7 @@
     "unblockGroupBlocked": "封锁来自分组 {{group}}。请解封该分组以解除此封锁。",
     "reason": "原因",
     "noReason": "未记录原因。",
+    "missingQuotes": "目前没有报价的持有资产：{{pairs}}。",
     "audit": "审计",
     "auditLoading": "正在加载审计记录…",
     "noAudit": "未找到审计记录。",

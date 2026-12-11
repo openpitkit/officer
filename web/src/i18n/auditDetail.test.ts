@@ -60,7 +60,7 @@ describe("auditDetailText", () => {
       expect(halted).not.toContain("{{");
       expect(halted.length).toBeGreaterThan(plain.length);
       if (language === "en")
-        expect(halted).toContain("halt reason before reset:");
+        expect(halted).toMatch(/halt reason before reset:.*was missing\.$/);
     }
   });
   afterEach(async () => {

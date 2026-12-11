@@ -71,7 +71,9 @@
     },
     "noAccountCurrencyHint": "该账户未设置货币，因此此数值没有计价单位。",
     "pnlHalt": {
-      "missingFx": "P&L 计算已停止：缺少所需的 FX 报价。",
+      "missingFx": "P&L 计算已停止：某笔成交或佣金需要兑账户货币的报价，但当时缺少该报价。",
+      "missingFxNow": "P&L 计算已停止：某笔成交或佣金需要兑账户货币的报价，但当时缺少该报价。请在“行情数据”中将该交易对添加到来源，重启数据源，等待报价到达，然后设置该持仓的已实现 P&L；如果平均建仓价为空，也请设置。",
+      "missingQuote": "缺少 {{asset}} 兑 {{currency}} 的报价，因此不计算未实现 P&L。请在“行情数据”中将 {{asset}}/{{currency}} 添加到来源，并重启数据源。",
       "missingAccountCurrency": "P&L 计算已停止：账户货币不可用。",
       "missingInitialPnl": "P&L 计算已停止：缺少权威初始 P&L 值。",
       "missingCostBasis": "P&L 计算已停止：缺少持仓成本基础。",

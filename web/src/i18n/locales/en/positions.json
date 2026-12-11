@@ -71,7 +71,9 @@
     },
     "noAccountCurrencyHint": "The account sets no currency, so this value has no unit.",
     "pnlHalt": {
-      "missingFx": "P&L calculation stopped: a required FX quote is unavailable.",
+      "missingFx": "P&L calculation stopped: a trade or a commission needed a quote to the account currency that was missing.",
+      "missingFxNow": "P&L calculation stopped: a trade or a commission needed a quote to the account currency that was missing. Add the pair to a source under Market data, restart the feeds, wait for its quote, then set the realized P&L of the position and, if it is empty, its average entry price.",
+      "missingQuote": "No quote for {{asset}} in {{currency}}, so the unrealized P&L is not calculated. Add the pair {{asset}}/{{currency}} to a source under Market data and restart the feeds.",
       "missingAccountCurrency": "P&L calculation stopped: the account currency is unavailable.",
       "missingInitialPnl": "P&L calculation stopped: an authoritative initial P&L value is unavailable.",
       "missingCostBasis": "P&L calculation stopped: the position cost basis is unavailable.",

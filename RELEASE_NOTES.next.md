@@ -74,7 +74,8 @@ from long to short, or back, now drops the old price. It used to stay with the
 new side, or return with the next position in that asset, and the next closing
 trade booked P&L from it. With an adjustment that turns a position over, send
 the entry price of the new side: without it the next reduction can stop the
-account P&L with `missing_cost_basis`. The account currency gets 1 by itself.
+account P&L with `missing_cost_basis`. The account currency gets 1 by itself if
+it had a price.
 
 An execution that leaves a position without an average entry price, for example
 a purchase whose currency has no quote, now clears the stored one too. Positions
@@ -94,12 +95,20 @@ checks every active balance of the resulting state, then rebuilds the engine.
 Under tighten-only rights it is refused if any rate limit was stored before. See
 [Backups](docs/api.md#backups).
 
-## Block texts
+## Blocks and missing quotes
 
 The texts about a block now say what it leaves in place: orders already sent
 stay at the venue, can still fill and must be cancelled there. A blocked account
 refuses every new order, including one that closes a position. Nothing about the
 block itself has changed.
+
+A P&L calculation stopped by a missing quote now says what to do: add the pair
+to a source under Market data, restart the feeds, wait for its quote, reset the
+realized P&L, set the average entry price of a position that lost it, and
+unblock the account if the stop blocked it. The Positions row and the details of
+the blocked account name the pairs that have no quote now. When you set a P&L
+bound, the panel names the assets held on the covered accounts that have no
+quote to the account currency.
 
 ## Custom hosts and web clients
 

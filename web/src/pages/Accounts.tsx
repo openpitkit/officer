@@ -86,6 +86,7 @@ import { Page } from "@/components/Page";
 import { VideoGuideButton } from "@/components/video/VideoGuideButton";
 import { VideoGuideNotice } from "@/components/video/VideoGuideNotice";
 import { RefreshButton } from "@/components/RefreshButton";
+import { HeldQuoteWarning } from "@/components/HeldQuoteWarning";
 import { StatusDot } from "@/components/StatusDot";
 import {
   CsvTransferMenu,
@@ -172,7 +173,7 @@ import { knownPageCount } from "@/lib/tablePagination";
 import { absoluteAppUrl, shareUrl, textParam } from "@/lib/shareLink";
 import { sortDirection } from "@/lib/sortDirection";
 import { auditDetailText } from "@/i18n/auditDetail";
-import { codeLabel, sourceLabel } from "@/i18n/codeLabel";
+import { codeLabel, currentPnlHaltText, sourceLabel } from "@/i18n/codeLabel";
 import { formatDateTime } from "@/i18n/format";
 import { accountScope } from "@/lib/accountScope";
 import { usePersistentPageSize } from "@/lib/tablePageSize";
@@ -2533,11 +2534,14 @@ function blockedDetailsAuditGroup(
 
 export function BlockedDetailsDialog({
   target,
+  current,
   open,
   onOpenChange,
   onUnblock,
 }: {
   target: BlockedDetailsTarget | null;
+  /** The target account as it is now, when the page still reads it. */
+  current?: Account;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onUnblock: (target: BlockedDetailsTarget) => void;
@@ -2632,6 +2636,15 @@ export function BlockedDetailsDialog({
   };
 
   const targetAccount = target?.kind === "account" ? target.account : null;
+  // The P&L may start again while the details are open.
+  const pnlAccount = targetAccount && (current ?? targetAccount);
+  const haltText = pnlAccount ? currentPnlHaltText(t, pnlAccount) : null;
+  // A bound on unrealized P&L blocks the account without stopping its own P&L.
+  const namesMissingQuotes =
+    (pnlAccount?.pnlHaltReason === "missing_fx" ||
+      targetAccount?.blockSource === "account") &&
+    can("balances.list.get") &&
+    can("market-data.list.get");
   const auditGroup = blockedDetailsAuditGroup(target);
   const auditAccount = target === null ? "" : blockedDetailsCode(target);
   const auditPath =
@@ -2690,6 +2703,16 @@ export function BlockedDetailsDialog({
                 ? ""
                 : blockedDetailsReason(target) || t("blockDetails.noReason")}
             </p>
+            {haltText !== null && (
+              <p className="text-xs text-text">{haltText}</p>
+            )}
+            {namesMissingQuotes && pnlAccount?.effectiveCurrency && (
+              <HeldQuoteWarning
+                currency={pnlAccount.effectiveCurrency}
+                account={pnlAccount.code}
+                describe={(pairs) => t("blockDetails.missingQuotes", { pairs })}
+              />
+            )}
           </section>
 
           {canAudit && (
@@ -4928,6 +4951,11 @@ function AccountsPage() {
       />
       <BlockedDetailsDialog
         target={blockedDetailsTarget}
+        current={accounts?.find(
+          (account) =>
+            blockedDetailsTarget?.kind === "account" &&
+            account.code === blockedDetailsTarget.account.code,
+        )}
         open={blockedDetailsTarget !== null}
         onOpenChange={(next) => {
           if (!next) setBlockedDetailsTarget(null);

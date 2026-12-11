@@ -17,6 +17,7 @@
 
 import i18n, { type TFunction } from "i18next";
 
+import type { Account } from "@/api/types";
 import { isPolicy, isScope } from "@/framework/registries/vocabulary";
 
 const reported = new Set<string>();
@@ -38,6 +39,17 @@ export function pnlHaltText(t: TFunction, reason: string): string | null {
     default:
       return t("accounts:accounts.pnlHalt.unknown") + " (" + reason + ")";
   }
+}
+
+/** pnlHaltText for a stop still in force: also says what to do about it. The
+ *  P&L of an archived account cannot be reset, so it gets the reason alone. */
+export function currentPnlHaltText(
+  t: TFunction,
+  { status, pnlHaltReason }: Pick<Account, "status" | "pnlHaltReason">,
+): string | null {
+  return pnlHaltReason === "missing_fx" && status !== "archived"
+    ? t("accounts:accounts.pnlHalt.missingFxNow")
+    : pnlHaltText(t, pnlHaltReason);
 }
 
 /** Report a catalog entry the panel lacks with `console.warn`, once per `key`

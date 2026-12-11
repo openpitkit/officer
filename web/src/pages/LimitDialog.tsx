@@ -63,6 +63,7 @@ import { DurationPicker } from "@/components/DurationPicker";
 import { ChoiceCards } from "@/components/ChoiceCards";
 import { Autocomplete } from "@/components/Autocomplete";
 import { CodeSuggestionFailure } from "@/components/CodeSuggestionFailure";
+import { HeldQuoteWarning } from "@/components/HeldQuoteWarning";
 import { ErrorBanner } from "@/components/PageStates";
 import { SpotFundsModeCards } from "@/components/SpotFundsModeCards";
 import { PolicyPicker } from "@/components/PolicyPicker";
@@ -289,6 +290,21 @@ export function LimitDialog({
     form.accountGroup,
     DEFAULT_SEARCH_DEBOUNCE_MS,
   );
+
+  const pnlCurrency = pnlAccount
+    ? pnlAccount.effectiveCurrency
+    : form.values.currency;
+  // A bound names no accounts to check until its scope is chosen in full, and
+  // a check of the previous choice must not stand for the current one.
+  const checksHeldQuotes =
+    open &&
+    isSpotFundsPnl &&
+    can("balances.list.get") &&
+    can("market-data.list.get") &&
+    (!isAccountPnl ||
+      (form.account !== "" && accountSearch === form.account)) &&
+    (!hasAccountGroupAxis ||
+      (form.accountGroup !== "" && accountGroupSearch === form.accountGroup));
 
   // Reset the form whenever the dialog opens, seeding from the edited barrier.
   useEffect(() => {
@@ -582,6 +598,21 @@ export function LimitDialog({
                       ? t("dialog.fxFailSafeNote")
                       : t("dialog.positionFailSafeNote")}
                   </p>
+                )}
+                {checksHeldQuotes && pnlCurrency && (
+                  <HeldQuoteWarning
+                    key={`${form.scope} ${accountSearch} ${accountGroupSearch}`}
+                    currency={pnlCurrency}
+                    account={isAccountPnl ? accountSearch : undefined}
+                    groupCode={
+                      hasAccountGroupAxis ? accountGroupSearch : undefined
+                    }
+                    describe={(pairs) =>
+                      form.policy === "spot_funds_pnl_bounds_kill_switch"
+                        ? t("dialog.heldWithoutQuoteRealized", { pairs })
+                        : t("dialog.heldWithoutQuoteOpen", { pairs })
+                    }
+                  />
                 )}
 
                 <div className="grid grid-cols-2 gap-3">

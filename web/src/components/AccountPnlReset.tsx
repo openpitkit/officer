@@ -47,7 +47,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { formatDateTime, formatDecimal } from "@/i18n/format";
-import { pnlHaltText } from "@/i18n/codeLabel";
+import { currentPnlHaltText } from "@/i18n/codeLabel";
 
 function pnlText(pnl: string | undefined): string {
   return pnl ? formatDecimal(pnl, { signed: true }) : "-";
@@ -73,7 +73,7 @@ export function AccountRealizedPnl({
 }) {
   const { t } = useTranslation("accounts");
   const can = useCan();
-  const haltText = pnlHaltText(t, account.pnlHaltReason);
+  const haltText = currentPnlHaltText(t, account);
   return (
     <span
       className={cn(

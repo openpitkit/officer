@@ -71,7 +71,9 @@
     },
     "noAccountCurrencyHint": "La cuenta no define una moneda, por lo que este valor no tiene unidad.",
     "pnlHalt": {
-      "missingFx": "Cálculo de P&L detenido: no está disponible una cotización FX necesaria.",
+      "missingFx": "Cálculo de P&L detenido: faltaba la cotización a la moneda de la cuenta que necesitaba una operación o una comisión.",
+      "missingFxNow": "Cálculo de P&L detenido: faltaba la cotización a la moneda de la cuenta que necesitaba una operación o una comisión. Añada el par a una fuente en Datos de mercado, reinicie los flujos, espere su cotización y luego fije el P&L realizado de la posición y, si está vacío, su precio medio de entrada.",
+      "missingQuote": "No hay cotización de {{asset}} en {{currency}}, por lo que el P&L no realizado no se calcula. Añada el par {{asset}}/{{currency}} a una fuente en Datos de mercado y reinicie los flujos.",
       "missingAccountCurrency": "Cálculo de P&L detenido: la moneda de la cuenta no está disponible.",
       "missingInitialPnl": "Cálculo de P&L detenido: no está disponible un valor de P&L inicial fidedigno.",
       "missingCostBasis": "Cálculo de P&L detenido: la base de costo de la posición no está disponible.",

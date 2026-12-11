@@ -100,6 +100,12 @@ func TestServerToolSnapshot(t *testing.T) {
 		{
 			name: "get_account_state",
 			description: "Return the account row and its account-scoped risk barriers alongside the realm-wide duplicate order limit. " +
+				"list_accounts carries the account P&L and its pnlHaltReason; missing_fx means a trade or a " +
+				"commission needed a quote to the account currency that was missing: list_balances shows " +
+				"missing_fx in unrealizedPnlHaltReason of positions that still have no quote, but nothing on a " +
+				"balance with neither an average entry price nor a halted P&L. An operator adds the pair under Market data, restarts " +
+				"the feeds, waits for its quote, resets the realized P&L and sets the average entry price of a " +
+				"position that lost it, then unblocks the account if this stop blocked it. " +
 				"Each barrier has the fields add_limit and update_limit take, the rate window as windowMs " +
 				"in milliseconds. Rate, order-size, position and P&L-bound barriers carry " +
 				"read-only mode: reject, review_without_hold or review_with_hold. " +

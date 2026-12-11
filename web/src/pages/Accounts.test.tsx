@@ -102,7 +102,11 @@ vi.mock("@/framework", async () => {
 });
 vi.mock("@/api/useMarketData", () => ({
   useMarketData: () => ({
-    load: { state: "ready", data: { restartRequired: false }, error: null },
+    load: {
+      state: "ready",
+      data: { restartRequired: false, instances: [] },
+      error: null,
+    },
     reload: () => {},
   }),
 }));
@@ -153,14 +157,15 @@ const fetchAuditMock = vi.fn();
 const fetchAssetsMock = vi.fn();
 const fetchAccountsMock = vi.fn();
 const fetchGroupsMock = vi.fn();
+const fetchBalancesPageMock = vi.fn();
 const blockAccountMock = vi.fn();
 const unblockAccountMock = vi.fn();
+const blockGroupMock = vi.fn();
 const unblockGroupMock = vi.fn();
 const useTradingMock = vi.mocked(useTrading);
 const deleteAccountMock = vi.fn();
 const deleteGroupMock = vi.fn();
 const grantTradingAccessMock = vi.fn();
-const blockGroupMock = vi.fn();
 const revokeTradingAccessMock = vi.fn();
 const fetchAccountStateMock = vi.fn();
 const tradingSnapshot: TradingSnapshot = {
@@ -337,17 +342,18 @@ function renderAccounts(
         setDefaultGroupCurrency: setDefaultGroupCurrencyMock,
         fetchAudit: fetchAuditMock,
         fetchAssets: fetchAssetsMock,
+        fetchBalancesPage: fetchBalancesPageMock,
         fetchAccounts: fetchAccountsMock,
         fetchGroups: fetchGroupsMock,
         blockAccount: blockAccountMock,
         unblockAccount: unblockAccountMock,
+        blockGroup: blockGroupMock,
         unblockGroup: unblockGroupMock,
         deleteAccount: deleteAccountMock,
         deleteGroup: deleteGroupMock,
         grantTradingAccess: grantTradingAccessMock,
         revokeTradingAccess: revokeTradingAccessMock,
         fetchAccountState: fetchAccountStateMock,
-        blockGroup: blockGroupMock,
         ...options.api,
       },
     },
@@ -2745,6 +2751,120 @@ describe("Accounts business CSV", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["a stopped P&L", "missing_fx"],
+    ["an unrealized P&L bound", ""],
+  ])("names the missing quote behind %s", async (_, pnlHaltReason) => {
+    const user = userEvent.setup();
+    useAccountsMock.mockReturnValue(
+      readyPage([
+        accountFixture({
+          code: "algo-bnb",
+          title: "",
+          blocked: true,
+          blockReason: "account pnl calculation halted",
+          group: "",
+          notes: "",
+          pnlHaltReason,
+          effectiveCurrency: "USD",
+        }),
+      ]),
+    );
+    fetchAuditMock.mockResolvedValue([]);
+    fetchBalancesPageMock.mockResolvedValue({
+      items: [
+        {
+          asset: "BNB",
+          available: "-0.01",
+          held: "0",
+          accountCurrency: "USD",
+          unrealizedPnl: "",
+          unrealizedPnlHaltReason: "",
+        },
+      ],
+      total: 1,
+    });
+
+    renderAccounts();
+    await user.click(
+      screen.getByRole("button", { name: /view block details/i }),
+    );
+
+    const details = await screen.findByRole("dialog", {
+      name: /blocked account/i,
+    });
+    expect(
+      within(details).queryAllByText(
+        "P&L calculation stopped: a trade or a commission needed a quote to " +
+          "the account currency that was missing. Add the pair to a source " +
+          "under Market data, restart the feeds, wait for its quote, then " +
+          "reset the realized P&L. If a position lost its average entry " +
+          "price, set it with an adjustment. If this stop blocked the " +
+          "account, unblock it last.",
+      ),
+    ).toHaveLength(pnlHaltReason === "" ? 0 : 1);
+    expect(
+      await within(details).findByText(
+        "Held assets without a quote now: BNB/USD.",
+      ),
+    ).toBeVisible();
+  });
+
+  it("drops the P&L advice once the account calculates again", async () => {
+    const user = userEvent.setup();
+    const row = (
+      pnlHaltReason: string,
+      blocked: boolean,
+      effectiveCurrency: string,
+    ) =>
+      readyPage([
+        accountFixture({
+          code: "algo-bnb",
+          title: "",
+          blocked,
+          blockReason: "account pnl calculation halted",
+          group: "",
+          notes: "",
+          pnlHaltReason,
+          effectiveCurrency,
+        }),
+      ]);
+    useAccountsMock.mockReturnValue(row("missing_fx", true, "USD"));
+    fetchAuditMock.mockResolvedValue([]);
+    fetchBalancesPageMock.mockResolvedValue({
+      items: [
+        {
+          asset: "BNB",
+          available: "1",
+          held: "0",
+          accountCurrency: "EUR",
+          unrealizedPnl: "",
+          unrealizedPnlHaltReason: "",
+        },
+      ],
+      total: 1,
+    });
+
+    renderAccounts();
+    const open = screen.getByRole("button", { name: /view block details/i });
+    // Unblocked and moved to EUR meanwhile: the source stays as it was opened.
+    useAccountsMock.mockReturnValue(row("", false, "EUR"));
+    await user.click(open);
+
+    const details = await screen.findByRole("dialog", {
+      name: /blocked account/i,
+    });
+    expect(within(details).queryByText(/P&L calculation stopped/)).toBeNull();
+    expect(
+      within(details).getByText("Blocked on the account itself."),
+    ).toBeVisible();
+    expect(
+      await within(details).findByText(
+        "Held assets without a quote now: BNB/EUR.",
+      ),
+    ).toBeVisible();
+  });
+
   it("keeps blocked details open when unblock confirmation is cancelled", async () => {
     const user = userEvent.setup();
     useAccountsMock.mockReturnValue(
@@ -3065,6 +3185,32 @@ describe("Accounts business CSV", () => {
     expect(within(details).queryByText("panel")).not.toBeInTheDocument();
   });
 
+  it("says what a group block leaves at the venue", async () => {
+    const user = userEvent.setup();
+    blockGroupMock.mockResolvedValue({
+      ...groups[1],
+      blocked: true,
+      blockReason: "Desk halt",
+    });
+    renderAccounts("/accounts?tab=groups");
+
+    await user.click(screen.getByRole("button", { name: "Block" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Block group equity-desks",
+    });
+    expect(
+      within(dialog).getByText(
+        "Blocking halts new orders for all accounts in this group, including " +
+          "orders that close a position. Orders already sent stay at the " +
+          "venue and can still fill: cancel them there. A reason is required " +
+          "and is recorded in the audit log.",
+      ),
+    ).toBeVisible();
+    await user.type(within(dialog).getByLabelText("Reason"), "Desk halt");
+    await user.click(within(dialog).getByRole("button", { name: "Block" }));
+    expect(blockGroupMock).toHaveBeenCalledWith("equity-desks", "Desk halt");
+  });
+
   // Both tiers latched: the account-level unblock is real work, so it stays
   // enabled, but it cannot make the account tradable on its own.
   it("keeps unblock enabled for an account blocked on both tiers", async () => {
@@ -3117,32 +3263,6 @@ describe("Accounts business CSV", () => {
 
   it("warns that the group block outlives an account unblock", async () => {
     const user = userEvent.setup();
-  it("says what a group block leaves at the venue", async () => {
-    const user = userEvent.setup();
-    blockGroupMock.mockResolvedValue({
-      ...groups[1],
-      blocked: true,
-      blockReason: "Desk halt",
-    });
-    renderAccounts("/accounts?tab=groups");
-
-    await user.click(screen.getByRole("button", { name: "Block" }));
-    const dialog = await screen.findByRole("dialog", {
-      name: "Block group equity-desks",
-    });
-    expect(
-      within(dialog).getByText(
-        "Blocking halts new orders for all accounts in this group, including " +
-          "orders that close a position. Orders already sent stay at the " +
-          "venue and can still fill: cancel them there. A reason is required " +
-          "and is recorded in the audit log.",
-      ),
-    ).toBeVisible();
-    await user.type(within(dialog).getByLabelText("Reason"), "Desk halt");
-    await user.click(within(dialog).getByRole("button", { name: "Block" }));
-    expect(blockGroupMock).toHaveBeenCalledWith("equity-desks", "Desk halt");
-  });
-
     useAccountsMock.mockReturnValue(
       readyPage([
         {

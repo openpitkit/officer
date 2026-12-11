@@ -1966,7 +1966,9 @@ describe("Positions value denomination", () => {
 
     const scope = within(balanceRow());
     expect(
-      scope.getByRole("note", { name: /a required FX quote is unavailable/i }),
+      scope.getByRole("note", {
+        name: /was missing\. Add the pair to a source .* set the realized P&L of the position and, if it is empty, its average entry price\.$/i,
+      }),
     ).toBeInTheDocument();
     // The halted figure is withheld, so it carries no unit to misread.
     expect(scope.queryByText("+42.10")).not.toBeInTheDocument();
@@ -2016,7 +2018,11 @@ describe("Positions unrealized P&L", () => {
     const cell = balanceCell();
     expect(
       within(cell).queryByRole("note", {
-        name: /a required FX quote is unavailable/i,
+        name:
+          `No quote for ${balance.asset} in ${balance.accountCurrency}, so the ` +
+          "unrealized P&L is not calculated. Add the pair " +
+          `${balance.asset}/${balance.accountCurrency} to a source under ` +
+          "Market data and restart the feeds.",
       }),
     ).toBeVisible();
     expect(cell.textContent).toBe("");
