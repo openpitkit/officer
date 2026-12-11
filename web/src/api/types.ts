@@ -1436,8 +1436,9 @@ export interface SignedApprovalResponse {
   keyId: string;
   /** The order's opaque public handle. */
   id: string;
-  /** Signed pre-trade verdict. */
-  verdict: "accept" | "reject" | "review";
+  /** Signed pre-trade verdict, or empty when the event has none, as the
+   *  submitted event does. */
+  verdict: SignedApproval["verdict"] | "";
   /** Structured reject reasons; empty on accept. */
   reasons: CheckReject[];
   /** Ordered review marks; empty when no review is required. */

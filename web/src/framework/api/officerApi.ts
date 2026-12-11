@@ -4135,7 +4135,13 @@ function normalizeSignedApproval(v: unknown): SignedApproval {
       "internal",
     );
   }
-  const verdict = normalizeVerdict(v.verdict);
+  return signedApprovalWithVerdict(v, normalizeVerdict(v.verdict));
+}
+
+function signedApprovalWithVerdict<V extends SignedApprovalResponse["verdict"]>(
+  v: Record<string, unknown>,
+  verdict: V,
+) {
   const reviews = normalizeReviews(v.reviews);
   const reasons = v.reasons === undefined ? [] : normalizeReasons(v.reasons);
   requireDecisionDetails(verdict, reviews, reasons);
@@ -4271,7 +4277,7 @@ function normalizeReasons(v: unknown): CheckReject[] {
 }
 
 function requireDecisionDetails(
-  verdict: SignedApproval["verdict"],
+  verdict: SignedApprovalResponse["verdict"],
   reviews: ReviewMark[],
   rejects: CheckReject[],
 ) {
@@ -4572,7 +4578,10 @@ function normalizeSignedApprovalResponse(
   if (!isObject(v)) {
     return null;
   }
-  return normalizeSignedApproval(v);
+  // The submitted event precedes the decision, so it carries no verdict.
+  return v.verdict === ""
+    ? signedApprovalWithVerdict(v, "")
+    : normalizeSignedApproval(v);
 }
 
 function normalizeEventReproductionESign(

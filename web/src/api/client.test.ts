@@ -6122,6 +6122,68 @@ describe("event reproduction client", () => {
     });
   });
 
+  it.each([
+    { name: "without details", details: {}, valid: true },
+    {
+      name: "with a review mark",
+      details: {
+        reviews: [
+          {
+            policy: "order-size",
+            scope: "order",
+            code: "max_order_size",
+            mode: "review_without_hold",
+            reason: "order too large",
+            details: "qty=100",
+          },
+        ],
+      },
+      valid: false,
+    },
+  ])(
+    "reads the submitted event's empty verdict $name",
+    async ({ details, valid }) => {
+      vi.mocked(fetch).mockResolvedValueOnce(
+        jsonResponse({
+          event: {
+            id: "evt-1",
+            source: "api",
+            type: "submitted",
+            signed: false,
+          },
+          attestation: null,
+          publicKey: null,
+          eSign: { alg: "", noESign: false, signed: false },
+          response: {
+            submitResponse: {
+              signedApproval: "env-submitted",
+              keyId: "key-1",
+              id: "ord-1",
+              verdict: "",
+              ...details,
+            },
+          },
+        }),
+      );
+
+      const result = fetchEventReproduction("ord-1", "evt-1");
+      if (valid) {
+        expect((await result).response?.submitResponse).toEqual({
+          signedApproval: "env-submitted",
+          keyId: "key-1",
+          id: "ord-1",
+          verdict: "",
+          reasons: [],
+          reviews: [],
+        });
+      } else {
+        await expect(result).rejects.toMatchObject({
+          message: "Inconsistent order verdict in the API response",
+        });
+      }
+    },
+  );
+
   it("refuses a noncanonical signed approval response", async () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       jsonResponse({
