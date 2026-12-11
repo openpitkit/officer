@@ -754,12 +754,6 @@ function SubmitOrderDialog({
   );
   const [price, setPrice] = useState(initialValues?.price ?? "");
   const [tab, setTab] = useState<SubmitTab | "">("");
-  // An existing quote amount must never be reinterpreted as base quantity.
-  const venueAmountKind =
-    requestedAmountKind === "" || requestedAmountKind === "quantity"
-      ? "quantity"
-      : "";
-  const amountKind = tab === "venue" ? venueAmountKind : requestedAmountKind;
   const [venueMode, setVenueMode] = useState<TradingMode | "">("");
   const [destinations, setDestinations] = useState<TradingDestination[]>([]);
   const [destinationsKey, setDestinationsKey] = useState("");
@@ -806,6 +800,12 @@ function SubmitOrderDialog({
     selectedDestination !== undefined &&
     selectedDestination.enabled &&
     selectedDestination.state !== "unavailable";
+  // An existing quote amount must never be reinterpreted as base quantity.
+  const venueAmountKind =
+    requestedAmountKind === "volume" && !selectedDestination?.volumeOrders
+      ? ""
+      : requestedAmountKind || "quantity";
+  const amountKind = tab === "venue" ? venueAmountKind : requestedAmountKind;
   // A provider named like an Object.prototype key has no venue options.
   const selectedVenueOptions =
     selectedDestination !== undefined &&
@@ -1138,7 +1138,7 @@ function SubmitOrderDialog({
       !amountValue.trim() ||
       !isDecimalString(amountValue) ||
       !isDecimalString(price) ||
-      amountKind !== "quantity" ||
+      !venueAmountKind ||
       venueMode === "" ||
       selectedDestination === undefined ||
       !selectedDestinationIsSelectable ||
@@ -1163,7 +1163,7 @@ function SubmitOrderDialog({
           baseAsset,
           quoteAsset,
           side: side as OrderSide,
-          amountKind: "quantity",
+          amountKind: venueAmountKind,
           amountValue: amountValue.trim(),
           ...(price.trim() ? { price: price.trim() } : {}),
           destination: {
@@ -1394,7 +1394,7 @@ function SubmitOrderDialog({
   const canSubmit =
     tab === "venue"
       ? commonFieldsValid &&
-        amountKind === "quantity" &&
+        venueAmountKind !== "" &&
         venueMode !== "" &&
         selectedDestinationIsSelectable &&
         routeValid
@@ -1711,7 +1711,7 @@ function SubmitOrderDialog({
               {
                 value: "volume",
                 label: t("addOrder.dialog.amountKindOptions.volume"),
-                disabled: tab === "venue",
+                disabled: tab === "venue" && !selectedDestination?.volumeOrders,
               },
             ]}
             value={amountKind}
@@ -1731,9 +1731,13 @@ function SubmitOrderDialog({
             clearLabel={tc("filters.clearField")}
           />
         </div>
-        {tab === "venue" && (
+        {tab === "venue" && !selectedDestination?.volumeOrders && (
           <p className="text-[0.6875rem] text-muted">
-            {t("addOrder.dialog.venue.quantityHint")}
+            {t(
+              selectedDestination
+                ? "addOrder.dialog.venue.quantityHint"
+                : "addOrder.dialog.venue.volumeNeedsTarget",
+            )}
           </p>
         )}
       </div>

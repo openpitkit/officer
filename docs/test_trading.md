@@ -245,10 +245,30 @@ own `price`, for every variant, even without a quote; this provider does not
 wait for the market to cross a limit price. Immediate modes select the price
 once before the first fill; finite `rest` selects it at the deadline.
 
-Test orders use the ordinary check, hold and paper-send path. They require
-`amountKind: "quantity"` and `destination.route: {}`. Volume orders refuse
-before an order is created with `422`, code `validation`, pointer `/amountKind`,
-constraint `enum`. Test fills carry no commission.
+Test orders use the ordinary check, hold and paper-send path. Set
+`destination.route: {}`. Test fills carry no commission. Check the
+destination's `volumeOrders` flag before choosing the amount kind.
+
+- Use `amountKind: "quantity"` for units of the base asset.
+- Use `amountKind: "volume"` for an amount in the quote asset. The simulator
+  divides it by the absolute execution price and rounds the quantity down at
+  the last decimal place it can hold, so the cost never exceeds the amount.
+  For example, 1,000 USD at a limit of 32,000 USD per BTC buys 0.03125 BTC, and
+  at 63,412.57 it buys 0.0157697440744003909634950925 BTC. There is no lot-size
+  rounding. Whatever the fills do not spend is released with the last fill.
+
+A zero price, an overflow or a quantity that rounds down to zero fails with
+`test_volume_quantity_invalid`. For a split, the derived quantity supplies the
+splitting unit. The last fill takes no more than the amount left after the
+earlier fills, so it can be a few units smaller than an even split.
+
+An immediate market order by volume needs a usable price before submission. A
+missing quote side, a zero price or an amount that cannot be sized at that
+price stops the request with `422` before it creates an order, reserves funds
+or advances the `reject_even` sequence. The simulator reads the execution price
+again when it fills. A resting order uses the price at its execution deadline.
+A limit order by volume with a zero limit price is rejected by the pre-trade
+check and reserves nothing.
 
 ### Revisions and errors
 

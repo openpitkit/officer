@@ -20,6 +20,7 @@ package trading
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"math/big"
@@ -30,9 +31,11 @@ import (
 
 	"github.com/shopspring/decimal"
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/framework/engine"
 	"go.openpit.dev/officer/framework/health"
 	"go.openpit.dev/officer/framework/marketdata"
 	fwtrading "go.openpit.dev/officer/framework/trading"
+	"go.openpit.dev/openpit/model"
 	"go.openpit.dev/openpit/param"
 )
 
@@ -40,7 +43,7 @@ import (
 func TestProvider() fwtrading.Provider {
 	const name = "test"
 	return fwtrading.Provider{
-		Type: name, Title: "Execution Simulator", ExecutionPolicy: true,
+		Type: name, Title: "Execution Simulator", ExecutionPolicy: true, VolumeOrders: true,
 		Build: func(ctx fwtrading.BuildContext) (fwtrading.Connector, error) {
 			ctx.Connection.Provider = name
 			return newTestConnector(ctx, time.Now)
@@ -62,6 +65,9 @@ func ExecutionProvider() fwtrading.Provider {
 
 type testEntry struct {
 	order      fwtrading.Order
+	quantity   param.Quantity
+	volume     param.Volume
+	price      param.Price
 	policy     domain.TestExecutionPolicyState
 	base       domain.EngineAssetID
 	quote      domain.EngineAssetID
@@ -137,14 +143,74 @@ func (c *testConnector) CheckAccount(ctx context.Context) (fwtrading.AccountInfo
 	return fwtrading.AccountInfo{Identity: c.connection.Provider + ":" + id.String()}, nil
 }
 
+func (c *testConnector) resolveAssets(ctx context.Context, entry *testEntry) error {
+	for _, asset := range []struct {
+		code string
+		id   *domain.EngineAssetID
+	}{{entry.order.BaseAsset, &entry.base}, {entry.order.QuoteAsset, &entry.quote}} {
+		value, found, err := c.store.GetAsset(ctx, asset.code)
+		if err != nil {
+			return err
+		}
+		if !found || value.EngineAssetID == 0 {
+			return &fwtrading.TestExecutionRefusal{Code: c.connection.Provider + "_quote_invalid", Message: c.providerTitle() + " asset identity is missing: " + asset.code}
+		} else {
+			*asset.id = value.EngineAssetID
+		}
+	}
+	return nil
+}
+
 func (c *testConnector) PreCheck(ctx context.Context, order fwtrading.Order) error {
+	if err := c.validateOrder(ctx, order); err != nil {
+		return err
+	}
+	if order.AmountKind != domain.OrderAmountKindVolume || order.LimitPrice != "" {
+		return nil
+	}
+	// An immediate market volume cannot be sized without the execution side.
+	// Send takes a fresh snapshot and remains the only writer to the book.
+	policy, err := c.store.GetTestExecutionPolicy(ctx, c.connection.ExternalID)
+	if err != nil {
+		return err
+	}
+	for i, rule := range policy.Policy.Rules {
+		if !rule.Mask.Matches(order.BaseAsset, order.QuoteAsset) {
+			continue
+		}
+		if rule.Mode == "rest" {
+			return nil
+		}
+		entry := &testEntry{order: order}
+		if err := c.resolveAssets(ctx, entry); err != nil {
+			return err
+		}
+		var code, message string
+		if entry.volume, err = parseTestVolume(order.Quantity); err != nil {
+			code, message = "test_volume_quantity_invalid", "Test order volume is invalid: "+err.Error()
+		} else {
+			_, code, message = c.executionTerms(entry, rule.PriceVariant)
+		}
+		if code != "" {
+			return &fwtrading.TestExecutionRefusal{Code: code, Message: message, BaseAsset: order.BaseAsset, QuoteAsset: order.QuoteAsset, RuleIndexes: []int{i}}
+		}
+		return nil
+	}
+	return nil
+}
+
+func (c *testConnector) validateOrder(ctx context.Context, order fwtrading.Order) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	name := c.connection.Provider
-	if order.AmountKind != domain.OrderAmountKindQuantity {
-		return fmt.Errorf("%w: %w", fwtrading.ErrUnsupported,
-			domain.NewValidationError("/amountKind", "enum", name+" requires quantity orders"))
+	volumeOrder := name == "test" && order.AmountKind == domain.OrderAmountKindVolume
+	if order.AmountKind != domain.OrderAmountKindQuantity && !volumeOrder {
+		message := name + " requires quantity orders"
+		if name == "test" {
+			message = "test requires quantity or volume orders"
+		}
+		return fmt.Errorf("%w: %w", fwtrading.ErrUnsupported, domain.NewValidationError("/amountKind", "enum", message))
 	}
 	route, ok := decodeRoute[json.RawMessage](order.Route)
 	if !ok {
@@ -169,7 +235,7 @@ func (c *testConnector) Send(ctx context.Context, order fwtrading.Order) (fwtrad
 		}
 		return testEntryResult(entry)
 	}
-	if err := c.PreCheck(ctx, order); err != nil {
+	if err := c.validateOrder(ctx, order); err != nil {
 		return fwtrading.Ack{}, err
 	}
 	if order.ClientOrderID == "" {
@@ -210,29 +276,29 @@ func (c *testConnector) Send(ctx context.Context, order fwtrading.Order) (fwtrad
 		entry.snapshot.Reason = message
 		entry.state = "terminal"
 	}
-	for _, asset := range []struct {
-		code string
-		id   *domain.EngineAssetID
-	}{{order.BaseAsset, &entry.base}, {order.QuoteAsset, &entry.quote}} {
-		value, found, err := c.store.GetAsset(ctx, asset.code)
-		if err != nil {
+	if err := c.resolveAssets(ctx, entry); err != nil {
+		var missing *fwtrading.TestExecutionRefusal
+		if !errors.As(err, &missing) {
 			return fwtrading.Ack{}, err
 		}
-		if !found || value.EngineAssetID == 0 {
-			refuse(name+"_quote_invalid", title+" asset identity is missing: "+asset.code)
-		} else {
-			*asset.id = value.EngineAssetID
-		}
+		refuse(missing.Code, missing.Message)
 	}
 	if len(indexes) == 0 {
 		refuse(name+"_policy_no_match", "Unknown "+name+" symbol: "+order.BaseAsset+"/"+order.QuoteAsset)
 	}
-	var quantity param.Quantity
-	if err = domain.ValidateDecimalText(order.Quantity); err == nil {
-		quantity, err = param.NewQuantityFromString(order.Quantity)
-	}
-	if err != nil && entry.refusal == nil {
-		refuse(name+"_quantity_invalid", title+" quantity is invalid: "+err.Error())
+	if entry.refusal == nil {
+		if order.AmountKind == domain.OrderAmountKindVolume {
+			if entry.volume, err = parseTestVolume(order.Quantity); err != nil {
+				refuse("test_volume_quantity_invalid", "Test order volume is invalid: "+err.Error())
+			}
+		} else {
+			if err = domain.ValidateDecimalText(order.Quantity); err == nil {
+				entry.quantity, err = param.NewQuantityFromString(order.Quantity)
+			}
+			if err != nil {
+				refuse(name+"_quantity_invalid", title+" quantity is invalid: "+err.Error())
+			}
+		}
 	}
 	counted := entry.refusal == nil && len(indexes) == 1 && policy.Policy.Rules[indexes[0]].Mode == "reject_even"
 	if len(indexes) == 1 {
@@ -291,17 +357,19 @@ func (c *testConnector) Send(ctx context.Context, order fwtrading.Order) (fwtrad
 			return testEntryResult(entry)
 		}
 		entry.state = "completing"
-		price, code, message := c.price(entry, rule.PriceVariant)
+		price, code, message := c.executionTerms(entry, rule.PriceVariant)
 		if code != "" {
 			refuse(code, message)
 		} else {
-			fills := []fwtrading.Fill{{Quantity: order.Quantity,
-				CumQuantity: order.Quantity, LeavesQuantity: "0", Final: true}}
+			raw := entry.fillQuantity()
+			fills := []fwtrading.Fill{{Quantity: raw,
+				CumQuantity: raw, LeavesQuantity: "0", Final: true}}
 			if rule.Mode == "split" {
-				fills, err = testSplit(order.Quantity, quantity, *rule.Fills)
+				fills, err = entry.split(*rule.Fills)
 				if err != nil {
 					refuse(name+"_split_unrepresentable", title+" split is unrepresentable: "+err.Error())
 				}
+				raw = entry.fillQuantity()
 			}
 			if entry.refusal == nil {
 				at := c.now()
@@ -309,7 +377,7 @@ func (c *testConnector) Send(ctx context.Context, order fwtrading.Order) (fwtrad
 					fills[i].Price, fills[i].At = price, at
 				}
 				entry.snapshot.Status = fwtrading.VenueStatusFilled
-				entry.snapshot.FilledQuantity = order.Quantity
+				entry.snapshot.FilledQuantity = raw
 				entry.snapshot.Fills = fills
 				entry.state = "terminal"
 			}
@@ -321,6 +389,107 @@ func (c *testConnector) Send(ctx context.Context, order fwtrading.Order) (fwtrad
 		c.notify()
 	}
 	return testEntryResult(entry)
+}
+
+// Quantity orders retain their submitted scale for split granularity.
+func (entry *testEntry) fillQuantity() string {
+	if entry.order.AmountKind == domain.OrderAmountKindVolume {
+		return entry.quantity.String()
+	}
+	return entry.order.Quantity
+}
+
+// testVolumeQuantity sizes a fill whose exact cost never exceeds the volume.
+func testVolumeQuantity(volume param.Volume, price param.Price) (param.Quantity, error) {
+	if price.IsZero() {
+		return param.Quantity{}, fmt.Errorf("execution price is zero")
+	}
+	quantity, err := volume.CalculateQuantity(price)
+	if err != nil {
+		return param.Quantity{}, err
+	}
+	// The SDK rounds the quotient to the nearest value, so it can cost more.
+	if value := quantity.Decimal(); value.Mul(price.Decimal().Abs()).GreaterThan(volume.Decimal()) {
+		quantity, err = testQuantityBelow(value)
+		if err != nil {
+			return param.Quantity{}, err
+		}
+	}
+	if quantity.IsZero() {
+		return param.Quantity{}, fmt.Errorf("volume is too small for the execution price")
+	}
+	return quantity, nil
+}
+
+// testQuantityBelow lowers a positive SDK quantity by one unit of the finest
+// scale that still fits. The value's own scale always fits.
+func testQuantityBelow(value decimal.Decimal) (param.Quantity, error) {
+	const finest = 28
+	for exponent := int32(-finest); ; exponent++ {
+		lower, err := param.NewQuantityFromDecimal(value.Sub(decimal.New(1, exponent)))
+		if err == nil || exponent >= value.Exponent() {
+			return lower, err
+		}
+	}
+}
+
+// split plans the fills. Settlement rounds each cost and each budget left, so
+// the last fill of a volume order takes no more than the budget left affords.
+func (entry *testEntry) split(n int) ([]fwtrading.Fill, error) {
+	fills, err := testSplit(entry.fillQuantity(), entry.quantity, n)
+	if err != nil || entry.order.AmountKind != domain.OrderAmountKindVolume {
+		return fills, err
+	}
+	budget, last := entry.volume, &fills[n-1]
+	for _, fill := range fills[:n-1] {
+		value, err := domain.ParseEngineDecimal(fill.Quantity)
+		if err != nil {
+			return nil, err
+		}
+		quantity, err := param.NewQuantityFromDecimal(value)
+		if err != nil {
+			return nil, err
+		}
+		var over bool
+		budget, _, over, err = engine.SpendVolume(budget, model.NewExecutionReportTrade(entry.price, quantity))
+		if err != nil {
+			return nil, err
+		}
+		if over {
+			return nil, fmt.Errorf("fills cost more than the volume")
+		}
+	}
+	affordable, err := testVolumeQuantity(budget, entry.price)
+	if err != nil {
+		return nil, err
+	}
+	planned, err := domain.ParseEngineDecimal(last.Quantity)
+	if err != nil {
+		return nil, err
+	}
+	scale := -planned.Exponent()
+	quantity := affordable.Decimal().Truncate(scale)
+	short := planned.Sub(quantity)
+	if !short.IsPositive() {
+		return fills, nil
+	}
+	if !quantity.IsPositive() {
+		return nil, fmt.Errorf("last fill has no volume left")
+	}
+	entry.quantity, err = param.NewQuantityFromDecimal(entry.quantity.Decimal().Sub(short))
+	if err != nil {
+		return nil, err
+	}
+	for i := range fills[:n-1] {
+		leaves, err := domain.ParseEngineDecimal(fills[i].LeavesQuantity)
+		if err != nil {
+			return nil, err
+		}
+		fills[i].LeavesQuantity = leaves.Sub(short).StringFixed(scale)
+	}
+	last.Quantity = quantity.StringFixed(scale)
+	last.CumQuantity = entry.quantity.Decimal().StringFixed(scale)
+	return fills, nil
 }
 
 func testSplit(raw string, quantity param.Quantity, n int) ([]fwtrading.Fill, error) {
@@ -413,7 +582,7 @@ func (c *testConnector) armRest(entry *testEntry) error {
 		c.mu.Unlock()
 
 		rule := entry.policy.Policy.Rules[entry.ruleIndex]
-		price, code, message := c.price(entry, rule.PriceVariant)
+		price, code, message := c.executionTerms(entry, rule.PriceVariant)
 		c.mu.Lock()
 		if c.closed || c.ctx.Err() != nil || c.book[entry.order.ClientOrderID] != entry || entry.state != "completing" {
 			c.mu.Unlock()
@@ -425,9 +594,10 @@ func (c *testConnector) armRest(entry *testEntry) error {
 			entry.snapshot.Reason = message
 		} else {
 			entry.snapshot.Status = fwtrading.VenueStatusFilled
-			entry.snapshot.FilledQuantity = entry.order.Quantity
+			raw := entry.fillQuantity()
+			entry.snapshot.FilledQuantity = raw
 			entry.snapshot.Fills = []fwtrading.Fill{{Price: price, At: now,
-				Quantity: entry.order.Quantity, CumQuantity: entry.order.Quantity, LeavesQuantity: "0", Final: true}}
+				Quantity: raw, CumQuantity: raw, LeavesQuantity: "0", Final: true}}
 		}
 		report := c.reportDiag
 		c.mu.Unlock()
@@ -458,7 +628,7 @@ func (c *testConnector) stopRest(entry *testEntry) {
 	}
 }
 
-func (c *testConnector) price(entry *testEntry, variant domain.TestPriceVariant) (string, string, string) {
+func (c *testConnector) executionPrice(entry *testEntry, variant domain.TestPriceVariant) (string, string, string) {
 	name, title := c.connection.Provider, c.providerTitle()
 	price := entry.order.LimitPrice
 	if price == "" {
@@ -518,12 +688,34 @@ func (c *testConnector) price(entry *testEntry, variant domain.TestPriceVariant)
 				title, entry.order.BaseAsset, entry.order.QuoteAsset, side, quote.Instance, quote.ExternalSymbol)
 		}
 	}
+	return price, "", ""
+}
+
+func parseTestVolume(raw string) (param.Volume, error) {
+	if err := domain.ValidateDecimalText(raw); err != nil {
+		return param.Volume{}, err
+	}
+	return param.NewVolumeFromString(raw)
+}
+
+func (c *testConnector) executionTerms(entry *testEntry, variant domain.TestPriceVariant) (string, string, string) {
+	price, code, message := c.executionPrice(entry, variant)
+	if code != "" {
+		return "", code, message
+	}
+	name, title := c.connection.Provider, c.providerTitle()
 	err := domain.ValidateDecimalText(price)
 	if err == nil {
-		_, err = param.NewPriceFromString(price)
+		entry.price, err = param.NewPriceFromString(price)
 	}
 	if err != nil {
 		return "", name + "_quote_invalid", title + " price is invalid: " + err.Error()
+	}
+	if entry.order.AmountKind == domain.OrderAmountKindVolume {
+		entry.quantity, err = testVolumeQuantity(entry.volume, entry.price)
+		if err != nil {
+			return "", "test_volume_quantity_invalid", "Test volume cannot be executed: " + err.Error()
+		}
 	}
 	return price, "", ""
 }

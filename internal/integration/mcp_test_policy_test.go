@@ -50,7 +50,7 @@ func (r policyPreCheckRuntime) PreCheck(ctx context.Context, order domain.Order,
 	return r.connector.(trading.PreChecker).PreCheck(ctx, trading.Order{AmountKind: order.AmountKind, Route: dest.Route})
 }
 
-func TestMCPTestPolicyKeepsPaperVolumeErrorText(t *testing.T) {
+func TestMCPTestPolicyKeepsInvalidRouteError(t *testing.T) {
 	_, target, realm := policyControlPlane(t)
 	connector, err := apptrading.TestProvider().Build(trading.BuildContext{
 		Connection: domain.TradingConnection{ExternalID: "test-policy-connection", Mode: domain.TradingModePaper, Credentials: `{}`},
@@ -64,13 +64,13 @@ func TestMCPTestPolicyKeepsPaperVolumeErrorText(t *testing.T) {
 	enablePolicyTools(t, service, "send_paper_order")
 	result := callTool[map[string]any](t, frameworkmcp.SourceFor(service), "send_paper_order", map[string]any{
 		"account": "test-desk", "baseAsset": "AAPL", "quoteAsset": "USD", "side": "buy", "amountKind": "volume", "amountValue": "1",
-		"destination": map[string]any{"connection": "test-policy-connection", "route": map[string]any{}},
+		"destination": map[string]any{"connection": "test-policy-connection", "route": map[string]any{"unexpected": "field"}},
 	})
 	if !result.IsError || !strings.HasPrefix(textContent(result.Content), "validation: ") {
-		t.Fatalf("volume result=%+v", result)
+		t.Fatalf("invalid route result=%+v", result)
 	}
 	if strings.Contains(string(result.Wire), "pointer") || strings.Contains(string(result.Wire), "errors") || strings.Contains(string(result.Wire), `"error"`) {
-		t.Fatalf("old volume error gained public body: %s", result.Wire)
+		t.Fatalf("invalid route error gained public body: %s", result.Wire)
 	}
 	if result.StructuredContent != nil {
 		t.Fatalf("unexpected success body on refusal: %s", result.Wire)

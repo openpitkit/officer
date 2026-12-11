@@ -560,6 +560,7 @@ describe("trading client", () => {
   const trading: TradingSnapshot = {
     providers: [
       {
+        volumeOrders: false,
         executionPolicy: false,
         type: "alpaca",
         title: "Alpaca",
@@ -1309,6 +1310,7 @@ describe("trading client", () => {
       {
         connection: connection.id,
         label: connection.label,
+        volumeOrders: false,
         provider: "alpaca",
         mode: "paper",
         enabled: false,
@@ -1333,7 +1335,12 @@ describe("trading client", () => {
     vi.mocked(fetch).mockResolvedValue(
       jsonResponse({
         destinations: [
-          { ...connection, connection: connection.id, mode: "unknown" },
+          {
+            ...connection,
+            connection: connection.id,
+            volumeOrders: false,
+            mode: "unknown",
+          },
         ],
       }),
     );
@@ -1348,6 +1355,7 @@ describe("trading client", () => {
     const destination = {
       connection: connection.id,
       label: connection.label,
+      volumeOrders: false,
       provider: "alpaca",
       mode: "paper",
       enabled: true,

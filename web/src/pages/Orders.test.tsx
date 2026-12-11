@@ -118,6 +118,7 @@ vi.mock("@/api/useTrading", () => ({
           {
             type: "alpaca",
             title: "Alpaca",
+            volumeOrders: false,
             venueAccounts: true,
             verifiesSymbols: true,
             searchesSymbols: true,
@@ -313,6 +314,7 @@ const sampleTrade: Trade = {
 };
 
 const alpacaDestination: TradingDestination = {
+  volumeOrders: false,
   connection: "alpaca-paper",
   label: "Primary Alpaca",
   provider: "alpaca",
@@ -320,6 +322,13 @@ const alpacaDestination: TradingDestination = {
   enabled: true,
   venueAccount: "PA-1",
   state: "running",
+};
+
+const simulatorDestination: TradingDestination = {
+  ...alpacaDestination,
+  provider: "test",
+  label: "Simulator",
+  volumeOrders: true,
 };
 
 const binanceDestination: TradingDestination = {
@@ -4793,9 +4802,6 @@ describe("Orders venue sending", () => {
       within(content).getByRole("button", { name: "Volume (quote)" }),
     ).toBeDisabled();
     expect(
-      within(content).getByText("Orders are sent to the venue by quantity."),
-    ).toBeInTheDocument();
-    expect(
       within(dialog).getByRole("button", { name: "Submit order" }),
     ).toBeDisabled();
     await fillOrderFields(user, dialog);
@@ -4803,6 +4809,11 @@ describe("Orders venue sending", () => {
     expect(
       await within(content).findByRole("combobox", { name: "Target" }),
     ).toHaveTextContent(/Primary Alpaca.*Alpaca.*PA-1/);
+    expect(
+      within(content).getByText(
+        "This connection accepts orders by quantity only.",
+      ),
+    ).toBeInTheDocument();
     expect(
       within(content).getByRole("combobox", { name: "Time in force" }),
     ).toHaveTextContent("Choose time in force");
@@ -4875,6 +4886,152 @@ describe("Orders venue sending", () => {
     expect(
       await screen.findByText("Sent to Alpaca · live. Venue order venue-123."),
     ).toHaveClass("border-[var(--ok)]");
+  });
+
+  it("submits quote volume to the selected paper simulator", async () => {
+    const user = userEvent.setup();
+    fetchTradingDestinationsMock.mockResolvedValue([simulatorDestination]);
+    sendPaperOrderMock.mockRejectedValue(
+      new ApiError("Request inspected", "upstream", 502),
+    );
+    renderOrders("/orders");
+    const dialog = await openDialog(user);
+    await fillOrderFields(user, dialog);
+    await enablePaperSending(user, dialog);
+    expect(
+      await within(dialog).findByRole("combobox", { name: "Target" }),
+    ).toHaveTextContent(simulatorDestination.label);
+    await user.click(
+      within(dialog).getByRole("button", { name: "Volume (quote)" }),
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: "Submit PAPER order" }),
+    );
+    expect(sendPaperOrderMock).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ amountKind: "volume" }),
+      expect.any(AbortSignal),
+    );
+  });
+
+  it("sends base quantity to a venue when no amount kind was chosen", async () => {
+    const user = userEvent.setup();
+    fetchTradingDestinationsMock.mockResolvedValue([simulatorDestination]);
+    sendPaperOrderMock.mockRejectedValue(
+      new ApiError("Request inspected", "upstream", 502),
+    );
+    renderOrders("/orders");
+    const dialog = await openDialog(user, false);
+    await enablePaperSending(user, dialog);
+    expect(
+      within(dialog).getByRole("button", { name: "Quantity (base)" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await user.type(within(dialog).getByLabelText("Account"), "desk-alpha");
+    await user.type(within(dialog).getByLabelText("Base asset"), "AAPL");
+    await user.type(within(dialog).getByLabelText("Quote asset"), "USD");
+    await user.click(within(dialog).getByRole("button", { name: "Buy" }));
+    await user.type(within(dialog).getByLabelText("Amount"), "10");
+    await within(dialog).findByRole("combobox", { name: "Target" });
+    await user.click(
+      within(dialog).getByRole("button", { name: "Submit PAPER order" }),
+    );
+    expect(sendPaperOrderMock).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ amountKind: "quantity", amountValue: "10" }),
+      expect.any(AbortSignal),
+    );
+  });
+
+  it("holds a quote amount back while the target takes quantity only", async () => {
+    const user = userEvent.setup();
+    fetchTradingDestinationsMock.mockResolvedValue([
+      simulatorDestination,
+      {
+        ...simulatorDestination,
+        connection: "plain",
+        label: "Quantity desk",
+        volumeOrders: false,
+      },
+    ]);
+    sendPaperOrderMock.mockRejectedValue(
+      new ApiError("Request inspected", "upstream", 502),
+    );
+    renderOrders("/orders");
+    const dialog = await openDialog(user);
+    await fillOrderFields(user, dialog);
+    await enablePaperSending(user, dialog);
+    const target = await within(dialog).findByRole("combobox", {
+      name: "Target",
+    });
+    const quantity = within(dialog).getByRole("button", {
+      name: "Quantity (base)",
+    });
+    const volume = within(dialog).getByRole("button", {
+      name: "Volume (quote)",
+    });
+    const submit = within(dialog).getByRole("button", {
+      name: "Submit PAPER order",
+    });
+    const noTarget = "Choose a target that accepts orders by volume.";
+    const quantityOnly = "This connection accepts orders by quantity only.";
+    expect(volume).toBeDisabled();
+    expect(within(dialog).getByText(noTarget)).toBeInTheDocument();
+
+    await chooseDialogOption(user, target, /Simulator/);
+    expect(volume).toBeEnabled();
+    expect(within(dialog).queryByText(noTarget)).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(quantityOnly)).not.toBeInTheDocument();
+    await user.click(volume);
+    expect(submit).toBeEnabled();
+
+    await chooseDialogOption(user, target, /Quantity desk/);
+    expect(volume).toBeDisabled();
+    expect(volume).toHaveAttribute("aria-pressed", "false");
+    expect(quantity).toHaveAttribute("aria-pressed", "false");
+    expect(within(dialog).getByText(quantityOnly)).toBeInTheDocument();
+    expect(submit).toBeDisabled();
+
+    await chooseDialogOption(user, target, /Simulator/);
+    expect(volume).toHaveAttribute("aria-pressed", "true");
+    await user.click(submit);
+    expect(sendPaperOrderMock).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ amountKind: "volume", amountValue: "10" }),
+      expect.any(AbortSignal),
+    );
+  });
+
+  it("never turns a cloned quote amount into base quantity", async () => {
+    const user = userEvent.setup();
+    useOrdersMock.mockReturnValue(
+      readyPage([
+        {
+          ...sampleOrder,
+          amountKind: "volume",
+          amountValue: "1000",
+          venueConnection: simulatorDestination.connection,
+        },
+      ]),
+    );
+    fetchTradingDestinationsMock.mockResolvedValue([
+      { ...simulatorDestination, volumeOrders: false },
+    ]);
+    renderOrders("/orders");
+    await user.click(
+      await screen.findByRole("button", {
+        name: `Clone order ${sampleOrder.id}`,
+      }),
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Add order" });
+    expect(
+      await within(dialog).findByRole("combobox", { name: "Target" }),
+    ).toHaveTextContent(simulatorDestination.label);
+    const quantity = within(dialog).getByRole("button", {
+      name: "Quantity (base)",
+    });
+    const submit = within(dialog).getByRole("button", {
+      name: "Submit PAPER order",
+    });
+    expect(within(dialog).getByLabelText("Amount")).toHaveValue("1000");
+    expect(quantity).toHaveAttribute("aria-pressed", "false");
+    expect(submit).toBeDisabled();
   });
 
   it("sends a live Execution order with an empty route", async () => {
@@ -5498,7 +5655,9 @@ describe("Orders venue sending", () => {
     expect(volume).toHaveAttribute("aria-pressed", "false");
     expect(quantity).toHaveAttribute("aria-pressed", "false");
     expect(
-      within(dialog).getByText("Orders are sent to the venue by quantity."),
+      within(dialog).getByText(
+        "Choose a target that accepts orders by volume.",
+      ),
     ).toBeInTheDocument();
     expect(
       within(dialog).getByRole("tab", { name: "Send to venue" }),

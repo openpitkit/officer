@@ -881,6 +881,7 @@ describe("DeleteAccountConfirm", () => {
 const accessSnapshot: TradingSnapshot = {
   providers: [
     {
+      volumeOrders: false,
       executionPolicy: false,
       type: "alpaca",
       title: "Alpaca",
@@ -891,6 +892,7 @@ const accessSnapshot: TradingSnapshot = {
       liveOnly: false,
     },
     {
+      volumeOrders: false,
       executionPolicy: false,
       type: "mock",
       title: "Mock",

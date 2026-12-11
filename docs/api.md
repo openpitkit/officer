@@ -1071,8 +1071,11 @@ stream's filled quantity to match the trade book. No commission is reported.
 
 Execution Simulator (provider `test`) is a paper-only venue that takes credentials
 `{}` and sends no requests to external venues.
-It accepts quantity orders with `destination.route: {}` and uses Officer asset
-codes directly, without an external symbol mapping. Its saved execution rules
+It accepts quantity and quote-volume orders with `destination.route: {}`.
+The provider and destination advertise this capability as `volumeOrders`.
+See [simulator price and amount rules](test_trading.md#prices-and-the-send-path)
+for the quantity a quote volume fills. It uses Officer asset codes directly,
+without an external symbol mapping. Its saved execution rules
 are checked from top to bottom; the first matching mask wins. An unknown symbol
 is refused with `test_policy_no_match`. Only orders sent to this connection
 are processed; a normal `hold` submission stays open. `GET` and

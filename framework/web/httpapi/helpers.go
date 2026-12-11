@@ -769,6 +769,7 @@ func setCarriedHeaders(header http.Header, err error) {
 // TradingDestinationDTO is the wire representation shared by destination lists
 // and destination-ambiguous errors.
 type TradingDestinationDTO struct {
+	VolumeOrders bool               `json:"volumeOrders"`
 	Connection   string             `json:"connection"`
 	Label        string             `json:"label"`
 	Provider     string             `json:"provider"`
@@ -785,7 +786,8 @@ func ToTradingDestinationDTOs(in []backend.TradingDestinationStatus) []TradingDe
 	out := make([]TradingDestinationDTO, 0, len(in))
 	for _, d := range in {
 		out = append(out, TradingDestinationDTO{
-			Connection: d.Connection.String(), Label: d.Label, Provider: d.Provider,
+			VolumeOrders: d.VolumeOrders,
+			Connection:   d.Connection.String(), Label: d.Label, Provider: d.Provider,
 			Mode: d.Mode, Enabled: d.Enabled, VenueAccount: d.VenueAccount,
 			State: d.State, Error: d.Error,
 		})
@@ -802,6 +804,7 @@ type TradingDTO struct {
 
 // TradingProviderDTO is one trading provider and the capabilities it offers.
 type TradingProviderDTO struct {
+	VolumeOrders    bool   `json:"volumeOrders"`
 	ExecutionPolicy bool   `json:"executionPolicy"`
 	Type            string `json:"type"`
 	Title           string `json:"title"`
@@ -859,8 +862,8 @@ func ToTradingDTO(status backend.TradingStatus) TradingDTO {
 	}
 	for _, p := range status.Providers {
 		out.Providers = append(out.Providers, TradingProviderDTO{
-			ExecutionPolicy: p.ExecutionPolicy,
-			Type:            p.Type, Title: p.Title, VenueAccounts: p.VenueAccounts,
+			ExecutionPolicy: p.ExecutionPolicy, VolumeOrders: p.VolumeOrders,
+			Type: p.Type, Title: p.Title, VenueAccounts: p.VenueAccounts,
 			VerifiesSymbols: p.VerifiesSymbols, SearchesSymbols: p.SearchesSymbols,
 			UnlinkedFees: p.UnlinkedFees, LiveOnly: p.LiveOnly,
 		})

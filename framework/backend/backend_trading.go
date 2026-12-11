@@ -38,7 +38,7 @@ import (
 
 // TradingProvider exposes capabilities without the connector factory.
 type TradingProvider struct {
-	ExecutionPolicy                                 bool
+	ExecutionPolicy, VolumeOrders                   bool
 	Type, Title                                     string
 	VenueAccounts, VerifiesSymbols, SearchesSymbols bool
 	UnlinkedFees                                    bool
@@ -100,6 +100,7 @@ type TradingStatus struct {
 // TradingDestinationStatus joins an account's effective grant, its own or its
 // group's, with the granted connection's state.
 type TradingDestinationStatus struct {
+	VolumeOrders bool
 	Connection   domain.ExternalID
 	Label        string
 	Provider     string
@@ -200,8 +201,8 @@ func (s *Service) GetTrading(ctx context.Context) (TradingStatus, error) {
 	}
 	for _, p := range s.trading.Providers() {
 		status.Providers = append(status.Providers, TradingProvider{
-			ExecutionPolicy: p.ExecutionPolicy,
-			Type:            p.Type, Title: p.Title, VenueAccounts: p.VenueAccounts,
+			ExecutionPolicy: p.ExecutionPolicy, VolumeOrders: p.VolumeOrders,
+			Type: p.Type, Title: p.Title, VenueAccounts: p.VenueAccounts,
 			VerifiesSymbols: p.VerifiesSymbols, SearchesSymbols: p.SearchesSymbols,
 			UnlinkedFees: p.UnlinkedFees, LiveOnly: p.LiveOnly,
 		})
@@ -838,6 +839,10 @@ func (s *Service) ListTradingDestinations(ctx context.Context, account domain.Ac
 		return nil, err
 	}
 	states := s.trading.ConnectionStatuses()
+	volumeOrders := make(map[string]bool)
+	for _, provider := range s.trading.Providers() {
+		volumeOrders[provider.Type] = provider.VolumeOrders
+	}
 	destinations := make([]TradingDestinationStatus, 0, len(access))
 	for _, a := range access {
 		c, err := s.tradingConnection(ctx, a.Connection.String())
@@ -853,7 +858,8 @@ func (s *Service) ListTradingDestinations(ctx context.Context, account domain.Ac
 			return nil, err
 		}
 		destinations = append(destinations, TradingDestinationStatus{
-			Connection: c.ExternalID, Label: c.Label, Provider: c.Provider,
+			VolumeOrders: volumeOrders[c.Provider],
+			Connection:   c.ExternalID, Label: c.Label, Provider: c.Provider,
 			Mode: c.Mode, Enabled: c.Enabled, VenueAccount: a.VenueAccount,
 			State: state, Error: reason,
 		})

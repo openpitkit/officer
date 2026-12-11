@@ -536,15 +536,15 @@ func TestWriteErrDestinationCandidates(t *testing.T) {
 		t.Fatalf("candidates=%v", candidates)
 	}
 	first := candidates[0].(map[string]any)
-	if len(first) != 7 || first["connection"] != "connection-1" || first["label"] != "Paper" || first["provider"] != "alpaca" || first["mode"] != "paper" || first["enabled"] != true || first["venueAccount"] != "sub-1" || first["state"] != "running" {
+	if len(first) != 8 || first["volumeOrders"] != false || first["connection"] != "connection-1" || first["label"] != "Paper" || first["provider"] != "alpaca" || first["mode"] != "paper" || first["enabled"] != true || first["venueAccount"] != "sub-1" || first["state"] != "running" {
 		t.Fatalf("candidate=%v", first)
 	}
 	second := candidates[1].(map[string]any)
-	if len(second) != 8 || second["error"] != "keys unavailable" {
+	if len(second) != 9 || second["error"] != "keys unavailable" {
 		t.Fatalf("candidate=%v", second)
 	}
 	third := candidates[2].(map[string]any)
-	if len(third) != 8 || third["state"] != "degraded" || third["error"] != "stream refused" {
+	if len(third) != 9 || third["state"] != "degraded" || third["error"] != "stream refused" {
 		t.Fatalf("candidate=%v", third)
 	}
 }

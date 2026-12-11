@@ -134,6 +134,7 @@ vi.mock("@/components/venues", async (importOriginal) => {
 });
 
 const provider: TradingProvider = {
+  volumeOrders: false,
   executionPolicy: false,
   type: "alpaca",
   title: "Alpaca",

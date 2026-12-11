@@ -813,6 +813,8 @@ export type TradingConnectionState =
 
 /** Trading venue capabilities advertised by Officer. */
 export interface TradingProvider {
+  /** Accepts orders sized in the quote asset. */
+  volumeOrders: boolean;
   executionPolicy: boolean;
   type: string;
   title: string;
@@ -989,6 +991,8 @@ export interface TradingSymbolSearch {
 
 /** Trading destination accessible to an Officer account. */
 export interface TradingDestination {
+  /** Accepts orders sized in the quote asset. */
+  volumeOrders: boolean;
   connection: string;
   label: string;
   provider: string;

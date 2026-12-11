@@ -211,6 +211,27 @@ func TestTestConnectorRestNoEarlyFill(t *testing.T) {
 	}
 }
 
+func TestTestConnectorRestVolumeLimit(t *testing.T) {
+	build := testBuildContext(t)
+	build.Store.(*testPolicyStore).state = restPolicy(t, false)
+	build.Quotes.(*testQuotes).onRead = func() { t.Fatal("limit order read quotes") }
+	clock := newTestRestClock()
+	c, events, _ := buildRestConnector(t, build, clock)
+	order := testExecutionOrder()
+	order.AmountKind, order.Quantity, order.LimitPrice = domain.OrderAmountKindVolume, "1000", "12500"
+	_, err := c.Send(t.Context(), order)
+	tradingE2EMust(t, err)
+	timer := clock.next(t)
+	clock.set(testNow.Add(10 * time.Second))
+	timer.ticks <- clock.now()
+	nextEvent(t, events)
+	c.handlers.Wait()
+	got := restSnapshot(t, c, order.ClientOrderID)
+	if len(got.Fills) != 1 || got.Fills[0].Quantity != got.FilledQuantity || !decimal.RequireFromString(got.FilledQuantity).Equal(decimal.RequireFromString("0.08")) {
+		t.Fatalf("resting volume fill = %+v", got)
+	}
+}
+
 func TestTestConnectorRestSnapshot(t *testing.T) {
 	build := testBuildContext(t)
 	store := build.Store.(*testPolicyStore)
@@ -733,6 +754,11 @@ func TestExecutionProviderModesAndIDs(t *testing.T) {
 				t.Errorf("venue identity = %q, want execution:<id>", account.Identity)
 			}
 			order := testExecutionOrder()
+			volumeOrder := order
+			volumeOrder.AmountKind = domain.OrderAmountKindVolume
+			if err := c.(fwtrading.PreChecker).PreCheck(ctx, volumeOrder); !errors.Is(err, fwtrading.ErrUnsupported) || ExecutionProvider().VolumeOrders {
+				t.Fatalf("execution provider enabled volume in %s mode: %v", mode, err)
+			}
 			order.LimitPrice = "100"
 			ack, err := c.Send(ctx, order)
 			tradingE2EMust(t, err)
@@ -1160,7 +1186,7 @@ func TestTestConnectorAcceptanceContext(t *testing.T) {
 
 func TestTestProviderValidationAndDisabledSubscribe(t *testing.T) {
 	provider := TestProvider()
-	if provider.Type != "test" || provider.Title != "Execution Simulator" || provider.ExecutionPolicy != true ||
+	if provider.Type != "test" || provider.Title != "Execution Simulator" || !provider.VolumeOrders || !provider.ExecutionPolicy ||
 		provider.VenueAccounts || provider.UnlinkedFees || provider.VerifiesSymbols || provider.SearchesSymbols {
 		t.Fatalf("test provider capabilities = %+v", provider)
 	}
@@ -1196,10 +1222,14 @@ func TestTestProviderValidationAndDisabledSubscribe(t *testing.T) {
 	if !strings.HasPrefix(first.Identity, "test:") || first.Identity == second.Identity {
 		t.Fatalf("identities = %+v, %+v", first, second)
 	}
-	for _, kind := range []string{"volume", "route"} {
+	volumeOrder := testExecutionOrder()
+	volumeOrder.AmountKind = domain.OrderAmountKindVolume
+	volumeOrder.LimitPrice = "2"
+	tradingE2EMust(t, c.(fwtrading.PreChecker).PreCheck(t.Context(), volumeOrder))
+	for _, kind := range []string{"unknown", "route"} {
 		order := testExecutionOrder()
-		if kind == "volume" {
-			order.AmountKind = domain.OrderAmountKindVolume
+		if kind == "unknown" {
+			order.AmountKind = "unknown"
 		} else {
 			order.Route = `{"timeInForce":"day"}`
 		}
@@ -1207,7 +1237,7 @@ func TestTestProviderValidationAndDisabledSubscribe(t *testing.T) {
 		if err == nil || !errors.Is(err, domain.ErrInvalid) {
 			t.Fatalf("%s pre-check = %v", kind, err)
 		}
-		if kind == "volume" && (!errors.Is(err, fwtrading.ErrUnsupported) || domain.ValidationPointer(err) != "/amountKind" || domain.ValidationConstraint(err) != "enum") {
+		if kind == "unknown" && (!errors.Is(err, fwtrading.ErrUnsupported) || domain.ValidationPointer(err) != "/amountKind" || domain.ValidationConstraint(err) != "enum") {
 			t.Fatalf("volume pre-check = %v", err)
 		}
 		if kind == "route" && domain.ValidationConstraint(err) != "forbidden" {
@@ -1302,6 +1332,207 @@ func checkTestSplit(t *testing.T, raw string, n int) {
 	if !sum.Equal(total) {
 		t.Fatalf("split sum = %s, want %s", sum, total)
 	}
+}
+
+func TestTestConnectorVolume(t *testing.T) {
+	for _, tc := range []struct {
+		name, volume, limit, ask, wantQuantity, wantCode string
+		split                                            bool
+	}{
+		{name: "market", volume: "1000", ask: "32000", wantQuantity: "0.03125"},
+		{name: "limit", volume: "1000", limit: "-12500", wantQuantity: "0.08"},
+		{name: "split", volume: "1000", limit: "200", wantQuantity: "5", split: true},
+		{name: "recurring", volume: "1", ask: "3", wantQuantity: "0.3333333333333333333333333333"},
+		{name: "real price", volume: "1000", ask: "63412.57", wantQuantity: "0.0157697440744003909634950925"},
+		// The nearest quotients end in 7 and 6 and cost more than the volume.
+		{name: "rounded down", volume: "2", ask: "3", wantQuantity: "0.6666666666666666666666666666"},
+		{name: "rounded down wide", volume: "100", limit: "-7", wantQuantity: "14.285714285714285714285714285"},
+		// The nearest quotient is 1.
+		{name: "rounded down across digits", volume: "79228162514264337593543950334", limit: "79228162514264337593543950335",
+			wantQuantity: "0.9999999999999999999999999999"},
+		{name: "no quote", volume: "1000", wantCode: "test_quote_missing"},
+		{name: "zero", volume: "1000", ask: "0", wantCode: "test_volume_quantity_invalid"},
+		{name: "malformed price", volume: "1000", ask: "x", wantCode: "test_quote_invalid"},
+		{name: "underflow", volume: "0.0000000000000000000000000001", ask: "100", wantCode: "test_volume_quantity_invalid"},
+		{name: "rounded down to zero", volume: "0.0000000000000000000000000002", ask: "3", wantCode: "test_volume_quantity_invalid"},
+		{name: "overflow", volume: "79228162514264337593543950335", ask: "0.1", wantCode: "test_volume_quantity_invalid"},
+		{name: "zero limit", volume: "1000", limit: "0", wantCode: "test_volume_quantity_invalid"},
+		{name: "malformed volume", volume: "x", limit: "1", wantCode: "test_volume_quantity_invalid"},
+		{name: "malformed market volume", volume: "x", ask: "101", wantCode: "test_volume_quantity_invalid"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			build := testBuildContext(t)
+			if tc.ask != "" {
+				q := directTestQuote()
+				q.Ask = tc.ask
+				build.Quotes.(*testQuotes).snapshots = []marketdata.QuoteSnapshot{q}
+			}
+			if tc.split {
+				count := 2
+				rule := &build.Store.(*testPolicyStore).state.Policy.Rules[0]
+				rule.Mode, rule.Fills = "split", &count
+			}
+			c := buildTestConnector(t, build)
+			order := testExecutionOrder()
+			order.AmountKind, order.Quantity, order.LimitPrice = domain.OrderAmountKindVolume, tc.volume, tc.limit
+			preErr := c.(fwtrading.PreChecker).PreCheck(t.Context(), order)
+			ack, err := c.Send(t.Context(), order)
+			if tc.limit == "" {
+				var before, sent *fwtrading.TestExecutionRefusal
+				errors.As(preErr, &before)
+				errors.As(err, &sent)
+				if !reflect.DeepEqual(before, sent) {
+					t.Fatalf("pre-check refusal = %+v, send refusal = %+v", before, sent)
+				}
+			} else {
+				tradingE2EMust(t, preErr)
+			}
+			if tc.wantCode != "" {
+				var refusal *fwtrading.TestExecutionRefusal
+				if !errors.As(err, &refusal) || refusal.Code != tc.wantCode || ack.VenueOrderID != "" {
+					t.Fatalf("ack=%+v refusal=%v, want %s", ack, err, tc.wantCode)
+				}
+				return
+			}
+			tradingE2EMust(t, err)
+			snapshot, found, err := c.Lookup(t.Context(), fwtrading.OrderRef{ClientOrderID: order.ClientOrderID})
+			requireTestBookLookup(t, found, err)
+			want := decimal.RequireFromString(tc.wantQuantity)
+			total := decimal.Zero
+			for _, fill := range snapshot.Fills {
+				total = total.Add(decimal.RequireFromString(fill.Quantity))
+			}
+			if !total.Equal(want) || !decimal.RequireFromString(snapshot.FilledQuantity).Equal(want) ||
+				(tc.split && len(snapshot.Fills) != 2) {
+				t.Fatalf("snapshot = %+v, want %s", snapshot, want)
+			}
+		})
+	}
+}
+
+func TestTestConnectorVolumePreCheckReadsOnly(t *testing.T) {
+	fills := 2
+	for _, rule := range []domain.TestExecutionRule{
+		{Mode: "reject_even"}, {Mode: "split", Fills: &fills}, {Mode: "rest", Wait: &domain.TestExecutionWait{Kind: "infinite"}},
+	} {
+		t.Run(string(rule.Mode), func(t *testing.T) {
+			build := testBuildContext(t)
+			rules := build.Store.(*testPolicyStore).state.Policy.Rules
+			rule.Mask, rule.PriceVariant = rules[0].Mask, rules[0].PriceVariant
+			rules[0] = rule
+			quotes := build.Quotes.(*testQuotes)
+			c := buildTestConnector(t, build).(*testConnector)
+			order := testExecutionOrder()
+			order.AmountKind, order.Quantity = domain.OrderAmountKindVolume, "1010"
+			for _, ask := range []string{"101", "", "0", "101"} {
+				quote := directTestQuote()
+				quote.Ask = ask
+				quotes.snapshots = []marketdata.QuoteSnapshot{quote}
+				err := c.PreCheck(t.Context(), order)
+				if refused := errors.Is(err, fwtrading.ErrRejected); refused != (rule.Mode != "rest" && ask != "101") || !refused && err != nil {
+					t.Fatalf("pre-check with ask %q = %v", ask, err)
+				}
+			}
+			if len(c.book) != 0 || len(c.events) != 0 || c.ordinal != 0 || c.currentRevision != 0 {
+				t.Fatalf("pre-check changed the connector: book %v, events %v, ordinal %d", c.book, c.events, c.ordinal)
+			}
+			_, err := c.Send(t.Context(), order)
+			tradingE2EMust(t, err) // The first counted order executes.
+		})
+	}
+}
+
+// The quantity is checked against integer division and the plan against the
+// budget left after each fill's SDK cost.
+func FuzzTestVolumeFills(f *testing.F) {
+	for _, seed := range []struct {
+		volume, price int64
+		fills         uint8
+	}{
+		{100000, 6341257, 1}, {200, 300, 1}, {29600, 4215, 3}, {32800, -9218, 3}, {33800, 11903, 3},
+		{22800, 9591, 3}, {43500, 10463, 3}, {80300, 9693, 3}, {80300, 9783, 2}, {100000, 1, 2},
+	} {
+		f.Add(seed.volume, uint8(2), seed.price, uint8(2), seed.fills)
+	}
+	// One last-place unit of cost buys very many units of quantity here.
+	f.Add(int64(29600), uint8(7), int64(4215), uint8(9), uint8(2))
+	f.Add(int64(1), uint8(11), int64(3), uint8(0), uint8(1))
+	f.Fuzz(func(t *testing.T, volumeUnits int64, volumeScale uint8, priceUnits int64, priceScale, fills uint8) {
+		volume := decimal.New(volumeUnits, -int32(volumeScale%12))
+		price := decimal.New(priceUnits, -int32(priceScale%12))
+		if !volume.IsPositive() || price.IsZero() {
+			t.Skip()
+		}
+		quotient := new(big.Rat).Quo(volume.Rat(), price.Abs().Rat())
+		limit := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 96), big.NewInt(1))
+		scale := int32(28)
+		units := new(big.Int)
+		for ; ; scale-- {
+			scaled := new(big.Rat).Mul(quotient, decimal.New(1, scale).Rat())
+			units.Quo(scaled.Num(), scaled.Denom())
+			if units.Cmp(limit) <= 0 {
+				break
+			}
+		}
+		want := decimal.NewFromBigInt(units, -scale)
+
+		build := testBuildContext(t)
+		count := int(fills%3) + 1
+		if count > 1 {
+			rule := &build.Store.(*testPolicyStore).state.Policy.Rules[0]
+			rule.Mode, rule.Fills = "split", &count
+		}
+		c := buildTestConnector(t, build)
+		order := testExecutionOrder()
+		order.AmountKind, order.Quantity, order.LimitPrice = domain.OrderAmountKindVolume, volume.String(), price.String()
+		_, err := c.Send(t.Context(), order)
+		var refusal *fwtrading.TestExecutionRefusal
+		if errors.As(err, &refusal) && (refusal.Code == "test_volume_quantity_invalid" && want.IsZero() ||
+			refusal.Code == "test_split_unrepresentable" && count > 1) {
+			return
+		}
+		tradingE2EMust(t, err)
+		snapshot, found, err := c.Lookup(t.Context(), fwtrading.OrderRef{ClientOrderID: order.ClientOrderID})
+		requireTestBookLookup(t, found, err)
+		if len(snapshot.Fills) != count {
+			t.Fatalf("fills = %+v, want %d", snapshot.Fills, count)
+		}
+		budget, err := param.NewVolumeFromString(order.Quantity)
+		tradingE2EMust(t, err)
+		px, err := param.NewPriceFromString(order.LimitPrice)
+		tradingE2EMust(t, err)
+		total, last, left := decimal.Zero, decimal.Zero, budget
+		for _, fill := range snapshot.Fills {
+			quantity, err := param.NewQuantityFromString(fill.Quantity)
+			tradingE2EMust(t, err)
+			cost, err := px.CalculateVolume(quantity)
+			tradingE2EMust(t, err)
+			left, last = budget, quantity.Decimal()
+			budget, err = budget.CheckedSub(cost)
+			if err != nil {
+				t.Fatalf("fill %+v costs %s, more than the budget left: %v", fill, cost, err)
+			}
+			total = total.Add(last)
+			if !total.Equal(decimal.RequireFromString(fill.CumQuantity)) {
+				t.Fatalf("fill %+v, cumulative quantity %s", fill, total)
+			}
+		}
+		filled := decimal.RequireFromString(snapshot.FilledQuantity)
+		for _, fill := range snapshot.Fills {
+			if !filled.Equal(decimal.RequireFromString(fill.CumQuantity).Add(decimal.RequireFromString(fill.LeavesQuantity))) {
+				t.Fatalf("fill %+v does not add up to %s", fill, filled)
+			}
+		}
+		if total.Equal(want) {
+			return
+		}
+		// Only the last fill of a split may fall short, by less than one unit.
+		unit := decimal.New(1, decimal.RequireFromString(snapshot.Fills[0].Quantity).Exponent())
+		next := new(big.Rat).Add(last.Rat(), unit.Rat())
+		if count == 1 || total.GreaterThan(want) || next.Mul(next, price.Abs().Rat()).Cmp(left.Decimal().Rat()) <= 0 {
+			t.Fatalf("quantity = %s, want %s", total, want)
+		}
+	})
 }
 
 func TestTestConnectorSplit(t *testing.T) {

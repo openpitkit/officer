@@ -1578,19 +1578,17 @@ func TestTestExecutionPipelineEndToEnd(t *testing.T) {
 				}
 			}
 			input := map[string]any{"id": "test-volume", "account": "desk", "baseAsset": "AAPL", "quoteAsset": "USD",
-				"side": "buy", "amountKind": "volume", "amountValue": "10",
+				"side": "buy", "amountKind": "volume", "amountValue": "10", "price": "125",
 				"destination": map[string]any{"connection": id, "route": map[string]any{}}}
-			code := ""
-			if surface == "MCP" {
-				code = "validation"
+			result = tradingE2EDecode[sendResponse](t, f.sendPaper(surface, input, http.StatusCreated, ""))
+			if result.Verdict != "accept" || result.VenueSend.Status != "acknowledged" {
+				t.Fatalf("volume submission = %+v", result)
 			}
-			raw := f.sendPaper(surface, input, http.StatusUnprocessableEntity, code)
-			if surface == "REST" && !bytes.Contains(raw, []byte(`"pointer":"/amountKind"`)) {
-				t.Fatalf("volume pointer = %s", raw)
-			}
-			if _, err := f.realm.GetOrder(f.ctx, "test-volume"); !errors.Is(err, domain.ErrNotFound) {
-				t.Fatalf("volume created an order: %v", err)
-			}
+			polltest.Until(func() bool {
+				detail, err := f.realm.GetOrder(f.ctx, "test-volume")
+				tradingE2EMust(t, err)
+				return len(detail.Trades) == 1 && decimal.RequireFromString(detail.Trades[0].Quantity).Equal(decimal.RequireFromString("0.08"))
+			}) // volume fill through the ordinary report sink
 		})
 	}
 }
@@ -1932,6 +1930,181 @@ func TestTestExecutionMissingAskLimitEndToEnd(t *testing.T) {
 			quotes.snapshots[0].Ask = ""
 			f.sendTestExecution(surface, id, "limit-without-ask", "105", "buy", "1")
 			f.assertTestExecutionFill("limit-without-ask", "105", map[string]int{"1": 1})
+		})
+	}
+}
+
+func (f *tradingE2E) setTestExecutionRule(connection, mode string, fills int) {
+	f.t.Helper()
+	rule := map[string]any{"mask": map[string]any{"baseAsset": "AAPL", "quoteAsset": "USD"},
+		"mode": mode, "priceVariant": "normal"}
+	if mode == "split" {
+		rule["fills"] = fills
+	}
+	f.rest(http.MethodPut, "/trading/connections/"+connection+"/test-policy", map[string]any{"rules": []any{rule}}, http.StatusOK)
+}
+
+func testVolumeInput(connection, id, side, volume, price string) map[string]any {
+	input := tradingE2ESendInput(connection)
+	input["id"], input["side"], input["amountKind"], input["amountValue"] = id, side, "volume", volume
+	input["destination"].(map[string]any)["route"] = map[string]any{}
+	if price == "" {
+		delete(input, "price")
+	} else {
+		input["price"] = price
+	}
+	return input
+}
+
+func (f *tradingE2E) assertTestBalance(asset, available string) {
+	f.t.Helper()
+	balance, found, err := f.realm.GetBalance(f.ctx, "desk", asset)
+	tradingE2EMust(f.t, err)
+	if !found || !decimal.RequireFromString(balance.Available).Equal(decimal.RequireFromString(available)) {
+		f.t.Fatalf("%s = %+v, found %t, want available %s", asset, balance, found, available)
+	}
+	for _, reserved := range []string{balance.Held, balance.Incoming} {
+		if reserved != "" && !decimal.RequireFromString(reserved).IsZero() {
+			f.t.Fatalf("%s keeps a reservation: %+v", asset, balance)
+		}
+	}
+}
+
+// Neither price divides its volume. Quantities come from integer division of
+// the volume by the price, cash from the fill costs at the SDK's 96 bits.
+func TestTestExecutionVolumeSettlementEndToEnd(t *testing.T) {
+	const small, even = "0.0157697440744003909634950925", "7.0225385527876631079478054567"
+	for _, tc := range []struct {
+		volume, price string
+		quantities    map[string]int
+		bought        string
+		cash          string
+		position      string
+		proceeds      string
+	}{
+		{"1000", "63412.57", map[string]int{small: 1},
+			small, "0.0000000000000000000000022", "9.984230255925599609036504908", "999.9999999999999999999999978"},
+		{"1000", "63412.57", map[string]int{"0.0078848720372001954817475463": 1, "0.0078848720372001954817475462": 1},
+			small, "0.00000000000000000000000218", "9.984230255925599609036504908", "999.9999999999999999999999978"},
+		{"1000", "63412.57", map[string]int{"0.0052565813581334636544983642": 2, "0.0052565813581334636544983641": 1},
+			small, "0.00000000000000000000000218", "9.984230255925599609036504908", "999.9999999999999999999999978"},
+		{"296", "42.15", map[string]int{even: 1},
+			even, "704", "2.9774614472123368920521945433", "296"},
+		{"296", "42.15", map[string]int{"3.5112692763938315539739027284": 1, "3.5112692763938315539739027283": 1},
+			even, "704", "2.9774614472123368920521945433", "296"},
+		// Two thirds cost 98.66666666666666666666666667 each, so the last fill
+		// has ...66 left, not ...67.
+		{"296", "42.15", map[string]int{"2.3408461842625543693159351523": 1, "2.3408461842625543693159351522": 1, "2.3408461842625543693159351520": 1},
+			"7.0225385527876631079478054565", "704", "2.9774614472123368920521945435", "296"},
+	} {
+		fills := 0
+		for _, count := range tc.quantities {
+			fills += count
+		}
+		for _, side := range []string{"buy", "sell"} {
+			t.Run(fmt.Sprintf("%s at %s/%s in %d", tc.volume, tc.price, side, fills), func(t *testing.T) {
+				f, id, _, _ := newTestExecutionScenario(t)
+				mode := "execute"
+				if fills > 1 {
+					mode = "split"
+				}
+				f.setTestExecutionRule(id, mode, fills)
+				cash, position := tc.cash, tc.bought
+				if side == "sell" {
+					cash, position = tc.proceeds, tc.position
+					for asset, value := range map[string]string{"USD": "0", "AAPL": "10"} {
+						f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject&missingAsset=reject", map[string]any{
+							"type": "correction", "asset": asset, "averageEntryPrice": "1", "realizedPnl": "0",
+							"balance": map[string]any{"mode": "absolute", "value": value},
+						}, http.StatusCreated)
+					}
+				}
+				f.sendPaper("REST", testVolumeInput(id, "volume", side, tc.volume, tc.price), http.StatusCreated, "")
+				f.assertTestExecutionFill("volume", tc.price, tc.quantities)
+				f.assertTestBalance("USD", cash)
+				f.assertTestBalance("AAPL", position)
+				rows, err := f.realm.ListAuditFiltered(f.ctx, domain.AuditFilter{Actions: []domain.AuditAction{domain.AuditActionExecutionReport}}, 10)
+				tradingE2EMust(t, err)
+				reports := 0
+				for _, row := range rows {
+					if row.Detail.Params["qty"] != "" {
+						reports++
+					}
+					if strings.Contains(row.Detail.Text, "overfill") {
+						t.Fatalf("rounding marked an overfill: %s", row.Detail.Text)
+					}
+				}
+				if reports != fills {
+					t.Fatalf("fill reports = %d, want %d: %+v", reports, fills, rows)
+				}
+			})
+		}
+	}
+}
+
+func TestTestExecutionVolumePreCheckEndToEnd(t *testing.T) {
+	for _, surface := range []string{"REST", "MCP"} {
+		t.Run(surface, func(t *testing.T) {
+			f, id, quotes, _ := newTestExecutionScenario(t)
+			if surface == "MCP" {
+				f.rest(http.MethodPut, "/mcp-access/send_paper_order", map[string]any{"enabled": true}, http.StatusOK)
+			}
+			refuse := func(orderID, volume, message string) {
+				t.Helper()
+				input := testVolumeInput(id, orderID, "buy", volume, "")
+				if surface == "REST" {
+					problem := tradingE2EDecode[struct {
+						Status int
+						Detail string
+						Errors []struct{ Code string }
+					}](t, f.rest(http.MethodPost, "/orders/send-paper", input, http.StatusUnprocessableEntity))
+					if problem.Status != http.StatusUnprocessableEntity || len(problem.Errors) != 1 ||
+						problem.Errors[0].Code != "validation" || !strings.Contains(problem.Detail, message) {
+						t.Fatalf("refusal = %+v, want validation: %s", problem, message)
+					}
+				} else {
+					text, ok := f.mcp("send_paper_order", input, true).Content[0].(*sdkmcp.TextContent)
+					if !ok || !strings.HasPrefix(text.Text, "validation: ") || !strings.Contains(text.Text, message) {
+						t.Fatalf("refusal = %+v, want validation: %s", text, message)
+					}
+				}
+				if _, err := f.realm.GetOrder(f.ctx, domain.ExternalID(orderID)); !errors.Is(err, domain.ErrNotFound) {
+					t.Fatalf("refused request left an order: %v", err)
+				}
+				f.assertTestBalance("USD", "1000")
+			}
+			for _, mode := range []string{"execute", "split", "reject_even"} {
+				f.setTestExecutionRule(id, mode, 2)
+				for _, tc := range []struct{ name, ask, message string }{
+					{"missing", "", "has no ask"}, {"zero", "0", "execution price is zero"},
+				} {
+					quotes.snapshots[0].Ask = tc.ask
+					refuse(mode+"-"+tc.name, "1010", tc.message)
+				}
+			}
+			// The refusals above left the sequence at its first order.
+			quotes.snapshots[0].Ask = "101"
+			refuse("malformed", "abc", "Test order volume is invalid")
+			for _, order := range []struct{ id, status string }{{"first", "acknowledged"}, {"second", "refused"}} {
+				sent := tradingE2EDecode[struct{ VenueSend struct{ Status string } }](t,
+					f.sendPaper(surface, testVolumeInput(id, order.id, "buy", "101", ""), http.StatusCreated, ""))
+				if sent.VenueSend.Status != order.status {
+					t.Fatalf("%s order = %+v, want %s", order.id, sent, order.status)
+				}
+			}
+			f.assertTestExecutionFill("first", "101", map[string]int{"1": 1})
+
+			// The engine refuses a zero limit itself, before the venue sees it.
+			rejected := tradingE2EDecode[struct {
+				Verdict   string
+				VenueSend *struct{}
+			}](t, f.sendPaper(surface, testVolumeInput(id, "zero-limit", "buy", "101", "0"), http.StatusCreated, ""))
+			if rejected.Verdict != "reject" || rejected.VenueSend != nil {
+				t.Fatalf("zero limit = %+v, want an engine reject", rejected)
+			}
+			polltest.Until(func() bool { return f.testExecutionOrder("second").Order.Status == "cancelled" })
+			f.assertTestBalance("USD", "899")
+			f.assertTestBalance("AAPL", "1")
 		})
 	}
 }

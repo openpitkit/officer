@@ -1544,6 +1544,8 @@ func TestTradingRemoveAccessUnregisteredProvider(t *testing.T) {
 func TestTradingDestinations(t *testing.T) {
 	s, n, rt := newTradingTestService(t)
 	n.connections = []domain.TradingConnection{tradingTestConnection(), tradingTestConnection(), tradingTestConnection()}
+	rt.providers = append(rt.providers, trading.Provider{Type: "test", VolumeOrders: true})
+	n.connections[0].Provider = "test"
 	n.connections[0].Label = "Zebra"
 	n.connections[1].ExternalID, n.connections[1].Label, n.connections[1].Mode = "connection-2", "Alpha", domain.TradingModeLive
 	n.connections[2].ExternalID, n.connections[2].Label, n.connections[2].Enabled = "connection-3", "Beta", false
@@ -1567,6 +1569,9 @@ func TestTradingDestinations(t *testing.T) {
 		var ids []domain.ExternalID
 		for _, d := range got {
 			ids = append(ids, d.Connection)
+			if d.VolumeOrders != (d.Connection == "connection-1") {
+				t.Fatalf("wrong volume capability for destination %+v", d)
+			}
 		}
 		if !reflect.DeepEqual(ids, tc.want) {
 			t.Fatalf("destinations mode=%s = %v", tc.mode, ids)

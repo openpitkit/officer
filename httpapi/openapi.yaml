@@ -10682,8 +10682,11 @@ components:
     TradingProvider:
       type: object
       additionalProperties: false
-      required: [type, title, executionPolicy, venueAccounts, verifiesSymbols, searchesSymbols, unlinkedFees, liveOnly]
+      required: [type, title, executionPolicy, venueAccounts, verifiesSymbols, searchesSymbols, unlinkedFees, liveOnly, volumeOrders]
       properties:
+        volumeOrders:
+          type: boolean
+          description: Accepts orders sized in the quote asset. The executed cost never exceeds the order amount.
         executionPolicy:
           type: boolean
           description: Uses Officer execution-policy masks instead of external symbol mappings.
@@ -10814,8 +10817,11 @@ components:
     TradingDestination:
       type: object
       additionalProperties: false
-      required: [connection, label, provider, mode, enabled, venueAccount, state]
+      required: [connection, label, provider, mode, enabled, venueAccount, state, volumeOrders]
       properties:
+        volumeOrders:
+          type: boolean
+          description: Accepts orders sized in the quote asset. The executed cost never exceeds the order amount.
         connection:
           $ref: "#/components/schemas/Id"
         label:

@@ -1670,10 +1670,10 @@ function normalizeTradingConnectionState(v: unknown): TradingConnectionState {
   );
 }
 
-function normalizeExecutionPolicySupport(v: unknown): boolean {
+function normalizeCapability(v: unknown, name: string): boolean {
   if (typeof v === "boolean") return v;
   throw new ApiError(
-    "Invalid or missing executionPolicy capability in the API response",
+    `Invalid or missing ${name} capability in the API response`,
     "internal",
   );
 }
@@ -1693,7 +1693,8 @@ function normalizeTradingProvider(v: unknown): TradingProvider {
     );
   }
   return {
-    executionPolicy: normalizeExecutionPolicySupport(o.executionPolicy),
+    volumeOrders: normalizeCapability(o.volumeOrders, "volumeOrders"),
+    executionPolicy: normalizeCapability(o.executionPolicy, "executionPolicy"),
     type: asString(o.type),
     title: asString(o.title),
     venueAccounts: requireBooleanField(o, "venueAccounts"),
@@ -1779,8 +1780,9 @@ function normalizeTradingConnection(v: unknown): TradingConnection {
     ),
   };
   if (o.executionPolicy !== undefined) {
-    connection.executionPolicy = normalizeExecutionPolicySupport(
+    connection.executionPolicy = normalizeCapability(
       o.executionPolicy,
+      "executionPolicy",
     );
   }
   if (o.error !== undefined) {
@@ -1954,6 +1956,7 @@ function normalizeTradingSymbolSearch(v: unknown): TradingSymbolSearch {
 function normalizeTradingDestination(v: unknown): TradingDestination {
   const o = isObject(v) ? v : {};
   const destination: TradingDestination = {
+    volumeOrders: normalizeCapability(o.volumeOrders, "volumeOrders"),
     connection: asString(o.connection),
     label: asString(o.label),
     provider: asString(o.provider),

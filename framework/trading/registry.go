@@ -31,6 +31,7 @@ import (
 // Setting names must differ by more than case.
 type Provider struct {
 	ExecutionPolicy bool
+	VolumeOrders    bool
 	Type            string
 	Title           string
 	VenueAccounts   bool
