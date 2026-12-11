@@ -38,7 +38,7 @@ function renderConfirmation({
         open
         onOpenChange={onOpenChange}
         title={title}
-        description="Sets the account's realized P&L to 0."
+        description="Sets the account's realized P&amp;L to 0."
         confirmLabel={confirmLabel}
         busy={busy}
         error={error}

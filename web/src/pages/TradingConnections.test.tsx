@@ -15,6 +15,8 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import type * as VenuesModule from "@/components/venues";
+import type * as TypesModule from "@/api/types";
 import {
   act,
   fireEvent,
@@ -81,38 +83,32 @@ const venueWiring = vi.hoisted(() => ({
 }));
 
 vi.mock("@/components/venues", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/components/venues")>();
+  const actual = await importOriginal<typeof VenuesModule>();
   return {
     ...actual,
     SymbolSearchPanel(
-      props: import("@/components/venues").SymbolSearchPanelProps<
-        import("@/api/types").TradingSymbolSearch["matches"][number]
+      props: VenuesModule.SymbolSearchPanelProps<
+        TypesModule.TradingSymbolSearch["matches"][number]
       >,
     ) {
       venueWiring.search(props);
       return <actual.SymbolSearchPanel {...props} />;
     },
-    InstrumentDraftRow(
-      props: import("@/components/venues").InstrumentDraftRowProps,
-    ) {
+    InstrumentDraftRow(props: VenuesModule.InstrumentDraftRowProps) {
       venueWiring.draft(props);
       return <actual.InstrumentDraftRow {...props} />;
     },
-    VerifyResult(props: import("@/components/venues").VerifyResultProps) {
+    VerifyResult(props: VenuesModule.VerifyResultProps) {
       venueWiring.verdict(props);
       return <actual.VerifyResult {...props} />;
     },
     InstrumentsTable(
-      props: import("@/components/venues").InstrumentsTableProps<
-        import("@/api/types").TradingInstrument
-      >,
+      props: VenuesModule.InstrumentsTableProps<TypesModule.TradingInstrument>,
     ) {
       venueWiring.table(props);
       return <actual.InstrumentsTable {...props} />;
     },
-    DeleteInstrumentDialog(
-      props: import("@/components/venues").DeleteInstrumentDialogProps,
-    ) {
+    DeleteInstrumentDialog(props: VenuesModule.DeleteInstrumentDialogProps) {
       venueWiring.deletion(props);
       return <actual.DeleteInstrumentDialog {...props} />;
     },
@@ -130,7 +126,7 @@ vi.mock("@/components/venues", async (importOriginal) => {
       venueWiring.header(props);
       return <actual.VenueCardHeader {...props} />;
     },
-    VenueAccessList(props: import("@/components/venues").VenueAccessListProps) {
+    VenueAccessList(props: VenuesModule.VenueAccessListProps) {
       venueWiring.access(props);
       return <actual.VenueAccessList {...props} />;
     },

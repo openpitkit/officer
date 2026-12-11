@@ -15,6 +15,7 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import type * as DashboardModule from "@/components/dashboard";
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -57,8 +58,7 @@ vi.mock("@/api/useTrading", () => ({ useTrading: vi.fn() }));
 // Spies that render the real widgets: the market data cases read the
 // rendered card, the trading cases read what the page passes.
 vi.mock("@/components/dashboard", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("@/components/dashboard")>();
+  const actual = await importOriginal<typeof DashboardModule>();
   return {
     ...actual,
     DashboardItemChips: vi.fn(actual.DashboardItemChips),

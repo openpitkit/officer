@@ -352,4 +352,4 @@ export {
   type ShellErrorBoundaryProps,
 } from "./ShellErrorBoundary";
 export { policyFieldLabel, policyLabel, scopeLabel } from "../i18n/codeLabel";
-export type * from "../api/types";
+export * from "../api/types";

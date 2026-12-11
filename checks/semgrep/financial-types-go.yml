@@ -17,12 +17,8 @@
 
 # Domain type for financial values (Go).
 #
-# officer's money domain type is github.com/shopspring/decimal.Decimal, used
-# throughout framework/domain, httpapi, internal/store/sqlite,
-# framework/backend, framework/businesscsv, framework/marketdata,
-# framework/node, framework/trading, internal/trading, internal/alpaca,
-# internal/binance, internal/coinbase and internal/okx. The venue packages
-# hold decimal strings at the boundary rather than decimal.Decimal.
+# The financial value type is decimal.Decimal. The venue packages also
+# hold decimal strings at the boundary.
 # A raw float64 in one of these packages is the usual way the
 # domain model gets bypassed; deliberately not keyed on field names, since a
 # rule matching only `price`/`amount`/`qty` misses every field named
@@ -56,18 +52,13 @@ rules:
     paths:
       include:
         - /httpapi/**
-        - /internal/store/**
+        - /internal/**
         - /framework/domain/**
         - /framework/backend/**
         - /framework/businesscsv/**
         - /framework/marketdata/**
         - /framework/node/**
         - /framework/trading/**
-        - /internal/trading/**
-        - /internal/alpaca/**
-        - /internal/binance/**
-        - /internal/okx/**
-        - /internal/coinbase/**
       exclude:
         - "**/*_test.go"
         - /internal/marketdata/**

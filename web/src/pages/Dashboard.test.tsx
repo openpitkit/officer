@@ -15,6 +15,7 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import type * as PageStatesModule from "@/components/PageStates";
 import { act, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -61,7 +62,7 @@ vi.mock("@/components/Page", () => ({
   ),
 }));
 vi.mock("@/components/PageStates", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/components/PageStates")>()),
+  ...(await importOriginal<typeof PageStatesModule>()),
   ErrorState: () => <div data-testid="error-state" />,
   TableSkeleton: () => <div data-testid="table-skeleton" />,
 }));

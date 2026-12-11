@@ -15,6 +15,7 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import type * as UseCredentialStorageModule from "@/api/useCredentialStorage";
 import { act, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
@@ -42,7 +43,7 @@ registerOfficerDefaults();
 
 vi.mock("@/api/useMarketData", () => ({ useMarketData: vi.fn() }));
 vi.mock("@/api/useCredentialStorage", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/api/useCredentialStorage")>()),
+  ...(await importOriginal<typeof UseCredentialStorageModule>()),
   useCredentialStorage: vi.fn(),
 }));
 const sidebarState = vi.hoisted(() => ({ collapsed: false, close: vi.fn() }));

@@ -139,7 +139,9 @@ func inspectCredentialField(field string) {
 }
 
 func inspectConstantCredentialFields(fields map[string]string, field string) {
+	// ruleid: shared-vendor-credentials
 	const apiSecretField = "apiSecret"
+	// ruleid: shared-vendor-credentials
 	const passphraseField = "passphrase"
 
 	// ruleid: shared-vendor-credentials
@@ -218,7 +220,7 @@ func localRedirectPolicy(*http.Request, []*http.Request) error {
 
 func privateHTTPPolicies(client *http.Client) {
 	ctx := context.Background()
-	// ruleid: shared-vendor-stream-dial
+	// ruleid: shared-vendor-stream-dial, shared-vendor-http-redirect
 	websocket.Dial(ctx, "wss://vendor.example", &websocket.DialOptions{HTTPClient: &http.Client{CheckRedirect: vendorhttp.RefuseRedirect}})
 	// ruleid: shared-vendor-stream-dial
 	websocket.Dial(ctx, "wss://vendor.example", &websocket.DialOptions{})
@@ -253,8 +255,8 @@ func privateHTTPPolicies(client *http.Client) {
 	_ = http.Client{CheckRedirect: nil}
 	// ruleid: shared-vendor-http-redirect
 	_ = http.Client{Timeout: time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return nil }}
-	// ok: shared-vendor-http-redirect
-	_ = &http.Client{CheckRedirect: vendorhttp.RefuseRedirect}
+	// ruleid: shared-vendor-http-redirect
+	_ = &http.Client{Transport: client.Transport, CheckRedirect: vendorhttp.RefuseRedirect}
 	// ruleid: shared-vendor-http-redirect
 	client.CheckRedirect = vendorhttp.RefuseRedirect
 	// ok: shared-vendor-http-redirect
@@ -500,3 +502,6 @@ func logVenueError(redactor *strings.Replacer, closeErr error) {
 	// ok: venue-stream-log-redaction
 	slog.Debug("close stream", "error", redactor.Replace(closeErr.Error()))
 }
+
+// ruleid: shared-vendor-credentials
+const fieldFromAnotherFile = "apiKeyId"

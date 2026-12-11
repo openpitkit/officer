@@ -15,6 +15,11 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import type * as UseAccountsModule from "@/api/useAccounts";
+import type * as FrameworkModule from "@/framework";
+import type * as TableControlsModule from "@/components/TableControls";
+import type * as BusinessCsvDialogsModule from "@/components/BusinessCsvDialogs";
+import type * as UseGroupsModule from "@/api/useGroups";
 import {
   act,
   fireEvent,
@@ -62,9 +67,7 @@ import { DisplayPreferencesProvider } from "@/theme/DisplayPreferencesProvider";
 import { ThemeProvider } from "@/theme/ThemeProvider";
 
 vi.mock("@/api/useAccounts", async () => ({
-  ...(await vi.importActual<typeof import("@/api/useAccounts")>(
-    "@/api/useAccounts",
-  )),
+  ...(await vi.importActual<typeof UseAccountsModule>("@/api/useAccounts")),
   useAccountsPage: vi.fn(),
 }));
 vi.mock("@/api/useGroups", () => ({ useGroupsPage: vi.fn() }));
@@ -93,8 +96,7 @@ vi.mock("@/api/useCredentialStorage", () => ({
 }));
 // The venue select is the library widget, tested on its own.
 vi.mock("@/framework", async () => {
-  const actual =
-    await vi.importActual<typeof import("@/framework")>("@/framework");
+  const actual = await vi.importActual<typeof FrameworkModule>("@/framework");
   const { VenueFilterStandIn } = await import("@/test/venueFilterStandIn");
   return { ...actual, VenueFilter: VenueFilterStandIn };
 });
@@ -105,12 +107,12 @@ vi.mock("@/api/useMarketData", () => ({
   }),
 }));
 vi.mock("@/components/TableControls", async () => {
-  const actual = await vi.importActual<
-    typeof import("@/components/TableControls")
-  >("@/components/TableControls");
-  const dialogs = await vi.importActual<
-    typeof import("@/components/BusinessCsvDialogs")
-  >("@/components/BusinessCsvDialogs");
+  const actual = await vi.importActual<typeof TableControlsModule>(
+    "@/components/TableControls",
+  );
+  const dialogs = await vi.importActual<typeof BusinessCsvDialogsModule>(
+    "@/components/BusinessCsvDialogs",
+  );
   return {
     ...actual,
     CsvTransferMenu: ({
@@ -3230,9 +3232,7 @@ describe("Accounts business CSV", () => {
   it("omits group and mutation controls under reduced reference rules", async () => {
     const fetchGroupsPage = vi.fn().mockResolvedValue({ items: [], total: 0 });
     const actual =
-      await vi.importActual<typeof import("@/api/useGroups")>(
-        "@/api/useGroups",
-      );
+      await vi.importActual<typeof UseGroupsModule>("@/api/useGroups");
     useGroupsMock.mockImplementation(actual.useGroupsPage);
     renderAccounts("/accounts?tab=groups&group=equity-desks", {
       auth: {
@@ -3954,9 +3954,7 @@ describe("Accounts split rights", () => {
   it("hides the groups tab and does not request groups when groups.list.get is denied", async () => {
     const fetchGroupsPage = vi.fn().mockResolvedValue({ items: [], total: 0 });
     const actual =
-      await vi.importActual<typeof import("@/api/useGroups")>(
-        "@/api/useGroups",
-      );
+      await vi.importActual<typeof UseGroupsModule>("@/api/useGroups");
     useGroupsMock.mockImplementation(actual.useGroupsPage);
     renderAccounts("/accounts?tab=groups", {
       ...without("groups.list.get"),
@@ -4340,15 +4338,11 @@ it.each(["accounts", "groups"])(
     const user = userEvent.setup();
     if (tab === "accounts") {
       const actual =
-        await vi.importActual<typeof import("@/api/useAccounts")>(
-          "@/api/useAccounts",
-        );
+        await vi.importActual<typeof UseAccountsModule>("@/api/useAccounts");
       useAccountsMock.mockImplementation(actual.useAccountsPage);
     } else {
       const actual =
-        await vi.importActual<typeof import("@/api/useGroups")>(
-          "@/api/useGroups",
-        );
+        await vi.importActual<typeof UseGroupsModule>("@/api/useGroups");
       useGroupsMock.mockImplementation(actual.useGroupsPage);
     }
     renderAccounts("/accounts?tab=" + tab + "&sort=bad");

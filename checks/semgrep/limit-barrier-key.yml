@@ -535,6 +535,11 @@ rules:
               - pattern-inside: "func(..., $S2 $T2, ..., $S1 $T1, ...) { ... }"
       - patterns:
           - pattern: "$EXPR"
+          # Both alternatives below require a Scope or Axis suffix. Avoid a
+          # nested structural match on every unrelated Go expression.
+          - metavariable-regex:
+              metavariable: $EXPR
+              regex: "(?s).*(?:Scope|Axis)"
           - metavariable-pattern:
               metavariable: $EXPR
               pattern-either:

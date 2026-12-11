@@ -15,6 +15,7 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import type * as PanelSessionModule from "@/lib/panelSession";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
@@ -56,9 +57,7 @@ import {
 // The startup gate that answers a session check is tested on its own.
 vi.mock("@/lib/panelSession", async () => {
   const actual =
-    await vi.importActual<typeof import("@/lib/panelSession")>(
-      "@/lib/panelSession",
-    );
+    await vi.importActual<typeof PanelSessionModule>("@/lib/panelSession");
   return { ...actual, checkSession: vi.fn() };
 });
 

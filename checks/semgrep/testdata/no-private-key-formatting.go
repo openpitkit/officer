@@ -202,9 +202,9 @@ func anonymousKeyField(key *ecdsa.PrivateKey) {
 func wrappedComposites(key *ecdsa.PrivateKey) {
 	type entry struct{ Key any }
 	var entries []entry
-	// todoruleid: no-private-key-formatting
+	// ruleid: no-private-key-formatting
 	json.Marshal(append(entries, entry{Key: key}))
-	// todoruleid: no-private-key-formatting
+	// ruleid: no-private-key-formatting
 	json.Marshal(any(entry{key}))
 }
 
@@ -256,4 +256,18 @@ func signAndSubscribe(credentials Credentials) error {
 	// ok: no-private-key-formatting
 	_, err = json.Marshal(struct{ JWT string }{token})
 	return err
+}
+
+type nestedClient struct {
+	local  CDPCredentials
+	remote apikey.CDPCredentials
+}
+
+func (c *nestedClient) encode() {
+	// ruleid: no-private-key-formatting
+	json.Marshal(c.local)
+	// ruleid: no-private-key-formatting
+	fmt.Print(c.remote)
+	// ok: no-private-key-formatting
+	fmt.Print(c.remote.APIKeyID)
 }

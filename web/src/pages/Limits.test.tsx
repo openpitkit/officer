@@ -15,6 +15,7 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import type * as UseLimitsModule from "@/api/useLimits";
 import {
   act,
   fireEvent,
@@ -71,7 +72,7 @@ import { DisplayPreferencesProvider } from "@/theme/DisplayPreferencesProvider";
 import { ThemeProvider } from "@/theme/ThemeProvider";
 
 vi.mock("@/api/useLimits", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/api/useLimits")>()),
+  ...(await importOriginal<typeof UseLimitsModule>()),
   useLimitsPage: vi.fn(),
 }));
 // PreMigrationBackupBanner polls GET /database/pre-migration-backups.
@@ -387,7 +388,7 @@ beforeEach(async () => {
 
 it("reports an unknown policy kind in the list response", async () => {
   const { useLimitsPage: useActualLimitsPage } =
-    await vi.importActual<typeof import("@/api/useLimits")>("@/api/useLimits");
+    await vi.importActual<typeof UseLimitsModule>("@/api/useLimits");
   useLimitsMock.mockImplementation(useActualLimitsPage);
   const rate = {
     kind: "rate_limit",
@@ -2754,9 +2755,7 @@ describe("Limits under split host rights", () => {
 
   it("neither requests nor shows the list when limits.list.get is denied", async () => {
     const { useLimitsPage: useActualLimitsPage } =
-      await vi.importActual<typeof import("@/api/useLimits")>(
-        "@/api/useLimits",
-      );
+      await vi.importActual<typeof UseLimitsModule>("@/api/useLimits");
     useLimitsMock.mockImplementation(useActualLimitsPage);
     const fetchPoliciesPage = vi
       .fn()

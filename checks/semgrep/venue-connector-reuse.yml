@@ -107,9 +107,7 @@ rules:
     pattern-either:
       - pattern: http.ErrUseLastResponse
       - pattern: $CLIENT.CheckRedirect = $POLICY
-      - patterns:
-          - pattern: "$TYPE{..., CheckRedirect: $POLICY, ...}"
-          - pattern-not: "$TYPE{..., CheckRedirect: vendorhttp.RefuseRedirect, ...}"
+      - pattern: "$TYPE{..., CheckRedirect: $POLICY, ...}"
     paths:
       include:
         - "/internal/**"
@@ -217,6 +215,14 @@ rules:
     severity: ERROR
     languages: [go]
     pattern-either:
+      # Catch declarations even when the map access is in a sibling file.
+      - patterns:
+          - pattern-either:
+              - pattern: const $FIELD = $KEY
+              - pattern: const $FIELD string = $KEY
+          - metavariable-regex:
+              metavariable: $KEY
+              regex: '^["`](apiKey|apiSecret|passphrase|apiKeyId|apiKeySecret)["`]$'
       - pattern: '$M["apiKey"]'
       - pattern: '$X == "apiKey"'
       - pattern: '$X != "apiKey"'

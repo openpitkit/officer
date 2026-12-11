@@ -43,7 +43,9 @@ extension, for example `discarded-error.go` or `panel-number-input-reuse.tsx`.
 Subdirectories mirror the rule directory's structure. After the tree scan,
 `check-semgrep` runs `semgrep --test` once over both directories, discovering
 matching fixtures automatically. Adding a rule and its fixture requires no
-justfile change. A rule with a fixture keeps its fixture out of
+justfile change. A partial parse or timeout fails the scan even when Semgrep
+exits successfully. The scan has a five-minute deadline and fixture tests have
+three minutes. A rule with a fixture keeps its fixture out of
 its `paths`, so the tree scan does not report the fixture. The directory is
 named `testdata` so the Go tool ignores it, and it is in the justfile's
 `go_dirs`, so `lint-go` gofmt-checks the Go fixtures.
@@ -549,15 +551,11 @@ The HTTP rules keep redirect refusal, client copying and message-and-cause
 errors in `internal/vendorhttp`. Elsewhere under `internal/`, excluding Go
 tests, the redirect rule rejects `http.ErrUseLastResponse`, every
 `CheckRedirect` assignment regardless of its value, and composite-literal
-`CheckRedirect` fields other than `vendorhttp.RefuseRedirect`. Use
+`CheckRedirect` fields including `vendorhttp.RefuseRedirect`. Use
 `vendorhttp.CopyClient` to copy a caller's client without mutating it.
 The stream-dial rule rejects every `websocket.Dial` call and copied write-only
 stream interface under `internal/`, excluding Go tests and `internal/vendorhttp`.
-Use `vendorhttp.DialStream` and `vendorhttp.StreamWriter`. The public,
-credential-free feeds in `internal/marketdata/{binance,bybit,okx,kraken,
-coinbase}.go` are excluded, and so is `internal/marketdata/finnhub.go`, which
-carries its token in the URL and stays outside the rule as existing debt. A new
-feed uses `vendorhttp.DialStream` or joins that explicit list in the rule.
+Use `vendorhttp.DialStream` and `vendorhttp.StreamWriter`. This includes all market-data feeds.
 The wrap rule rejects a redacted `err.Error()` message paired with its raw
 cause in a composite literal or a `vendorhttp.NewRequestError` call. The error
 rule rejects a private two-field string/error struct whose `Error` and `Unwrap`
@@ -577,9 +575,12 @@ calls, plus `String` and `Text` on a private key's `D` scalar. Field selections
 other than `PrivateKey` and `D` are safe unless the field itself is typed as a
 private key or credentials, allowing the identifier fields sent by venue
 protocols, including CDP `APIKeyID` and Binance `APIKey`. Individual HMAC
-secret fields of other venues are outside this rule. Function results, including
-builtins such as `append` and conversions such as `any(...)`, do not inherit
-argument taint, so signatures and JWT subscribe frames remain allowed.
+secret fields of other venues are outside this rule. The rule checks keys and credentials inside
+`append` and `any(...)`. Other function results do not inherit argument taint,
+so signatures and JWT subscribe frames remain allowed. A second scan uses
+`checks/internal/packageview` to place each package's type declarations before
+its methods in a temporary file. This resolves fields declared in sibling files
+without requiring a native SDK build. The gate checks every package was scanned.
 Go tests and rule fixtures are excluded; its fixture runs through `check-semgrep`.
 
 The credential rule keeps vendor credential parsing in `internal/apikey`. It
@@ -587,9 +588,9 @@ matches map reads, comparisons and switch arms on `"apiKey"`, `"apiSecret"`,
 `"passphrase"`, `"apiKeyId"` and `"apiKeySecret"` outside `internal/apikey/`, and JSON
 decoding inside a function named `ParseCredentials` outside that package, in Go
 files under `internal/`, excluding Go tests.
-Deliberate limits: decoding credentials into a struct tagged with any of the
-listed names outside a `ParseCredentials`, and switch arms on named constants
-holding those names, pass; review catches both.
+Declaring those field names as constants is also forbidden, including in
+a different file from the map read. Decoding credentials into a tagged struct
+outside a `ParseCredentials` function remains a review concern.
 Its fixture runs through `check-semgrep`.
 
 These rules have no approval marker.

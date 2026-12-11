@@ -15,6 +15,9 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import type * as ReactRouterDomModule from "react-router-dom";
+import type * as UseAssetClassesModule from "@/api/useAssetClasses";
+import type * as UseAssetsModule from "@/api/useAssets";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
@@ -65,9 +68,7 @@ vi.mock("@/api/useMarketData", () => ({
 }));
 vi.mock("react-router-dom", async () => {
   const actual =
-    await vi.importActual<typeof import("react-router-dom")>(
-      "react-router-dom",
-    );
+    await vi.importActual<typeof ReactRouterDomModule>("react-router-dom");
   return { ...actual, useNavigate: () => navigateMock };
 });
 
@@ -234,9 +235,9 @@ describe("Assets", () => {
     const fetchAssetClassesPage = vi
       .fn()
       .mockResolvedValue({ items: [], total: 0 });
-    const actual = await vi.importActual<
-      typeof import("@/api/useAssetClasses")
-    >("@/api/useAssetClasses");
+    const actual = await vi.importActual<typeof UseAssetClassesModule>(
+      "@/api/useAssetClasses",
+    );
     useAssetClassesMock.mockImplementation(actual.useAssetClasses);
     renderAssets("/assets?tab=classes&class=crypto", {
       auth: {
@@ -643,9 +644,7 @@ describe("Assets split rights", () => {
     const fetchAssets = vi.fn().mockResolvedValue([]);
     const fetchAssetsPage = vi.fn().mockResolvedValue({ items: [], total: 0 });
     const actual =
-      await vi.importActual<typeof import("@/api/useAssets")>(
-        "@/api/useAssets",
-      );
+      await vi.importActual<typeof UseAssetsModule>("@/api/useAssets");
     useAssetsMock.mockImplementation(actual.useAssets);
     renderAssets("/assets", {
       ...without("assets.list.get"),
@@ -819,14 +818,12 @@ it.each(["assets", "classes"])(
     const user = userEvent.setup();
     if (tab === "assets") {
       const actual =
-        await vi.importActual<typeof import("@/api/useAssets")>(
-          "@/api/useAssets",
-        );
+        await vi.importActual<typeof UseAssetsModule>("@/api/useAssets");
       useAssetsMock.mockImplementation(actual.useAssets);
     } else {
-      const actual = await vi.importActual<
-        typeof import("@/api/useAssetClasses")
-      >("@/api/useAssetClasses");
+      const actual = await vi.importActual<typeof UseAssetClassesModule>(
+        "@/api/useAssetClasses",
+      );
       useAssetClassesMock.mockImplementation(actual.useAssetClasses);
     }
     renderAssets("/assets?tab=" + tab + "&sort=bad");

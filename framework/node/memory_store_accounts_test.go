@@ -382,23 +382,23 @@ func (r *memoryRealm) renameAccountReferences(oldCode, newCode domain.AccountID)
 	r.balances = nextBalances
 
 	var err error
-	r.rateLimits, err = renameAccountLimits(r.rateLimits, oldCode, newCode)
+	r.rateLimits, err = renameAccountLimits(r.rateLimits, oldCode,
+		func(limit *domain.LimitRate) { limit.Account = newCode })
 	if err != nil {
 		return err
 	}
-	r.orderSizeLimits, err = renameAccountLimits(r.orderSizeLimits, oldCode, newCode)
+	r.orderSizeLimits, err = renameAccountLimits(r.orderSizeLimits, oldCode,
+		func(limit *domain.LimitOrderSize) { limit.Account = newCode })
 	if err != nil {
 		return err
 	}
-	r.positionLimits, err = renameAccountLimits(r.positionLimits, oldCode, newCode)
+	r.positionLimits, err = renameAccountLimits(r.positionLimits, oldCode,
+		func(limit *domain.LimitPosition) { limit.Account = newCode })
 	if err != nil {
 		return err
 	}
-	r.spotFundsPnlBoundsLimits, err = renameAccountLimits(
-		r.spotFundsPnlBoundsLimits,
-		oldCode,
-		newCode,
-	)
+	r.spotFundsPnlBoundsLimits, err = renameAccountLimits(r.spotFundsPnlBoundsLimits, oldCode,
+		func(limit *domain.LimitSpotFundsPnlBounds) { limit.Account = newCode })
 	if err != nil {
 		return err
 	}
@@ -422,31 +422,15 @@ func (r *memoryRealm) renameAccountReferences(oldCode, newCode domain.AccountID)
 	return nil
 }
 
-func renameAccountLimits[Limit interface {
-	domain.KeyedLimit
-	domain.LimitRate | domain.LimitOrderSize | domain.LimitPosition | domain.LimitSpotFundsPnlBounds
-}](
+func renameAccountLimits[Limit domain.KeyedLimit](
 	limits map[domain.LimitKey]Limit,
 	oldCode domain.AccountID,
-	newCode domain.AccountID,
+	rename func(*Limit),
 ) (map[domain.LimitKey]Limit, error) {
 	out := map[domain.LimitKey]Limit{}
 	for key, limit := range limits {
 		if key.Account() == oldCode {
-			switch typed := any(limit).(type) {
-			case domain.LimitRate:
-				typed.Account = newCode
-				limit = any(typed).(Limit)
-			case domain.LimitOrderSize:
-				typed.Account = newCode
-				limit = any(typed).(Limit)
-			case domain.LimitPosition:
-				typed.Account = newCode
-				limit = any(typed).(Limit)
-			case domain.LimitSpotFundsPnlBounds:
-				typed.Account = newCode
-				limit = any(typed).(Limit)
-			}
+			rename(&limit)
 			var err error
 			key, err = domain.StoredLimitKey(limit)
 			if err != nil {

@@ -15,6 +15,10 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import type * as SetupModule from "@/api/setup";
+import type * as PanelSessionModule from "@/lib/panelSession";
+import type * as AccountModeModule from "@/api/accountMode";
+import type * as SpotFundsLimitModeModule from "@/api/spotFundsLimitMode";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { useState, type ReactElement } from "react";
@@ -56,7 +60,7 @@ const { admitMock } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/api/setup", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/api/setup")>()),
+  ...(await importOriginal<typeof SetupModule>()),
   fetchSetup: vi.fn(),
   putSetupProgress: vi.fn(),
   declineEncryption: vi.fn(),
@@ -66,15 +70,15 @@ vi.mock("@/components/StartupGate", () => ({
   useStartupAdmit: () => admitMock,
 }));
 vi.mock("@/lib/panelSession", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/panelSession")>()),
+  ...(await importOriginal<typeof PanelSessionModule>()),
   checkSession: vi.fn(),
 }));
 vi.mock("@/api/accountMode", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/api/accountMode")>()),
+  ...(await importOriginal<typeof AccountModeModule>()),
   useAccountMode: vi.fn(),
 }));
 vi.mock("@/api/spotFundsLimitMode", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/api/spotFundsLimitMode")>()),
+  ...(await importOriginal<typeof SpotFundsLimitModeModule>()),
   useSpotFundsLimitMode: vi.fn(),
 }));
 vi.mock("@/api/useSigningKeys");

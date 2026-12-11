@@ -15,6 +15,7 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import type * as AccountPnlResetModule from "@/api/accountPnlReset";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { I18nextProvider } from "react-i18next";
@@ -51,7 +52,7 @@ vi.mock("@/api/usePreMigrationBackups", () => ({
 }));
 vi.mock("@/api/credentialStorage");
 vi.mock("@/api/accountPnlReset", async () => ({
-  ...(await vi.importActual<typeof import("@/api/accountPnlReset")>(
+  ...(await vi.importActual<typeof AccountPnlResetModule>(
     "@/api/accountPnlReset",
   )),
   resetRealizedAccountPnl: vi.fn(),

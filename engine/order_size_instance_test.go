@@ -225,7 +225,7 @@ func TestOrderSizeInstances_ConfigureValidatesAllBeforeUpdate(t *testing.T) {
 				fwengine.LimitSet{OrderSizeLimits: snap.OrderSizeLimits}); err == nil {
 				t.Fatal("invalid second instance update succeeded")
 			}
-			if !maps.EqualFunc(before, eng.orderSizeLimits, maps.Equal[map[orderSizeLimitKey]orderSizeLimitValue]) {
+			if !maps.EqualFunc(before, eng.orderSizeLimits, maps.Equal) {
 				t.Fatal("invalid second instance changed the applied barriers")
 			}
 			assertOrderSizeInstanceVerdict(t, eng, "11", domain.VerdictReject, "order_qty_exceeds_limit")
@@ -270,7 +270,7 @@ func TestOrderSizeInstances_ConfigureModeSetRequiresRebuild(t *testing.T) {
 				fwengine.LimitSet{OrderSizeLimits: limits}); !errors.Is(err, domain.ErrNotImplemented) {
 				t.Fatalf("mode-set change error = %v, want ErrNotImplemented", err)
 			}
-			if !maps.EqualFunc(before, eng.orderSizeLimits, maps.Equal[map[orderSizeLimitKey]orderSizeLimitValue]) {
+			if !maps.EqualFunc(before, eng.orderSizeLimits, maps.Equal) {
 				t.Fatal("mode-set change updated last applied barriers")
 			}
 			want := domain.VerdictAccept

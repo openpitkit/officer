@@ -104,6 +104,7 @@ def run(
     env: dict[str, str] | None = None,
     capture: bool = False,
     pass_fds: Sequence[int] = (),
+    timeout: float | None = None,
 ) -> subprocess.CompletedProcess[str]:
     command = list(args)
     if not command:
@@ -118,7 +119,10 @@ def run(
             stdout=subprocess.PIPE if capture else None,
             stderr=subprocess.PIPE if capture else None,
             pass_fds=pass_fds,
+            timeout=timeout,
         )
+    except subprocess.TimeoutExpired as exc:
+        raise SystemExit(f"{command[0]} timed out after {exc.timeout}s") from None
     except FileNotFoundError as exc:
         executable = command[0] if command else str(exc.filename)
         raise SystemExit(
@@ -545,31 +549,86 @@ def command_frontend_ci_install(args: argparse.Namespace) -> None:
         stamp.write_text(installed, encoding="utf-8")
 
 
+SEMGREP_SCAN_SECONDS = 300
+SEMGREP_TEST_SECONDS = 180
+
+
+def command_semgrep_test(args: argparse.Namespace) -> None:
+    run([args.semgrep, *args.semgrep_args], timeout=SEMGREP_TEST_SECONDS)
+
+
+def command_semgrep_packages(args: argparse.Namespace) -> None:
+    scan_packages(Path(args.semgrep).resolve(), ROOT / "internal")
+
+
+def scan_packages(semgrep: Path, source: Path) -> None:
+    with tempfile.TemporaryDirectory(prefix="officer-packages-") as directory:
+        work = Path(directory)
+        run(
+            [
+                "go",
+                "run",
+                "./checks/internal/packageview",
+                str(source),
+                str(work / "internal"),
+            ],
+            timeout=120,
+        )
+        files = {path.relative_to(work) for path in work.rglob("package.go")}
+        if not files:
+            raise SystemExit("semgrep-packages: no packages")
+        report = work / "scan.json"
+        run(
+            [
+                str(semgrep),
+                "--config",
+                str(ROOT / "checks/semgrep/no-private-key-formatting.yml"),
+                "--error",
+                "--timeout",
+                "0",
+                "--metrics=off",
+                "--disable-version-check",
+                "--max-target-bytes",
+                "0",
+                "--no-git-ignore",
+                f"--json-output={report}",
+                ".",
+            ],
+            cwd=work,
+            timeout=120,
+        )
+        data = json.loads(report.read_text(encoding="utf-8"))
+        missing = files - {Path(path) for path in data["paths"]["scanned"]}
+        if data["errors"] or missing:
+            raise SystemExit(
+                f"semgrep-packages: errors={data['errors']} missing={missing}"
+            )
+
+
 def command_semgrep_scan(args: argparse.Namespace) -> None:
     with tempfile.TemporaryDirectory(prefix="officer-semgrep-") as temporary_dir:
         report_path = Path(temporary_dir) / "scan.json"
-        run([args.semgrep, *args.semgrep_args, f"--json-output={report_path}"])
+        run(
+            [args.semgrep, *args.semgrep_args, f"--json-output={report_path}"],
+            timeout=SEMGREP_SCAN_SECONDS,
+        )
         try:
             report = json.loads(report_path.read_text(encoding="utf-8"))
             errors = report["errors"]
             if not isinstance(errors, list):
                 raise ValueError("errors must be a list")
-            failed = False
             for error in errors:
                 error_type = error["type"]
                 if isinstance(error_type, list):
                     error_type = error_type[0]
                 if not isinstance(error_type, str):
                     raise ValueError("error type must be a string or a named list")
-                notice = error_type == "PartialParsing"
-                level = "notice" if notice else "error"
                 print(
-                    f"semgrep-scan: {level}: {error_type} "
-                    f"rule={error.get('rule_id')} path={error.get('path')}",
+                    f"semgrep-scan: error: {error_type} "
+                    f"rule={error.get('rule_id')} path={error.get('path')} "
+                    f"{error.get('message', '')}",
                     file=sys.stderr,
                 )
-                if not notice:
-                    failed = True
         except (
             OSError,
             UnicodeError,
@@ -581,7 +640,7 @@ def command_semgrep_scan(args: argparse.Namespace) -> None:
             raise SystemExit(
                 f"semgrep-scan: missing, unreadable or malformed JSON report: {exc}"
             ) from None
-        if failed:
+        if errors:
             raise SystemExit(1)
 
 
@@ -1144,10 +1203,15 @@ def build_parser() -> argparse.ArgumentParser:
     subparser.add_argument("node_dir")
     subparser.set_defaults(func=command_frontend_ci_install)
 
-    subparser = subparsers.add_parser("semgrep-scan")
-    subparser.add_argument("semgrep")
-    subparser.add_argument("semgrep_args", nargs=argparse.REMAINDER)
-    subparser.set_defaults(func=command_semgrep_scan)
+    for name, handler in (
+        ("semgrep-scan", command_semgrep_scan),
+        ("semgrep-packages", command_semgrep_packages),
+        ("semgrep-test", command_semgrep_test),
+    ):
+        subparser = subparsers.add_parser(name)
+        subparser.add_argument("semgrep")
+        subparser.add_argument("semgrep_args", nargs=argparse.REMAINDER)
+        subparser.set_defaults(func=handler)
 
     subparser = subparsers.add_parser("check-gofmt")
     subparser.add_argument("paths", nargs="+")

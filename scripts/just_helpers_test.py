@@ -273,6 +273,98 @@ class SemgrepScanTests(unittest.TestCase):
         result = self.scan()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_incomplete_scan_fails_even_on_zero_exit(self) -> None:
+        for error in ("Timeout", ["PartialParsing", []]):
+            with self.subTest(error=error):
+
+                def report(
+                    args: list[str], error: object = error, **kwargs: object
+                ) -> None:
+                    path = Path(args[-1].removeprefix("--json-output="))
+                    path.write_text(
+                        json.dumps({"errors": [{"type": error, "path": "target.go"}]}),
+                        encoding="utf-8",
+                    )
+
+                args = helpers.build_parser().parse_args(["semgrep-scan", "semgrep"])
+                with (
+                    patch.object(helpers, "run", report),
+                    self.assertRaises(SystemExit),
+                ):
+                    args.func(args)
+
+    def test_hanging_scan_or_self_test_fails(self) -> None:
+        for phase in ("scan", "test"):
+            with self.subTest(phase=phase):
+                args = helpers.build_parser().parse_args(
+                    [
+                        f"semgrep-{phase}",
+                        sys.executable,
+                        "-c",
+                        "import time; time.sleep(20)",
+                    ]
+                )
+                with (
+                    patch.object(helpers, f"SEMGREP_{phase.upper()}_SECONDS", 0.1),
+                    self.assertRaisesRegex(SystemExit, "timed out"),
+                ):
+                    args.func(args)
+
+    def test_internal_financial_paths(self) -> None:
+        work = self.target.parent
+        for name in ("ib", "etoro", "newvenue", "marketdata"):
+            path = work / "internal" / name
+            path.mkdir(parents=True)
+            (path / "client.go").write_text(
+                f"package {name}\ntype order struct{{ Price float64 }}\n",
+                encoding="utf-8",
+            )
+        report = work / "scan.json"
+        result = subprocess.run(
+            [
+                str(self.semgrep),
+                "--config",
+                str(helpers.ROOT / "checks/semgrep/financial-types-go.yml"),
+                "--error",
+                "--disable-version-check",
+                "--metrics=off",
+                f"--json-output={report}",
+                ".",
+            ],
+            cwd=work,
+            timeout=60,
+            capture_output=True,
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        data = json.loads(report.read_text(encoding="utf-8"))
+        self.assertEqual(data["errors"], [])
+        self.assertEqual(
+            {Path(item["path"]).parent.name for item in data["results"]},
+            {"ib", "etoro", "newvenue"},
+        )
+
+    def test_sibling_private_key_declaration(self) -> None:
+        self.target.write_text(
+            'package target\nimport "fmt"\n'
+            "func (c *client) show() { fmt.Print(c.signer) }\n",
+            encoding="utf-8",
+        )
+        sibling = self.target.with_name("client.go")
+        sibling.write_text(
+            'package target\nimport "crypto/ecdsa"\n'
+            "type client struct { signer *ecdsa.PrivateKey }\n",
+            encoding="utf-8",
+        )
+        with self.assertRaises(subprocess.CalledProcessError) as failure:
+            helpers.scan_packages(self.semgrep, self.target.parent)
+        self.assertEqual(failure.exception.returncode, 1)
+        sibling.write_text(
+            'package target\nimport "crypto/ecdsa"\n'
+            "type client struct { signer *ecdsa.PublicKey }\n",
+            encoding="utf-8",
+        )
+        helpers.scan_packages(self.semgrep, self.target.parent)
+
     def test_a_rule_that_does_not_parse_fails_the_scan_and_is_named(self) -> None:
         (self.rules / "broken.yaml").write_text(self.BROKEN_RULE, encoding="utf-8")
         result = self.scan()

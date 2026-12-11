@@ -32,10 +32,12 @@ import (
 	httpx "go.openpit.dev/officer/framework/web/httpapi"
 )
 
+type positionWriteDriver = limitWriteDriver[domain.LimitPosition]
+
 // ceilingAgent is an agent over MCP beside account desk and asset ETH, whose
 // position barriers the operator stores.
 type ceilingAgent struct {
-	limitWriteDriver[domain.LimitPosition]
+	positionWriteDriver
 	service *backend.Service
 }
 

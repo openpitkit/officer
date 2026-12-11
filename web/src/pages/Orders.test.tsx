@@ -15,6 +15,11 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import type * as FrameworkModule from "@/framework";
+import type * as TableControlsModule from "@/components/TableControls";
+import type * as BusinessCsvDialogsModule from "@/components/BusinessCsvDialogs";
+import type * as UseOrdersModule from "@/api/useOrders";
+import type * as UseTradesModule from "@/api/useTrades";
 import {
   act,
   fireEvent,
@@ -76,8 +81,7 @@ vi.mock("@/api/useOrders", () => ({ useOrdersPage: vi.fn() }));
 vi.mock("@/api/useTrades", () => ({ useTradesPage: vi.fn() }));
 vi.mock("@/api/useBalances", () => ({ useBalances: vi.fn() }));
 vi.mock("@/framework", async () => {
-  const actual =
-    await vi.importActual<typeof import("@/framework")>("@/framework");
+  const actual = await vi.importActual<typeof FrameworkModule>("@/framework");
   const { VenueFilterStandIn } = await import("@/test/venueFilterStandIn");
   return {
     ...actual,
@@ -143,12 +147,12 @@ vi.mock("@/api/useTrading", () => ({
   })),
 }));
 vi.mock("@/components/TableControls", async () => {
-  const actual = await vi.importActual<
-    typeof import("@/components/TableControls")
-  >("@/components/TableControls");
-  const dialogs = await vi.importActual<
-    typeof import("@/components/BusinessCsvDialogs")
-  >("@/components/BusinessCsvDialogs");
+  const actual = await vi.importActual<typeof TableControlsModule>(
+    "@/components/TableControls",
+  );
+  const dialogs = await vi.importActual<typeof BusinessCsvDialogsModule>(
+    "@/components/BusinessCsvDialogs",
+  );
   return {
     ...actual,
     CsvTransferMenu: ({
@@ -6327,9 +6331,7 @@ describe("Order review panel", () => {
 
   it("shows an unknown submit verdict and refreshes the orders list", async () => {
     const { useOrdersPage: useActualOrdersPage } =
-      await vi.importActual<typeof import("@/api/useOrders")>(
-        "@/api/useOrders",
-      );
+      await vi.importActual<typeof UseOrdersModule>("@/api/useOrders");
     useOrdersMock.mockImplementation(useActualOrdersPage);
     const polling = holdPolling();
     const order = { ...sampleOrder, amountValue: "10", leavesQuantity: "10" };
@@ -8521,9 +8523,7 @@ describe("Orders split rights", () => {
   it("does not request trades and offers no trades tab when trades.list.get is denied", async () => {
     const fetchTradesPage = vi.fn().mockResolvedValue({ items: [], total: 0 });
     const actual =
-      await vi.importActual<typeof import("@/api/useTrades")>(
-        "@/api/useTrades",
-      );
+      await vi.importActual<typeof UseTradesModule>("@/api/useTrades");
     useTradesMock.mockImplementation(actual.useTradesPage);
     useOrdersMock.mockReturnValue(readyPage<Order>([sampleOrder]));
     renderOrders(
@@ -8544,9 +8544,7 @@ describe("Orders split rights", () => {
   it("does not request orders and offers no orders tab when orders.list.get is denied", async () => {
     const fetchOrdersPage = vi.fn().mockResolvedValue({ items: [], total: 0 });
     const actual =
-      await vi.importActual<typeof import("@/api/useOrders")>(
-        "@/api/useOrders",
-      );
+      await vi.importActual<typeof UseOrdersModule>("@/api/useOrders");
     useOrdersMock.mockImplementation(actual.useOrdersPage);
     useTradesMock.mockReturnValue(readyPage<Trade>([]));
     renderOrders(
@@ -8567,13 +8565,9 @@ describe("Orders split rights", () => {
     const fetchOrdersPage = vi.fn().mockResolvedValue({ items: [], total: 0 });
     const fetchTradesPage = vi.fn().mockResolvedValue({ items: [], total: 0 });
     const actualOrders =
-      await vi.importActual<typeof import("@/api/useOrders")>(
-        "@/api/useOrders",
-      );
+      await vi.importActual<typeof UseOrdersModule>("@/api/useOrders");
     const actualTrades =
-      await vi.importActual<typeof import("@/api/useTrades")>(
-        "@/api/useTrades",
-      );
+      await vi.importActual<typeof UseTradesModule>("@/api/useTrades");
     useOrdersMock.mockImplementation(actualOrders.useOrdersPage);
     useTradesMock.mockImplementation(actualTrades.useTradesPage);
     renderOrders(
@@ -8814,7 +8808,7 @@ it("link recovery ignores order-card navigation after an edit", async () => {
   const user = userEvent.setup();
   renderOrders(
     "/orders?side=no",
-    <Link to="?side=no&order=ord-alpha-1">Open card</Link>,
+    <Link to={"?side=no&order=ord-alpha-1"}>Open card</Link>,
   );
   await user.click(screen.getByRole("button", { name: /clear all filters/i }));
   await user.click(screen.getByText("Open card"));
