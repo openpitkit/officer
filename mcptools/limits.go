@@ -98,7 +98,7 @@ const positionCeilingsDescription = "A position_limit barrier carries maxPositio
 	"still follows the funds mode, as a negative price needs money. " +
 	"Removing the last maxShort restores insufficient_funds in enforce. " +
 	shortCoverFundsDescription +
-	"A working buy-back holds its whole cost without that check, and the short-sale proceeds are released only at its fill, " +
+	"A working buy-back holds its whole cost without that check, and releases no short-sale proceeds until its fill, " +
 	"so free money can go negative while it works, even when it is profitable, and after a losing one. " +
 	"While free money in a currency is negative, a sale that opens or extends a short settled in it " +
 	"triggers short_sale_restriction per the funds mode. "

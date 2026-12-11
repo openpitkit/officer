@@ -24,6 +24,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"go.openpit.dev/openpit"
 	"go.openpit.dev/openpit/accountadjustment"
@@ -33,6 +34,7 @@ import (
 
 	"go.openpit.dev/officer/framework/domain"
 	fwengine "go.openpit.dev/officer/framework/engine"
+	"go.openpit.dev/officer/framework/marketdata"
 	"go.openpit.dev/officer/internal/adjustoutcome"
 )
 
@@ -381,13 +383,13 @@ func TestShortProceedsInvalidSeed(t *testing.T) {
 	}
 }
 
-func requireChange(t *testing.T, entry accountadjustment.AccountOutcomeEntry, got domain.ShortProceedsOutcome) {
+func requireChange(t *testing.T, asset string, entry accountadjustment.AccountOutcomeEntry, got domain.ShortProceedsOutcome) {
 	t.Helper()
 	p, ok := entry.ShortProceeds.Get()
-	if !ok || entry.Asset.Safe() != "1" {
-		t.Fatalf("missing underlying proceeds: %+v", entry)
+	if !ok || map[string]string{"1": testBase, "2": testQuote, "7": "GBP", "10": "EUR"}[entry.Asset.Safe()] != asset {
+		t.Fatalf("missing %s proceeds: %+v", asset, entry)
 	}
-	code := map[string]string{"10": "EUR", "2": "USD", "7": "GBP"}[p.Currency.Safe()]
+	code := map[string]string{"1": testBase, "10": "EUR", "2": "USD", "7": "GBP"}[p.Currency.Safe()]
 	if code == "" || code != got.Currency {
 		t.Fatalf("currency %q for raw id %s", got.Currency, p.Currency)
 	}
@@ -441,7 +443,7 @@ func TestShortProceedsBatch(t *testing.T) {
 		if result.Accepted == nil || len(result.Accepted.ShortProceeds) != 1 {
 			t.Fatalf("operation %d: %+v, want one movement", i, result.Accepted)
 		}
-		requireChange(t, batch.Outcomes[i].Entry, result.Accepted.ShortProceeds[0])
+		requireChange(t, testBase, batch.Outcomes[i].Entry, result.Accepted.ShortProceeds[0])
 	}
 	requireBucket(t, e, "90", "120")
 	missing, err := param.NewAsset("999")
@@ -508,7 +510,7 @@ func TestShortProceedsUnchangedAdjustment(t *testing.T) {
 	if err != nil || len(results) != 1 || results[0].Accepted == nil || len(results[0].Accepted.ShortProceeds) != 1 {
 		t.Fatalf("zero delta: %+v, %v", results, err)
 	}
-	requireChange(t, entry.Entry, results[0].Accepted.ShortProceeds[0])
+	requireChange(t, testBase, entry.Entry, results[0].Accepted.ShortProceeds[0])
 	if !reflect.DeepEqual(entries[0], entry) {
 		t.Fatal("decoder modified the raw adjustment")
 	}
@@ -686,7 +688,8 @@ func requireMovements(
 ) []domain.ShortProceedsOutcome {
 	t.Helper()
 	var want []accountadjustment.AccountOutcomeEntry
-	var got, stored []domain.ShortProceedsOutcome
+	var got []domain.ShortProceedsOutcome
+	var owners []string
 	for _, op := range raw.AccountAdjustments {
 		if op.Entry.ShortProceeds.IsSet() {
 			want = append(want, op.Entry)
@@ -700,8 +703,8 @@ func requireMovements(
 		if s.Asset != o.Asset {
 			t.Fatalf("leg %d: outcome %s, persistence %s", i, o.Asset, s.Asset)
 		}
-		if o.Asset != testBase && (len(o.Outcome.ShortProceeds) > 0 || len(s.Outcome.ShortProceeds) > 0) {
-			t.Fatalf("proceeds on %s", o.Asset)
+		if !slices.Equal(o.Outcome.ShortProceeds, s.Outcome.ShortProceeds) {
+			t.Fatalf("leg %d (%s): short proceeds differ between outcome and persistence", i, o.Asset)
 		}
 		if cash != nil && o.Asset != testBase {
 			wantLeg, ok := cash[o.Asset]
@@ -712,18 +715,19 @@ func requireMovements(
 			requireCashLeg(t, "outcome", o.Asset, o.Outcome, wantLeg)
 			requireCashLeg(t, "persistence", s.Asset, s.Outcome, wantLeg)
 		}
+		for range o.Outcome.ShortProceeds {
+			owners = append(owners, o.Asset)
+		}
 		got = append(got, o.Outcome.ShortProceeds...)
-		stored = append(stored, s.Outcome.ShortProceeds...)
 	}
 	if len(cash) != 0 {
 		t.Fatalf("missing cash legs: %v", cash)
 	}
-	if len(got) != len(want) || len(stored) != len(want) {
-		t.Fatalf("movements: outcomes %d, persistence %d, raw %d", len(got), len(stored), len(want))
+	if len(got) != len(want) {
+		t.Fatalf("movements: outcomes %d, raw %d", len(got), len(want))
 	}
 	for i, entry := range want {
-		requireChange(t, entry, got[i])
-		requireChange(t, entry, stored[i])
+		requireChange(t, owners[i], entry, got[i])
 	}
 	return got
 }
@@ -790,18 +794,15 @@ func settleProceedsReport(
 		t.Fatalf("settlement blocks: %+v vs %+v", result.Blocks, raw.AccountBlocks)
 	}
 	changes := requireMovements(t, raw, result.Outcomes, result.Persistence, cash)
-	if len(result.Outcomes) != len(raw.AccountAdjustments)-max(0, len(changes)-1) {
-		t.Fatalf("lost balance leg: %+v", result.Outcomes)
-	}
 	leg := 0
-	seenProceeds := false
+	seenProceeds := make(map[string]bool)
 	for _, op := range raw.AccountAdjustments {
 		entry := op.Entry
 		if entry.ShortProceeds.IsSet() {
-			if seenProceeds {
+			if seenProceeds[entry.Asset.Safe()] {
 				continue
 			}
-			seenProceeds = true
+			seenProceeds[entry.Asset.Safe()] = true
 		}
 		code := map[string]string{"1": testBase, "10": "EUR", "2": testQuote, "7": "GBP"}[entry.Asset.Safe()]
 		if leg >= len(result.Outcomes) || code == "" || result.Outcomes[leg].Asset != code {
@@ -854,6 +855,9 @@ func settleProceedsReport(
 			}
 		}
 		leg++
+	}
+	if leg != len(result.Outcomes) {
+		t.Fatalf("lost balance leg: %+v", result.Outcomes)
 	}
 	return proceedsReport{raw, result}, changes, result.Persistence
 }
@@ -911,6 +915,165 @@ func TestShortProceedsCovers(t *testing.T) {
 			requireFree(t, e, "100", "-170")
 		})
 	}
+}
+
+func proceedsMark(t *testing.T, e *openPitEngine, base domain.EngineAssetID, mark string) {
+	t.Helper()
+	if err := e.MarketDataSink().Push(marketdata.QuoteUpdate{
+		Base: base, Quote: 2, Mark: mark, Bid: mark, Ask: mark, AsOf: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func seedProceedsAsset(t *testing.T, e *openPitEngine, eng *openpit.Engine, asset, quantity, average string, proceeds ...domain.ShortProceeds) {
+	t.Helper()
+	if err := seedBalance(eng, domain.Balance{
+		Account: testAccount, Asset: asset, Available: quantity,
+		AverageEntryPrice: average, ShortProceeds: proceeds,
+	}, e.res); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func requireProceedsLeg(t *testing.T, outcomes []fwengine.BalanceOutcome, asset, balance, average, pnl string, moves ...domain.ShortProceedsOutcome) {
+	t.Helper()
+	for _, o := range outcomes {
+		if o.Asset != asset {
+			continue
+		}
+		requireLegAmount(t, "outcome", asset, "balance", o.Outcome.BalanceResult, balance)
+		requireLegAmount(t, "outcome", asset, "average", o.Outcome.AverageEntryPrice, average)
+		requireLegAmount(t, "outcome", asset, "P&L", o.Outcome.RealizedPnlResult, pnl)
+		if o.Outcome.RealizedPnlHaltReason != "" || !reflect.DeepEqual(o.Outcome.ShortProceeds, moves) {
+			t.Fatalf("%s: %+v, want proceeds %+v", asset, o.Outcome, moves)
+		}
+		return
+	}
+	t.Fatalf("missing %s outcome", asset)
+}
+
+func TestShortProceedsSettlementAssetCover(t *testing.T) {
+	e, eng := proceedsEngine(t, domain.SpotFundsLimitModeTrackOnly)
+	seedProceedsAsset(t, e, eng, testBase, "-3", "100",
+		domain.ShortProceeds{Currency: "USD", Amount: "60"}, domain.ShortProceeds{Currency: "GBP", Amount: "30"})
+	seedProceedsAsset(t, e, eng, "EUR", "3", "90")
+	proceedsMark(t, e, 1, "90")
+	proceedsMark(t, e, 7, "1")
+	o := testOrder()
+	o.BaseAsset, o.QuoteAsset, o.Side, o.AmountValue, o.Price = "EUR", testBase, domain.OrderSideSell, "1", "1"
+	partial, _ := proceedsFillAtPrice(t, e, o, "1", "1", nil, nil)
+	// Cover 1/3: 60/3 = 20 USD, 30/3 = 10 GBP; (100-90)*1 = 10.
+	requireProceedsLeg(t, partial.result.Outcomes, testBase, "-2", "100", "10",
+		domain.ShortProceedsOutcome{Currency: "USD", Delta: "-20", Absolute: "40"},
+		domain.ShortProceedsOutcome{Currency: "GBP", Delta: "-10", Absolute: "20"})
+	o.AmountValue = "2"
+	full, _ := proceedsFillAtPrice(t, e, o, "2", "1", nil, nil)
+	// The last 2 units release both remainders; 10+(100-90)*2 = 30.
+	requireProceedsLeg(t, full.result.Outcomes, testBase, "0", "", "30",
+		domain.ShortProceedsOutcome{Currency: "USD", Delta: "-40", Absolute: "0"},
+		domain.ShortProceedsOutcome{Currency: "GBP", Delta: "-20", Absolute: "0"})
+}
+
+func TestShortProceedsFeeAssetCover(t *testing.T) {
+	for _, commissionOnly := range []bool{false, true} {
+		t.Run(fmt.Sprintf("commission-only=%t", commissionOnly), func(t *testing.T) {
+			e, eng := proceedsEngine(t, domain.SpotFundsLimitModeTrackOnly)
+			seedProceedsAsset(t, e, eng, "GBP", "-1", "100", domain.ShortProceeds{Currency: "USD", Amount: "120"})
+			proceedsMark(t, e, 7, "90")
+			o := testOrder()
+			o.AmountValue = "1"
+			fee := &domain.Commission{Currency: "GBP", Amount: "-1"}
+			var report proceedsReport
+			if commissionOnly {
+				reserved, err := materializeOrderResult(e, o)
+				if err != nil || reserved.Verdict != domain.VerdictAccept {
+					t.Fatalf("reserve: %+v %v", reserved, err)
+				}
+				o.Lock, o.ReservedQuantity = reserved.Lock, "1"
+				report, _, _ = settleProceedsReport(t, e, o, domain.ExecutionReportInput{
+					OrderStatus: domain.OrderStatusAccepted, Commission: fee,
+				}, nil)
+				if report.result.Persistence.Trade != nil || report.result.Persistence.Commission == nil {
+					t.Fatalf("commission-only persistence: %+v", report.result.Persistence)
+				}
+			} else {
+				report, _ = proceedsFillAtPrice(t, e, o, "1", "100", fee, nil)
+			}
+			// Rebate closes 1 GBP: all 120 USD; (100-90)*1 = 10.
+			requireProceedsLeg(t, report.result.Outcomes, "GBP", "0", "", "10",
+				domain.ShortProceedsOutcome{Currency: "USD", Delta: "-120", Absolute: "0"})
+		})
+	}
+}
+
+func TestShortProceedsTwoAssetsSameCurrency(t *testing.T) {
+	e, eng := proceedsEngine(t, domain.SpotFundsLimitModeTrackOnly)
+	seedProceedsAsset(t, e, eng, testBase, "-1", "100", domain.ShortProceeds{Currency: "USD", Amount: "100"})
+	seedProceedsAsset(t, e, eng, "GBP", "-1", "100", domain.ShortProceeds{Currency: "USD", Amount: "120"})
+	proceedsMark(t, e, 7, "90")
+	o := testOrder()
+	o.AmountValue = "1"
+	report, moves := proceedsFillAtPrice(t, e, o, "1", "90", &domain.Commission{Currency: "GBP", Amount: "-1"}, nil)
+	// Both shorts close completely; the two USD buckets remain distinct.
+	if len(moves) != 2 || moves[0].Currency != "USD" || moves[1].Currency != "USD" {
+		t.Fatalf("two assets: %+v", moves)
+	}
+	requireProceedsLeg(t, report.result.Outcomes, "GBP", "0", "", "10",
+		domain.ShortProceedsOutcome{Currency: "USD", Delta: "-120", Absolute: "0"})
+	requireFree(t, e, "0", "130") // 100+120-90 = 130 USD.
+}
+
+func TestShortProceedsReleaseChain(t *testing.T) {
+	e, eng := proceedsEngine(t, domain.SpotFundsLimitModeTrackOnly)
+	seedProceedsAsset(t, e, eng, testBase, "-1", "100", domain.ShortProceeds{Currency: "EUR", Amount: "2"})
+	seedProceedsAsset(t, e, eng, "EUR", "-2", "100", domain.ShortProceeds{Currency: "USD", Amount: "180"})
+	proceedsMark(t, e, 10, "90")
+	o := testOrder()
+	o.AmountValue = "1"
+	report, moves := proceedsFillAtPrice(t, e, o, "1", "90", nil, nil)
+	// Released 2 EUR close the second short: (100-90)*2 = 20.
+	if len(moves) != 2 || moves[0].Currency != "EUR" || moves[1].Currency != "USD" {
+		t.Fatalf("chain: %+v", moves)
+	}
+	requireProceedsLeg(t, report.result.Outcomes, "EUR", "0", "", "20",
+		domain.ShortProceedsOutcome{Currency: "USD", Delta: "-180", Absolute: "0"})
+	requireFree(t, e, "0", "90") // 180-90 = 90 USD.
+}
+
+func TestShortProceedsSaleAndSettlementRelease(t *testing.T) {
+	e, eng := proceedsEngine(t, domain.SpotFundsLimitModeTrackOnly)
+	seedProceedsAsset(t, e, eng, testBase, "-1", "100", domain.ShortProceeds{Currency: "USD", Amount: "100"})
+	seedProceedsAsset(t, e, eng, "EUR", "1", "90")
+	proceedsMark(t, e, 1, "90")
+	o := testOrder()
+	o.BaseAsset, o.QuoteAsset, o.Side, o.AmountValue, o.Price = "EUR", testBase, domain.OrderSideSell, "2", "1"
+	report, moves := proceedsFillAtPrice(t, e, o, "2", "1", nil, nil)
+	// 2*1 AAPL: 1 goes to EUR proceeds, 1 covers AAPL and releases 100 USD.
+	if len(moves) != 2 || moves[0] != (domain.ShortProceedsOutcome{Currency: testBase, Delta: "1", Absolute: "1"}) {
+		t.Fatalf("sale and release: %+v", moves)
+	}
+	requireProceedsLeg(t, report.result.Outcomes, "EUR", "", "90", "0", moves[0])
+	requireProceedsLeg(t, report.result.Outcomes, testBase, "0", "", "10",
+		domain.ShortProceedsOutcome{Currency: "USD", Delta: "-100", Absolute: "0"})
+	requireFree(t, e, "-1", "100")
+}
+
+func TestShortProceedsImmediateSettlementCover(t *testing.T) {
+	e, eng := proceedsEngine(t, domain.SpotFundsLimitModeTrackOnly)
+	seedProceedsAsset(t, e, eng, testBase, "-2", "100", domain.ShortProceeds{Currency: "USD", Amount: "200"})
+	seedProceedsAsset(t, e, eng, "EUR", "1", "90")
+	proceedsMark(t, e, 1, "90")
+	o := testOrder()
+	o.BaseAsset, o.QuoteAsset, o.Side, o.AmountValue, o.Price = "EUR", testBase, domain.OrderSideSell, "1", "1"
+	result, raw, err := materializeImmediateWithRaw(e, o)
+	if err != nil || result.Verdict != domain.VerdictAccept {
+		t.Fatalf("immediate settlement cover: %+v %v", result, err)
+	}
+	requireMovements(t, raw, result.Outcomes, result.Persistence, nil)
+	// Cover 1/2 releases 200/2 = 100 USD; (100-90)*1 = 10.
+	requireProceedsLeg(t, result.Outcomes, testBase, "-1", "100", "10",
+		domain.ShortProceedsOutcome{Currency: "USD", Delta: "-100", Absolute: "100"})
 }
 
 func TestShortProceedsRounding(t *testing.T) {
@@ -1022,9 +1185,14 @@ func TestShortProceedsExecutionLists(t *testing.T) {
 			}
 			for name, raw := range map[string]pretrade.PostTradeResult{"sale": sale, "partial": partial, "full": full} {
 				foreign := slices.Clone(raw.AccountAdjustments)
-				foreign[0].Entry.Asset = other
-				if _, err := balanceOutcomesFromList(foreign, testBase, testQuote, e.res); err == nil {
-					t.Fatalf("%s: accepted foreign proceeds asset", name)
+				for i := range foreign {
+					if foreign[i].Entry.Asset.Safe() == "1" {
+						foreign[i].Entry.Asset = other
+					}
+				}
+				_, err := balanceOutcomesFromList(foreign, testBase, testQuote, e.res)
+				if (name == "sale") != (err != nil) {
+					t.Fatalf("%s: foreign proceeds asset: %v", name, err)
 				}
 			}
 		})
@@ -1043,69 +1211,135 @@ func TestShortProceedsDamagedExecution(t *testing.T) {
 		Asset: testBase, Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeDelta, Value: "-1"},
 		RealizedPnl: "1", AverageEntryPrice: "100",
 	}).Outcomes[0].Entry
-	usd, err := e.res.asset(testQuote)
+	for _, owner := range []string{testBase, "GBP"} {
+		t.Run(owner, func(t *testing.T) {
+			original := slices.Clone(raw.AccountAdjustments)
+			asset, err := e.res.asset(owner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < 2; i++ {
+				original[i].Entry.Asset = asset
+			}
+			if _, err := balanceOutcomesFromList(original, testBase, testQuote, e.res); err != nil {
+				t.Fatalf("undamaged %s release: %v", owner, err)
+			}
+			for _, tc := range []struct {
+				name, want string
+				damage     func([]accountadjustment.Outcome) []accountadjustment.Outcome
+			}{
+				{"second ordinary", fmt.Sprintf("engine: repeated balance outcome for %q", owner), func(v []accountadjustment.Outcome) []accountadjustment.Outcome {
+					v[1].Entry.ShortProceeds.Unset()
+					v[1].Entry.Balance = v[0].Entry.Balance
+					return v
+				}},
+				{"repeated currency", `engine: repeated short proceeds currency "EUR"`, func(v []accountadjustment.Outcome) []accountadjustment.Outcome {
+					v[1].Entry.ShortProceeds = v[0].Entry.ShortProceeds
+					return v
+				}},
+				{"unknown asset", `engine: unknown asset engine id "999"`, func(v []accountadjustment.Outcome) []accountadjustment.Outcome {
+					v[1].Entry.Asset = unknown
+					return v
+				}},
+				{"unknown currency", `engine: short proceeds currency: engine: unknown asset engine id "999"`, func(v []accountadjustment.Outcome) []accountadjustment.Outcome {
+					p := v[1].Entry.ShortProceeds.MustGet()
+					p.Currency = unknown
+					v[1].Entry.ShortProceeds.Set(p)
+					return v
+				}},
+				{"unknown first currency", `engine: short proceeds currency: engine: unknown asset engine id "999"`, func(v []accountadjustment.Outcome) []accountadjustment.Outcome {
+					p := v[0].Entry.ShortProceeds.MustGet()
+					p.Currency = unknown
+					v[0].Entry.ShortProceeds.Set(p)
+					return v
+				}},
+				{"empty asset", `engine: unknown asset engine id ""`, func(v []accountadjustment.Outcome) []accountadjustment.Outcome {
+					v[2].Entry.Asset = param.Asset{}
+					return v
+				}},
+				{"empty currency", `engine: short proceeds currency: engine: unknown asset engine id ""`, func(v []accountadjustment.Outcome) []accountadjustment.Outcome {
+					p := v[1].Entry.ShortProceeds.MustGet()
+					p.Currency = param.Asset{}
+					v[1].Entry.ShortProceeds.Set(p)
+					return v
+				}},
+				{"negative absolute", `engine: negative short proceeds in "USD"`, func(v []accountadjustment.Outcome) []accountadjustment.Outcome {
+					p := v[1].Entry.ShortProceeds.MustGet()
+					p.Amount.Absolute = p.Amount.Delta
+					v[1].Entry.ShortProceeds.Set(p)
+					return v
+				}},
+				{"ordinary settlement repeated", `engine: repeated balance outcome for "USD"`, func(v []accountadjustment.Outcome) []accountadjustment.Outcome {
+					return append(v, v[2])
+				}},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					_, err := balanceOutcomesFromList(tc.damage(slices.Clone(original)), testBase, testQuote, e.res)
+					if err == nil || err.Error() != tc.want {
+						t.Fatalf("got %v, want %q", err, tc.want)
+					}
+				})
+			}
+			for _, field := range []string{"missing first proceeds", "balance", "held", "incoming", "realized", "average"} {
+				t.Run(field, func(t *testing.T) {
+					v := slices.Clone(original)
+					switch field {
+					case "missing first proceeds":
+						v[0].Entry.ShortProceeds.Unset()
+					case "balance":
+						v[1].Entry.Balance = v[0].Entry.Balance
+					case "held":
+						v[1].Entry.Held = v[0].Entry.Balance
+					case "incoming":
+						v[1].Entry.Incoming = v[0].Entry.Balance
+					case "realized":
+						v[1].Entry.RealizedPnl = fields.RealizedPnl
+					case "average":
+						v[1].Entry.AverageEntryPrice = fields.AverageEntryPrice
+					}
+					want := fmt.Sprintf("engine: invalid additional short proceeds entry for %q", owner)
+					if _, err := balanceOutcomesFromList(v, testBase, testQuote, e.res); err == nil || err.Error() != want {
+						t.Fatalf("got %v, want %q", err, want)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestShortProceedsNonBaseDirection(t *testing.T) {
+	e, eng := proceedsEngine(t, domain.SpotFundsLimitModeTrackOnly)
+	seedShort(t, e, eng, "-5", "10", "20")
+	raw, _ := proceedsFill(t, e, testOrder(), "5")
+	asset, err := e.res.asset("GBP")
 	if err != nil {
 		t.Fatal(err)
 	}
-	settlement := slices.IndexFunc(raw.AccountAdjustments, func(o accountadjustment.Outcome) bool {
-		return o.Entry.Asset.Safe() == usd.Safe()
-	})
-	if settlement < 0 {
-		t.Fatal("missing USD leg")
-	}
-	duplicate := append(slices.Clone(raw.AccountAdjustments), raw.AccountAdjustments[settlement])
-	if _, err := balanceOutcomesFromList(duplicate, testBase, testQuote, e.res); err == nil ||
-		err.Error() != `engine: repeated balance outcome for "USD"` {
-		t.Errorf("duplicate settlement leg: %v", err)
-	}
-	invalid := slices.Clone(raw.AccountAdjustments)
-	p := invalid[0].Entry.ShortProceeds.MustGet()
-	p.Currency = unknown
-	invalid[0].Entry.ShortProceeds.Set(p)
-	if _, err := balanceOutcomesFromList(invalid, testBase, testQuote, e.res); err == nil ||
-		err.Error() != `engine: short proceeds currency: engine: unknown asset engine id "999"` {
-		t.Errorf("unknown first currency: %v", err)
-	}
-	money := raw.AccountAdjustments[2]
-	money.Entry.ShortProceeds = raw.AccountAdjustments[0].Entry.ShortProceeds
-	if _, err := balanceOutcomesFromList([]accountadjustment.Outcome{money}, testBase, testQuote, e.res); err == nil {
-		t.Error("accepted proceeds on money leg")
-	}
-	for name, damage := range map[string]func([]accountadjustment.Outcome){
-		"second ordinary": func(v []accountadjustment.Outcome) {
-			v[1].Entry.ShortProceeds.Unset()
-			v[1].Entry.Balance.Set(v[0].Entry.Balance.MustGet())
-		},
-		"repeated":               func(v []accountadjustment.Outcome) { v[1].Entry.ShortProceeds = v[0].Entry.ShortProceeds },
-		"missing first proceeds": func(v []accountadjustment.Outcome) { v[0].Entry.ShortProceeds.Unset() },
-		"extra balance":          func(v []accountadjustment.Outcome) { v[1].Entry.Balance = v[0].Entry.Balance },
-		"extra held":             func(v []accountadjustment.Outcome) { v[1].Entry.Held = v[0].Entry.Balance },
-		"extra incoming":         func(v []accountadjustment.Outcome) { v[1].Entry.Incoming = v[0].Entry.Balance },
-		"extra realized":         func(v []accountadjustment.Outcome) { v[1].Entry.RealizedPnl = fields.RealizedPnl },
-		"extra average":          func(v []accountadjustment.Outcome) { v[1].Entry.AverageEntryPrice = fields.AverageEntryPrice },
-		"unknown":                func(v []accountadjustment.Outcome) { v[1].Entry.Asset = unknown },
-		"empty":                  func(v []accountadjustment.Outcome) { v[2].Entry.Asset = param.Asset{} },
-		"empty currency": func(v []accountadjustment.Outcome) {
-			p := v[1].Entry.ShortProceeds.MustGet()
-			p.Currency = param.Asset{}
-			v[1].Entry.ShortProceeds.Set(p)
-		},
-		"unknown currency": func(v []accountadjustment.Outcome) {
-			p := v[1].Entry.ShortProceeds.MustGet()
-			p.Currency = unknown
-			v[1].Entry.ShortProceeds.Set(p)
-		},
-		"negative absolute": func(v []accountadjustment.Outcome) {
-			p := v[1].Entry.ShortProceeds.MustGet()
-			p.Amount.Absolute = p.Amount.Delta
-			v[1].Entry.ShortProceeds.Set(p)
-		},
-	} {
-		damaged := slices.Clone(raw.AccountAdjustments)
-		damage(damaged)
-		if _, err := balanceOutcomesFromList(damaged, testBase, testQuote, e.res); err == nil {
-			t.Errorf("accepted %s", name)
-		}
+	for _, amount := range []string{"-1.00", "0.00", "-0.00", "0.01"} {
+		t.Run(amount, func(t *testing.T) {
+			v := raw.AccountAdjustments[0]
+			v.Entry.Asset = asset
+			p := v.Entry.ShortProceeds.MustGet()
+			p.Amount.Delta, err = param.NewPositionSizeFromString(amount)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.Amount.Absolute, err = param.NewPositionSizeFromString("1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The mapper does not enforce fee accounting or currency ownership.
+			p.Currency = asset
+			v.Entry.ShortProceeds.Set(p)
+			_, err := balanceOutcomesFromList([]accountadjustment.Outcome{v}, testBase, testQuote, e.res)
+			if amount == "-1.00" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil || err.Error() != `engine: non-decreasing short proceeds on non-base asset "GBP"` {
+				t.Fatalf("non-decreasing proceeds: %v", err)
+			}
+		})
 	}
 }
 
@@ -1124,7 +1358,7 @@ func TestShortProceedsMissingAssetCodes(t *testing.T) {
 			if err := res.renameAssetResolverEntry(testBase, asset); err != nil {
 				t.Fatal(err)
 			}
-			const want = `engine: short proceeds on money leg ""`
+			const want = `engine: short proceeds on asset without a code`
 			if _, err := balanceOutcomesFromList(slices.Clone(probe.Outcomes), "", "", res); err == nil || err.Error() != want {
 				t.Errorf("empty same-asset outcome: %v, want %q", err, want)
 			}
@@ -1142,7 +1376,10 @@ func TestShortProceedsMissingAssetCodes(t *testing.T) {
 		if err == nil || err.Error() != want {
 			t.Errorf("seed asset: %v, want %q", err, want)
 		}
-		want = fmt.Sprintf("engine: short proceeds on money leg %q", tc.code)
+		want = fmt.Sprintf("engine: non-decreasing short proceeds on non-base asset %q", tc.code)
+		if tc.code == "" {
+			want = "engine: short proceeds on asset without a code"
+		}
 		if _, err := balanceOutcomesFromList(slices.Clone(probe.Outcomes), tc.other, testQuote, res); err == nil || err.Error() != want {
 			t.Errorf("proceeds asset: %v, want %q", err, want)
 		}

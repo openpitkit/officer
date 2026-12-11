@@ -1458,8 +1458,8 @@ func adjustmentOutcomes(
 	return results, nil
 }
 
-// balanceOutcomesFromList validates one phase and groups proceeds on
-// the underlying asset in reported order.
+// balanceOutcomesFromList validates one phase and groups proceeds per asset
+// in reported order.
 func balanceOutcomesFromList(
 	outcomes []accountadjustment.Outcome,
 	base, quote string,
@@ -1467,7 +1467,7 @@ func balanceOutcomesFromList(
 ) ([]fwengine.BalanceOutcome, error) {
 	result := make([]fwengine.BalanceOutcome, 0, len(outcomes))
 	byAsset := make(map[string]int)
-	currencies := make(map[string]bool)
+	currencies := make(map[[2]string]bool)
 	for _, outcome := range outcomes {
 		entry := outcome.Entry
 		asset, err := res.assetAlias(entry.Asset)
@@ -1479,15 +1479,19 @@ func balanceOutcomesFromList(
 			return nil, err
 		}
 		index, seen := byAsset[asset]
-		if len(accepted.ShortProceeds) != 0 {
-			if asset == "" || asset != base {
-				return nil, fmt.Errorf("engine: short proceeds on money leg %q", asset)
+		if proceeds, ok := entry.ShortProceeds.Get(); ok {
+			if asset == "" {
+				return nil, fmt.Errorf("engine: short proceeds on asset without a code")
+			}
+			if asset != base && proceeds.Amount.Delta.Compare(param.NewPositionSizeZero()) >= 0 {
+				return nil, fmt.Errorf("engine: non-decreasing short proceeds on non-base asset %q", asset)
 			}
 			change := accepted.ShortProceeds[0]
-			if currencies[change.Currency] {
+			key := [2]string{asset, change.Currency}
+			if currencies[key] {
 				return nil, fmt.Errorf("engine: repeated short proceeds currency %q", change.Currency)
 			}
-			currencies[change.Currency] = true
+			currencies[key] = true
 			if seen {
 				main := &result[index].Outcome
 				if len(main.ShortProceeds) == 0 || entry.Balance.IsSet() || entry.Held.IsSet() ||

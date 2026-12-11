@@ -41,7 +41,7 @@ const positionCeilingsText = "A position_limit barrier carries maxPosition, maxS
 	"A buy within the part of the open short that the asset's positive incoming, usually from open buys, " +
 	"does not cover yet is not refused for funds in any mode; " +
 	"only the rest needs money, checked per the funds mode. " +
-	"A working buy-back holds its whole cost without that check, and the short-sale proceeds are released only at its fill, " +
+	"A working buy-back holds its whole cost without that check, and releases no short-sale proceeds until its fill, " +
 	"so free money can go negative while it works, even when it is profitable, and after a losing one. " +
 	"While free money in a currency is negative, a sale that opens or extends a short settled in it " +
 	"triggers short_sale_restriction per the funds mode. "

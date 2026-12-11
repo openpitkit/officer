@@ -41,11 +41,15 @@ Accounting without blocking included:
 - Buying back the part of an open short that the asset's positive incoming
   amount, usually from open buys, does not cover yet is not refused for funds;
   only the rest needs money, under the funds limit mode.
-- An open buy-back holds its whole cost, and proceeds are released only when it
+- An open buy-back holds its whole cost, and releases no proceeds until it
   fills. Free money can go negative meanwhile, even for a profitable buy-back,
   and after a losing one. While it is negative in a currency, a sale that opens
   or extends a short settled in that currency triggers
   `short_sale_restriction` under the funds limit mode.
+- A payment received in the shorted asset for another trade covers the short
+  like a purchase and releases the matching share of proceeds; fee rebates and
+  released proceeds received in that asset, and trades of instruments settled in
+  their own asset, release proceeds only when they close the short completely.
 
 Officer does not reconstruct proceeds for shorts opened by an earlier version,
 including those restored from an earlier version's archive, and changes no

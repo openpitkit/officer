@@ -137,7 +137,7 @@ The money from a sale below zero is kept apart as short proceeds and does not
 pay for other buys. Buying back the part of the short that the asset's positive
 incoming amount, usually from open buys, does not cover yet is not refused for
 lack of funds; only the rest needs money, under the funds check mode. An open
-buy-back holds its whole cost, and the proceeds are released only when it fills,
+buy-back holds its whole cost, and releases no proceeds until it fills,
 so free money can go negative meanwhile, even for a profitable one, and stay
 negative after a losing one. While free money in a currency is negative, the
 funds check mode also decides a sale that opens or extends a short in that

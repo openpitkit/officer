@@ -164,8 +164,8 @@ func CheckProceedsSettlement(t *testing.T, r store.RealmStore, st domain.OrderSe
 		t.Fatal(err)
 	}
 	// Synthetic store probe. Repeating AAPL separates ordinary fields
-	// from pair uniqueness. The held decrease releases EUR and the USD
-	// money leg reports EUR too, neither of which is an SDK fill.
+	// from pair uniqueness. The held decrease releases EUR and unsold USD
+	// reports an increase in EUR proceeds, neither of which is an SDK fill.
 	syntheticLeg := domain.BalanceSettlement{Asset: "AAPL", Outcome: domain.AdjustmentOutcomeAccepted{
 		HeldDelta: "-1", HeldResult: "0", RealizedPnlHaltReason: domain.PnlHaltReasonMissingFx,
 		ShortProceeds: []domain.ShortProceedsOutcome{{Currency: "EUR", Delta: "-1", Absolute: "3"}},

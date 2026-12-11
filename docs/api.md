@@ -1257,11 +1257,16 @@ follows the funds mode, as a negative price needs money. Removing the last
 the open short that the asset's positive `incoming`, usually from open buys,
 does not cover yet is not refused for funds in any mode; only the rest needs
 money, checked per the global funds mode. A working buy-back holds its whole
-cost without that check, and the short-sale proceeds are released only at its
+cost without that check, and releases no short-sale proceeds until its
 fill, so free money can go negative while it works, even when it is profitable,
 and after a losing one. While free money in a currency is negative, a sale that
 opens or extends a short settled in that currency triggers
 `short_sale_restriction` per the global funds mode.
+
+A payment received in the shorted asset for another trade covers the short
+like a purchase and releases the matching share of proceeds; fee rebates and
+released proceeds received in that asset, and trades of instruments settled in
+their own asset, release proceeds only when they close the short completely.
 
 `POST /limits/position` and `PUT /limits/position` take
 `{scope, account, asset, maxPosition, maxShort, mode}` with scope
