@@ -61,7 +61,9 @@ import {
   ApiError,
   type OfficerApi,
   registerPolicy,
+  registerRoute,
   unregisterPolicy,
+  unregisterRoute,
 } from "@/framework";
 import i18n from "@/i18n";
 import { setAccountScope } from "@/lib/accountScope";
@@ -805,6 +807,11 @@ describe("LimitDialog video guides", () => {
 });
 
 describe("Limits currency warning", () => {
+  beforeEach(() => {
+    registerRoute({ id: "accounts", path: "/accounts", order: 1 });
+    return () => unregisterRoute("accounts");
+  });
+
   it("renders the hook's warning above the policy filter bar and table, with no mode card", () => {
     answerFundsMode("track_only", ["desk-a"]);
     useLimitsMock.mockReturnValue(readyPage([accountRateLimit("desk-a")]));

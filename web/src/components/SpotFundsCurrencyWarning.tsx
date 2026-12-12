@@ -23,7 +23,9 @@ import type { SpotFundsLimitModeState } from "@/api/spotFundsLimitMode";
 import type { PollingResult } from "@/api/usePolling";
 import { Notice } from "@/components/Notice";
 import { ErrorState, StaleState } from "@/components/PageStates";
+import { useCan } from "@/framework";
 import { accountScope } from "@/lib/accountScope";
+import { useReferencePageFeatures } from "@/lib/referencePageFeatures";
 
 /**
  * Warns that P&L bounds block accounts that have no currency while the funds
@@ -38,6 +40,9 @@ export function SpotFundsCurrencyWarning({
 }) {
   const { t } = useTranslation("policies");
   const { showsAccounts } = accountScope();
+  const can = useCan();
+  const hasAccountsPage = useReferencePageFeatures().hasPage("accounts");
+  const canLinkAccounts = hasAccountsPage && can("accounts.list.get");
 
   if (load.state === "loading") {
     return null;
@@ -65,16 +70,20 @@ export function SpotFundsCurrencyWarning({
           <ul className="list-disc pl-4">
             {accountsWithoutCurrency.map((code) => (
               <li key={code}>
-                <Link
-                  to={
-                    showsAccounts
-                      ? `/accounts?code=${encodeURIComponent(code)}&codeMatch=exact`
-                      : "/accounts"
-                  }
-                  className="underline underline-offset-4"
-                >
-                  {code}
-                </Link>
+                {canLinkAccounts ? (
+                  <Link
+                    to={
+                      showsAccounts
+                        ? `/accounts?code=${encodeURIComponent(code)}&codeMatch=exact`
+                        : "/accounts"
+                    }
+                    className="underline underline-offset-4"
+                  >
+                    {code}
+                  </Link>
+                ) : (
+                  code
+                )}
               </li>
             ))}
           </ul>

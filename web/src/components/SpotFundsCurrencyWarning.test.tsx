@@ -24,6 +24,7 @@ import type { SpotFundsLimitModeState } from "@/api/spotFundsLimitMode";
 import type { SpotFundsLimitMode } from "@/api/types";
 import type { PollingResult } from "@/api/usePolling";
 import { SpotFundsCurrencyWarning } from "@/components/SpotFundsCurrencyWarning";
+import { registerRoute, unregisterRoute } from "@/framework";
 import i18n from "@/i18n";
 import { accountScope, setAccountScope } from "@/lib/accountScope";
 import { renderWithApi } from "@/test/apiClient";
@@ -31,12 +32,14 @@ import { renderWithApi } from "@/test/apiClient";
 let previousScope: ReturnType<typeof accountScope>;
 
 beforeEach(async () => {
+  registerRoute({ id: "accounts", path: "/accounts", order: 1 });
   previousScope = accountScope();
   setAccountScope({ accounts: true, account: "", accountPnlReset: false });
   await i18n.changeLanguage("en");
 });
 
 afterEach(() => {
+  unregisterRoute("accounts");
   setAccountScope({
     accounts: previousScope.showsAccounts,
     account: previousScope.account,
@@ -48,6 +51,7 @@ function renderWarning(
   mode: SpotFundsLimitMode,
   accountsWithoutCurrency: string[],
   loadError: string | null = null,
+  canListAccounts = true,
 ) {
   const reload = vi.fn();
   const poll: PollingResult<SpotFundsLimitModeState> = {
@@ -62,6 +66,7 @@ function renderWarning(
     <MemoryRouter>
       <SpotFundsCurrencyWarning poll={poll} />
     </MemoryRouter>,
+    { auth: { can: (id) => id !== "accounts.list.get" || canListAccounts } },
   );
   return { reload };
 }
@@ -101,6 +106,21 @@ describe("SpotFundsCurrencyWarning", () => {
       );
     },
   );
+
+  it("shows plain codes when the accounts page is absent", () => {
+    unregisterRoute("accounts");
+    renderWarning("track_only", ["desk-a"]);
+
+    expect(screen.getByText("desk-a")).toBeVisible();
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it("shows plain codes without the account list right", () => {
+    renderWarning("track_only", ["desk-a"], null, false);
+
+    expect(screen.getByText("desk-a")).toBeVisible();
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
 
   it("links to the account page while accounts are hidden", () => {
     setAccountScope({
