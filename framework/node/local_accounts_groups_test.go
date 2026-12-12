@@ -21,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -29,6 +30,7 @@ import (
 	"go.openpit.dev/openpit/asyncengine"
 	"go.openpit.dev/openpit/param"
 
+	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/engine"
 	"go.openpit.dev/officer/framework/store"
@@ -37,13 +39,14 @@ import (
 type staleBlockReadRealm struct {
 	store.RealmStore
 	reads     int
+	trigger   int
 	afterRead func()
 }
 
 func (r *staleBlockReadRealm) GetAccount(ctx context.Context, id domain.AccountID) (domain.Account, bool, error) {
 	account, ok, err := r.RealmStore.GetAccount(ctx, id)
 	r.reads++
-	if r.reads == 2 && r.afterRead != nil {
+	if r.reads == r.trigger && r.afterRead != nil {
 		after := r.afterRead
 		r.afterRead = nil
 		after()
@@ -73,7 +76,7 @@ func TestLocalNode_BlockRaceRechecksInsideChain(t *testing.T) {
 			order := testOrder(t, realm, id)
 			var before domain.Account
 			var auditBefore []domain.AuditRow
-			probe := &staleBlockReadRealm{RealmStore: realm}
+			probe := &staleBlockReadRealm{RealmStore: realm, trigger: 2}
 			probe.afterRead = func() {
 				if tc.typed {
 					eng.execReportBlocks = []domain.AccountBlock{{Account: id, Policy: "SpotFundsPolicy", Code: domain.RejectCodePnlKillSwitchTriggered, Reason: "kill switch", Details: "pnl below bound"}}
@@ -874,6 +877,119 @@ func TestLocalNode_SetAccountBlockedStoreWriteInsideChain(t *testing.T) {
 		)
 		return err
 	})
+}
+
+func TestLocalNode_NotesDoNotReturnALaterAdjustmentBlock(t *testing.T) {
+	ctx := auth.ContextWithCaller(t.Context(), testCaller)
+	n, realm := newTestNode(t, newFakeEngine())
+	const id domain.AccountID = "acc-1"
+	seedTestAccount(t, realm, id)
+	// Between writing the notes and reading the response, try to persist
+	// a block as an adjustment in an admitted account lane would.
+	n.realm = &cancelMutationRealm{RealmStore: realm, operation: "SetAccountNotes", cancel: func() {
+		if !n.laneGate.TryRLock() {
+			return
+		}
+		defer n.laneGate.RUnlock()
+		if err := n.mirrorAdjustmentAccountBlocks(ctx, []domain.AccountBlock{{
+			Account: id, Policy: domain.PolicySpotFundsPnlBoundsKillSwitch,
+			Code: domain.RejectCodePnlKillSwitchTriggered, Reason: "below bound",
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	row, err := n.SetAccountNotes(ctx, NewMutationKey(), id, "notes", testCaller)
+	if err != nil || row.Notes != "notes" || row.Blocked {
+		t.Fatalf("notes response: %+v, %v", row, err)
+	}
+}
+
+type blockCloseStore struct {
+	store.Store
+	realm store.RealmStore
+}
+
+func (s blockCloseStore) Close() error {
+	account, ok, err := s.realm.GetAccount(context.Background(), "acc-1")
+	if err != nil {
+		return err
+	}
+	if !ok || !account.Blocked || account.BlockReason != "risk" {
+		return errors.New("store closed before account block was persisted")
+	}
+	return s.Store.Close()
+}
+
+func TestLocalNode_CloseDrainsAccountBlock(t *testing.T) {
+	ctx := t.Context()
+	n, realm := newTestNode(t, newFakeEngine())
+	const id domain.AccountID = "acc-1"
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount(id), testCaller, domain.MissingAssetCreate); err != nil {
+		t.Fatal(err)
+	}
+	n.db = blockCloseStore{Store: n.db, realm: realm}
+	closed := make(chan error, 1)
+	// The third read is the account chain's recheck. Keep the chain in
+	// flight until Close is waiting for the lane or owns the write lock.
+	n.realm = &staleBlockReadRealm{RealmStore: realm, trigger: 3, afterRead: func() {
+		go func() { closed <- n.Close() }()
+		for ctx.Err() == nil && n.laneGate.TryRLock() {
+			n.laneGate.RUnlock()
+			if !n.mutate.TryLock() {
+				break
+			}
+			n.mutate.Unlock()
+			runtime.Gosched()
+		}
+	}}
+	blocked := make(chan error, 1)
+	go func() {
+		_, err := n.SetAccountBlocked(ctx, NewMutationKey(), id, true, "risk", domain.MissingAccountReject, testCaller)
+		blocked <- err
+	}()
+	for _, result := range []chan error{blocked, closed} {
+		select {
+		case err := <-result:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("account block and Close did not finish")
+		}
+	}
+}
+
+func TestLocalNode_RejectsLanesAfterClose(t *testing.T) {
+	ctx := t.Context()
+	n, _ := newTestNode(t, newFakeEngine())
+	const id domain.AccountID = "acc-1"
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount(id), testCaller, domain.MissingAssetCreate); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.SetAccountBlocked(ctx, NewMutationKey(), id, true, "risk", domain.MissingAccountReject, testCaller); !errors.Is(err, errNodeClosed) {
+		t.Errorf("block after close = %v", err)
+	}
+	if _, err := n.CheckOrder(ctx, domain.OrderProbe{Account: id}); !errors.Is(err, errNodeClosed) {
+		t.Errorf("check order after close = %v", err)
+	}
+	if _, err := n.SetAccountNotes(ctx, NewMutationKey(), id, "notes", testCaller); !errors.Is(err, errNodeClosed) {
+		t.Errorf("notes after close = %v", err)
+	}
+	if err := n.SetMcpAccess(ctx, NewMutationKey(), "list", true, testCaller); !errors.Is(err, errNodeClosed) {
+		t.Errorf("MCP access after close = %v", err)
+	}
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("next"), testCaller, domain.MissingAssetCreate); !errors.Is(err, errNodeClosed) {
+		t.Errorf("account creation after close = %v", err)
+	}
+	if err := n.DeleteAccount(ctx, NewMutationKey(), id, false, testCaller); !errors.Is(err, errNodeClosed) {
+		t.Errorf("account deletion after close = %v", err)
+	}
+	if _, err := n.ResetDatabase(ctx, NewMutationKey(), testCaller); !errors.Is(err, errNodeClosed) {
+		t.Errorf("database reset after close = %v", err)
+	}
 }
 
 // TestLocalNode_SetAccountBlockedPostEngineStoreFailureFatals proves a store

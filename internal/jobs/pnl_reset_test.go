@@ -532,6 +532,25 @@ func TestResetRuntimeReloadsAcrossRestoreAndDatabaseReset(t *testing.T) {
 	}
 }
 
+func TestClosedResetSchedulerRejectsSuspension(t *testing.T) {
+	r, n, _, host, _ := resetTaskFixture(t)
+	if err := host.InstallPnlResetScheduler(r); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.ResetDatabase(t.Context(), node.NewMutationKey(), auth.SystemCaller()); err == nil {
+		t.Fatal("reset after close succeeded")
+	}
+	if resume, err := r.Suspend(); err == nil {
+		t.Errorf("closed scheduler returned a resume operation: %v", resume())
+	}
+	if _, err := r.Recover(t.Context(), 1, scheduler.Retry, auth.SystemCaller()); !errors.Is(err, domain.ErrConflict) {
+		t.Errorf("recover after close = %v", err)
+	}
+}
+
 func TestDailyResetSkipsMissedBoundaryWithoutSuccess(t *testing.T) {
 	r, n, st, _, _ := resetTaskFixture(t)
 	ctx := context.Background()

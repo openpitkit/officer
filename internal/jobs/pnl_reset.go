@@ -251,6 +251,10 @@ func (r *Runtime) Start() error { r.mu.Lock(); defer r.mu.Unlock(); return r.sta
 // until its returned resume function is called after the node releases gates.
 func (r *Runtime) Suspend() (func() error, error) {
 	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return nil, fmt.Errorf("reset scheduler is closed")
+	}
 	if err := r.worker.Stop(); err != nil {
 		r.mu.Unlock()
 		return nil, err
@@ -390,6 +394,9 @@ func (r *Runtime) Recover(ctx context.Context, revision int64, action string, ca
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.closed {
+		return backend.AccountPnlResetScheduleState{}, domain.ErrConflict
+	}
 	job, err := r.definition(ctx)
 	if err != nil {
 		return backend.AccountPnlResetScheduleState{}, err

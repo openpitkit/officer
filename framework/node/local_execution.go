@@ -913,7 +913,10 @@ func (n *localNode) ListTradeRows(
 func (n *localNode) CheckOrder(
 	ctx context.Context, probe domain.OrderProbe,
 ) (domain.CheckResult, error) {
-	eng, done := n.beginLaneRead()
+	eng, done, err := n.beginLaneRead()
+	if err != nil {
+		return domain.CheckResult{}, err
+	}
 	defer done()
 	if err := n.rejectArchivedAccount(ctx, probe.Account); err != nil {
 		return domain.CheckResult{}, err
@@ -970,16 +973,21 @@ func (n *localNode) CheckOrder(
 	return state.result, nil
 }
 
-// Close stops the engine and closes the store. It is idempotent: the engine's
-// Stop and the store's Close are both idempotent.
+// Close joins the workers before taking any lock their callbacks may need.
 func (n *localNode) Close() error {
 	n.stopAccountBlockObserver()
 	var schedulerErr error
 	if n.pnlResetOwner != nil {
 		schedulerErr = n.pnlResetOwner.Close()
 	}
+	// Account chains can still need mutate to persist an applied block.
+	n.laneGate.Lock()
 	n.mutate.Lock()
-	defer n.mutate.Unlock()
+	defer n.endExclusiveMutation()
+	if n.closed {
+		return schedulerErr
+	}
+	n.closed = true
 	n.engineMu.Lock()
 	stopFinalEngine(n.engine)
 	n.engineMu.Unlock()

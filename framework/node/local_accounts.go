@@ -53,10 +53,10 @@ func (n *localNode) CreateAccount(
 	); err != nil {
 		return domain.Account{}, err
 	}
-	if err := n.beginLiveIdentityPublication(); err != nil {
+	if err := n.beginExclusiveMutation(); err != nil {
 		return domain.Account{}, err
 	}
-	defer n.endLiveIdentityPublication()
+	defer n.endExclusiveMutation()
 
 	if err := domain.ValidateAccountID(account.Code); err != nil {
 		return domain.Account{}, err
@@ -399,8 +399,8 @@ func (n *localNode) SetAccountBlocked(
 	if err := validateAccountAdministrativeSource(previous, source); err != nil {
 		return domain.Account{}, fmt.Errorf("read account for block: %w", err)
 	}
-	// Replacing a reason and changing notes both persist outside the
-	// account chain. Keep the row read together with the block write.
+	// Reason replacements persist outside the account chain. Serialize
+	// their store writes with the block write and its response read.
 	var stored domain.Account
 	var readErr error
 	write := func(ctx context.Context) error {
@@ -765,10 +765,10 @@ func (n *localNode) SetAccountGroup(
 			resultErr = errors.Join(resultErr, err)
 		}
 	}()
-	if err := n.beginLiveIdentityPublication(); err != nil {
+	if err := n.beginExclusiveMutation(); err != nil {
 		return domain.Account{}, err
 	}
-	defer n.endLiveIdentityPublication()
+	defer n.endExclusiveMutation()
 
 	// The identity gate is already held, so the account is resolved through the
 	// non-acquiring helper; ensureAccountAndAssetsRegisteredExclusive would
@@ -1046,17 +1046,15 @@ func accountGroupAuditCodes(prevGroupCode, groupCode string) []string {
 	return codes
 }
 
-// SetAccountNotes replaces the account's notes in the store and audits the
-// action. Notes never reach the engine, so there is no engine side-effect and
-// no account-lane hop is needed: it writes only the notes store row, which no
-// engine lane touches.
+// SetAccountNotes replaces the notes and returns the account as written.
+// Account lanes can persist a block between the write and the response read.
 func (n *localNode) SetAccountNotes(
 	ctx context.Context, _ MutationKey, account domain.AccountID, notes string, caller domain.Caller,
 ) (domain.Account, error) {
-	if err := n.beginMutation(); err != nil {
+	if err := n.beginExclusiveMutation(); err != nil {
 		return domain.Account{}, err
 	}
-	defer n.endMutation()
+	defer n.endExclusiveMutation()
 	target, found, err := n.realm.GetAccount(ctx, account)
 	if err != nil {
 		return domain.Account{}, fmt.Errorf("read account for notes: %w", err)
@@ -1099,10 +1097,10 @@ func (n *localNode) UpdateAccount(
 	caller domain.Caller,
 ) (domain.Account, error) {
 	defer n.accountBlocksChanged()
-	if err := n.beginLiveIdentityPublication(); err != nil {
+	if err := n.beginExclusiveMutation(); err != nil {
 		return domain.Account{}, err
 	}
-	defer n.endLiveIdentityPublication()
+	defer n.endExclusiveMutation()
 
 	prev, ok, err := n.realm.GetAccount(ctx, oldCode)
 	if err != nil {
@@ -1241,7 +1239,10 @@ func (n *localNode) SetAccountArchived(
 		}
 		return account, n.guardTightenOnlyRebuild(ctx, caller)
 	}
-	_, release := n.beginLaneRead()
+	_, release, err := n.beginLaneRead()
+	if err != nil {
+		return domain.Account{}, nil, err
+	}
 	account, err := check()
 	release()
 	if err != nil || account.Archived == archived {

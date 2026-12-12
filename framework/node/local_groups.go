@@ -39,10 +39,10 @@ import (
 func (n *localNode) CreateGroup(
 	ctx context.Context, _ MutationKey, group domain.AccountGroup, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
 ) (domain.AccountGroup, error) {
-	if err := n.beginLiveIdentityPublication(); err != nil {
+	if err := n.beginExclusiveMutation(); err != nil {
 		return domain.AccountGroup{}, err
 	}
-	defer n.endLiveIdentityPublication()
+	defer n.endExclusiveMutation()
 
 	if err := domain.ValidateGroupID(group.Code); err != nil {
 		return domain.AccountGroup{}, err
@@ -219,10 +219,10 @@ func (n *localNode) writtenGroup(ctx context.Context, code string) (domain.Accou
 func (n *localNode) SetGroupNotes(
 	ctx context.Context, _ MutationKey, code, notes string, caller domain.Caller,
 ) (domain.AccountGroup, error) {
-	if err := n.beginLiveIdentityPublication(); err != nil {
+	if err := n.beginExclusiveMutation(); err != nil {
 		return domain.AccountGroup{}, err
 	}
-	defer n.endLiveIdentityPublication()
+	defer n.endExclusiveMutation()
 
 	resolver := n.currentEngine()
 	target, created, err := n.ensureGroupRegisteredLocked(ctx, code, resolver)
@@ -266,10 +266,10 @@ func (n *localNode) UpdateGroup(
 	group domain.AccountGroup,
 	caller domain.Caller,
 ) (domain.AccountGroup, error) {
-	if err := n.beginLiveIdentityPublication(); err != nil {
+	if err := n.beginExclusiveMutation(); err != nil {
 		return domain.AccountGroup{}, err
 	}
-	defer n.endLiveIdentityPublication()
+	defer n.endExclusiveMutation()
 
 	prev, ok, err := n.realm.GetGroup(ctx, oldCode)
 	if err != nil {
@@ -348,10 +348,10 @@ func renamedGroupAuditCodes(prevCode, code string) []string {
 func (n *localNode) SetGroupBlocked(
 	ctx context.Context, _ MutationKey, code string, blocked bool, reason string, caller domain.Caller,
 ) (domain.AccountGroup, error) {
-	if err := n.beginLiveIdentityPublication(); err != nil {
+	if err := n.beginExclusiveMutation(); err != nil {
 		return domain.AccountGroup{}, err
 	}
-	defer n.endLiveIdentityPublication()
+	defer n.endExclusiveMutation()
 
 	eng := n.currentEngine()
 	resolver := eng

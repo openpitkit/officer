@@ -110,11 +110,69 @@ func TestLocalNode_SharedMarketDataServiceClosesOnlyAtFinalShutdown(t *testing.T
 		t.Fatalf("Close: %v", err)
 	}
 	closed = true
+	if err := n.Close(); err != nil {
+		t.Fatalf("second Close: %v", err)
+	}
 	if second.running {
 		t.Fatal("final engine is still running after node shutdown")
 	}
 	if owner.calls != 1 {
 		t.Fatalf("service closes after final shutdown = %d, want 1", owner.calls)
+	}
+}
+
+func TestLocalNode_CloseDuringRebuild(t *testing.T) {
+	ctx := t.Context()
+	first, next := newFakeEngine(), newFakeEngine()
+	n, _ := newTestNode(t, first)
+	entered, resume := make(chan struct{}), make(chan struct{})
+	n.build = func(snapshot engine.Snapshot) (engine.Engine, error) {
+		close(entered)
+		<-resume
+		return fakeBuild(next, new(engine.Snapshot))(snapshot)
+	}
+	stopping := make(chan struct{})
+	signalStop := sync.OnceFunc(func() { close(stopping) })
+	if err := n.InstallAccountBlockObserver(func(ctx context.Context) error {
+		<-ctx.Done()
+		signalStop()
+		return ctx.Err()
+	}); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 3)
+	go func() {
+		_, err := n.ResetDatabase(ctx, NewMutationKey(), testCaller)
+		done <- err
+	}()
+	select {
+	case <-entered:
+	case err := <-done:
+		t.Fatalf("reset returned before rebuild: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("reset did not start rebuilding")
+	}
+	go func() { done <- n.Close() }()
+	go func() { done <- n.Close() }()
+	select {
+	case <-stopping:
+	case <-time.After(5 * time.Second):
+		close(resume)
+		t.Fatal("Close did not stop the observer")
+	}
+	close(resume)
+	for range 3 {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("reset and Close did not finish")
+		}
+	}
+	if first.running || next.running || next.marketDataServiceCloseCalls != 1 {
+		t.Fatalf("running = %v/%v, final closes = %d", first.running, next.running, next.marketDataServiceCloseCalls)
 	}
 }
 

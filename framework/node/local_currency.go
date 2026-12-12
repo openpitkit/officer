@@ -62,10 +62,10 @@ type currencyPlan struct {
 func (n *localNode) SetAccountCurrency(
 	ctx context.Context, _ MutationKey, account domain.AccountID, currency string, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
 ) (domain.Account, error) {
-	if err := n.beginLiveIdentityPublication(); err != nil {
+	if err := n.beginExclusiveMutation(); err != nil {
 		return domain.Account{}, err
 	}
-	defer n.endLiveIdentityPublication()
+	defer n.endExclusiveMutation()
 	if err := n.editCurrencyLocked(ctx, currencyEdit{
 		operation: "set account currency", kind: "account", target: account.String(),
 		currency: currency, caller: caller, missingAsset: missingAsset,
@@ -85,10 +85,10 @@ func (n *localNode) SetAccountCurrency(
 func (n *localNode) SetGroupCurrency(
 	ctx context.Context, _ MutationKey, code string, currency string, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
 ) (domain.AccountGroup, error) {
-	if err := n.beginLiveIdentityPublication(); err != nil {
+	if err := n.beginExclusiveMutation(); err != nil {
 		return domain.AccountGroup{}, err
 	}
-	defer n.endLiveIdentityPublication()
+	defer n.endExclusiveMutation()
 	if err := n.editCurrencyLocked(ctx, currencyEdit{
 		operation: "set group currency", kind: "group", target: code,
 		currency: currency, caller: caller, missingAsset: missingAsset,
@@ -108,10 +108,10 @@ func (n *localNode) SetGroupCurrency(
 func (n *localNode) SetDefaultGroupCurrency(
 	ctx context.Context, _ MutationKey, currency string, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
 ) error {
-	if err := n.beginLiveIdentityPublication(); err != nil {
+	if err := n.beginExclusiveMutation(); err != nil {
 		return err
 	}
-	defer n.endLiveIdentityPublication()
+	defer n.endExclusiveMutation()
 	return n.editCurrencyLocked(ctx, currencyEdit{
 		operation: "set default group currency", kind: "group", target: "default",
 		currency: currency, caller: caller, missingAsset: missingAsset,

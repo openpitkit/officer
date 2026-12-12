@@ -53,10 +53,10 @@ func (n *localNode) ListAssetRows(
 func (n *localNode) CreateAsset(
 	ctx context.Context, _ MutationKey, asset domain.Asset, caller domain.Caller,
 ) (domain.Asset, error) {
-	if err := n.beginLiveIdentityPublication(); err != nil {
+	if err := n.beginExclusiveMutation(); err != nil {
 		return domain.Asset{}, err
 	}
-	defer n.endLiveIdentityPublication()
+	defer n.endExclusiveMutation()
 
 	resolver := n.currentEngine()
 	if err := ctx.Err(); err != nil {
@@ -147,10 +147,10 @@ func (n *localNode) UpdateAsset(
 func (n *localNode) renameAsset(
 	ctx context.Context, oldCode string, asset domain.Asset, caller domain.Caller,
 ) (domain.Asset, error) {
-	if err := n.beginLiveIdentityPublication(); err != nil {
+	if err := n.beginExclusiveMutation(); err != nil {
 		return domain.Asset{}, err
 	}
-	defer n.endLiveIdentityPublication()
+	defer n.endExclusiveMutation()
 
 	previous, ok, err := n.realm.GetAsset(ctx, oldCode)
 	if err != nil {
@@ -234,10 +234,10 @@ func (n *localNode) DeleteAsset(
 	ctx context.Context, _ MutationKey, code string, force bool, caller domain.Caller,
 ) error {
 	if !force {
-		if err := n.beginLiveIdentityPublication(); err != nil {
+		if err := n.beginExclusiveMutation(); err != nil {
 			return err
 		}
-		defer n.endLiveIdentityPublication()
+		defer n.endExclusiveMutation()
 
 		asset, ok, err := n.realm.GetAsset(ctx, code)
 		if err != nil {

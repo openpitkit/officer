@@ -100,10 +100,10 @@ func (n *localNode) SetSpotFundsLimitMode(
 	if err := domain.ValidateSpotFundsLimitMode(mode); err != nil {
 		return domain.LimitSpotFundsLimitMode{}, err
 	}
-	if err := n.beginLivePolicyConfiguration(); err != nil {
+	if err := n.beginExclusiveMutation(); err != nil {
 		return domain.LimitSpotFundsLimitMode{}, err
 	}
-	defer n.endLivePolicyConfiguration()
+	defer n.endExclusiveMutation()
 
 	prev, err := n.storedSpotFundsLimitMode(ctx)
 	if err != nil {
@@ -121,11 +121,11 @@ func (n *localNode) SetSpotFundsLimitMode(
 		return domain.LimitSpotFundsLimitMode{}, fmt.Errorf("set spot funds limit mode: %w", err)
 	}
 	stored, found, err := n.storedSpotFundsLimitModeRow(context.WithoutCancel(ctx))
+	if err == nil && !found {
+		err = fmt.Errorf("stored spot funds limit mode missing after write")
+	}
 	if err != nil {
 		return domain.LimitSpotFundsLimitMode{}, domain.Internal(err)
-	}
-	if !found {
-		return domain.LimitSpotFundsLimitMode{}, fmt.Errorf("stored spot funds limit mode missing after write")
 	}
 	return domain.LimitSpotFundsLimitMode{Scope: domain.ScopeGlobal, Mode: stored}, nil
 }

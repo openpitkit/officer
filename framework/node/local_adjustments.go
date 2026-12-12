@@ -238,10 +238,10 @@ func (n *localNode) registerAdjustmentIdentities(
 			return domain.NewAccountMissingError(account)
 		}
 	}
-	if err := n.beginLiveIdentityPublication(); err != nil {
+	if err := n.beginExclusiveMutation(); err != nil {
 		return err
 	}
-	defer n.endLiveIdentityPublication()
+	defer n.endExclusiveMutation()
 	// The account can be archived or the asset removed while we wait.
 	if err := n.rejectArchivedAccount(ctx, account); err != nil {
 		return err
@@ -844,7 +844,11 @@ func (n *localNode) ListBalanceRows(
 	var eng engine.Engine
 	if filter.IncludeUnrealizedPnl {
 		var release func()
-		eng, release = n.beginLaneRead()
+		var err error
+		eng, release, err = n.beginLaneRead()
+		if err != nil {
+			return store.BalanceListPage{}, err
+		}
 		defer release()
 	}
 	balances, err := n.realm.ListBalanceRows(ctx, filter)

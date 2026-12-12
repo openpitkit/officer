@@ -60,11 +60,11 @@ func TestLocalNode_LiveIdentityPublicationWaitsForActiveLane(t *testing.T) {
 	errs := make(chan error, 1)
 	go func() {
 		close(started)
-		err := n.beginLiveIdentityPublication()
+		err := n.beginExclusiveMutation()
 		if err == nil {
 			close(acquired)
 			<-release
-			n.endLiveIdentityPublication()
+			n.endExclusiveMutation()
 		}
 		errs <- err
 	}()
@@ -76,7 +76,7 @@ func TestLocalNode_LiveIdentityPublicationWaitsForActiveLane(t *testing.T) {
 	<-acquired // Live identity publication acquires the gate.
 	close(release)
 	if err := <-errs; err != nil {
-		t.Fatalf("beginLiveIdentityPublication: %v", err)
+		t.Fatalf("beginExclusiveMutation: %v", err)
 	}
 }
 
@@ -97,13 +97,13 @@ func TestLocalNode_LiveIdentityPublicationFencesNewLanesWithoutRestartOrSwap(
 		return newFakeEngine(), nil
 	}
 
-	if err := n.beginLiveIdentityPublication(); err != nil {
-		t.Fatalf("beginLiveIdentityPublication: %v", err)
+	if err := n.beginExclusiveMutation(); err != nil {
+		t.Fatalf("beginExclusiveMutation: %v", err)
 	}
 	released := false
 	defer func() {
 		if !released {
-			n.endLiveIdentityPublication()
+			n.endExclusiveMutation()
 		}
 	}()
 
@@ -132,7 +132,7 @@ func TestLocalNode_LiveIdentityPublicationFencesNewLanesWithoutRestartOrSwap(
 		t.Fatalf("market-data sink changed while gate held: got %T, want %T", got, sink)
 	}
 
-	n.endLiveIdentityPublication()
+	n.endExclusiveMutation()
 	released = true
 	lane := <-laneResults
 	if lane.err != nil {
@@ -159,9 +159,9 @@ func TestLocalNode_LiveIdentityPublicationRejectsEngineRestart(t *testing.T) {
 	n, _ := newTestNode(t, newFakeEngine())
 	n.restarting.Store(true)
 
-	err := n.beginLiveIdentityPublication()
+	err := n.beginExclusiveMutation()
 	if !errors.Is(err, domain.ErrEngineRestarting) {
-		t.Fatalf("beginLiveIdentityPublication error = %v, want ErrEngineRestarting", err)
+		t.Fatalf("beginExclusiveMutation error = %v, want ErrEngineRestarting", err)
 	}
 
 	n.restarting.Store(false)
@@ -185,7 +185,7 @@ func TestLocalNode_LiveIdentityPublicationRechecksRestartAfterMutationWait(
 	}()
 
 	errs := make(chan error, 1)
-	go func() { errs <- n.beginLiveIdentityPublication() }()
+	go func() { errs <- n.beginExclusiveMutation() }()
 	polltest.Until(func() bool {
 		if !n.laneGate.TryRLock() {
 			return true
@@ -199,7 +199,7 @@ func TestLocalNode_LiveIdentityPublicationRechecksRestartAfterMutationWait(
 
 	err := <-errs
 	if !errors.Is(err, domain.ErrEngineRestarting) {
-		t.Fatalf("beginLiveIdentityPublication error = %v, want ErrEngineRestarting", err)
+		t.Fatalf("beginExclusiveMutation error = %v, want ErrEngineRestarting", err)
 	}
 	n.restarting.Store(false)
 	if !n.laneGate.TryLock() {

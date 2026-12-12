@@ -135,21 +135,9 @@ func TestLimitKeySites(t *testing.T) {
 				}
 				for i, limit := range tc.pair {
 					before := keySiteAuditCount(t, n)
-					var err error
-					switch limit := limit.(type) {
-					case domain.LimitRate:
-						_, _, err = n.PutRateLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
-					case domain.LimitOrderSize:
-						_, _, err = n.PutOrderSizeLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
-					case domain.LimitPosition:
-						_, _, err = n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
-					case domain.LimitSpotFundsPnlBounds:
-						_, _, err = n.PutSpotFundsPnlBoundsLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller)
-					default:
-						t.Fatalf("unsupported test limit %T", limit)
-					}
-					if err != nil {
-						t.Fatalf("Add barrier %d: %v", i, err)
+					got, err := putKeySiteLimit(n, limit)
+					if err != nil || got != limit {
+						t.Fatalf("Add barrier %d returned %+v, %v, want %+v", i, got, err, limit)
 					}
 					requireKeySiteAudit(t, n, before, domain.AuditActionSetLimit, keys[i], keySiteSetDetail(t, keys[i], limit))
 				}
@@ -206,17 +194,17 @@ func TestLimitKeySites(t *testing.T) {
 					// second Add stores then configures instead of rebuilding.
 					for _, mode := range []domain.RuleMode{keys[0].Mode(), keys[1].Mode()} {
 						limit := domain.LimitOrderSize{Mode: mode, Scope: domain.ScopeUnderlyingAsset, Asset: "AAPL", MaxQuantity: "100"}
-						if err := putKeySiteLimit(n, limit); err != nil {
+						if _, err := putKeySiteLimit(n, limit); err != nil {
 							t.Fatal(err)
 						}
 						neighbours = append(neighbours, limit)
 					}
 				}
-				if err := putKeySiteLimit(n, tc.pair[0]); err != nil {
+				if _, err := putKeySiteLimit(n, tc.pair[0]); err != nil {
 					t.Fatal(err)
 				}
 				n.currentEngine().(*fakeEngine).failConfigure = true
-				if err := putKeySiteLimit(n, tc.pair[1]); err == nil {
+				if _, err := putKeySiteLimit(n, tc.pair[1]); err == nil {
 					t.Fatal("Add succeeded despite engine failure")
 				}
 				want := append(neighbours, tc.pair[0])
@@ -311,22 +299,23 @@ func keySiteSnapshot(t *testing.T, limits ...domain.KeyedLimit) (restoreRuntimeS
 	return restoreRuntimeSnapshot{data: data}, len(rate) + len(orderSize) + len(position) + len(spotFunds)
 }
 
-func putKeySiteLimit(n *localNode, limit domain.KeyedLimit) error {
+func putKeySiteLimit(n *localNode, limit domain.KeyedLimit) (domain.KeyedLimit, error) {
 	ctx := context.Background()
+	var stored domain.KeyedLimit
 	var err error
 	switch limit := limit.(type) {
 	case domain.LimitRate:
-		_, _, err = n.PutRateLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
+		stored, _, err = n.PutRateLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	case domain.LimitOrderSize:
-		_, _, err = n.PutOrderSizeLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
+		stored, _, err = n.PutOrderSizeLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	case domain.LimitPosition:
-		_, _, err = n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
+		stored, _, err = n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	case domain.LimitSpotFundsPnlBounds:
-		_, _, err = n.PutSpotFundsPnlBoundsLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller)
+		stored, _, err = n.PutSpotFundsPnlBoundsLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller)
 	default:
-		return errors.New("unsupported test barrier")
+		return nil, errors.New("unsupported test barrier")
 	}
-	return err
+	return stored, err
 }
 
 func keySiteSetDetail(t *testing.T, key domain.LimitKey, limit domain.KeyedLimit) domain.AuditDetail {

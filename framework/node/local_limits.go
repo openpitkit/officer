@@ -162,10 +162,10 @@ func (n *localNode) PutRateLimit(
 	ctx context.Context, _ MutationKey, limit domain.LimitRate, write domain.LimitWrite,
 	missing domain.MissingAccountPolicy, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
 ) (domain.LimitRate, marketdata.Sink, error) {
-	if err := n.beginLivePolicyConfiguration(); err != nil {
+	if err := n.beginExclusiveMutation(); err != nil {
 		return domain.LimitRate{}, nil, err
 	}
-	defer n.endLivePolicyConfiguration()
+	defer n.endExclusiveMutation()
 
 	key, err := limitWriteKey(limit)
 	if err != nil {
@@ -254,10 +254,10 @@ func (n *localNode) PutOrderSizeLimit(
 	ctx context.Context, _ MutationKey, limit domain.LimitOrderSize, write domain.LimitWrite,
 	missing domain.MissingAccountPolicy, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
 ) (domain.LimitOrderSize, marketdata.Sink, error) {
-	if err := n.beginLivePolicyConfiguration(); err != nil {
+	if err := n.beginExclusiveMutation(); err != nil {
 		return domain.LimitOrderSize{}, nil, err
 	}
-	defer n.endLivePolicyConfiguration()
+	defer n.endExclusiveMutation()
 
 	key, err := limitWriteKey(limit)
 	if err != nil {
@@ -344,10 +344,10 @@ func (n *localNode) PutPositionLimit(
 	ctx context.Context, _ MutationKey, limit domain.LimitPosition, write domain.LimitWrite,
 	missing domain.MissingAccountPolicy, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
 ) (domain.LimitPosition, marketdata.Sink, error) {
-	if err := n.beginLivePolicyConfiguration(); err != nil {
+	if err := n.beginExclusiveMutation(); err != nil {
 		return domain.LimitPosition{}, nil, err
 	}
-	defer n.endLivePolicyConfiguration()
+	defer n.endExclusiveMutation()
 	key, err := limitWriteKey(limit)
 	if err != nil {
 		return domain.LimitPosition{}, nil, err
@@ -416,10 +416,10 @@ func (n *localNode) PutSpotFundsPnlBoundsLimit(
 	ctx context.Context, _ MutationKey, limit domain.LimitSpotFundsPnlBounds, write domain.LimitWrite,
 	missing domain.MissingAccountPolicy, caller domain.Caller,
 ) (domain.LimitSpotFundsPnlBounds, marketdata.Sink, error) {
-	if err := n.beginLivePolicyConfiguration(); err != nil {
+	if err := n.beginExclusiveMutation(); err != nil {
 		return domain.LimitSpotFundsPnlBounds{}, nil, err
 	}
-	defer n.endLivePolicyConfiguration()
+	defer n.endExclusiveMutation()
 
 	key, err := limit.Key()
 	if err != nil {
@@ -716,10 +716,10 @@ func (n *localNode) DeleteLimit(
 	if err != nil {
 		return nil, err
 	}
-	if err := n.beginLivePolicyConfiguration(); err != nil {
+	if err := n.beginExclusiveMutation(); err != nil {
 		return nil, err
 	}
-	defer n.endLivePolicyConfiguration()
+	defer n.endExclusiveMutation()
 
 	var archived bool
 	if key.Account() != "" {
@@ -1101,11 +1101,8 @@ func (n *localNode) readRateBarrier(
 // whose scope carries the account axis. Scopes without that axis (broker,
 // global, asset, account_group) name no account and need no decision.
 //
-// The Put* callers hold beginLivePolicyConfiguration, which locks the same
-// (laneGate, mutate) pair as beginLiveIdentityPublication and therefore already
-// provides the account-lane exclusion ensureAutoCreatedAccount requires.
-// ensureAccount is used directly for that reason: the self-acquiring
-// ensureAccountAndAssetsRegisteredExclusive would deadlock on the held gate.
+// Put* already excludes account lanes. Register the account directly:
+// reacquiring the exclusive gate would deadlock.
 //
 // Creating the account here publishes its resolver entry immediately, so the
 // barrier resolves to a real engine id and is enforced from the same call. The

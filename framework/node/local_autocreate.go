@@ -196,10 +196,10 @@ func (n *localNode) registerRequestedAssetsExclusive(
 	if err != nil || len(missing) == 0 {
 		return err
 	}
-	if err := n.beginLiveIdentityPublication(); err != nil {
+	if err := n.beginExclusiveMutation(); err != nil {
 		return err
 	}
-	defer n.endLiveIdentityPublication()
+	defer n.endExclusiveMutation()
 	missing, err = n.requestedAssets(ctx, policy, codes...)
 	if err != nil {
 		return err
@@ -265,10 +265,10 @@ func (n *localNode) ensureAccountAndAssetsRegisteredExclusive(
 	if !needed {
 		return nil
 	}
-	if err := n.beginLiveIdentityPublication(); err != nil {
+	if err := n.beginExclusiveMutation(); err != nil {
 		return err
 	}
-	defer n.endLiveIdentityPublication()
+	defer n.endExclusiveMutation()
 	return n.ensureAccountAndAssetsRegistered(
 		ctx, id, missing, operation, caller, assets...,
 	)

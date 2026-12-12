@@ -20,6 +20,7 @@ package node
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"sync/atomic"
@@ -283,15 +284,16 @@ func (r *concurrentLimitRealm) ListSpotFundsPnlBoundsLimits(ctx context.Context,
 	return limits, err
 }
 
-// A store may fail to supply the written row even after the policy was
-// applied and audited. Neither a missing row nor a read error is a refusal.
-type unreadableWrittenRate struct {
+// Supply a different result only for the read that builds the response.
+// Reads for checking intent, rollback and engine configuration use the store.
+type writtenLimitRealm struct {
 	store.RealmStore
 	audited bool
+	rows    AccountLimits
 	err     error
 }
 
-func (r *unreadableWrittenRate) AppendAudit(ctx context.Context, entry store.AuditEntry) error {
+func (r *writtenLimitRealm) AppendAudit(ctx context.Context, entry store.AuditEntry) error {
 	if err := r.RealmStore.AppendAudit(ctx, entry); err != nil {
 		return err
 	}
@@ -299,24 +301,115 @@ func (r *unreadableWrittenRate) AppendAudit(ctx context.Context, entry store.Aud
 	return nil
 }
 
-func (r *unreadableWrittenRate) ListRateLimits(ctx context.Context, account domain.AccountID) ([]domain.LimitRate, error) {
+func (r *writtenLimitRealm) ListRateLimits(ctx context.Context, account domain.AccountID) ([]domain.LimitRate, error) {
 	if r.audited {
-		return nil, r.err
+		return r.rows.RateLimits, r.err
 	}
 	return r.RealmStore.ListRateLimits(ctx, account)
 }
 
-func TestLocalNode_MissingWrittenBarrier(t *testing.T) {
-	for _, failure := range []error{nil, domain.ErrNotFound} {
-		n, _ := newLimitWriteNode(t)
-		realm := &unreadableWrittenRate{RealmStore: n.realm, err: failure}
-		n.realm = realm
-		limit := domain.LimitRate{Scope: domain.ScopeBroker, Mode: domain.RuleModeReject, MaxOrders: 1, Window: time.Second}
-		got, _, err := n.PutRateLimit(t.Context(), NewMutationKey(), limit, domain.LimitWriteAdd,
-			domain.MissingAccountReject, testCaller, domain.MissingAssetReject)
-		if !realm.audited || err == nil || errors.Is(err, domain.ErrNotFound) || got != (domain.LimitRate{}) {
-			t.Fatalf("read failure %v: audited=%t, barrier=%+v, error=%v", failure, realm.audited, got, err)
+func (r *writtenLimitRealm) ListOrderSizeLimits(ctx context.Context, account domain.AccountID) ([]domain.LimitOrderSize, error) {
+	if r.audited {
+		return r.rows.OrderSizeLimits, r.err
+	}
+	return r.RealmStore.ListOrderSizeLimits(ctx, account)
+}
+
+func (r *writtenLimitRealm) ListPositionLimits(ctx context.Context, account domain.AccountID) ([]domain.LimitPosition, error) {
+	if r.audited {
+		return r.rows.PositionLimits, r.err
+	}
+	return r.RealmStore.ListPositionLimits(ctx, account)
+}
+
+func (r *writtenLimitRealm) ListSpotFundsPnlBoundsLimits(ctx context.Context, account domain.AccountID) ([]domain.LimitSpotFundsPnlBounds, error) {
+	if r.audited {
+		return r.rows.SpotFundsPnlBoundsLimits, r.err
+	}
+	return r.RealmStore.ListSpotFundsPnlBoundsLimits(ctx, account)
+}
+
+func (r *writtenLimitRealm) GetSetting(ctx context.Context, key string) (string, bool, error) {
+	if r.audited && key == domain.SettingKeySpotFundsLimitMode {
+		if len(r.rows.SpotFundsLimitModes) == 0 {
+			return "", false, r.err
 		}
+		return string(r.rows.SpotFundsLimitModes[0].Mode), true, nil
+	}
+	return r.RealmStore.GetSetting(ctx, key)
+}
+
+func TestLocalNode_MissingWrittenBarrier(t *testing.T) {
+	badRate := domain.LimitRate{Mode: domain.RuleModeReject, Scope: "corrupt-rate"}
+	badSize := domain.LimitOrderSize{Mode: "corrupt-mode", Scope: domain.ScopeBroker}
+	badPosition := domain.LimitPosition{Mode: domain.RuleModeReject, Scope: "corrupt-position"}
+	badBounds := domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject, Axis: "corrupt-axis", Scope: domain.ScopeGlobal}
+	corrupt := AccountLimits{
+		RateLimits:               []domain.LimitRate{badRate},
+		OrderSizeLimits:          []domain.LimitOrderSize{badSize},
+		PositionLimits:           []domain.LimitPosition{badPosition},
+		SpotFundsPnlBoundsLimits: []domain.LimitSpotFundsPnlBounds{badBounds},
+	}
+	readErr := errors.New("list failed")
+	for _, tc := range []struct {
+		target, bad domain.KeyedLimit
+	}{
+		{domain.LimitRate{Scope: domain.ScopeBroker, Mode: domain.RuleModeReject, MaxOrders: 1, Window: time.Second}, badRate},
+		{domain.LimitOrderSize{Scope: domain.ScopeBroker, Mode: domain.RuleModeReject, MaxQuantity: "10"}, badSize},
+		{domain.LimitPosition{Mode: domain.RuleModeReject, Scope: domain.ScopeAccountAsset, Account: "desk", Asset: "AAPL", MaxPosition: "10"}, badPosition},
+		{domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject, Axis: domain.SpotFundsPnlAxisRealized, Scope: domain.ScopeGlobal, Currency: "USD", LowerBound: "-10"}, badBounds},
+	} {
+		t.Run(fmt.Sprintf("%T", tc.target), func(t *testing.T) {
+			n, _ := newLimitWriteNode(t)
+			if _, err := putKeySiteLimit(n, tc.bad); !errors.Is(err, domain.ErrInvalid) {
+				t.Fatalf("invalid target: %v", err)
+			}
+			for _, failure := range []error{nil, domain.ErrNotFound, readErr} {
+				n, _ := newLimitWriteNode(t)
+				realm := &writtenLimitRealm{RealmStore: n.realm, err: failure}
+				n.realm = realm
+				got, err := putKeySiteLimit(n, tc.target)
+				if !realm.audited || err == nil || domain.Internal(err) != err || errors.Is(err, domain.ErrNotFound) || !reflect.ValueOf(got).IsZero() {
+					t.Fatalf("read failure %v: audited=%t, barrier=%+v, error=%v", failure, realm.audited, got, err)
+				}
+				if failure == readErr && !errors.Is(err, readErr) {
+					t.Fatalf("lost read error: %v", err)
+				}
+			}
+			n.realm = &writtenLimitRealm{RealmStore: n.realm, rows: corrupt}
+			_, err := putKeySiteLimit(n, tc.target)
+			requireStoredKeyCorruption(t, err)
+			if !strings.Contains(err.Error(), fmt.Sprintf("%+v", tc.bad)) {
+				t.Fatalf("stored key error does not name barrier %+v: %v", tc.bad, err)
+			}
+		})
+	}
+}
+
+func TestLocalNode_LimitModeWriteReadsStoredValue(t *testing.T) {
+	stored := domain.LimitSpotFundsLimitMode{Scope: domain.ScopeGlobal, Mode: domain.SpotFundsLimitModeEnforce}
+	readErr := errors.New("mode read failed")
+	for _, tc := range []struct {
+		name string
+		rows []domain.LimitSpotFundsLimitMode
+		err  error
+	}{
+		{"stored", []domain.LimitSpotFundsLimitMode{stored}, nil},
+		{"missing", nil, nil},
+		{"read failed", nil, readErr},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n, _ := newLimitWriteNode(t)
+			n.realm = &writtenLimitRealm{RealmStore: n.realm, rows: AccountLimits{SpotFundsLimitModes: tc.rows}, err: tc.err}
+			got, err := n.SetSpotFundsLimitMode(t.Context(), NewMutationKey(), domain.SpotFundsLimitModeTrackOnly, testCaller)
+			if len(tc.rows) != 0 {
+				if err != nil || got != stored {
+					t.Fatalf("mode answer = %+v, %v, want stored %+v", got, err, stored)
+				}
+			} else if err == nil || domain.Internal(err) != err || tc.err != nil && !errors.Is(err, tc.err) {
+				t.Fatalf("expected internal read failure, got %+v, %v", got, err)
+			}
+		})
 	}
 }
 

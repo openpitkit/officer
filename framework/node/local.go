@@ -96,6 +96,7 @@ type localNode struct {
 	reportMu      sync.Mutex
 	adjustmentIDs sync.Map // Ids of running adjustments; see claimAdjustmentID.
 	laneGate      sync.RWMutex
+	closed        bool // Written under both laneGate and mutate, read under either.
 	restarting    atomic.Bool
 	restartDone   chan struct{} // Protected by engineMu, allocated on first wait.
 }
@@ -606,8 +607,8 @@ func (n *localNode) RestoreBackup(
 		normalizedScope.Included(backup.SectionGeneralSettings)
 	var endGate func()
 	if settingsScope {
-		err = n.beginLivePolicyConfiguration()
-		endGate = n.endLivePolicyConfiguration
+		err = n.beginExclusiveMutation()
+		endGate = n.endExclusiveMutation
 	} else {
 		_, endGate, err = n.beginLane()
 	}
@@ -1003,20 +1004,29 @@ func (n *localNode) currentEngine() engine.Engine {
 	return n.engine
 }
 
+var errNodeClosed = errors.New("node closed")
+
 func (n *localNode) beginLane() (engine.Engine, func(), error) {
-	n.laneGate.RLock()
+	eng, done, err := n.beginLaneRead()
+	if err != nil {
+		return nil, nil, err
+	}
 	if n.restarting.Load() {
-		n.laneGate.RUnlock()
+		done()
 		return nil, nil, fmt.Errorf(
 			"engine restart in progress; mutating requests are rejected until rebuild completes: %w",
 			domain.ErrEngineRestarting)
 	}
-	return n.currentEngine(), n.laneGate.RUnlock, nil
+	return eng, done, nil
 }
 
-func (n *localNode) beginLaneRead() (engine.Engine, func()) {
+func (n *localNode) beginLaneRead() (engine.Engine, func(), error) {
 	n.laneGate.RLock()
-	return n.currentEngine(), n.laneGate.RUnlock
+	if n.closed {
+		n.laneGate.RUnlock()
+		return nil, nil, errNodeClosed
+	}
+	return n.currentEngine(), n.laneGate.RUnlock, nil
 }
 
 // CurrentMarketDataSink returns the current engine's quote sink so the
@@ -1032,6 +1042,10 @@ func (n *localNode) beginMutation() error {
 			domain.ErrEngineRestarting)
 	}
 	n.mutate.Lock()
+	if n.closed {
+		n.mutate.Unlock()
+		return errNodeClosed
+	}
 	if n.restarting.Load() {
 		n.mutate.Unlock()
 		return fmt.Errorf(
@@ -1045,58 +1059,18 @@ func (n *localNode) endMutation() {
 	n.mutate.Unlock()
 }
 
-// beginLivePolicyConfiguration excludes account lanes while a policy update is
-// applied and its engine-reported account blocks are mirrored into the store.
-// Unlike beginEngineRestart it keeps the live engine in place and therefore
-// does not set restarting.
-func (n *localNode) beginLivePolicyConfiguration() error {
+// Live policy and identity changes exclude account lanes without reserving
+// a restart. Drain the lanes first because a block can need mutate to commit.
+func (n *localNode) beginExclusiveMutation() error {
 	n.laneGate.Lock()
-	if n.restarting.Load() {
+	if err := n.beginMutation(); err != nil {
 		n.laneGate.Unlock()
-		return fmt.Errorf(
-			"engine restart in progress; mutating requests are rejected until rebuild completes: %w",
-			domain.ErrEngineRestarting)
-	}
-	n.mutate.Lock()
-	if n.restarting.Load() {
-		n.mutate.Unlock()
-		n.laneGate.Unlock()
-		return fmt.Errorf(
-			"engine restart in progress; mutating requests are rejected until rebuild completes: %w",
-			domain.ErrEngineRestarting)
+		return err
 	}
 	return nil
 }
 
-func (n *localNode) endLivePolicyConfiguration() {
-	n.mutate.Unlock()
-	n.laneGate.Unlock()
-}
-
-// beginLiveIdentityPublication quiesces every account lane while Officer
-// publishes account or group dictionary changes into the live adapter and
-// engine. This is not a synthetic group lane or an engine restart: it keeps the
-// current engine and market-data sink in place and does not set restarting.
-func (n *localNode) beginLiveIdentityPublication() error {
-	n.laneGate.Lock()
-	if n.restarting.Load() {
-		n.laneGate.Unlock()
-		return fmt.Errorf(
-			"engine restart in progress; mutating requests are rejected until rebuild completes: %w",
-			domain.ErrEngineRestarting)
-	}
-	n.mutate.Lock()
-	if n.restarting.Load() {
-		n.mutate.Unlock()
-		n.laneGate.Unlock()
-		return fmt.Errorf(
-			"engine restart in progress; mutating requests are rejected until rebuild completes: %w",
-			domain.ErrEngineRestarting)
-	}
-	return nil
-}
-
-func (n *localNode) endLiveIdentityPublication() {
+func (n *localNode) endExclusiveMutation() {
 	n.mutate.Unlock()
 	n.laneGate.Unlock()
 }
@@ -1112,9 +1086,7 @@ func (n *localNode) beginEngineRestartFromLane(endLane func()) error {
 	// Reserve the restart before releasing the admitted lane. New lane and
 	// store-only mutations now reject instead of entering the uncertain state.
 	endLane()
-	n.laneGate.Lock()
-	n.mutate.Lock()
-	return nil
+	return n.lockEngineRestart()
 }
 
 func (n *localNode) beginEngineRestart() error {
@@ -1123,8 +1095,16 @@ func (n *localNode) beginEngineRestart() error {
 			"engine restart in progress; mutating requests are rejected until rebuild completes: %w",
 			domain.ErrEngineRestarting)
 	}
+	return n.lockEngineRestart()
+}
+
+func (n *localNode) lockEngineRestart() error {
 	n.laneGate.Lock()
 	n.mutate.Lock()
+	if n.closed {
+		n.endEngineRestart()
+		return errNodeClosed
+	}
 	return nil
 }
 
@@ -1158,8 +1138,7 @@ func (n *localNode) endEngineRestart() {
 		n.restartDone = nil
 	}
 	n.engineMu.Unlock()
-	n.mutate.Unlock()
-	n.laneGate.Unlock()
+	n.endExclusiveMutation()
 }
 
 // guardTightenOnlyRebuild refuses a tighten-only caller's mutation that
