@@ -30,7 +30,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
-import { compareDecimalStrings } from "@/lib/numberStep";
+import { compareDecimalStrings, numberTextRefusal } from "@/lib/numberStep";
 import { ClearInlineButton } from "./FilterBar";
 import {
   OPERATORS,
@@ -255,7 +255,10 @@ export interface NumberRangeFilterProps {
   min?: string | number;
   max?: string | number;
   onOperatorChange?: (op: string) => void;
+  /** Receives every typed text, a refused one included; the field shows the
+   *  refusal and the parent must not apply it. */
   onMinChange?: (v: string) => void;
+  /** Same as {@link onMinChange}. */
   onMaxChange?: (v: string) => void;
   /** Accessible name + tooltip for each inline reset icon. */
   clearLabel?: string;
@@ -286,16 +289,18 @@ export function NumberRangeFilter({
   const wrapperClass = cn(fluid && "min-w-0 flex-1");
   const minValue = String(min);
   const maxValue = String(max);
+  const isBound = (value: string) =>
+    value !== "" &&
+    numberTextRefusal(value, { integerOnly, signed: !integerOnly }) === null;
   const rangeInvalid =
     !single &&
-    minValue.trim() !== "" &&
-    maxValue.trim() !== "" &&
+    isBound(minValue) &&
+    isBound(maxValue) &&
     compareDecimalStrings(minValue, maxValue) === 1;
-  const rangeValidity = rangeInvalid ? t("filters.invalidRange") : "";
 
   return (
     <div
-      className={cn("flex items-center gap-2", fluid && "w-full")}
+      className={cn("flex items-start gap-2", fluid && "w-full")}
       style={style}
     >
       <FilterOperatorSelect
@@ -322,7 +327,6 @@ export function NumberRangeFilter({
         onChange={(value) => onMinChange?.(value)}
         onClear={onMinChange === undefined ? undefined : () => onMinChange("")}
         clearLabel={clearLabel}
-        customValidity={rangeValidity}
       />
       {!single && (
         <NumberStepper
@@ -338,7 +342,7 @@ export function NumberRangeFilter({
             onMaxChange === undefined ? undefined : () => onMaxChange("")
           }
           clearLabel={clearLabel}
-          customValidity={rangeValidity}
+          customValidity={rangeInvalid ? t("filters.invalidRange") : ""}
         />
       )}
     </div>

@@ -31,17 +31,17 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { isUnpaddedDecimalString, numberTextRefusal } from "@/lib/numberStep";
 
 const DURATION_UNITS: DurationUnit[] = ["ms", "s", "m", "h"];
 
-/** Assemble a Go-duration string from {amount, unit}. Returns empty string
- *  when amount is blank or zero. */
+/** Assemble a Go-duration string from {amount, unit}. An amount that is not a
+ *  number yields an empty string: joined with the unit, "1m" and "s" would read
+ *  as a millisecond. */
 function assembleDuration(parts: DurationParts): string {
-  const n = Number(parts.amount);
-  if (!parts.amount || !Number.isFinite(n) || n <= 0) {
-    return "";
-  }
-  return `${parts.amount}${parts.unit}`;
+  return isUnpaddedDecimalString(parts.amount)
+    ? `${parts.amount}${parts.unit}`
+    : "";
 }
 
 /** Edit a single-unit duration using the calling policy's validation. */
@@ -78,7 +78,15 @@ export function DurationPicker({
     onChange(assembleDuration(next));
   };
 
-  const durationError = parts.amount ? validate(assembleDuration(parts)) : null;
+  // The amount field shows its own refusal of a text it cannot read.
+  const amountAccepted =
+    parts.amount !== "" &&
+    numberTextRefusal(parts.amount, { integerOnly: false, signed: false }) ===
+      null;
+  const durationError = amountAccepted
+    ? validate(assembleDuration(parts))
+    : null;
+  const errorId = `${id}-error`;
 
   return (
     <div className="flex flex-col gap-y-1.5">
@@ -90,6 +98,9 @@ export function DurationPicker({
           value={parts.amount}
           spellCheck={false}
           className="w-28"
+          inputClassName="aria-invalid:border-danger"
+          aria-invalid={durationError ? true : undefined}
+          aria-describedby={durationError ? errorId : undefined}
           placeholder={t("duration.amountPlaceholder")}
           onChange={(amount) => update({ ...parts, amount })}
           onClear={() => update({ ...parts, amount: "" })}
@@ -113,7 +124,7 @@ export function DurationPicker({
         </Select>
       </div>
       {durationError && (
-        <p className="text-[0.6875rem] text-[var(--danger)]">
+        <p id={errorId} className="text-[0.6875rem] text-[var(--danger)]">
           {t(durationError)}
         </p>
       )}

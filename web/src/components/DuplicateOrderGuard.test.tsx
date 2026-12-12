@@ -51,7 +51,7 @@ it("saves a whole millisecond window and turns off with no extra fields", async 
   await user.click(await screen.findByRole("button", { name: "Set limit" }));
   expect(button("Save")).toBeDisabled();
   await user.type(threshold(), "1");
-  await user.type(duration(), "1,5");
+  await user.type(duration(), "1.5");
   expect(button("Save")).toBeDisabled();
   await user.clear(threshold());
   await user.type(threshold(), "3");
@@ -65,6 +65,100 @@ it("saves a whole millisecond window and turns off with no extra fields", async 
   ).toBeVisible();
   expect(requests.at(-1)).toEqual(off);
 });
+
+it.each([
+  {
+    field: threshold,
+    text: "1e3",
+    message: "Enter a whole number, such as 10: digits only.",
+    corrected: "1000",
+    sent: { ...active, threshold: 1000 },
+  },
+  {
+    field: threshold,
+    text: " 4",
+    message: "Enter a whole number, such as 10: digits only.",
+    corrected: "4",
+    sent: { ...active, threshold: 4 },
+  },
+  {
+    field: duration,
+    text: "1,5",
+    message:
+      "Enter a number such as 1234.5: a point for decimals, no commas or spaces.",
+    corrected: "1600",
+    sent: { ...active, windowMs: 1600 },
+  },
+  {
+    field: duration,
+    text: "0",
+    message: "Invalid duration.",
+    corrected: "1600",
+    sent: { ...active, windowMs: 1600 },
+  },
+])(
+  "keeps $text as typed and saves nothing until it is corrected",
+  async ({ field, text, message, corrected, sent }) => {
+    const user = userEvent.setup();
+    const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+      jsonResponse(active),
+    );
+    renderWithApi(<DuplicateOrderGuard />, { fetch });
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.clear(field());
+    await user.paste(text);
+    expect(field()).toHaveValue(text);
+    expect(field()).toHaveAccessibleDescription(message);
+    expect(screen.getAllByText(message)).toHaveLength(1);
+    expect(button("Save")).toBeDisabled();
+    fireEvent.submit(button("Save").closest("form")!);
+    await user.clear(field());
+    await user.type(field(), corrected);
+    expect(screen.queryByText(message)).toBeNull();
+    await user.click(button("Save"));
+    const puts = fetch.mock.calls.filter(([, init]) => init?.method === "PUT");
+    expect(puts.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
+      sent,
+    ]);
+  },
+);
+
+it.each([
+  { amount: "1m", unit: "seconds" },
+  { amount: "1h30", unit: "minutes" },
+])(
+  "does not join the amount $amount and $unit into another window",
+  async ({ amount, unit }) => {
+    const message =
+      "Enter a number such as 1234.5: a point for decimals, no commas or spaces.";
+    const user = userEvent.setup();
+    const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+      jsonResponse(active),
+    );
+    renderWithApi(<DuplicateOrderGuard />, { fetch });
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("combobox"));
+    await user.click(screen.getByRole("option", { name: unit }));
+    await user.clear(duration());
+    await user.type(duration(), amount);
+    expect(duration()).toHaveValue(amount);
+    expect(duration()).toHaveAccessibleDescription(message);
+    expect(screen.getAllByText(message)).toHaveLength(1);
+    expect(button("Save")).toBeDisabled();
+    fireEvent.submit(button("Save").closest("form")!);
+    expect(fetch.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(
+      false,
+    );
+    await user.clear(duration());
+    await user.type(duration(), "2");
+    await user.click(button("Save"));
+    const put = fetch.mock.calls.find(([, init]) => init?.method === "PUT");
+    expect(JSON.parse(String(put?.[1]?.body))).toEqual({
+      ...active,
+      windowMs: unit === "seconds" ? 2000 : 120000,
+    });
+  },
+);
 
 it("keeps minutes when replacing a saved window amount", async () => {
   const user = userEvent.setup();

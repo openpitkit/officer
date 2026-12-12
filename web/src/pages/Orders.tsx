@@ -841,13 +841,13 @@ function SubmitOrderDialog({
       ? VENUE_ORDER_OPTIONS[selectedDestination.provider]
       : undefined;
   const routeOptions =
-    selectedVenueOptions?.options[price.trim() ? "limit" : "market"];
+    selectedVenueOptions?.options[price === "" ? "market" : "limit"];
   const bitgetBuy =
     tab === "venue" &&
     selectedDestination?.provider === "bitget" &&
     side === "buy";
   const routeValid =
-    (!bitgetBuy || price.trim() !== "") &&
+    (!bitgetBuy || price !== "") &&
     routeOptions !== undefined &&
     (routeOptions.length === 0 || routeOptions.includes(routeValue));
   const selectedProviderTitle = selectedDestination
@@ -982,14 +982,12 @@ function SubmitOrderDialog({
     const accountT = account;
     const baseT = baseAsset;
     const quoteT = quoteAsset;
-    const amountT = amountValue.trim();
     // Skip when required fields are absent.
     if (
       !accountT ||
       !baseT ||
       !quoteT ||
-      !amountT ||
-      !isDecimalString(amountT) ||
+      !isUnpaddedDecimalString(amountValue) ||
       !isDecimalString(price) ||
       !amountKind ||
       !side
@@ -1010,10 +1008,10 @@ function SubmitOrderDialog({
         quoteAsset: quoteT,
         side: side as OrderSide,
         amountKind,
-        amountValue: amountT,
+        amountValue,
       };
-      if (price.trim()) {
-        body.price = price.trim();
+      if (price !== "") {
+        body.price = price;
       }
       checkOrder(body, controller.signal)
         .then((res) => {
@@ -1163,8 +1161,7 @@ function SubmitOrderDialog({
       !account ||
       !baseAsset ||
       !quoteAsset ||
-      !amountValue.trim() ||
-      !isDecimalString(amountValue) ||
+      !isUnpaddedDecimalString(amountValue) ||
       !isDecimalString(price) ||
       !venueAmountKind ||
       venueMode === "" ||
@@ -1192,8 +1189,8 @@ function SubmitOrderDialog({
           quoteAsset,
           side: side as OrderSide,
           amountKind: venueAmountKind,
-          amountValue: amountValue.trim(),
-          ...(price.trim() ? { price: price.trim() } : {}),
+          amountValue,
+          ...(price === "" ? {} : { price }),
           destination: {
             connection: selectedDestination.connection,
             venueAccount: selectedDestination.venueAccount,
@@ -1267,8 +1264,8 @@ function SubmitOrderDialog({
       !account ||
       !baseAsset ||
       !quoteAsset ||
-      !amountValue.trim() ||
-      !isDecimalString(amountValue)
+      !isUnpaddedDecimalString(amountValue) ||
+      !isDecimalString(price)
     ) {
       setError(t("addOrder.dialog.validationError"));
       return;
@@ -1285,17 +1282,12 @@ function SubmitOrderDialog({
       setError(t("addOrder.dialog.submitModeRequired"));
       return;
     }
-    if (
-      !isDecimalString(price) ||
-      ((tab === "drop_copy" || tab === "immediate") && price.trim() === "")
-    ) {
+    if ((tab === "drop_copy" || tab === "immediate") && price === "") {
       setError(
         t(
           tab === "drop_copy"
             ? "addOrder.dialog.dropCopyPriceRequired"
-            : tab === "immediate"
-              ? "addOrder.dialog.immediatePriceRequired"
-              : "addOrder.dialog.validationError",
+            : "addOrder.dialog.immediatePriceRequired",
         ),
       );
       return;
@@ -1313,8 +1305,8 @@ function SubmitOrderDialog({
         quoteAsset,
         side: side as OrderSide,
         amountKind,
-        amountValue: amountValue.trim(),
-        ...(price.trim() ? { price: price.trim() } : {}),
+        amountValue,
+        ...(price === "" ? {} : { price }),
       };
       const body: Parameters<typeof submitOrder>[0] = {
         ...commonBody,
@@ -1414,10 +1406,9 @@ function SubmitOrderDialog({
     account !== "" &&
     baseAsset !== "" &&
     quoteAsset !== "" &&
-    amountValue.trim() !== "" &&
-    isDecimalString(amountValue) &&
+    isUnpaddedDecimalString(amountValue) &&
     isDecimalString(price) &&
-    (!priceRequired || price.trim() !== "") &&
+    (!priceRequired || price !== "") &&
     side !== "";
   const canSubmit =
     tab === "venue"
@@ -2283,29 +2274,23 @@ function ExecReportDialog({
   const canCalculateLeaves =
     !busy &&
     (initialValues?.leaves ?? "").trim() !== "" &&
-    (!showFillFields ||
-      (quantity !== "" &&
-        quantity === quantity.trim() &&
-        isDecimalString(quantity)));
+    (!showFillFields || isUnpaddedDecimalString(quantity));
   // Check the decimal syntax here and leave the sign and value constraints to
   // the API. Execution-report values travel verbatim.
   const fillFieldsValid =
     !showFillFields ||
-    (quantity === quantity.trim() &&
-      price === price.trim() &&
-      lockPrice === lockPrice.trim() &&
-      quantity !== "" &&
-      price !== "" &&
-      isDecimalString(quantity) &&
-      isDecimalString(price) &&
+    (isUnpaddedDecimalString(quantity) &&
+      isUnpaddedDecimalString(price) &&
       isDecimalString(lockPrice));
   const leavesValid =
     (!requiresLeaves && leavesQuantity === "") ||
     isUnpaddedDecimalString(leavesQuantity);
+  // The mode supplies the sign, so a rebate must not become "-+5".
+  const commissionSigned = /^[+-]/.test(commissionAmount);
   const commissionValid =
     commissionMode === "none" ||
-    (commissionAmount.trim() !== "" &&
-      isNonNegativeDecimalString(commissionAmount) &&
+    (isNonNegativeDecimalString(commissionAmount) &&
+      !commissionSigned &&
       commissionCurrency !== "");
   const canSubmit =
     orderExternalId !== null &&
@@ -2322,7 +2307,6 @@ function ExecReportDialog({
   }
 
   async function submit() {
-    const commissionAmountValue = commissionAmount.trim();
     const commissionCurrencyValue = commissionCurrency;
     if (orderExternalId === null) {
       return;
@@ -2345,8 +2329,8 @@ function ExecReportDialog({
         body.commission = {
           amount:
             commissionMode === "fee"
-              ? commissionAmountValue
-              : `-${commissionAmountValue}`,
+              ? commissionAmount
+              : `-${commissionAmount}`,
           currency: commissionCurrencyValue,
         };
       }
@@ -2474,17 +2458,7 @@ function ExecReportDialog({
                       valueType="quantity"
                       onClear={() => setQuantity("")}
                       clearLabel={tc("filters.clearField")}
-                      customValidity={
-                        quantity === quantity.trim()
-                          ? ""
-                          : tc("filters.invalidNumber")
-                      }
                     />
-                    {quantity !== quantity.trim() && (
-                      <p className="text-[0.6875rem] text-muted">
-                        {tc("filters.invalidNumber")}
-                      </p>
-                    )}
                   </div>
                   <div className="flex flex-col gap-y-1.5">
                     <Label htmlFor="er-price">
@@ -2499,17 +2473,7 @@ function ExecReportDialog({
                       valueType="price"
                       onClear={() => setPrice("")}
                       clearLabel={tc("filters.clearField")}
-                      customValidity={
-                        price === price.trim()
-                          ? ""
-                          : tc("filters.invalidNumber")
-                      }
                     />
-                    {price !== price.trim() && (
-                      <p className="text-[0.6875rem] text-muted">
-                        {tc("filters.invalidNumber")}
-                      </p>
-                    )}
                   </div>
                 </div>
                 <div className="flex flex-col gap-y-1.5">
@@ -2525,17 +2489,7 @@ function ExecReportDialog({
                     valueType="price"
                     onClear={() => setLockPrice("")}
                     clearLabel={tc("filters.clearField")}
-                    customValidity={
-                      lockPrice === lockPrice.trim()
-                        ? ""
-                        : tc("filters.invalidNumber")
-                    }
                   />
-                  {lockPrice !== lockPrice.trim() && (
-                    <p className="text-[0.6875rem] text-muted">
-                      {tc("filters.invalidNumber")}
-                    </p>
-                  )}
                 </div>
               </>
             )}
@@ -2597,7 +2551,7 @@ function ExecReportDialog({
                   ))}
                 </div>
                 {commissionMode !== "none" && (
-                  <div className="grid grid-cols-2 items-end gap-3">
+                  <div className="grid grid-cols-2 items-end gap-3 has-[[aria-invalid=true]]:items-start">
                     <div className="flex flex-col gap-y-1.5">
                       <Label htmlFor="er-commission-amount">
                         {t("execReport.dialog.commissionAmount")}
@@ -2612,6 +2566,9 @@ function ExecReportDialog({
                         disabled={busy}
                         onClear={() => setCommissionAmount("")}
                         clearLabel={tc("filters.clearField")}
+                        customValidity={
+                          commissionSigned ? tc("filters.signNotAllowed") : ""
+                        }
                       />
                     </div>
                     <div className="flex flex-col gap-y-1.5">
@@ -2648,11 +2605,6 @@ function ExecReportDialog({
                   value={leavesQuantity}
                   valueType="quantity"
                   onChange={setLeavesQuantity}
-                  customValidity={
-                    leavesQuantity === leavesQuantity.trim()
-                      ? ""
-                      : t("execReport.dialog.leavesInvalid")
-                  }
                   placeholder={t("execReport.dialog.leavesQtyPlaceholder")}
                   disabled={busy}
                   onClear={() => setLeavesQuantity("")}
@@ -2671,11 +2623,6 @@ function ExecReportDialog({
                   <Calculator />
                 </Button>
               </div>
-              {leavesQuantity !== "" && !leavesValid && (
-                <p className="text-[0.6875rem] text-muted">
-                  {t("execReport.dialog.leavesInvalid")}
-                </p>
-              )}
             </div>
 
             <label className="flex items-center gap-2 text-xs text-text cursor-pointer select-none">
@@ -3996,11 +3943,6 @@ function OrderDetailDialog({
                           value={cancelLeavesQuantity}
                           valueType="quantity"
                           onChange={setCancelLeavesQuantity}
-                          customValidity={
-                            cancelLeavesQuantity === cancelLeavesQuantity.trim()
-                              ? ""
-                              : t("execReport.dialog.leavesInvalid")
-                          }
                           placeholder={t(
                             "execReport.dialog.leavesQtyPlaceholder",
                           )}
@@ -4008,11 +3950,6 @@ function OrderDetailDialog({
                           onClear={() => setCancelLeavesQuantity("")}
                           clearLabel={tc("filters.clearField")}
                         />
-                        {!cancelLeavesValid && (
-                          <p className="text-[0.6875rem] text-muted">
-                            {t("execReport.dialog.leavesInvalid")}
-                          </p>
-                        )}
                       </div>
                       <Button
                         variant="outline"

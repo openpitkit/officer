@@ -358,6 +358,27 @@ beforeEach(async () => {
   HTMLAnchorElement.prototype.click = () => {};
 });
 
+const invalidNumber =
+  "Enter a number such as 1234.5: a point for decimals, no commas or spaces.";
+const invalidDecimal =
+  "Enter a number such as 0.5: a digit before and after the point, no commas or spaces.";
+
+/** The field keeps `text` as typed and shows `message` once, in its own box. */
+function expectRefusedText(
+  field: HTMLElement,
+  text: string,
+  message = invalidNumber,
+) {
+  fireEvent.change(field, { target: { value: text } });
+  expect(field).toHaveValue(text);
+  expect(field).toHaveAccessibleDescription(message);
+  expect(
+    within(field.parentElement!.parentElement!).getAllByText(message),
+  ).toHaveLength(1);
+  fireEvent.keyDown(field, { key: "ArrowUp" });
+  expect(field).toHaveValue(text);
+}
+
 describe("Positions video guides", () => {
   it("shows both balance guides above empty balances", async () => {
     useBalancesMock.mockReturnValue(readyPage<Balance>([]));
@@ -1051,7 +1072,7 @@ describe("Positions adjustment panel", () => {
     expect(submit).toBeEnabled();
   });
 
-  it("reports an invalid amount before the new-position amount rule", async () => {
+  it("leaves a refused amount to its field before the new-position amount rule", async () => {
     const user = userEvent.setup();
     renderPositions();
 
@@ -1068,17 +1089,151 @@ describe("Positions adjustment panel", () => {
     await user.type(scope.getByLabelText("Account"), "my");
     await user.type(scope.getByLabelText("Asset"), "AAPL");
     await user.click(scope.getByRole("button", { name: "Deposit" }));
-    await user.type(scope.getByLabelText(/average entry price/i), "150");
-    await user.type(scope.getByLabelText("Available adjustment amount"), ".");
+    await user.type(scope.getByLabelText(/average entry price/i), "150{Enter}");
+    const amountRule =
+      "Enter a non-zero Available, Held, or Incoming value to create a position.";
+    expect(scope.getByRole("alert")).toHaveTextContent(amountRule);
 
-    await user.keyboard("{Enter}");
-    expect(scope.getByRole("alert")).toHaveTextContent("Invalid decimal");
-    expect(
-      scope.queryByText(
-        "Enter a non-zero Available, Held, or Incoming value to create a position.",
-      ),
-    ).not.toBeInTheDocument();
+    const amount = scope.getByLabelText("Available adjustment amount");
+    for (const [typed, message] of [
+      [".", invalidNumber],
+      ["5", invalidDecimal],
+    ]) {
+      await user.type(amount, `${typed}{Enter}`);
+      expect(amount).toHaveAccessibleDescription(message);
+      expect(screen.getAllByText(message)).toHaveLength(1);
+      expect(scope.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.queryByText(amountRule)).not.toBeInTheDocument();
+    }
     expect(createAdjustmentMock).not.toHaveBeenCalled();
+
+    await user.clear(amount);
+    await user.type(amount, "0.5");
+    expect(screen.queryByText(invalidDecimal)).not.toBeInTheDocument();
+    expect(scope.queryByRole("alert")).not.toBeInTheDocument();
+    expect(
+      scope.getByRole("button", { name: /submit adjustment/i }),
+    ).toBeEnabled();
+  });
+
+  it("leaves a refusal on submit to the closed bounds or the result that marks it", async () => {
+    const user = userEvent.setup();
+    useBalancesMock.mockReturnValue(
+      readyPage<Balance>([{ ...balance, available: "unreadable" }]),
+    );
+    renderPositions();
+    await user.click(
+      screen.getByRole("button", {
+        name: /open adjustment panel for bucks mcmoneyface aapl/i,
+      }),
+    );
+    const scope = within(screen.getByRole("region", { name: "Adjustment" }));
+    await user.click(scope.getByRole("button", { name: "Deposit" }));
+    const amount = scope.getByLabelText("Available adjustment amount");
+    const expectOnlyMarksAfterEnter = (marks: number) => {
+      fireEvent.keyDown(amount, { key: "Enter" });
+      expect(scope.getAllByText("Invalid decimal")).toHaveLength(marks);
+      expect(scope.queryByRole("alert")).toBeNull();
+      expect(scope.queryByText(invalidDecimal)).toBeNull();
+      expect(createAdjustmentMock).not.toHaveBeenCalled();
+    };
+    const bounds = scope.getByRole("button", { name: /bounds/i });
+    await user.click(bounds);
+    const lower = scope.getAllByLabelText("Lower")[0];
+    fireEvent.change(lower, { target: { value: "1,5" } });
+    await user.click(bounds);
+    expect(lower).not.toBeInTheDocument();
+    expect(bounds).toHaveTextContent("Invalid decimal");
+    expectOnlyMarksAfterEnter(1);
+
+    await user.click(scope.getByLabelText("Available adjustment mode"));
+    await user.click(screen.getByRole("option", { name: "delta" }));
+    fireEvent.change(amount, { target: { value: "1" } });
+    expect(amount).not.toHaveAttribute("aria-invalid");
+    expectOnlyMarksAfterEnter(2);
+
+    await user.click(bounds);
+    fireEvent.change(scope.getAllByLabelText("Lower")[0], {
+      target: { value: "1.5" },
+    });
+    expect(bounds).not.toHaveTextContent("Invalid decimal");
+    expectOnlyMarksAfterEnter(1);
+  });
+
+  it("keeps refused texts of the panel and sends nothing until each is corrected", async () => {
+    const user = userEvent.setup();
+    renderPositions();
+    const scope = within(await openDraftPanel(user));
+    await user.type(scope.getByLabelText("Account"), "my");
+    await user.type(scope.getByLabelText("Asset"), "AAPL");
+    await user.click(scope.getByRole("button", { name: "Deposit" }));
+    await user.click(
+      scope.getByRole("button", { name: /adjustment bounds|bounds/i }),
+    );
+    const submit = scope.getByRole("button", { name: /submit adjustment/i });
+    const available = scope.getByLabelText("Available adjustment amount");
+    fireEvent.change(available, { target: { value: "1" } });
+    expect(submit).toBeEnabled();
+
+    const fields = [
+      available,
+      scope.getByLabelText("Held adjustment amount"),
+      scope.getByLabelText("Incoming adjustment amount"),
+      scope.getByLabelText(/average entry price/i),
+      scope.getByRole("textbox", { name: /realized P&L/i }),
+      ...scope.getAllByLabelText("Lower"),
+      ...scope.getAllByLabelText("Upper"),
+    ];
+    expect(fields).toHaveLength(11);
+    for (const [index, field] of fields.entries()) {
+      for (const text of ["1e3", "1,234.50", " 20", " "]) {
+        expectRefusedText(field, text);
+        expect(submit).toBeDisabled();
+      }
+      expectRefusedText(field, ".5", invalidDecimal);
+      expect(submit).toBeDisabled();
+      fireEvent.keyDown(field, { key: "Enter" });
+      expect(createAdjustmentMock).not.toHaveBeenCalled();
+      expect(screen.getAllByText(invalidDecimal)).toHaveLength(1);
+      fireEvent.change(field, { target: { value: `${index + 1}.50` } });
+      expect(screen.queryByText(invalidDecimal)).toBeNull();
+      expect(scope.queryByRole("alert")).toBeNull();
+      expect(submit).toBeEnabled();
+    }
+    await user.click(submit);
+    await waitFor(() =>
+      expect(createAdjustmentMock).toHaveBeenCalledExactlyOnceWith(
+        "my",
+        {
+          type: "deposit",
+          asset: "AAPL",
+          balance: { mode: "absolute", value: "1.50" },
+          held: { mode: "absolute", value: "2.50" },
+          incoming: { mode: "absolute", value: "3.50" },
+          averageEntryPrice: "4.50",
+          realizedPnl: "5.50",
+          balanceBounds: { lower: "6.50", upper: "9.50" },
+          heldBounds: { lower: "7.50", upper: "10.50" },
+          incomingBounds: { lower: "8.50", upper: "11.50" },
+        },
+        "reject",
+        "reject",
+      ),
+    );
+  });
+
+  it("shows no result for a refused amount instead of calling it no change", async () => {
+    const user = userEvent.setup();
+    renderPositions();
+    const scope = within(await openDraftPanel(user));
+    const available = scope.getByLabelText("Available adjustment amount");
+    const row = within(available.closest<HTMLElement>(".grid")!);
+    const result = row.getByText("Result").nextElementSibling;
+    expect(result).toHaveTextContent("No change");
+    expectRefusedText(available, "1e3");
+    expect(result).toHaveTextContent(/^-$/);
+    fireEvent.change(available, { target: { value: "1000" } });
+    expect(result).toHaveTextContent(/^1\s000$/);
   });
 
   it("keeps draft values after submit and clears them with reset all", async () => {
@@ -1487,10 +1642,8 @@ describe("Positions business CSV", () => {
       screen.getByRole("dialog", { name: /more filters/i }),
     ).toBeInTheDocument();
     expect(available).toBeInvalid();
-    expect(available).toHaveProperty(
-      "validationMessage",
-      "Enter a valid number.",
-    );
+    expect(available).toHaveProperty("validationMessage", invalidNumber);
+    expect(within(dialog).getAllByText(invalidNumber)).toHaveLength(1);
     expect(lastBalanceFilters()).not.toEqual(
       expect.objectContaining({
         availableMode: "eq",
@@ -2275,6 +2428,56 @@ describe("Positions history row actions", () => {
 
     await user.click(scope.getByRole("button", { name: /filter by aapl/i }));
     expect(screen.getByLabelText("Filter by asset")).toHaveValue("AAPL");
+  });
+
+  it("keeps refused texts of the dialog and sends nothing until each is corrected", async () => {
+    const user = userEvent.setup();
+    const request = {
+      type: "deposit",
+      asset: "AAPL",
+      balance: { mode: "absolute", value: "1" },
+      held: { mode: "delta", value: "2" },
+      incoming: { mode: "absolute", value: "3" },
+      averageEntryPrice: "4",
+      realizedPnl: "5",
+      balanceBounds: { lower: "6", upper: "7" },
+      heldBounds: { lower: "8", upper: "9" },
+      incomingBounds: { lower: "10", upper: "11" },
+    } as const;
+    useAdjustmentsMock.mockReturnValue(
+      readyPage<Adjustment>([acceptedAdjustment(request)]),
+    );
+    renderPositions("/positions?tab=history");
+    await user.click(
+      screen.getByRole("button", { name: /clone adj-alpha-10/i }),
+    );
+    const dialog = within(screen.getByRole("dialog"));
+    const submit = dialog.getByRole("button", { name: "Submit" });
+    expect(submit).toBeEnabled();
+    const fields = Array.from({ length: 11 }, (_, index) =>
+      dialog.getByDisplayValue(String(index + 1)),
+    );
+    for (const field of fields) {
+      const value = (field as HTMLInputElement).value;
+      for (const text of ["1e3", "1,234.50", " 20", " "]) {
+        expectRefusedText(field, text);
+        expect(submit).toBeDisabled();
+      }
+      expectRefusedText(field, ".5", invalidDecimal);
+      expect(submit).toBeDisabled();
+      fireEvent.change(field, { target: { value } });
+      expect(submit).toBeEnabled();
+    }
+    expect(createAdjustmentMock).not.toHaveBeenCalled();
+    await user.click(submit);
+    await waitFor(() =>
+      expect(createAdjustmentMock).toHaveBeenCalledExactlyOnceWith(
+        "Bucks McMoneyface",
+        request,
+        "reject",
+        "reject",
+      ),
+    );
   });
 
   it("clones realized PnL into the dialog and submits one adjustment request", async () => {
@@ -4455,7 +4658,7 @@ describe("short proceeds", () => {
     expect(ui.getByText("GBP").parentElement).toHaveTextContent("0GBP");
     expect(fetchAssetsMock).not.toHaveBeenCalled();
     userField(amount(ui), ".5");
-    expect(ui.getByText("Invalid decimal")).toBeVisible();
+    expect(ui.getByText(invalidDecimal)).toBeVisible();
     expect(submit(ui)).toBeDisabled();
     userField(amount(ui), "0.5");
     expect(submit(ui)).toBeEnabled();
@@ -4510,11 +4713,12 @@ describe("short proceeds", () => {
       },
     });
     expect(amount(ui)).toHaveValue("1_000");
-    expect(ui.getByText("Invalid decimal")).toBeVisible();
+    expect(ui.getByText(invalidNumber)).toBeVisible();
+    expect(ui.queryByText(invalidDecimal)).toBeNull();
     expect(submit(ui)).toBeDisabled();
     const enabled = ui.getByRole("checkbox", { name: "Short proceeds" });
     await user.click(enabled);
-    expect(ui.queryByText("Invalid decimal")).toBeNull();
+    expect(ui.queryByText(invalidNumber)).toBeNull();
     await user.click(enabled);
     expect(amount(ui)).toHaveValue("1_000");
     userField(amount(ui), "1000");
@@ -4946,7 +5150,12 @@ describe("short proceeds", () => {
     const { ui } = await editor("clone", user);
     await user.clear(amount(ui));
     await user.type(amount(ui), " 1 20 ");
-    expect(amount(ui)).toHaveValue("120");
+    expectRefusedText(amount(ui), " 1 20 ");
+    expect(submit(ui)).toBeDisabled();
+    await user.click(submit(ui));
+    expect(createAdjustmentMock).not.toHaveBeenCalled();
+    await user.clear(amount(ui));
+    await user.type(amount(ui), "120");
     await user.click(submit(ui));
     expected(request);
   });
@@ -5328,7 +5537,7 @@ describe("short proceeds", () => {
         ["", "5", "Enter the short proceeds amount too."],
         ["0", "5", zero],
         ["-0.00", "5", zero],
-        ["3", ".5", "Invalid decimal"],
+        ["3", ".5", invalidDecimal],
       ]) {
         userField(amount(ui), value);
         userField(cost(ui), stated);
@@ -5374,9 +5583,11 @@ describe("short proceeds", () => {
       await user.keyboard("{ArrowUp}");
       expect(cost(ui)).toHaveValue(text);
       expect(cost(ui)).toHaveAttribute("aria-invalid", "true");
+      // An adjustment refuses ".5", which the field itself reads as a number.
+      const refusal = text === ".5" ? invalidDecimal : invalidNumber;
       for (const value of ["", "3"]) {
         userField(amount(ui), value);
-        const message = ui.getByText("Invalid decimal");
+        const message = ui.getByText(refusal);
         expect(message).toBeVisible();
         expect(message.parentElement).toContainElement(cost(ui));
       }
@@ -5386,11 +5597,24 @@ describe("short proceeds", () => {
       expect(createAdjustmentMock).not.toHaveBeenCalled();
       await user.clear(cost(ui));
       await user.type(cost(ui), "1234.50");
-      expect(ui.queryByText("Invalid decimal")).toBeNull();
+      expect(ui.queryByText(refusal)).toBeNull();
       await user.click(submit(ui));
       expected(foreign("absolute", "3", "1234.50"));
     },
   );
+  it("answers a refused proceeds amount before its missing currency", async () => {
+    const user = userEvent.setup();
+    const { ui } = await editor("inline", user);
+    userField(currency(ui), "");
+    expectRefusedText(amount(ui), "1e3");
+    expect(ui.queryByText("Enter the short proceeds currency.")).toBeNull();
+    expect(submit(ui)).toBeDisabled();
+    userField(amount(ui), "120");
+    expect(ui.getByText("Enter the short proceeds currency.")).toBeVisible();
+    userField(currency(ui), "USD");
+    await user.click(submit(ui));
+    expected(request);
+  });
   it("hides and does not send a cost of proceeds in the account currency", async () => {
     const user = userEvent.setup();
     const { ui } = await editor("inline", user);

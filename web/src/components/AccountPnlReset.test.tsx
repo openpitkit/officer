@@ -15,7 +15,7 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -46,7 +46,7 @@ beforeEach(async () => {
   });
 });
 describe("account P&L force reset", () => {
-  it("rejects recurrence edits and keeps positive safe-count submit checks", async () => {
+  it("keeps a refused run count as typed and saves only a positive safe one", async () => {
     vi.mocked(fetchResetSchedule).mockResolvedValue({
       runtimeError: "",
       job: {
@@ -65,16 +65,48 @@ describe("account P&L force reset", () => {
     const input = await screen.findByLabelText(
       "Total successful runs, including the first",
     );
-    for (const value of ["-1", "1.5", "1,5", "1e2"]) {
-      fireEvent.change(input, { target: { value } });
-      expect(input).toHaveValue("2");
-    }
     const user = userEvent.setup();
-    for (const value of ["0", "9007199254740992", ""]) {
+    const wholeNumber = "Enter a whole number, such as 10: digits only.";
+    const positive = "Enter a positive whole number of successful runs.";
+    for (const [value, message] of [
+      ["-1", wholeNumber],
+      ["1.5", wholeNumber],
+      ["1,5", wholeNumber],
+      ["1e2", wholeNumber],
+      [" 3", wholeNumber],
+      ["01", positive],
+    ]) {
       fireEvent.change(input, { target: { value } });
+      expect(input).toHaveValue(value);
+      expect(input).toHaveAccessibleDescription(message);
+      expect(
+        within(input.parentElement!.parentElement!).getAllByText(message),
+      ).toHaveLength(1);
       await user.click(screen.getByRole("button", { name: "Save" }));
       expect(saveResetSchedule).not.toHaveBeenCalled();
     }
+    for (const value of ["0", "9007199254740992", ""]) {
+      fireEvent.change(input, { target: { value } });
+      expect(input).toBeValid();
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      expect(await screen.findByText(positive)).toBeVisible();
+      expect(saveResetSchedule).not.toHaveBeenCalled();
+    }
+    vi.mocked(saveResetSchedule).mockResolvedValue({
+      job: null,
+      runtimeError: "",
+    });
+    fireEvent.change(input, { target: { value: "0" } });
+    await user.click(input);
+    await user.keyboard("{ArrowUp}");
+    expect(input).toHaveValue("1");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(saveResetSchedule).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ termination: { mode: "count", maxRuns: 1 } }),
+      ),
+    );
   });
   it("disables paused fields and edits the end datetime explicitly in UTC", async () => {
     const user = userEvent.setup();

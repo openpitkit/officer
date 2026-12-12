@@ -150,7 +150,9 @@
     "more": "Más filtros",
     "moreWithCount": "Más filtros ({{count}})",
     "clearField": "Borrar campo",
-    "invalidNumber": "Introduzca un número válido.",
+    "invalidNumber": "Introduzca un número, por ejemplo 1234.5: punto para los decimales, sin comas ni espacios.",
+    "invalidWholeNumber": "Introduzca un número entero, por ejemplo 10: solo dígitos.",
+    "signNotAllowed": "Introduzca el número sin signo más ni menos.",
     "invalidRange": "Introduzca un rango con el límite inferior menor o igual que el superior.",
     "clearAll": "Borrar todos los filtros",
     "globalAccount": {

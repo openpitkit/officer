@@ -719,11 +719,14 @@ describe("provider references", () => {
     const clientId = screen.getByLabelText("Client ID");
     expect(submit).toBeEnabled();
 
-    await user.click(clientId);
-    for (const invalid of ["1.5", "-1", "1,5", "1e2"]) {
+    for (const invalid of ["1.5", "-1", "1,5", "1e2", " 7"]) {
+      await user.clear(clientId);
       await user.paste(invalid);
-      expect(clientId).toHaveValue("");
-      expect(submit).toBeEnabled();
+      expect(clientId).toHaveValue(invalid);
+      expect(clientId).toHaveAccessibleDescription(
+        "Enter a whole number, such as 10: digits only.",
+      );
+      expect(submit).toBeDisabled();
     }
     await user.clear(clientId);
     await user.type(clientId, "9007199254740992");
@@ -732,6 +735,43 @@ describe("provider references", () => {
     await user.type(clientId, "7");
     expect(submit).toBeEnabled();
     expect(onCreate).not.toHaveBeenCalled();
+  });
+
+  it("keeps a refused IB port as typed and creates nothing until it is corrected", async () => {
+    const user = userEvent.setup();
+    const onCreate = vi.fn().mockResolvedValue(true);
+    render(
+      <I18nextProvider i18n={i18n}>
+        <CreateInstanceDialog
+          provider={{ type: "ib", title: "Interactive Brokers" }}
+          existingLabels={[]}
+          credentialStorage={sealedStorageLoad}
+          busy={false}
+          onOpenChange={vi.fn()}
+          onCreate={onCreate}
+        />
+      </I18nextProvider>,
+    );
+    const submit = screen.getByRole("button", { name: "Create" });
+    const port = screen.getByLabelText("Port");
+    for (const invalid of ["1e3", "4,002", "4002.0"]) {
+      await user.clear(port);
+      await user.type(port, invalid);
+      expect(port).toHaveValue(invalid);
+      expect(
+        screen.getAllByText("Enter a whole number, such as 10: digits only."),
+      ).toHaveLength(1);
+      expect(submit).toBeDisabled();
+    }
+    await user.type(port, "{Enter}");
+    expect(onCreate).not.toHaveBeenCalled();
+    await user.clear(port);
+    await user.type(port, "4002");
+    await user.click(submit);
+    await waitFor(() => expect(onCreate).toHaveBeenCalledOnce());
+    expect(JSON.parse(onCreate.mock.calls[0][0].credentials)).toEqual(
+      expect.objectContaining({ port: 4002 }),
+    );
   });
 
   it("shows structured instrument metadata and duplicate pair warnings", () => {
@@ -811,12 +851,29 @@ describe("manual market-data numeric guards", () => {
     await user.type(screen.getByPlaceholderText("Base"), "AAPL");
     expect(add).toBeEnabled();
 
-    await user.type(screen.getByPlaceholderText("Manual price"), ".");
-    expect(add).toBeDisabled();
-    await user.clear(screen.getByPlaceholderText("Manual price"));
-    await user.type(screen.getByPlaceholderText("Manual price"), "-10.5");
+    const price = screen.getByPlaceholderText("Manual price");
+    for (const invalid of [".", "1e3", "1,234.50", " 10"]) {
+      await user.clear(price);
+      await user.paste(invalid);
+      expect(price).toHaveValue(invalid);
+      expect(
+        screen.getAllByText(
+          "Enter a number such as 1234.5: a point for decimals, no commas or spaces.",
+        ),
+      ).toHaveLength(1);
+      expect(add).toBeDisabled();
+    }
+    await user.type(price, "{Enter}");
+    expect(onUpsertInstrument).not.toHaveBeenCalled();
+    await user.clear(price);
+    await user.type(price, "-10.5");
     expect(add).toBeEnabled();
     expect(onUpsertInstrument).not.toHaveBeenCalled();
+    await user.click(add);
+    expect(onUpsertInstrument).toHaveBeenCalledOnce();
+    expect(onUpsertInstrument.mock.calls[0][1]).toEqual(
+      expect.objectContaining({ manualPrice: "-10.5" }),
+    );
   });
 
   it("blocks sending a malformed manual mark on an existing instrument", async () => {
@@ -843,10 +900,25 @@ describe("manual market-data numeric guards", () => {
     const mark = screen.getByLabelText("Manual price for AAPL");
     const send = screen.getByRole("button", { name: "Send price" });
     expect(send).toBeEnabled();
-    await user.clear(mark);
-    await user.type(mark, ".");
-    expect(send).toBeDisabled();
+    for (const invalid of [".", "1e3", "1,234.50", "10 "]) {
+      await user.clear(mark);
+      await user.paste(invalid);
+      expect(mark).toHaveValue(invalid);
+      expect(
+        screen.getAllByText(
+          "Enter a number such as 1234.5: a point for decimals, no commas or spaces.",
+        ),
+      ).toHaveLength(1);
+      expect(send).toBeDisabled();
+    }
     expect(onUpsertInstrument).not.toHaveBeenCalled();
+    await user.clear(mark);
+    await user.type(mark, "1234.50");
+    await user.click(send);
+    expect(onUpsertInstrument).toHaveBeenCalledOnce();
+    expect(onUpsertInstrument.mock.calls[0][1]).toEqual(
+      expect.objectContaining({ manualPrice: "1234.50" }),
+    );
   });
 
   it("keeps the stored manual price as read-only text when upsert is denied", () => {
@@ -918,11 +990,16 @@ describe("IB feed resolver", () => {
     expect(add).toBeEnabled();
 
     const conId = within(dialog).getByLabelText("Con ID");
-    await user.click(conId);
-    for (const invalid of ["1.5", "-1", "1,5", "1e2"]) {
+    for (const invalid of ["1.5", "-1", "1,5", "1e2", " 7", " "]) {
+      await user.clear(conId);
       await user.paste(invalid);
-      expect(conId).toHaveValue("");
-      expect(add).toBeEnabled();
+      expect(conId).toHaveValue(invalid);
+      expect(
+        within(dialog).getAllByText(
+          "Enter a whole number, such as 10: digits only.",
+        ),
+      ).toHaveLength(1);
+      expect(add).toBeDisabled();
     }
     await user.clear(within(dialog).getByLabelText("Con ID"));
     await user.type(within(dialog).getByLabelText("Con ID"), "265598");
@@ -939,8 +1016,16 @@ describe("IB feed resolver", () => {
       within(dialog).getByLabelText("Security type"),
       /Option/,
     );
-    await user.type(within(dialog).getByLabelText("Strike"), ".");
-    expect(add).toBeDisabled();
+    const strike = within(dialog).getByLabelText("Strike");
+    for (const invalid of [".", "1,5", "1e3"]) {
+      await user.clear(strike);
+      await user.type(strike, invalid);
+      expect(strike).toHaveValue(invalid);
+      expect(strike).toHaveAccessibleDescription(
+        "Enter a number such as 1234.5: a point for decimals, no commas or spaces.",
+      );
+      expect(add).toBeDisabled();
+    }
     expect(onUpsertIBInstrument).not.toHaveBeenCalled();
   });
 
@@ -1630,10 +1715,10 @@ describe("IB advanced section removed", () => {
     const save = screen.getByRole("button", { name: "Save" });
     expect(save).toBeEnabled();
     await user.clear(clientId);
-    await user.click(clientId);
-    await user.paste("1.5");
-    expect(clientId).toHaveValue("");
     expect(save).toBeEnabled();
+    await user.paste("1.5");
+    expect(clientId).toHaveValue("1.5");
+    expect(save).toBeDisabled();
     expect(onSave).not.toHaveBeenCalled();
   });
 });

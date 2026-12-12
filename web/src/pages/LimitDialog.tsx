@@ -906,9 +906,6 @@ export function LimitDialog({
                                   : null
                               }
                               integerOnly={kind === "max_orders"}
-                              // An optional ceiling left empty is removed by the
-                              // save, so a refused edit must not look like that.
-                              keepInvalidText={kind !== "max_orders"}
                               customValidity={
                                 refusal ? validationText(refusal) : undefined
                               }

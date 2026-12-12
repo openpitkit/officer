@@ -375,8 +375,7 @@
       "reportId": "ID del informe",
       "accountBlocked": "Cuenta {{account}} bloqueada:",
       "accountBlockedUnnamed": "Cuenta bloqueada:",
-      "done": "Listo",
-      "leavesInvalid": "La cantidad pendiente debe ser un decimal simple, sin espacios alrededor."
+      "done": "Listo"
     }
   },
 

@@ -45,8 +45,94 @@ it.each([
   ["1.0001s", null],
   ["9223372036855ms", null],
   ["0ms", null],
+  [" 5s", null],
+  ["5s ", null],
+  ["-5s", null],
 ] as const)("converts %s without rounding or truncating", (duration, ms) => {
   expect(durationToWindowMs(duration)).toBe(ms);
+});
+
+it.each([
+  { amount: "0", sent: "0s", messages: ["Caller refusal"] },
+  { amount: ".5", sent: ".5s", messages: ["Caller refusal"] },
+  { amount: "1.", sent: "1.s", messages: ["Caller refusal"] },
+  { amount: "+5", sent: "+5s", messages: ["Caller refusal"] },
+  {
+    amount: "-5",
+    sent: "-5s",
+    messages: ["Enter the number without a plus or minus sign."],
+  },
+  ...["1m", "1h30", "1,5", " 5", " "].map((amount) => ({
+    amount,
+    sent: "",
+    messages: [
+      "Enter a number such as 1234.5: a point for decimals, no commas or spaces.",
+    ],
+  })),
+])(
+  "keeps the amount $amount and answers it with one message",
+  async ({ amount, sent, messages }) => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const validate = vi.fn((value: string) =>
+      durationToWindowMs(value) === null ? "Caller refusal" : null,
+    );
+    function Controlled() {
+      const [value, setValue] = useState("7s");
+      return (
+        <DurationPicker
+          id="duration"
+          value={value}
+          disabled={false}
+          onChange={(next) => {
+            onChange(next);
+            setValue(next);
+          }}
+          validate={validate}
+        />
+      );
+    }
+    const { container } = render(<Controlled />);
+    const input = screen.getByRole("textbox");
+    await user.tripleClick(input);
+    await user.paste(amount);
+    expect(input).toHaveValue(amount);
+    expect(onChange).toHaveBeenLastCalledWith(sent);
+    expect(
+      Array.from(container.querySelectorAll("p"), (p) => p.textContent),
+    ).toEqual(messages);
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(input).toHaveAccessibleDescription(messages[0]);
+    await user.clear(input);
+    await user.type(input, "8");
+    expect(onChange).toHaveBeenLastCalledWith("8s");
+    expect(container.querySelectorAll("p")).toHaveLength(0);
+    expect(input).not.toHaveAttribute("aria-invalid");
+    expect(input).not.toHaveAttribute("aria-describedby");
+  },
+);
+
+it.each([
+  ["0", "1s"],
+  [".5", "1s"],
+  ["1.", "2s"],
+  ["+5", "6s"],
+])("steps out of the amount %s that the caller refuses", async (from, to) => {
+  const user = userEvent.setup();
+  const onChange = vi.fn();
+  render(
+    <DurationPicker
+      id="duration"
+      value={`${from}s`}
+      disabled={false}
+      onChange={onChange}
+      validate={() => "Caller refusal"}
+    />,
+  );
+  const input = screen.getByRole("textbox");
+  await user.clear(input);
+  await user.type(input, `${from}{ArrowUp}`);
+  expect(onChange).toHaveBeenLastCalledWith(to);
 });
 
 it("disables the unit selector when the picker is disabled", () => {
@@ -121,6 +207,9 @@ it("edits the selected unit and displays the caller's validation", async () => {
   expect(screen.getByRole("textbox")).toHaveValue("25");
   expect(screen.getByRole("combobox")).toHaveTextContent("hours");
   expect(screen.getByText("Must not exceed 24 hours.")).toBeVisible();
+  expect(screen.getByRole("textbox")).toHaveAccessibleDescription(
+    "Must not exceed 24 hours.",
+  );
   await user.click(screen.getByRole("combobox"));
   await user.click(screen.getByRole("option", { name: "milliseconds" }));
   expect(onChange).toHaveBeenLastCalledWith("25ms");

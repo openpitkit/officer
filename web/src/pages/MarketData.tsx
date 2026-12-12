@@ -20,6 +20,7 @@ import {
   settingString,
   isOptionalInt64,
   isOptionalJSONInt64,
+  isPort,
   putIfFilled,
   putNumberIfFilled,
 } from "@/components/venues/providerSettings";
@@ -462,12 +463,9 @@ function providerSettingsReady(
   instance?: MarketDataInstance,
 ): boolean {
   if (type === IB_PROVIDER) {
-    const port = Number(draft.port);
     return (
       draft.host !== "" &&
-      Number.isInteger(port) &&
-      port >= 1 &&
-      port <= 65535 &&
+      isPort(draft.port) &&
       isOptionalJSONInt64(draft.clientId)
     );
   }
@@ -996,10 +994,6 @@ function IBContractIdentityFields({
   onChange: (patch: Partial<IBContract>) => void;
 }) {
   const { t } = useTranslation("marketData");
-  const updateText = (value: string): string | undefined => {
-    const trimmed = value.trim();
-    return trimmed === "" ? undefined : trimmed;
-  };
   return (
     <div className="grid gap-3 md:grid-cols-3">
       <div className="flex flex-col gap-y-2">
@@ -1020,7 +1014,9 @@ function IBContractIdentityFields({
           id={`${idPrefix}-con-id`}
           integerOnly
           value={contract.conId ?? ""}
-          onChange={(value) => onChange({ conId: updateText(value) })}
+          onChange={(value) =>
+            onChange({ conId: value === "" ? undefined : value })
+          }
           disabled={busy}
         />
       </div>

@@ -150,7 +150,9 @@
     "more": "Mais filtros",
     "moreWithCount": "Mais filtros ({{count}})",
     "clearField": "Limpar campo",
-    "invalidNumber": "Informe um número válido.",
+    "invalidNumber": "Informe um número, por exemplo 1234.5: ponto para os decimais, sem vírgulas nem espaços.",
+    "invalidWholeNumber": "Informe um número inteiro, por exemplo 10: somente dígitos.",
+    "signNotAllowed": "Informe o número sem sinal de mais ou de menos.",
     "invalidRange": "Informe um intervalo em que o valor inicial não seja maior que o final.",
     "clearAll": "Limpar todos os filtros",
     "globalAccount": {

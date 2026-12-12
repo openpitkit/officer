@@ -118,7 +118,11 @@ export function InstrumentsTable<Instrument extends InstrumentTableRow>({
         {instruments.map((instrument) => {
           const rowMetadata = metadata?.(instrument);
           return (
-            <TableRow key={instrument.externalSymbol}>
+            // A message under a field in a cell must not move the other cells.
+            <TableRow
+              key={instrument.externalSymbol}
+              className="has-[[aria-invalid=true]]:[&>td]:align-baseline"
+            >
               <TableCell className="font-medium">
                 <div>
                   {displaySymbol

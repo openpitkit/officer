@@ -18,6 +18,7 @@
 import {
   forwardRef,
   useEffect,
+  useId,
   useRef,
   useState,
   type ForwardedRef,
@@ -28,10 +29,9 @@ import { useTranslation } from "react-i18next";
 
 import { Input } from "@/components/ui/input";
 import {
-  isDecimalString,
-  isUnpaddedDecimalString,
-  isUnsignedIntegerEdit,
+  numberTextRefusal,
   stepValue,
+  ungroupDecimalString,
 } from "@/lib/numberStep";
 import { cn } from "@/lib/utils";
 
@@ -40,6 +40,8 @@ export interface NumberStepperProps extends Omit<
   "min" | "onChange" | "value" | "type"
 > {
   value: string;
+  /** Receives every typed or pasted text, a refused one included, so the
+   *  parent must validate it before use. */
   onChange: (value: string) => void;
   /** Lower clamp for stepping; defaults to unbounded for prices and quantities,
    *  and to 0 for other numbers. null removes the lower bound. */
@@ -52,14 +54,11 @@ export interface NumberStepperProps extends Omit<
   onClear?: () => void;
   /** Accessible name + tooltip for the inline reset icon. */
   clearLabel?: string;
-  /** Keep any typed or pasted text as it is instead of reverting a refused
-   *  edit and turning a comma into a dot. The text goes to onChange and the
-   *  field stays marked invalid, so the parent must validate it before use.
-   *  Only an empty text is an empty value; surrounding whitespace is refused. */
-  keepInvalidText?: boolean;
   /** Classes applied to the inner input; className applies to the wrapper. */
   inputClassName?: string;
-  /** Extra validity message owned by a parent control, such as range ordering. */
+  /** The parent's refusal of a text the field itself accepts, such as range
+   *  ordering. It is shown under the input and stops the steppers, so a message
+   *  about a number the operator may step out of belongs beside the field. */
   customValidity?: string;
 }
 
@@ -75,7 +74,10 @@ function assignRef<T>(ref: ForwardedRef<T>, value: T) {
  * Decimal text input with smart +/- controls. The step size scales with the
  * current value's magnitude (see {@link stepValue}); ArrowUp/ArrowDown nudge it
  * too. Prices and quantities accept signs; other fields follow their lower
- * bound. Incomplete decimal prefixes remain invalid until digits are entered.
+ * bound. A text the field cannot read as a number stays as typed: it is marked
+ * invalid with a message under the input and still goes to onChange, and the
+ * parent must not send it. Only the group separators of a pasted number that
+ * the panel printed are dropped.
  */
 export const NumberStepper = forwardRef<HTMLInputElement, NumberStepperProps>(
   (
@@ -84,7 +86,6 @@ export const NumberStepper = forwardRef<HTMLInputElement, NumberStepperProps>(
       onChange,
       valueType,
       integerOnly = false,
-      keepInvalidText = false,
       min = valueType === undefined ? "0" : null,
       onClear,
       clearLabel,
@@ -93,6 +94,8 @@ export const NumberStepper = forwardRef<HTMLInputElement, NumberStepperProps>(
       className,
       inputClassName,
       onKeyDown,
+      "aria-describedby": describedBy,
+      "aria-invalid": markedInvalid,
       ...props
     },
     ref,
@@ -104,17 +107,13 @@ export const NumberStepper = forwardRef<HTMLInputElement, NumberStepperProps>(
     const acceptsSign =
       !integerOnly &&
       (valueType !== undefined || min === null || min.trim().startsWith("-"));
-    const invalidMessage = t("filters.invalidNumber");
-    const refusedSign = keepInvalidText ? /^-/ : /^[+-]/;
-    const validityOf = (text: string) =>
-      (integerOnly
-        ? !isUnsignedIntegerEdit(text)
-        : keepInvalidText
-          ? text !== "" && !isUnpaddedDecimalString(text)
-          : !isDecimalString(text)) ||
-      (!acceptsSign && refusedSign.test(text.trim()))
-        ? invalidMessage
-        : customValidity;
+    const messageId = useId();
+    const refusalOf = (text: string) =>
+      numberTextRefusal(text, { integerOnly, signed: acceptsSign });
+    const validityOf = (text: string) => {
+      const refusal = refusalOf(text);
+      return refusal === null ? customValidity : t(`filters.${refusal}`);
+    };
     const validityMessage = validityOf(draftValue);
     const invalid = validityMessage !== "";
 
@@ -131,7 +130,6 @@ export const NumberStepper = forwardRef<HTMLInputElement, NumberStepperProps>(
 
     const nudge = (direction: 1 | -1) => {
       if (invalid) {
-        inputRef.current?.reportValidity();
         return;
       }
       const next = stepValue(draftValue, direction, { min, integerOnly });
@@ -141,100 +139,99 @@ export const NumberStepper = forwardRef<HTMLInputElement, NumberStepperProps>(
     const clearable = onClear !== undefined && draftValue !== "" && !disabled;
 
     return (
-      <div className={cn("relative", className)}>
-        <Input
-          trim={false}
-          ref={(node) => {
-            inputRef.current = node;
-            assignRef(ref, node);
-          }}
-          inputMode={integerOnly ? "numeric" : "decimal"}
-          {...props}
-          value={draftValue}
-          disabled={disabled}
-          aria-invalid={invalid ? "true" : undefined}
-          className={cn(
-            "pr-7 invalid:border-danger",
-            clearable && "!pr-12",
-            inputClassName,
-          )}
-          onChange={(e) => {
-            // Kept text loses the separator only between digits, so pasting a
-            // bare one does not empty the field.
-            const ungrouped = keepInvalidText
-              ? e.target.value.replace(/(\d)\u202f(?=\d)/g, "$1")
-              : e.target.value.replace(/\u202f/g, "");
-            const next =
-              integerOnly || keepInvalidText
-                ? ungrouped
-                : ungrouped.replace(/,/g, ".");
-            const editable =
-              keepInvalidText ||
-              (integerOnly
-                ? isUnsignedIntegerEdit(next)
-                : acceptsSign
-                  ? /^[+-]?\d*(?:\.\d*)?$/.test(next)
-                  : /^\d*(?:\.\d*)?$/.test(next));
-            if (!editable) {
-              e.currentTarget.value = draftValue;
-              return;
-            }
-            setDraftValue(next);
-            e.target.setCustomValidity(validityOf(next));
-            onChange(next);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "ArrowUp") {
-              e.preventDefault();
-              nudge(1);
-              return;
-            } else if (e.key === "ArrowDown") {
-              e.preventDefault();
-              nudge(-1);
-              return;
-            }
-            onKeyDown?.(e);
-          }}
-        />
-        {clearable && (
-          <button
-            type="button"
-            title={clearLabel ?? t("filters.clearField")}
-            aria-label={clearLabel ?? t("filters.clearField")}
-            tabIndex={-1}
-            className="absolute right-7 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-badge text-muted transition-colors hover:bg-accent-dim hover:text-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => {
-              setDraftValue("");
-              inputRef.current?.setCustomValidity("");
-              onClear();
+      <div className={className}>
+        <div className="relative">
+          <Input
+            trim={false}
+            ref={(node) => {
+              inputRef.current = node;
+              assignRef(ref, node);
             }}
-          >
-            <X className="h-3 w-3" aria-hidden="true" />
-          </button>
-        )}
-        <div className="absolute right-0 top-0 flex h-full w-6 flex-col overflow-hidden rounded-r-card border-l border-border">
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-label={t("actions.increment")}
+            inputMode={integerOnly ? "numeric" : "decimal"}
+            {...props}
+            value={draftValue}
             disabled={disabled}
-            onClick={() => nudge(1)}
-            className="flex flex-1 items-center justify-center text-muted-lt transition-colors hover:bg-surface-hover hover:text-accent disabled:opacity-50"
-          >
-            <ChevronUp className="h-3 w-3" />
-          </button>
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-label={t("actions.decrement")}
-            disabled={disabled}
-            onClick={() => nudge(-1)}
-            className="flex flex-1 items-center justify-center border-t border-border text-muted-lt transition-colors hover:bg-surface-hover hover:text-accent disabled:opacity-50"
-          >
-            <ChevronDown className="h-3 w-3" />
-          </button>
+            aria-invalid={invalid ? "true" : markedInvalid}
+            aria-describedby={
+              [describedBy, invalid && messageId].filter(Boolean).join(" ") ||
+              undefined
+            }
+            className={cn(
+              "pr-7 invalid:border-danger",
+              clearable && "!pr-12",
+              inputClassName,
+            )}
+            onChange={(e) => {
+              const typed = e.target.value;
+              const ungrouped = ungroupDecimalString(typed);
+              const next = refusalOf(ungrouped) === null ? ungrouped : typed;
+              setDraftValue(next);
+              e.target.setCustomValidity(validityOf(next));
+              onChange(next);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowUp") {
+                e.preventDefault();
+                nudge(1);
+                return;
+              } else if (e.key === "ArrowDown") {
+                e.preventDefault();
+                nudge(-1);
+                return;
+              }
+              onKeyDown?.(e);
+            }}
+          />
+          {clearable && (
+            <button
+              type="button"
+              title={clearLabel ?? t("filters.clearField")}
+              aria-label={clearLabel ?? t("filters.clearField")}
+              tabIndex={-1}
+              className="absolute right-7 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-badge text-muted transition-colors hover:bg-accent-dim hover:text-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                setDraftValue("");
+                inputRef.current?.setCustomValidity("");
+                onClear();
+              }}
+            >
+              <X className="h-3 w-3" aria-hidden="true" />
+            </button>
+          )}
+          <div className="absolute right-0 top-0 flex h-full w-6 flex-col overflow-hidden rounded-r-card border-l border-border">
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label={t("actions.increment")}
+              disabled={disabled}
+              onClick={() => nudge(1)}
+              className="flex flex-1 items-center justify-center text-muted-lt transition-colors hover:bg-surface-hover hover:text-accent disabled:opacity-50"
+            >
+              <ChevronUp className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label={t("actions.decrement")}
+              disabled={disabled}
+              onClick={() => nudge(-1)}
+              className="flex flex-1 items-center justify-center border-t border-border text-muted-lt transition-colors hover:bg-surface-hover hover:text-accent disabled:opacity-50"
+            >
+              <ChevronDown className="h-3 w-3" />
+            </button>
+          </div>
         </div>
+        {invalid && (
+          // No width of its own, so a long message wraps instead of widening
+          // a field that is sized by its content.
+          <p
+            id={messageId}
+            className="mt-1 w-0 min-w-full text-[0.6875rem] text-[var(--danger)]"
+          >
+            {validityMessage}
+          </p>
+        )}
       </div>
     );
   },

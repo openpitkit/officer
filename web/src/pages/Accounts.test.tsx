@@ -3554,24 +3554,30 @@ describe("Accounts business CSV", () => {
       renderAccounts(path);
       await user.click(screen.getByRole("button", { name: /more filters/i }));
       const dialog = screen.getByRole("dialog", { name: /find by fields/i });
+      const apply = within(dialog).getByRole("button", {
+        name: /apply advanced filter/i,
+      });
       const counts = within(dialog).getAllByPlaceholderText("Value");
       expect(counts).toHaveLength(path.includes("groups") ? 2 : 1);
       for (const count of counts) {
         expect(count).toHaveAttribute("inputmode", "numeric");
         await user.type(count, "1");
-        for (const invalid of ["1,25", "1.25", "-2"]) {
+        for (const invalid of ["1,25", "1.25", "-2", "1e3", " 1"]) {
           await user.tripleClick(count);
           await user.paste(invalid);
-          expect(count).toHaveValue("1");
+          expect(count).toHaveValue(invalid);
+          expect(count).toHaveAccessibleDescription(
+            "Enter a whole number, such as 10: digits only.",
+          );
+          expect(apply).toBeDisabled();
         }
+        await user.tripleClick(count);
+        await user.paste("1");
+        expect(count).toBeValid();
         await user.keyboard("{ArrowUp}");
         expect(count).toHaveValue("2");
       }
-      await user.click(
-        within(dialog).getByRole("button", {
-          name: /apply advanced filter/i,
-        }),
-      );
+      await user.click(apply);
       await waitFor(() =>
         expect(
           path.includes("groups") ? lastGroupFilters() : lastAccountFilters(),

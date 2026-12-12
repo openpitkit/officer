@@ -181,8 +181,12 @@ describe("published officer defaults", () => {
     await user.type(input, "-12.50");
     expect(input.value).toBe("-12.50");
     expect(onChange).toHaveBeenLastCalledWith("-12.50");
+    expect(input.getAttribute("aria-invalid")).toBeNull();
     await user.type(input, "x");
-    expect(input.value).toBe("-12.50");
+    // The host gets the refused text too and has to validate it.
+    expect(input.value).toBe("-12.50x");
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(onChange).toHaveBeenLastCalledWith("-12.50x");
   });
 
   it("uses the account scope and session provided through the package", () => {

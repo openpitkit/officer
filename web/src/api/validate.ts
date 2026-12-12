@@ -129,7 +129,7 @@ function isPositiveDecimal(value: string): boolean {
 }
 
 function isPositiveInteger(value: string): boolean {
-  return /^\d+$/.test(value.trim()) && /[1-9]/.test(value.trim());
+  return /^\d+$/.test(value) && /[1-9]/.test(value);
 }
 
 /** Compare two validated decimal strings without parsing to float, so exact
@@ -188,8 +188,7 @@ function compareMagnitude(a: string, b: string): number {
 
 /** Parse a Go duration string ("1s", "500ms", "2h30m") into seconds, or null
  *  when it is not a well-formed, strictly-positive duration. */
-export function parseGoDurationSeconds(value: string): number | null {
-  const text = value.trim();
+export function parseGoDurationSeconds(text: string): number | null {
   if (text.length === 0 || text === "0") {
     return null;
   }

@@ -150,7 +150,9 @@
     "more": "更多筛选",
     "moreWithCount": "更多筛选 ({{count}})",
     "clearField": "清空字段",
-    "invalidNumber": "请输入有效数字。",
+    "invalidNumber": "请输入数字，例如 1234.5：小数点用“.”，不含逗号或空格。",
+    "invalidWholeNumber": "请输入整数，例如 10：仅限数字 0-9。",
+    "signNotAllowed": "请输入不带正号或负号的数字。",
     "invalidRange": "请输入下限不高于上限的范围。",
     "clearAll": "清除所有筛选",
     "globalAccount": {

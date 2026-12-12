@@ -375,8 +375,7 @@
       "reportId": "Report ID",
       "accountBlocked": "Account {{account}} blocked:",
       "accountBlockedUnnamed": "Account blocked:",
-      "done": "Done",
-      "leavesInvalid": "Leaves quantity must be a plain decimal without surrounding spaces."
+      "done": "Done"
     }
   },
 

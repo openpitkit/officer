@@ -375,8 +375,7 @@
       "reportId": "ID do relatório",
       "accountBlocked": "Conta {{account}} bloqueada:",
       "accountBlockedUnnamed": "Conta bloqueada:",
-      "done": "Concluído",
-      "leavesInvalid": "A quantidade restante deve ser um número decimal simples, sem espaços ao redor."
+      "done": "Concluído"
     }
   },
 

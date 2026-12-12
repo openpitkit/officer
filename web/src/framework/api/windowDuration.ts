@@ -25,8 +25,7 @@ export interface DurationParts {
 /** Parse a Go-duration string (e.g. "500ms", "12s", "2m", "1h") into parts.
  *  Returns null when the string is not a recognised single-unit duration. */
 export function parseDuration(s: string): DurationParts | null {
-  const trimmed = s.trim();
-  const m = /^(\d+(?:\.\d+)?)(ms|s|m|h)$/.exec(trimmed);
+  const m = /^(\d+(?:\.\d+)?)(ms|s|m|h)$/.exec(s);
   if (!m) {
     return null;
   }

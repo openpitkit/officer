@@ -375,8 +375,7 @@
       "reportId": "报告 ID",
       "accountBlocked": "账户 {{account}} 已被封锁：",
       "accountBlockedUnnamed": "账户已被封锁：",
-      "done": "完成",
-      "leavesInvalid": "剩余数量必须为十进制数，且首尾不得包含空格。"
+      "done": "完成"
     }
   },
 

@@ -95,6 +95,7 @@ import {
 } from "@/components/venues";
 import {
   isOptionalJSONInt64,
+  isPort,
   putIfFilled,
   putNumberIfFilled,
   settingString,
@@ -847,8 +848,7 @@ function settingsReady(
   return fields.every(({ key, kind }) => {
     if (kind === "optionalInt64") return isOptionalJSONInt64(draft[key]);
     if (kind === "text") return draft[key].trim() !== "";
-    const port = Number(draft[key]);
-    return Number.isInteger(port) && port >= 1 && port <= 65535;
+    return isPort(draft[key]);
   });
 }
 

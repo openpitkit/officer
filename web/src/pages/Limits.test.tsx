@@ -226,6 +226,8 @@ const fetchBalancesPageMock = vi.fn();
 const addLimitMock = vi.fn();
 const putLimitMock = vi.fn();
 const deleteLimitMock = vi.fn();
+const invalidNumber =
+  "Enter a number such as 1234.5: a point for decimals, no commas or spaces.";
 
 function readyPage(items: Limit[] = []): PollingResult<{
   items: Limit[];
@@ -1425,8 +1427,13 @@ describe("LimitDialog framework controls", () => {
     for (const invalid of ["1,25", "1.25", "-2"]) {
       await user.tripleClick(maxOrders);
       await user.paste(invalid);
-      expect(maxOrders).toHaveValue("1");
+      expect(maxOrders).toHaveValue(invalid);
+      expect(maxOrders).toHaveAccessibleDescription(
+        "Enter a whole number, such as 10: digits only.",
+      );
     }
+    await user.clear(maxOrders);
+    await user.type(maxOrders, "1");
     await user.keyboard("{ArrowUp}");
     expect(maxOrders).toHaveValue("2");
 
@@ -2749,7 +2756,7 @@ describe("Limits with accounts hidden", () => {
     const dialog = await openAddDialog(user);
     await chooseInDialog(user, dialog, 1, "Account");
     await user.type(within(dialog).getByLabelText("Max orders"), "5");
-    await user.type(within(dialog).getByLabelText("Window"), "1,25");
+    await user.type(within(dialog).getByLabelText("Window"), "1.25");
     await user.click(
       within(dialog).getByRole("button", { name: "Add policy" }),
     );
@@ -2771,6 +2778,67 @@ describe("Limits with accounts hidden", () => {
     );
     expect(fetchAccountsMock).not.toHaveBeenCalled();
   });
+
+  it.each([
+    {
+      label: "Max orders",
+      text: " 5",
+      message: "Enter a whole number, such as 10: digits only.",
+    },
+    {
+      label: "Max orders",
+      text: "1e3",
+      message: "Enter a whole number, such as 10: digits only.",
+    },
+    { label: "Window", text: "1m", unit: "seconds", message: invalidNumber },
+    { label: "Window", text: "1h30", unit: "minutes", message: invalidNumber },
+    { label: "Window", text: "1,25", unit: "seconds", message: invalidNumber },
+  ])(
+    "keeps $text in $label ($unit) and writes nothing until it is corrected",
+    async ({ label, text, unit = "seconds", message }) => {
+      const user = userEvent.setup();
+      useLimitsMock.mockReturnValue(readyPage([accountRateLimit("main")]));
+      renderLimits();
+
+      const dialog = await openAddDialog(user);
+      await user.type(within(dialog).getByLabelText("Max orders"), "5");
+      const amount = within(dialog).getByLabelText("Window");
+      await user.type(amount, "2");
+      if (unit !== "seconds") {
+        await user.click(
+          within(dialog).getAllByRole("combobox").at(-1) as HTMLElement,
+        );
+        await user.click(screen.getByRole("option", { name: unit }));
+      }
+      const field = within(dialog).getByLabelText(label);
+      await user.clear(field);
+      await user.paste(text);
+      expect(field).toHaveValue(text);
+      expect(field).toHaveAccessibleDescription(message);
+      expect(within(dialog).getAllByText(message)).toHaveLength(1);
+      const add = within(dialog).getByRole("button", { name: "Add policy" });
+      expect(add).toBeDisabled();
+      await user.type(field, "{Enter}");
+      expect(addLimitMock).not.toHaveBeenCalled();
+
+      await user.clear(field);
+      await user.type(field, "3");
+      expect(within(dialog).queryByText(message)).toBeNull();
+      await user.click(add);
+      await waitFor(() =>
+        expect(addLimitMock).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({
+            values:
+              label === "Window"
+                ? { max_orders: "5", window: unit === "minutes" ? "3m" : "3s" }
+                : { max_orders: "3", window: "2s" },
+          }),
+          "reject",
+          "reject",
+        ),
+      );
+    },
+  );
 
   it("writes a broker rate limit with no account", async () => {
     const user = userEvent.setup();
@@ -3209,10 +3277,11 @@ describe("LimitDialog position ceilings", () => {
       }
       expect(field).toHaveValue(text);
       expect(field).toHaveAttribute("aria-invalid", "true");
-      expect(field).toHaveProperty(
-        "validationMessage",
-        "Enter a valid number.",
-      );
+      const message = text.startsWith("-")
+        ? "Enter the number without a plus or minus sign."
+        : invalidNumber;
+      expect(field).toHaveProperty("validationMessage", message);
+      expect(within(dialog).getAllByText(message)).toHaveLength(1);
       expect(within(dialog).getByRole("alert")).toHaveTextContent(
         `Enter a number of 0 or greater for ${label}`,
       );

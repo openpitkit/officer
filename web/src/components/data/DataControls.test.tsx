@@ -528,17 +528,70 @@ describe("data controls", () => {
     },
   );
 
-  it("marks inverted number ranges invalid", async () => {
+  it("marks inverted number ranges invalid with one message", async () => {
+    const message =
+      "Enter a range with the lower bound at or below the upper bound.";
     render(<NumberRangeFilter min="10" max="5" />);
 
     const inputs = screen.getAllByRole("textbox") as HTMLInputElement[];
     await waitFor(() => {
-      expect(inputs[0]).toBeInvalid();
-      expect(inputs[0].validationMessage).toBe(
-        "Enter a range with the lower bound at or below the upper bound.",
-      );
       expect(inputs[1]).toBeInvalid();
+      expect(inputs[1].validationMessage).toBe(message);
     });
+    expect(inputs[1]).toHaveAccessibleDescription(message);
+    expect(inputs[0]).toBeValid();
+    expect(screen.getAllByText(message)).toHaveLength(1);
+  });
+
+  it("keeps a refused bound as typed and answers it before the range", async () => {
+    const user = userEvent.setup();
+    const onMinChange = vi.fn();
+    const onMaxChange = vi.fn();
+    function Filter() {
+      const [min, setMin] = useState("");
+      const [max, setMax] = useState("");
+      return (
+        <NumberRangeFilter
+          min={min}
+          max={max}
+          onMinChange={(value) => {
+            onMinChange(value);
+            setMin(value);
+          }}
+          onMaxChange={(value) => {
+            onMaxChange(value);
+            setMax(value);
+          }}
+        />
+      );
+    }
+    render(<Filter />);
+    const [min, max] = screen.getAllByRole("textbox");
+    const invalidNumber =
+      "Enter a number such as 1234.5: a point for decimals, no commas or spaces.";
+    const invalidRange =
+      "Enter a range with the lower bound at or below the upper bound.";
+    await user.type(max, "5");
+    await user.type(min, "1,000");
+    expect(min).toHaveValue("1,000");
+    expect(onMinChange).toHaveBeenLastCalledWith("1,000");
+    expect(min).toHaveAccessibleDescription(invalidNumber);
+    expect(max).toBeValid();
+    expect(screen.getAllByText(invalidNumber)).toHaveLength(1);
+    expect(screen.queryByText(invalidRange)).toBeNull();
+    await user.clear(min);
+    await user.type(min, "1000");
+    expect(min).toBeValid();
+    expect(max).toHaveAccessibleDescription(invalidRange);
+    await user.clear(max);
+    await user.type(max, "1e4");
+    expect(onMaxChange).toHaveBeenLastCalledWith("1e4");
+    expect(max).toHaveAccessibleDescription(invalidNumber);
+    expect(screen.queryByText(invalidRange)).toBeNull();
+    await user.clear(max);
+    await user.type(max, "10000");
+    expect(min).toBeValid();
+    expect(max).toBeValid();
   });
 
   it("keeps both integer range bounds unsigned and steps them by whole numbers", async () => {
@@ -560,7 +613,15 @@ describe("data controls", () => {
       const previous = (input as HTMLInputElement).value;
       await user.tripleClick(input);
       await user.paste("1,25");
-      expect(input).toHaveValue(previous);
+      expect(input).toHaveValue("1,25");
+      expect(input).toHaveAccessibleDescription(
+        "Enter a whole number, such as 10: digits only.",
+      );
+      await user.keyboard("{ArrowUp}");
+      expect(input).toHaveValue("1,25");
+      await user.tripleClick(input);
+      await user.paste(previous);
+      expect(input).toBeValid();
       await user.keyboard("{ArrowUp}");
     }
     expect(onMinChange).toHaveBeenLastCalledWith("2");

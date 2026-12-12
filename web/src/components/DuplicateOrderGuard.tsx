@@ -32,10 +32,15 @@ import {
   durationToWindowMs,
   windowMsToDuration,
 } from "@/framework/api/windowDuration";
+import { isUnsignedIntegerEdit } from "@/lib/numberStep";
 
 function validateWindow(value: string) {
   return durationToWindowMs(value) === null ? "duration.invalid" : null;
 }
+
+/** Keeps a button at the lower edge of the fields in its line: no taller than a
+ *  label with its field, whatever messages the fields show below. */
+const besideField = "flex max-h-[calc(1.25rem+var(--dens-field-h))] items-end";
 
 /** The realm guard is shared by all accounts, independent of list filters. */
 export function DuplicateOrderGuard() {
@@ -73,7 +78,11 @@ export function DuplicateOrderGuard() {
   };
   const threshold = Number(draft?.threshold);
   const windowMs = draft && durationToWindowMs(draft.window);
-  const valid = isDuplicateThreshold(threshold) && windowMs !== null;
+  const valid =
+    draft !== null &&
+    isUnsignedIntegerEdit(draft.threshold) &&
+    isDuplicateThreshold(threshold) &&
+    windowMs !== null;
   return (
     <section
       aria-label={t("duplicateOrders.title")}
@@ -118,7 +127,7 @@ export function DuplicateOrderGuard() {
           }}
         >
           <p className="text-muted-lt">{t("duplicateOrders.hint")}</p>
-          <div className="flex flex-wrap items-end gap-2">
+          <div className="flex flex-wrap gap-2">
             <div className="flex flex-col gap-1">
               <label htmlFor="duplicate-threshold">
                 {t("duplicateOrders.threshold")}
@@ -145,31 +154,37 @@ export function DuplicateOrderGuard() {
                 onChange={(value) => setDraft({ ...draft, window: value })}
               />
             </div>
-            <Button size="sm" type="submit" disabled={!valid || busy}>
-              {tc("actions.save")}
-            </Button>
-            <Button
-              size="sm"
-              type="button"
-              variant="outline"
-              disabled={busy}
-              onClick={() => {
-                setDraft(null);
-                setError(null);
-              }}
-            >
-              {tc("actions.cancel")}
-            </Button>
-            {limit.enabled && (
+            <div className={besideField}>
+              <Button size="sm" type="submit" disabled={!valid || busy}>
+                {tc("actions.save")}
+              </Button>
+            </div>
+            <div className={besideField}>
               <Button
                 size="sm"
                 type="button"
                 variant="outline"
                 disabled={busy}
-                onClick={() => void save({ enabled: false })}
+                onClick={() => {
+                  setDraft(null);
+                  setError(null);
+                }}
               >
-                {t("duplicateOrders.disable")}
+                {tc("actions.cancel")}
               </Button>
+            </div>
+            {limit.enabled && (
+              <div className={besideField}>
+                <Button
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => void save({ enabled: false })}
+                >
+                  {t("duplicateOrders.disable")}
+                </Button>
+              </div>
             )}
           </div>
           {error && <ErrorBanner message={error} />}

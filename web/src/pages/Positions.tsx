@@ -164,7 +164,7 @@ import {
 } from "@/lib/dataControlLabels";
 import { localDateTimeFilter } from "@/lib/dateTimeFilter";
 import { downloadBlob } from "@/lib/download";
-import { isDecimalRangeValid, isUnpaddedDecimalString } from "@/lib/numberStep";
+import { isDecimalRangeValid, isDecimalString } from "@/lib/numberStep";
 import { cn } from "@/lib/utils";
 
 // ---------------------------------------------------------------------------
@@ -368,8 +368,7 @@ interface ParsedDecimal {
 }
 
 function parseDecimal(value: string): ParsedDecimal | null {
-  const trimmed = value.trim();
-  const match = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(trimmed);
+  const match = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(value);
   if (!match) {
     return null;
   }
@@ -483,6 +482,19 @@ function useAccountCurrencySuggestions(enabled: boolean): string[] {
 
 function isDecimal(value: string): boolean {
   return parseDecimal(value) !== null;
+}
+
+function isOptionalDecimal(value: string): boolean {
+  return value === "" || isDecimal(value);
+}
+
+/** The message for a text the number field accepts and an adjustment does not,
+ *  such as ".5". */
+function decimalRefusal(
+  t: TFunction<"positions">,
+  value: string,
+): string | undefined {
+  return isOptionalDecimal(value) ? undefined : t("panel.invalidDecimal");
 }
 
 function hasValue(value: string | undefined): boolean {
@@ -888,7 +900,12 @@ function PositionRangeFilter({
         ? "after"
         : "eq"
       : draft.mode;
-  const currencyMissing = needsCurrency(denominated, draft);
+  // A refused bound is answered first; until it is a number the currency of the
+  // threshold is not the question.
+  const currencyMissing =
+    needsCurrency(denominated, draft) &&
+    isDecimalString(draft.min) &&
+    (draft.mode !== "between" || isDecimalString(draft.max));
   const currencyFieldId = `position-filter-currency-${useId()}`;
   const currencyErrorId = `${currencyFieldId}-error`;
   return (
@@ -898,7 +915,7 @@ function PositionRangeFilter({
         className={cn(
           "grid gap-2",
           denominated &&
-            "md:grid-cols-[minmax(0,1fr)_minmax(14rem,18rem)] md:items-center",
+            "md:grid-cols-[minmax(0,1fr)_minmax(14rem,18rem)] md:items-start",
         )}
       >
         <div className="min-w-0">
@@ -1048,34 +1065,30 @@ function amountResult(
   current: string | undefined,
   field: AmountDraftState,
 ): string | null {
-  const value = field.value.trim();
-  if (!value || !isDecimal(value)) {
+  if (!isDecimal(field.value)) {
     return null;
   }
   if (field.mode === "absolute") {
-    return value;
+    return field.value;
   }
-  return addDecimalStrings(hasValue(current) ? (current ?? "0") : "0", value);
+  return addDecimalStrings((current ?? "").trim() || "0", field.value);
 }
 
 function boundsHaveValue(bounds: BoundsDraftState): boolean {
-  return hasValue(bounds.lower) || hasValue(bounds.upper);
+  return bounds.lower !== "" || bounds.upper !== "";
 }
 
 function boundsAreValid(bounds: BoundsDraftState): boolean {
-  return (
-    (!hasValue(bounds.lower) || isDecimal(bounds.lower)) &&
-    (!hasValue(bounds.upper) || isDecimal(bounds.upper))
-  );
+  return isOptionalDecimal(bounds.lower) && isOptionalDecimal(bounds.upper);
 }
 
 function buildBoundsDraft(bounds: BoundsDraftState): BoundsPair | undefined {
   const pair: BoundsPair = {};
-  if (hasValue(bounds.lower)) {
-    pair.lower = bounds.lower.trim();
+  if (bounds.lower !== "") {
+    pair.lower = bounds.lower;
   }
-  if (hasValue(bounds.upper)) {
-    pair.upper = bounds.upper.trim();
+  if (bounds.upper !== "") {
+    pair.upper = bounds.upper;
   }
   return pair.lower || pair.upper ? pair : undefined;
 }
@@ -1084,7 +1097,6 @@ function AveragePriceIntentRow({
   current,
   currency,
   value,
-  valid,
   disabled,
   onChange,
   onSubmit,
@@ -1092,18 +1104,16 @@ function AveragePriceIntentRow({
   current: string | undefined;
   currency: string;
   value: string;
-  valid: boolean;
   disabled: boolean;
   onChange: (next: string) => void;
   onSubmit: () => void;
 }) {
   const { t } = useTranslation("positions");
-  const invalid = hasValue(value) && !valid;
-  const result = hasValue(value) ? value.trim() : null;
+  const result = isDecimal(value) ? value : null;
   const label = t("balances.columns.avgEntryPrice");
 
   return (
-    <div className="grid gap-4 border-t border-border px-3 py-3 md:grid-cols-[minmax(8rem,1fr)_8rem_minmax(10rem,1.2fr)_minmax(8rem,1fr)] md:items-end">
+    <div className="grid gap-4 border-t border-border px-3 py-3 md:grid-cols-[minmax(8rem,1fr)_8rem_minmax(10rem,1.2fr)_minmax(8rem,1fr)] md:items-end md:has-[[aria-invalid=true]]:items-start">
       <div>
         <p className="text-[0.625rem] font-bold uppercase tracking-[0.07em] text-muted">
           {label}
@@ -1139,6 +1149,7 @@ function AveragePriceIntentRow({
           clearLabel={t("common:filters.clearField")}
           onClear={() => onChange("")}
           onChange={onChange}
+          customValidity={decimalRefusal(t, value)}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
               onSubmit();
@@ -1153,18 +1164,14 @@ function AveragePriceIntentRow({
         <p
           className={cn(
             "nums mt-1 text-sm md:pr-3 md:text-right",
-            invalid
-              ? "text-[var(--danger)]"
-              : result
-                ? "text-text"
-                : "text-muted-lt",
+            result ? "text-text" : "text-muted-lt",
           )}
         >
-          {invalid
-            ? t("panel.invalidDecimal")
-            : result
-              ? formatDecimal(result)
-              : t("panel.noChange")}
+          {result
+            ? formatDecimal(result)
+            : value === ""
+              ? t("panel.noChange")
+              : "-"}
         </p>
       </div>
     </div>
@@ -1175,7 +1182,6 @@ function RealizedPnlIntentRow({
   current,
   currency,
   value,
-  valid,
   disabled,
   onChange,
   onSubmit,
@@ -1183,18 +1189,16 @@ function RealizedPnlIntentRow({
   current: string | undefined;
   currency: string;
   value: string;
-  valid: boolean;
   disabled: boolean;
   onChange: (next: string) => void;
   onSubmit: () => void;
 }) {
   const { t } = useTranslation("positions");
-  const invalid = hasValue(value) && !valid;
-  const result = hasValue(value) ? value.trim() : null;
+  const result = isDecimal(value) ? value : null;
   const label = t("balances.columns.realizedPnl");
 
   return (
-    <div className="grid gap-4 border-t border-border px-3 py-3 md:grid-cols-[minmax(8rem,1fr)_8rem_minmax(10rem,1.2fr)_minmax(8rem,1fr)] md:items-end">
+    <div className="grid gap-4 border-t border-border px-3 py-3 md:grid-cols-[minmax(8rem,1fr)_8rem_minmax(10rem,1.2fr)_minmax(8rem,1fr)] md:items-end md:has-[[aria-invalid=true]]:items-start">
       <div>
         <p className="text-[0.625rem] font-bold uppercase tracking-[0.07em] text-muted">
           {label}
@@ -1230,6 +1234,7 @@ function RealizedPnlIntentRow({
           clearLabel={t("common:filters.clearField")}
           onClear={() => onChange("")}
           onChange={onChange}
+          customValidity={decimalRefusal(t, value)}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
               onSubmit();
@@ -1244,18 +1249,14 @@ function RealizedPnlIntentRow({
         <p
           className={cn(
             "nums mt-1 text-sm md:pr-3 md:text-right",
-            invalid
-              ? "text-[var(--danger)]"
-              : result
-                ? "text-text"
-                : "text-muted-lt",
+            result ? "text-text" : "text-muted-lt",
           )}
         >
-          {invalid
-            ? t("panel.invalidDecimal")
-            : result
-              ? formatDecimal(result, { signed: true })
-              : t("panel.noChange")}
+          {result
+            ? formatDecimal(result, { signed: true })
+            : value === ""
+              ? t("panel.noChange")
+              : "-"}
         </p>
       </div>
     </div>
@@ -1288,24 +1289,24 @@ function takesProceedsCost(
 }
 
 /** The adjustment the draft asks for, or the first error in it. `atCost` marks
- *  an error of the cost field. */
+ *  an error of the cost field. A number field shows its own "invalidDecimal";
+ *  the editors show the other errors. */
 function proceedsIntent(field: ProceedsDraft, accountCurrency = "") {
   if (!field.enabled) return {};
   const cost =
     field.cost !== "" && takesProceedsCost(field, accountCurrency)
       ? { costBasis: field.cost }
       : null;
-  // The field keeps the text as typed, and it is sent so: padding is an error.
-  if (cost && !(isUnpaddedDecimalString(field.cost) && isDecimal(field.cost)))
+  if (cost && !isDecimal(field.cost))
     return { error: "panel.invalidDecimal" as const, atCost: true };
-  if (!hasValue(field.value))
+  if (field.value === "")
     return cost
       ? { error: "panel.proceedsAmountRequired" as const, atCost: true }
       : {};
-  if (!hasValue(field.currency))
-    return { error: "panel.currencyRequired" as const };
   if (!isDecimal(field.value))
     return { error: "panel.invalidDecimal" as const };
+  if (!hasValue(field.currency))
+    return { error: "panel.currencyRequired" as const };
   if (cost && field.mode === "absolute" && !isNonZeroAmount(field.value))
     return { error: "panel.proceedsCostWithoutAmount" as const, atCost: true };
   return {
@@ -1346,13 +1347,7 @@ function ProceedsCostField({
         id={id}
         value={field.cost}
         min={null}
-        keepInvalidText
-        // The other errors of the cost leave a number the arrows can step.
-        customValidity={
-          intent.atCost && intent.error === "panel.invalidDecimal"
-            ? t(intent.error)
-            : undefined
-        }
+        customValidity={decimalRefusal(t, field.cost)}
         spellCheck={false}
         inputClassName="text-xs"
         disabled={disabled}
@@ -1365,7 +1360,7 @@ function ProceedsCostField({
           }
         }}
       />
-      {intent.atCost && (
+      {intent.atCost && intent.error !== "panel.invalidDecimal" && (
         <p className="text-xs text-[var(--danger)]">{t(intent.error)}</p>
       )}
       <p className="text-[0.6875rem] text-muted">
@@ -1434,8 +1429,12 @@ function ShortProceedsIntentRow({
               onChange={(currency) => onChange({ ...field, currency })}
             />
           ),
-          error: intent.error && !intent.atCost ? t(intent.error) : undefined,
-          active: hasValue(field.value),
+          error:
+            intent.error &&
+            !intent.atCost &&
+            intent.error !== "panel.invalidDecimal"
+              ? t(intent.error)
+              : undefined,
         }}
       />
       <ProceedsCostField
@@ -1469,7 +1468,6 @@ function AmountIntentRow({
     current: ReactNode;
     currency: ReactNode;
     error?: string;
-    active: boolean;
   };
   field: AmountDraftState;
   disabled: boolean;
@@ -1478,12 +1476,12 @@ function AmountIntentRow({
 }) {
   const { t } = useTranslation("positions");
   const result = proceeds ? null : amountResult(current, field);
-  const invalid = proceeds
-    ? !!proceeds.error
-    : hasValue(field.value) && result === null;
+  const accepted = isDecimal(field.value);
+  // A right amount over a current value that cannot be read has no result.
+  const invalid = proceeds ? !!proceeds.error : accepted && result === null;
 
   return (
-    <div className="grid gap-4 border-t border-border px-3 py-3 md:grid-cols-[minmax(8rem,1fr)_8rem_minmax(10rem,1.2fr)_minmax(8rem,1fr)] md:items-end">
+    <div className="grid gap-4 border-t border-border px-3 py-3 md:grid-cols-[minmax(8rem,1fr)_8rem_minmax(10rem,1.2fr)_minmax(8rem,1fr)] md:items-end md:has-[[aria-invalid=true]]:items-start">
       <div>
         <p className="text-[0.625rem] font-bold uppercase tracking-[0.07em] text-muted">
           {label}
@@ -1535,6 +1533,7 @@ function AmountIntentRow({
           clearLabel={t("common:filters.clearField")}
           onClear={() => onChange({ ...field, value: "" })}
           onChange={(value) => onChange({ ...field, value })}
+          customValidity={decimalRefusal(t, field.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
               onSubmit();
@@ -1556,13 +1555,14 @@ function AmountIntentRow({
                 : "text-muted-lt",
           )}
         >
-          {proceeds
-            ? (proceeds.error ?? (proceeds.active ? "-" : t("panel.noChange")))
-            : invalid
-              ? t("panel.invalidDecimal")
+          {proceeds?.error ??
+            (invalid
+              ? t("panel.invalidDecimalShort")
               : result
                 ? formatDecimal(result)
-                : t("panel.noChange")}
+                : field.value === ""
+                  ? t("panel.noChange")
+                  : "-")}
         </p>
       </div>
     </div>
@@ -1585,10 +1585,9 @@ function BoundsIntentRow({
   onSubmit: () => void;
 }) {
   const { t } = useTranslation("positions");
-  const invalid = boundsHaveValue(field) && !boundsAreValid(field);
 
   return (
-    <div className="grid gap-2 border-t border-border px-3 py-3 md:grid-cols-[minmax(8rem,1fr)_minmax(8rem,1fr)_minmax(8rem,1fr)] md:items-end">
+    <div className="grid gap-2 border-t border-border px-3 py-3 md:grid-cols-[minmax(8rem,1fr)_minmax(8rem,1fr)_minmax(8rem,1fr)] md:items-end md:has-[[aria-invalid=true]]:items-start">
       <div>
         <p className="text-[0.625rem] font-bold uppercase tracking-[0.07em] text-muted">
           {label}
@@ -1607,6 +1606,7 @@ function BoundsIntentRow({
           clearLabel={t("common:filters.clearField")}
           onClear={() => onChange({ ...field, lower: "" })}
           onChange={(lower) => onChange({ ...field, lower })}
+          customValidity={decimalRefusal(t, field.lower)}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
               onSubmit();
@@ -1627,17 +1627,13 @@ function BoundsIntentRow({
           clearLabel={t("common:filters.clearField")}
           onClear={() => onChange({ ...field, upper: "" })}
           onChange={(upper) => onChange({ ...field, upper })}
+          customValidity={decimalRefusal(t, field.upper)}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
               onSubmit();
             }
           }}
         />
-        {invalid && (
-          <p className="text-[0.6875rem] text-[var(--danger)]">
-            {t("panel.invalidDecimal")}
-          </p>
-        )}
       </div>
     </div>
   );
@@ -1855,12 +1851,10 @@ function AdjustmentPanel({
     { current: balance?.held, field: held },
     { current: balance?.incoming, field: incoming },
   ];
-  const hasAmountChange = amountFields.some(({ field }) =>
-    hasValue(field.value),
-  );
+  const hasAmountChange = amountFields.some(({ field }) => field.value !== "");
   const averageEntryPriceAllowed =
-    !hasValue(avgPrice) ||
-    hasValue(realizedPnl) ||
+    avgPrice === "" ||
+    realizedPnl !== "" ||
     balance !== undefined ||
     !!intent.pair ||
     amountFields.some(({ current, field }) => {
@@ -1869,13 +1863,13 @@ function AdjustmentPanel({
       return parsed !== null && parsed.units !== 0n;
     });
   const amountFieldsValid = amountFields.every(({ current, field }) => {
-    if (!hasValue(field.value)) {
+    if (field.value === "") {
       return true;
     }
     return amountResult(current, field) !== null;
   });
-  const avgPriceValid = !hasValue(avgPrice) || isDecimal(avgPrice);
-  const realizedPnlValid = !hasValue(realizedPnl) || isDecimal(realizedPnl);
+  const avgPriceValid = isOptionalDecimal(avgPrice);
+  const realizedPnlValid = isOptionalDecimal(realizedPnl);
   const allBoundsValid =
     boundsAreValid(balanceBounds) &&
     boundsAreValid(heldBounds) &&
@@ -1890,15 +1884,15 @@ function AdjustmentPanel({
   const hasChanges =
     hasAmountChange ||
     !!intent.pair ||
-    hasValue(avgPrice) ||
-    hasValue(realizedPnl) ||
+    avgPrice !== "" ||
+    realizedPnl !== "" ||
     hasBoundsChange;
   const hasFilledField =
     (!lockIdentity &&
       ((showsAccounts && hasValue(account)) || hasValue(asset))) ||
     type !== "" ||
     hasValue(proceeds.currency) ||
-    hasValue(proceeds.value) ||
+    proceeds.value !== "" ||
     proceeds.cost !== "" ||
     proceeds.mode !== "absolute" ||
     hasChanges;
@@ -1976,7 +1970,8 @@ function AdjustmentPanel({
       !realizedPnlValid ||
       !allBoundsValid
     ) {
-      setError(t("panel.invalidDecimal"));
+      // The field, the closed bounds or the result column shows this refusal.
+      setError(null);
       return;
     }
     if (!averageEntryPriceAllowed) {
@@ -1987,26 +1982,20 @@ function AdjustmentPanel({
       type,
       asset: trimAsset,
     };
-    if (hasValue(available.value)) {
-      body.balance = {
-        mode: available.mode,
-        value: available.value.trim(),
-      };
+    if (available.value !== "") {
+      body.balance = { mode: available.mode, value: available.value };
     }
-    if (hasValue(held.value)) {
-      body.held = { mode: held.mode, value: held.value.trim() };
+    if (held.value !== "") {
+      body.held = { mode: held.mode, value: held.value };
     }
-    if (hasValue(incoming.value)) {
-      body.incoming = {
-        mode: incoming.mode,
-        value: incoming.value.trim(),
-      };
+    if (incoming.value !== "") {
+      body.incoming = { mode: incoming.mode, value: incoming.value };
     }
-    if (hasValue(avgPrice)) {
-      body.averageEntryPrice = avgPrice.trim();
+    if (avgPrice !== "") {
+      body.averageEntryPrice = avgPrice;
     }
-    if (hasValue(realizedPnl)) {
-      body.realizedPnl = realizedPnl.trim();
+    if (realizedPnl !== "") {
+      body.realizedPnl = realizedPnl;
     }
     const bb = buildBoundsDraft(balanceBounds);
     if (bb) {
@@ -2180,7 +2169,6 @@ function AdjustmentPanel({
             current={balance?.averageEntryPrice}
             currency={balance?.accountCurrency ?? ""}
             value={avgPrice}
-            valid={avgPriceValid}
             disabled={disabled}
             onChange={setAvgPrice}
             onSubmit={() => void submit()}
@@ -2189,7 +2177,6 @@ function AdjustmentPanel({
             current={balance?.realizedPnl}
             currency={balance?.accountCurrency ?? ""}
             value={realizedPnl}
-            valid={realizedPnlValid}
             disabled={disabled}
             onChange={setRealizedPnl}
             onSubmit={() => void submit()}
@@ -2236,7 +2223,7 @@ function AdjustmentPanel({
                 ? boundsChangeCount > 0
                   ? `${boundsChangeCount}/3`
                   : t("panel.noChange")
-                : t("panel.invalidDecimal")}
+                : t("panel.invalidDecimalShort")}
             </Badge>
           </button>
           {boundsOpen && (
@@ -2992,7 +2979,7 @@ function AmountField({
         </Label>
       </div>
       {field.enabled && (
-        <div className="ml-5 flex flex-wrap items-center gap-2">
+        <div className="ml-5 flex flex-wrap items-start gap-2">
           {children && <div className="w-full">{children}</div>}
           <Select
             value={field.mode}
@@ -3018,6 +3005,7 @@ function AmountField({
             className="flex-1"
             inputClassName="h-7 text-xs"
             onChange={(value) => onChange({ ...field, value })}
+            customValidity={decimalRefusal(t, field.value)}
             onClear={() => onChange({ ...field, value: "" })}
             clearLabel={t("common:filters.clearField")}
           />
@@ -3075,6 +3063,7 @@ function BoundsField({
               spellCheck={false}
               inputClassName="h-7 text-xs"
               onChange={(lower) => onChange({ ...field, lower })}
+              customValidity={decimalRefusal(t, field.lower)}
               onClear={() => onChange({ ...field, lower: "" })}
               clearLabel={t("common:filters.clearField")}
             />
@@ -3089,6 +3078,7 @@ function BoundsField({
               spellCheck={false}
               inputClassName="h-7 text-xs"
               onChange={(upper) => onChange({ ...field, upper })}
+              customValidity={decimalRefusal(t, field.upper)}
               onClear={() => onChange({ ...field, upper: "" })}
               clearLabel={t("common:filters.clearField")}
             />
@@ -3284,46 +3274,28 @@ function AdjustDialog({
   ]);
 
   function buildBounds(f: BoundsFieldState): BoundsPair | undefined {
-    if (!f.enabled) {
-      return undefined;
-    }
-    const pair: BoundsPair = {};
-    if (f.lower.trim()) {
-      pair.lower = f.lower.trim();
-    }
-    if (f.upper.trim()) {
-      pair.upper = f.upper.trim();
-    }
-    if (!pair.lower && !pair.upper) {
-      return undefined;
-    }
-    return pair;
+    return f.enabled ? buildBoundsDraft(f) : undefined;
   }
 
   const { t } = useTranslation("positions");
   const hasModalAdjustmentChange =
     !!intent.pair ||
-    hasValue(avgPrice) ||
-    (balance.enabled && hasValue(balance.value)) ||
-    (held.enabled && hasValue(held.value)) ||
-    (incoming.enabled && hasValue(incoming.value)) ||
-    (balanceBounds.enabled &&
-      (hasValue(balanceBounds.lower) || hasValue(balanceBounds.upper))) ||
-    (heldBounds.enabled &&
-      (hasValue(heldBounds.lower) || hasValue(heldBounds.upper))) ||
-    (incomingBounds.enabled &&
-      (hasValue(incomingBounds.lower) || hasValue(incomingBounds.upper)));
-  const hasModalChanges = hasModalAdjustmentChange || hasValue(realizedPnl);
+    avgPrice !== "" ||
+    (balance.enabled && balance.value !== "") ||
+    (held.enabled && held.value !== "") ||
+    (incoming.enabled && incoming.value !== "") ||
+    (balanceBounds.enabled && boundsHaveValue(balanceBounds)) ||
+    (heldBounds.enabled && boundsHaveValue(heldBounds)) ||
+    (incomingBounds.enabled && boundsHaveValue(incomingBounds));
+  const hasModalChanges = hasModalAdjustmentChange || realizedPnl !== "";
   const amountFieldValid = (field: AmountFieldState) =>
-    !field.enabled || !hasValue(field.value) || isDecimal(field.value);
+    !field.enabled || isOptionalDecimal(field.value);
   const boundsFieldValid = (field: BoundsFieldState) =>
-    !field.enabled ||
-    ((!hasValue(field.lower) || isDecimal(field.lower)) &&
-      (!hasValue(field.upper) || isDecimal(field.upper)));
+    !field.enabled || boundsAreValid(field);
   const modalFieldsValid =
     !intent.error &&
-    (!hasValue(avgPrice) || isDecimal(avgPrice)) &&
-    (!hasValue(realizedPnl) || isDecimal(realizedPnl)) &&
+    isOptionalDecimal(avgPrice) &&
+    isOptionalDecimal(realizedPnl) &&
     amountFieldValid(balance) &&
     amountFieldValid(held) &&
     amountFieldValid(incoming) &&
@@ -3370,7 +3342,7 @@ function AdjustDialog({
   ) => {
     const trimAccount = account;
     const trimAsset = asset;
-    if (busy || intent.error) return;
+    if (busy || !modalFieldsValid) return;
     if (!trimAccount) {
       setError(t("dialog.error.accountRequired"));
       return;
@@ -3387,28 +3359,24 @@ function AdjustDialog({
       setError(t("panel.noChangesError"));
       return;
     }
-    if (!modalFieldsValid) {
-      setError(t("panel.invalidDecimal"));
-      return;
-    }
     const body: Parameters<CreateAdjustment>[1] = {
       type,
       asset: trimAsset,
     };
-    if (avgPrice.trim()) {
-      body.averageEntryPrice = avgPrice.trim();
+    if (avgPrice !== "") {
+      body.averageEntryPrice = avgPrice;
     }
-    if (balance.enabled && balance.value.trim()) {
-      body.balance = { mode: balance.mode, value: balance.value.trim() };
+    if (balance.enabled && balance.value !== "") {
+      body.balance = { mode: balance.mode, value: balance.value };
     }
-    if (held.enabled && held.value.trim()) {
-      body.held = { mode: held.mode, value: held.value.trim() };
+    if (held.enabled && held.value !== "") {
+      body.held = { mode: held.mode, value: held.value };
     }
-    if (incoming.enabled && incoming.value.trim()) {
-      body.incoming = { mode: incoming.mode, value: incoming.value.trim() };
+    if (incoming.enabled && incoming.value !== "") {
+      body.incoming = { mode: incoming.mode, value: incoming.value };
     }
-    if (realizedPnl.trim()) {
-      body.realizedPnl = realizedPnl.trim();
+    if (realizedPnl !== "") {
+      body.realizedPnl = realizedPnl;
     }
     const bb = buildBounds(balanceBounds);
     if (bb) {
@@ -3510,6 +3478,7 @@ function AdjustDialog({
                 inputClassName="text-xs"
                 disabled={busy}
                 onChange={setRealizedPnl}
+                customValidity={decimalRefusal(t, realizedPnl)}
                 onClear={() => setRealizedPnl("")}
                 clearLabel={t("common:filters.clearField")}
               />
@@ -3528,6 +3497,7 @@ function AdjustDialog({
                 inputClassName="text-xs"
                 disabled={busy}
                 onChange={setAvgPrice}
+                customValidity={decimalRefusal(t, avgPrice)}
                 onClear={() => setAvgPrice("")}
                 clearLabel={t("common:filters.clearField")}
               />
@@ -3582,11 +3552,13 @@ function AdjustDialog({
                   }
                 />
               </AmountField>
-              {intent.error && !intent.atCost && (
-                <p className="text-xs text-[var(--danger)]">
-                  {t(intent.error)}
-                </p>
-              )}
+              {intent.error &&
+                !intent.atCost &&
+                intent.error !== "panel.invalidDecimal" && (
+                  <p className="text-xs text-[var(--danger)]">
+                    {t(intent.error)}
+                  </p>
+                )}
               {proceeds.enabled && (
                 <ProceedsCostField
                   id="dialog-proceeds-cost"

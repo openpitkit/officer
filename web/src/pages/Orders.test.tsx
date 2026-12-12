@@ -670,7 +670,8 @@ describe("Orders account pre-fill", () => {
       screen.getByRole("dialog", { name: /more filters/i }),
     ).toBeInTheDocument();
     expect(amount).toBeInvalid();
-    expect(amount).toHaveProperty("validationMessage", "Enter a valid number.");
+    expect(amount).toHaveProperty("validationMessage", invalidNumber);
+    expect(within(dialog).getAllByText(invalidNumber)).toHaveLength(1);
     expect(lastOrderFilters()).not.toEqual(
       expect.objectContaining({
         amountMode: "greater_than",
@@ -742,6 +743,34 @@ describe("Orders account pre-fill", () => {
     expect(within(dialog).getByLabelText("Account")).toHaveValue("");
   });
 });
+
+const invalidNumber =
+  "Enter a number such as 1234.5: a point for decimals, no commas or spaces.";
+const signNotAllowed = "Enter the number without a plus or minus sign.";
+
+/** The field keeps `text` as typed and shows `message` once, in its own box. */
+async function expectRefusedText(
+  user: ReturnType<typeof userEvent.setup>,
+  field: HTMLElement,
+  text: string,
+  message = invalidNumber,
+) {
+  await user.clear(field);
+  await user.paste(text);
+  expect(field).toHaveValue(text);
+  expect(field).toHaveAccessibleDescription(message);
+  expect(
+    within(field.parentElement!.parentElement!).getAllByText(message),
+  ).toHaveLength(1);
+}
+
+async function waitForLiveCheck() {
+  await act(async () => {
+    await new Promise((resolve) =>
+      window.setTimeout(resolve, DEFAULT_SEARCH_DEBOUNCE_MS + 50),
+    );
+  });
+}
 
 async function openDialog(
   user: ReturnType<typeof userEvent.setup>,
@@ -1653,6 +1682,9 @@ describe("Orders submit mode", () => {
 
     await user.clear(within(dialog).getByLabelText("Amount"));
     await user.type(within(dialog).getByLabelText("Amount"), "-100,25");
+    expect(submit).toBeDisabled();
+    await user.clear(within(dialog).getByLabelText("Amount"));
+    await user.type(within(dialog).getByLabelText("Amount"), "-100.25");
     expect(submit).toBeEnabled();
 
     await user.type(
@@ -1665,6 +1697,12 @@ describe("Orders submit mode", () => {
     await user.type(
       within(dialog).getByLabelText("Limit price (optional)"),
       "-10,000000000000000001",
+    );
+    expect(submit).toBeDisabled();
+    await user.clear(within(dialog).getByLabelText("Limit price (optional)"));
+    await user.type(
+      within(dialog).getByLabelText("Limit price (optional)"),
+      "-10.000000000000000001",
     );
     expect(submit).toBeEnabled();
     await user.click(submit);
@@ -1681,6 +1719,60 @@ describe("Orders submit mode", () => {
     );
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(
       "Signed amount refused by API",
+    );
+  });
+
+  it("neither checks nor submits a refused amount or price until it is corrected", async () => {
+    const user = userEvent.setup();
+    renderOrders("/orders");
+    const dialog = await openDialog(user, false);
+    await user.click(
+      within(dialog).getByRole("tab", { name: "Submit and wait" }),
+    );
+    await fillOrderFields(user, dialog);
+    const amount = within(dialog).getByLabelText("Amount");
+    const price = within(dialog).getByLabelText("Limit price (optional)");
+    const submit = within(dialog).getByRole("button", { name: "Add order" });
+    await user.type(price, "20");
+    await within(dialog).findByText("Preview: would pass");
+    checkOrderMock.mockClear();
+
+    for (const [field, texts, corrected] of [
+      [amount, ["1e3", "1.234,50", "1,234.50", " 10"], "1000.50"],
+      [price, ["1e3", "1,5", " 20", " "], "1.5"],
+    ] as const) {
+      for (const text of texts) {
+        await expectRefusedText(user, field, text);
+        expect(submit).toBeDisabled();
+        await user.type(field, "{Enter}");
+        await waitForLiveCheck();
+        expect(checkOrderMock).not.toHaveBeenCalled();
+        expect(
+          within(dialog).queryByText("Preview: would pass"),
+        ).not.toBeInTheDocument();
+      }
+      await user.clear(field);
+      await user.paste(corrected);
+      expect(field).toBeValid();
+      await within(dialog).findByText("Preview: would pass");
+      expect(checkOrderMock).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining(
+          field === amount
+            ? { amountValue: "1000.50", price: "20" }
+            : { amountValue: "1000.50", price: "1.5" },
+        ),
+        expect.any(AbortSignal),
+      );
+      checkOrderMock.mockClear();
+    }
+    expect(submitOrderMock).not.toHaveBeenCalled();
+    await user.click(submit);
+    await waitFor(() =>
+      expect(submitOrderMock).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ amountValue: "1000.50", price: "1.5" }),
+        "reject",
+        expect.any(AbortSignal),
+      ),
     );
   });
 
@@ -1860,6 +1952,34 @@ describe("Orders workflow confirm/cancel shortcuts", () => {
       );
     },
   );
+
+  it("does not cancel with refused leaves until they are corrected", async () => {
+    const user = userEvent.setup();
+    renderOrders("/orders");
+    await submitWorkflowOrder(user);
+    const detail = await screen.findByRole("dialog", {
+      name: "Order ord-alpha-1",
+    });
+    await user.click(
+      within(detail).getByRole("button", { name: "Cancel order" }),
+    );
+    const leaves = within(detail).getByLabelText("Leaves quantity");
+    const cancel = within(detail).getByRole("button", { name: "Cancel order" });
+    for (const text of ["1e3", "1,5", " 1", " "]) {
+      await expectRefusedText(user, leaves, text);
+      expect(cancel).toBeDisabled();
+    }
+    await user.type(leaves, "{Enter}");
+    expect(cancelOrderMock).not.toHaveBeenCalled();
+    await user.clear(leaves);
+    await user.type(leaves, "1.5");
+    await user.click(cancel);
+    await waitFor(() =>
+      expect(cancelOrderMock).toHaveBeenCalledExactlyOnceWith("ord-alpha-1", {
+        leavesQuantity: "1.5",
+      }),
+    );
+  });
 
   it("cancels with no leaves instead of inventing a replacement", async () => {
     const user = userEvent.setup();
@@ -2826,7 +2946,7 @@ describe("Execution report leaves contract", () => {
     },
   );
 
-  it("rejects surrounding spaces without rewriting execution-report fields", async () => {
+  it("keeps refused execution-report texts and submits only corrected ones", async () => {
     const user = userEvent.setup();
     await openReport(user);
 
@@ -2841,10 +2961,10 @@ describe("Execution report leaves contract", () => {
     ] as const;
 
     for (const [field, invalidValue, validValue] of fields) {
-      await user.clear(field);
-      await user.paste(invalidValue);
-
-      expect(field).toHaveValue("");
+      for (const text of [invalidValue, "1e3", "1,5"]) {
+        await expectRefusedText(user, field, text);
+        expect(submit).toBeDisabled();
+      }
       expect(submitExecutionReportMock).not.toHaveBeenCalled();
 
       await user.clear(field);
@@ -2853,10 +2973,24 @@ describe("Execution report leaves contract", () => {
       expect(submit).toBeEnabled();
     }
     const leaves = screen.getByLabelText("Leaves quantity");
-    await user.clear(leaves);
-    await user.paste(" 0");
-    expect(leaves).toHaveValue("");
+    await expectRefusedText(user, leaves, " 0");
     expect(submit).toBeDisabled();
+    expect(submitExecutionReportMock).not.toHaveBeenCalled();
+    await user.clear(leaves);
+    await user.type(leaves, "0");
+    await user.click(submit);
+    await waitFor(() =>
+      expect(submitExecutionReportMock).toHaveBeenCalledExactlyOnceWith(
+        "ord-alpha-4",
+        {
+          status: "filled",
+          quantity: "2",
+          price: "12",
+          lockPrice: "12",
+          leavesQuantity: "0",
+        },
+      ),
+    );
   });
 
   it("refuses a commission-only fill draft the API would reject", async () => {
@@ -2910,11 +3044,8 @@ describe("Execution report leaves contract", () => {
 
     await user.type(leaves, ".");
 
-    expect(
-      screen.getByText(
-        "Leaves quantity must be a plain decimal without surrounding spaces.",
-      ),
-    ).toBeInTheDocument();
+    expect(leaves).toHaveAccessibleDescription(invalidNumber);
+    expect(screen.getAllByText(invalidNumber)).toHaveLength(1);
     expect(submit).toBeDisabled();
   });
 
@@ -2926,11 +3057,8 @@ describe("Execution report leaves contract", () => {
     expect(screen.queryByLabelText("Fill quantity")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Fill price")).not.toBeInTheDocument();
     expect(screen.getByLabelText("Leaves quantity")).toHaveValue("");
-    expect(
-      screen.queryByText(
-        "Leaves quantity must be a plain decimal without surrounding spaces.",
-      ),
-    ).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Leaves quantity")).toBeValid();
+    expect(screen.queryByText(invalidNumber)).not.toBeInTheDocument();
     const submit = screen.getByRole("button", { name: "Submit" });
     expect(submit).toBeEnabled();
     await user.click(submit);
@@ -3209,11 +3337,8 @@ describe("Execution report leaves contract", () => {
     expect(screen.getByLabelText("Fill quantity")).toHaveValue("2");
     expect(screen.getByLabelText("Leaves quantity")).toHaveValue("");
     expect(submit).toBeDisabled();
-    expect(
-      screen.queryByText(
-        "Leaves quantity must be a plain decimal without surrounding spaces.",
-      ),
-    ).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Leaves quantity")).toBeValid();
+    expect(screen.queryByText(invalidNumber)).not.toBeInTheDocument();
 
     await user.click(
       screen.getByRole("button", { name: "Calculate leaves quantity" }),
@@ -3241,9 +3366,12 @@ describe("Execution report leaves contract", () => {
       screen.getByRole("button", { name: "Calculate leaves quantity" }),
     );
     await user.click(screen.getByRole("button", { name: "Fee" }));
-    await user.type(screen.getByLabelText("Commission amount"), "-0.50");
-    expect(screen.getByLabelText("Commission amount")).toHaveValue("0.50");
+    const commission = screen.getByLabelText("Commission amount");
     await user.type(screen.getByLabelText("Commission currency"), " USD ");
+    await expectRefusedText(user, commission, "-0.50", signNotAllowed);
+    expect(screen.getByRole("button", { name: "Submit" })).toBeDisabled();
+    await user.clear(commission);
+    await user.type(commission, "0.50");
     await user.click(screen.getByRole("button", { name: "Submit" }));
 
     await waitFor(() =>
@@ -3257,6 +3385,48 @@ describe("Execution report leaves contract", () => {
       }),
     );
   });
+
+  it.each([
+    { mode: "Fee", amount: "5" },
+    { mode: "Rebate", amount: "-5" },
+  ])(
+    "refuses a sign in the amount of a $mode, which states it itself",
+    async ({ mode, amount }) => {
+      const user = userEvent.setup();
+      await openReport(user);
+      await user.click(
+        screen.getByRole("button", { name: "Calculate leaves quantity" }),
+      );
+      await user.click(screen.getByRole("button", { name: mode }));
+      await user.type(screen.getByLabelText("Commission currency"), "USD");
+      const commission = screen.getByLabelText("Commission amount");
+      const submit = screen.getByRole("button", { name: "Submit" });
+      for (const [text, message] of [
+        ["+5", signNotAllowed],
+        ["-0", signNotAllowed],
+        ["-5", signNotAllowed],
+        ["1e3", invalidNumber],
+        [" 5", invalidNumber],
+      ]) {
+        await expectRefusedText(user, commission, text, message);
+        expect(submit).toBeDisabled();
+      }
+      await user.type(commission, "{Enter}");
+      expect(submitExecutionReportMock).not.toHaveBeenCalled();
+      await user.clear(commission);
+      await user.type(commission, "5");
+      expect(commission).toBeValid();
+      await user.click(submit);
+      await waitFor(() =>
+        expect(submitExecutionReportMock).toHaveBeenCalledExactlyOnceWith(
+          "ord-alpha-4",
+          expect.objectContaining({
+            commission: { amount, currency: "USD" },
+          }),
+        ),
+      );
+    },
+  );
 
   it("disables submit while a structured commission is incomplete", async () => {
     const user = userEvent.setup();

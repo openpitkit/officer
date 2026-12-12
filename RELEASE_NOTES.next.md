@@ -175,6 +175,14 @@ One check has changed: a market buy given as a quantity now needs and reserves
 the ask when the ask is higher than the mark price plus 15%. Its fill could cost
 more than the reserve before.
 
+## Number fields
+
+Number fields in the panel no longer change what you type or paste. Typing
+`1.234,50` used to leave `1.23450`, and typing `1e3` left `13`. The text now
+stays, the field says what to type, and the form is not sent until you correct
+it. A decimal comma is refused, not converted to a point. Only the thin group
+spaces of a number copied from the panel are removed.
+
 ## Custom hosts and web clients
 
 - `trading.NewRuntime` takes one more required argument, a `BlockSink`, which
@@ -184,10 +192,13 @@ more than the reserve before.
   its open events with `alerts.Service.Open` and closes them with `Complete`.
   See [Alerts](docs/alerts.md).
 - Panel library: `PositionLimit` and `PolicyPositionValues` gain `maxShort`,
-  always present beside `maxPosition`. `NumberStepper` gains `keepInvalidText`,
-  off by default, which keeps a refused edit in the field, marked invalid,
-  instead of reverting it. The scalar form of `realizedPnlResult` is gone. The
-  library needs an Officer of the same version.
+  always present beside `maxPosition`. `NumberStepper` and `NumberRangeFilter`
+  keep a refused text in the field, marked invalid with a message, and pass it
+  to `onChange` (`onMinChange`, `onMaxChange`), where a refused edit used to be
+  reverted and a decimal comma converted to a point. A host must validate the
+  value before it uses it. `NumberStepper` now honours the parent's
+  `aria-invalid`, which it used to ignore. The scalar form of
+  `realizedPnlResult` is gone. The library needs an Officer of the same version.
 - `domain.LimitPosition`: `MaxPosition` is optional and `MaxShort` is new.
   `RealmStore.PutPositionLimit` and `ListPositionLimits` store an unset ceiling
   as `NULL` and keep at least one. Position rows of a format 7 archive omit an

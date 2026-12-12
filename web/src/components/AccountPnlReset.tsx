@@ -454,6 +454,12 @@ function ScheduleEditor({
                       integerOnly
                       min="1"
                       value={count}
+                      // Zero stays steppable and is refused on save.
+                      customValidity={
+                        /^0[0-9]/.test(count)
+                          ? t("pnlReset.invalidCount")
+                          : undefined
+                      }
                       onChange={setCount}
                       disabled={fieldsDisabled}
                     />

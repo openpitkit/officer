@@ -4389,11 +4389,20 @@ describe("Test execution policy", () => {
     expect(seconds).toHaveAttribute("inputmode", "numeric");
     await user.clear(seconds);
     await user.type(seconds, "1");
-    for (const invalid of ["1,25", "1.25", "-2"]) {
+    for (const invalid of ["1,25", "1.25", "-2", "1e3"]) {
       await user.tripleClick(seconds);
       await user.paste(invalid);
-      expect(seconds).toHaveValue("1");
+      expect(seconds).toHaveValue(invalid);
+      expect(
+        within(seconds.parentElement!.parentElement!).getAllByText(
+          "Enter a whole number, such as 10: digits only.",
+        ),
+      ).toHaveLength(1);
+      await user.click(section.getByRole("button", { name: "Save" }));
+      expect(putRequests()).toHaveLength(0);
     }
+    await user.clear(seconds);
+    await user.type(seconds, "1");
     await user.keyboard("{ArrowDown}");
     expect(seconds).toHaveValue("1");
     await user.keyboard("{ArrowUp}");
@@ -5409,19 +5418,27 @@ describe("IB trading connections", () => {
     expect(api.createTradingConnection).not.toHaveBeenCalled();
   });
 
-  it("rejects IB port and client ID edits as whole values", async () => {
+  it("keeps refused IB port and client ID texts and creates nothing until they are corrected", async () => {
     const user = userEvent.setup();
     renderTrading();
     const dialog = await openIBCreate(user);
+    const create = dialog.getByRole("button", { name: "Create" });
     for (const field of ["Port", "Client ID"]) {
       const input = dialog.getByLabelText(field);
       const before = (input as HTMLInputElement).value;
-      for (const value of ["-1", "1.5", "1,5", "1e2"]) {
+      for (const value of ["-1", "1.5", "1,5", "1e3", " 7"]) {
         fireEvent.change(input, { target: { value } });
-        expect(input).toHaveValue(before);
+        expect(input).toHaveValue(value);
+        expect(
+          dialog.getAllByText("Enter a whole number, such as 10: digits only."),
+        ).toHaveLength(1);
+        expect(create).toBeDisabled();
       }
+      await user.type(input, "{Enter}");
+      expect(api.createTradingConnection).not.toHaveBeenCalled();
+      fireEvent.change(input, { target: { value: before } });
+      expect(create).toBeEnabled();
     }
-    expect(dialog.getByRole("button", { name: "Create" })).toBeEnabled();
   });
 
   it("shows Auto for an IB connection without a stored client ID", async () => {

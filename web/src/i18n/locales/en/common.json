@@ -150,7 +150,9 @@
     "more": "More filters",
     "moreWithCount": "More filters ({{count}})",
     "clearField": "Clear field",
-    "invalidNumber": "Enter a valid number.",
+    "invalidNumber": "Enter a number such as 1234.5: a point for decimals, no commas or spaces.",
+    "invalidWholeNumber": "Enter a whole number, such as 10: digits only.",
+    "signNotAllowed": "Enter the number without a plus or minus sign.",
     "invalidRange": "Enter a range with the lower bound at or below the upper bound.",
     "clearAll": "Clear all filters",
     "globalAccount": {

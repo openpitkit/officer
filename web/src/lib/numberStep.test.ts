@@ -25,9 +25,11 @@ import {
   isOptionalPositiveDecimalString,
   isPositiveDecimalString,
   isUnpaddedDecimalString,
+  numberTextRefusal,
   smartStep,
   stepValue,
   subtractDecimalStrings,
+  ungroupDecimalString,
 } from "@/lib/numberStep";
 
 describe("isDecimalRangeValid", () => {
@@ -40,6 +42,10 @@ describe("isDecimalRangeValid", () => {
     expect(isDecimalRangeValid("between", "", "20")).toBe(false);
     expect(isDecimalRangeValid("between", "20", "10")).toBe(false);
     expect(isDecimalRangeValid("between", "10", "20x")).toBe(false);
+    expect(isDecimalRangeValid("eq", " ", "")).toBe(false);
+    expect(isDecimalRangeValid("eq", " 10", "")).toBe(false);
+    expect(isDecimalRangeValid("between", " ", " ")).toBe(false);
+    expect(isDecimalRangeValid("between", "10", "20 ")).toBe(false);
   });
 });
 
@@ -55,6 +61,8 @@ describe("isDecimalString", () => {
   it("rejects non-decimal text values", () => {
     expect(isDecimalString("word")).toBe(false);
     expect(isDecimalString("12a")).toBe(false);
+    expect(isDecimalString(" ")).toBe(false);
+    expect(isDecimalString(" 12")).toBe(false);
   });
 });
 
@@ -69,6 +77,7 @@ describe("decimal mutation validators", () => {
     expect(isNonNegativeDecimalString("1.25")).toBe(true);
     expect(isNonNegativeDecimalString("-1")).toBe(false);
     expect(isNonNegativeDecimalString("")).toBe(false);
+    expect(isNonNegativeDecimalString(" 1")).toBe(false);
   });
 
   it("accepts an empty optional price but requires a positive provided price", () => {
@@ -109,6 +118,54 @@ describe("isNonNegativeIntegerRangeValid", () => {
     expect(isNonNegativeIntegerRangeValid("between", "1", "")).toBe(false);
     expect(isNonNegativeIntegerRangeValid("between", "", "2")).toBe(false);
     expect(isNonNegativeIntegerRangeValid("between", "2", "1")).toBe(false);
+    expect(isNonNegativeIntegerRangeValid("eq", " ", "")).toBe(false);
+    expect(isNonNegativeIntegerRangeValid("eq", " 1", "")).toBe(false);
+    expect(isNonNegativeIntegerRangeValid("between", "1", "2 ")).toBe(false);
+  });
+});
+
+describe("numberTextRefusal", () => {
+  it.each([
+    ["", null, null, null],
+    ["12", null, null, null],
+    ["12.5", null, null, "invalidWholeNumber"],
+    [".5", null, null, "invalidWholeNumber"],
+    ["12.", null, null, "invalidWholeNumber"],
+    ["+5", null, null, "invalidWholeNumber"],
+    ["-5", null, "signNotAllowed", "invalidWholeNumber"],
+    ["-0", null, "signNotAllowed", "invalidWholeNumber"],
+    ["1e3", "invalidNumber", "invalidNumber", "invalidWholeNumber"],
+    ["1,5", "invalidNumber", "invalidNumber", "invalidWholeNumber"],
+    ["-1,5", "invalidNumber", "invalidNumber", "invalidWholeNumber"],
+    [" ", "invalidNumber", "invalidNumber", "invalidWholeNumber"],
+    [" 5", "invalidNumber", "invalidNumber", "invalidWholeNumber"],
+    ["-", "invalidNumber", "invalidNumber", "invalidWholeNumber"],
+  ])("answers %j", (value, signed, unsigned, whole) => {
+    expect(numberTextRefusal(value, { integerOnly: false, signed: true })).toBe(
+      signed,
+    );
+    expect(
+      numberTextRefusal(value, { integerOnly: false, signed: false }),
+    ).toBe(unsigned);
+    expect(numberTextRefusal(value, { integerOnly: true, signed: false })).toBe(
+      whole,
+    );
+  });
+});
+
+describe("ungroupDecimalString", () => {
+  it.each([
+    ["1\u202f234", "1234"],
+    ["-12\u202f345\u202f678.90", "-12345678.90"],
+    ["1234", "1234"],
+    ["1\u202f23", "1\u202f23"],
+    ["1234\u202f567", "1234\u202f567"],
+    ["1\u202f234.5\u202f6", "1\u202f234.5\u202f6"],
+    ["1 234", "1 234"],
+    ["1,234", "1,234"],
+    ["\u202f", "\u202f"],
+  ])("reads %j as %j", (value, expected) => {
+    expect(ungroupDecimalString(value)).toBe(expected);
   });
 });
 

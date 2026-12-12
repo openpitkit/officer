@@ -31,14 +31,14 @@ export function isUnsignedIntegerEdit(value: string): boolean {
   return /^[0-9]*$/.test(value);
 }
 
+/** Whether an optional decimal field is empty or holds a plain decimal. */
 export function isDecimalString(value: string): boolean {
-  const trimmed = value.trim();
-  return trimmed === "" || DECIMAL_PATTERN.test(trimmed);
+  return value === "" || isUnpaddedDecimalString(value);
 }
 
 /** Whether a required decimal field is syntactically valid and non-negative. */
 export function isNonNegativeDecimalString(value: string): boolean {
-  const decimal = parseDecimal(value);
+  const decimal = isUnpaddedDecimalString(value) ? parseDecimal(value) : null;
   return decimal !== null && decimal.units >= 0n;
 }
 
@@ -60,10 +60,33 @@ export function isOptionalPositiveDecimalString(value: string): boolean {
   return value.trim() === "" || isPositiveDecimalString(value);
 }
 
-/** Whether an optional integer field is empty or a non-negative integer. */
-export function isOptionalNonNegativeIntegerString(value: string): boolean {
-  const trimmed = value.trim();
-  return trimmed === "" || /^\d+$/.test(trimmed);
+/** Why a number field refuses a text, as a key of `common:filters`. */
+export type NumberTextRefusal =
+  "invalidNumber" | "invalidWholeNumber" | "signNotAllowed";
+
+/** The refusal of a number field's text, or null for a text it accepts. Only
+ *  an empty text is an empty value. An unsigned field refuses a minus and
+ *  leaves a plus, which changes no number, to its parent. */
+export function numberTextRefusal(
+  value: string,
+  { integerOnly, signed }: { integerOnly: boolean; signed: boolean },
+): NumberTextRefusal | null {
+  if (integerOnly) {
+    return isUnsignedIntegerEdit(value) ? null : "invalidWholeNumber";
+  }
+  if (!isDecimalString(value)) {
+    return "invalidNumber";
+  }
+  return !signed && value.startsWith("-") ? "signNotAllowed" : null;
+}
+
+/** Drop the group separators of a number printed by `formatDecimal`. Any other
+ *  text is returned as it is. */
+export function ungroupDecimalString(value: string): string {
+  if (!/^[+-]?\d{1,3}(?:\u202f\d{3})+(?:\.\d+)?$/.test(value)) {
+    return value;
+  }
+  return value.replace(/\u202f/g, "");
 }
 
 function parseDecimal(value: string): DecimalValue | null {
@@ -131,8 +154,8 @@ export function isDecimalRangeValid(
   if (!isDecimalString(max)) {
     return false;
   }
-  const minEmpty = min.trim() === "";
-  const maxEmpty = max.trim() === "";
+  const minEmpty = min === "";
+  const maxEmpty = max === "";
   if (minEmpty || maxEmpty) {
     return minEmpty && maxEmpty;
   }
@@ -145,21 +168,21 @@ export function isNonNegativeIntegerRangeValid(
   min: string,
   max: string,
 ): boolean {
-  if (!isOptionalNonNegativeIntegerString(min)) {
+  if (!isUnsignedIntegerEdit(min)) {
     return false;
   }
   if (operator !== "between") {
     return true;
   }
-  if (!isOptionalNonNegativeIntegerString(max)) {
+  if (!isUnsignedIntegerEdit(max)) {
     return false;
   }
-  const minEmpty = min.trim() === "";
-  const maxEmpty = max.trim() === "";
+  const minEmpty = min === "";
+  const maxEmpty = max === "";
   if (minEmpty || maxEmpty) {
     return minEmpty && maxEmpty;
   }
-  return BigInt(min.trim()) <= BigInt(max.trim());
+  return BigInt(min) <= BigInt(max);
 }
 
 function absDecimal(value: DecimalValue): DecimalValue {
