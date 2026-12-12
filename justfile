@@ -41,8 +41,9 @@ node_version := env_var("CI_NODE")
 go_cache := env_var_or_default("GOCACHE", justfile_directory() / ".tmp" / "go-build-cache")
 golangci_lint_cache := env_var_or_default("GOLANGCI_LINT_CACHE", justfile_directory() / ".tmp" / "golangci-lint-cache")
 go_packages := ". ./accountmode ./backuprestore ./web ./httpapi/... ./mcptools/... ./engine/... ./signing/... ./framework/... ./internal/... ./cmd/... ./examples/... ./checks/internal/..."
-# SQLite integration tests need more than Go's default per-package timeout on Windows.
-go_test_timeout := if os_family() == "windows" { "30m" } else { "10m" }
+# SQLite integration tests need more than Go's default per-package timeout on
+# Windows and under the race detector.
+go_test_timeout := "30m"
 go_dirs := "agent_alerts.go agent_alerts_test.go market_data_quotes.go market_data_quotes_test.go standalone_tools.go trading_access_alerts.go register.go register_test.go initial_setup.go nonrelease.go nonrelease_test.go web/dist.go accountmode backuprestore httpapi mcptools engine signing framework internal cmd examples checks/internal checks/semgrep/testdata"
 export GOTOOLCHAIN := go_toolchain
 export GOCACHE := go_cache
@@ -315,7 +316,7 @@ test-go-release-dev $pit_checkout="../pit": (dylib-release-dev pit_checkout)
 # Run all Go tests with the race detector.
 [unix]
 test-go-race:
-    "{{ python }}" {{ just_helper }} go test -race -count=1 {{ go_packages }}
+    "{{ python }}" {{ just_helper }} go test -race -timeout={{ go_test_timeout }} -count=1 {{ go_packages }}
 [windows]
 test-go-race:
     @echo Skipping Go race tests on Windows: Go ThreadSanitizer is not compatible with the CGo toolchain.
@@ -323,7 +324,7 @@ test-go-race:
 # Run all Go tests with the race detector against a local Pit checkout.
 [unix]
 test-go-race-dev $pit_checkout="../pit": (dylib-release-dev pit_checkout)
-    "{{ python }}" {{ just_helper }} go-dev release {{ pit_checkout_arg }} test -race -count=1 {{ go_packages }}
+    "{{ python }}" {{ just_helper }} go-dev release {{ pit_checkout_arg }} test -race -timeout={{ go_test_timeout }} -count=1 {{ go_packages }}
 [windows]
 test-go-race-dev pit_checkout="../pit":
     @echo Skipping Go race tests on Windows: Go ThreadSanitizer is not compatible with the CGo toolchain.
