@@ -35,6 +35,20 @@ func (reportProjectionRealm) GetOrder(context.Context, domain.ExternalID) (domai
 	return domain.OrderDetail{}, errors.New("execution report read the full history")
 }
 
+type confirmationHistoryRealm struct{ store.RealmStore }
+
+func (r confirmationHistoryRealm) GetOrder(ctx context.Context, id domain.ExternalID) (domain.OrderDetail, error) {
+	detail, err := r.RealmStore.GetOrder(ctx, id)
+	if err != nil {
+		return domain.OrderDetail{}, err
+	}
+	detail.Order.PrincipalTitle = "Order author"
+	for i := range detail.Events {
+		detail.Events[i].PrincipalTitle = "Event author"
+	}
+	return detail, nil
+}
+
 func TestNodeOrderCommandAttestations(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"hold", "immediate", "confirm", "cancel", "report"} {
@@ -97,7 +111,12 @@ func TestNodeOrderCommandAttestations(t *testing.T) {
 					v, _, err = n.SubmitImmediate(ctx, NewMutationKey(), order, domain.MissingAccountCreate, testCaller, nil)
 					received = v.AttestedEvent
 				case "confirm":
-					for range 2 {
+					for attempt := range 2 {
+						if attempt == 1 {
+							// Replay the signed confirmation from history alone.
+							n.orderAttestor.Store(nil)
+							n.realm = confirmationHistoryRealm{n.realm}
+						}
 						var v OrderOutcome
 						v, err = n.ConfirmOrder(ctx, NewMutationKey(), order.ExternalID, testCaller)
 						if err != nil {
