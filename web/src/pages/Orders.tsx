@@ -17,7 +17,14 @@
 
 import { errMessage, mutationErrorMessage } from "@/lib/mutationError";
 import { useLinkFilters, type LinkFilters } from "@/lib/linkFilters";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { Link, useSearchParams } from "react-router-dom";
@@ -145,6 +152,7 @@ import {
   writeStoredPreference,
 } from "@/lib/browserStorage";
 import { OrderVerificationPanel } from "@/pages/OrderVerificationPanel";
+import { Amount } from "@/components/Amount";
 import { Autocomplete } from "@/components/Autocomplete";
 import {
   EmptyState,
@@ -479,7 +487,7 @@ function instrument(baseAsset: string, quoteAsset: string): string {
   return `${baseAsset} / ${quoteAsset}`;
 }
 
-function commissionLabel(commissions: Commission[]): string {
+function commissionAmounts(commissions: Commission[]): string[] {
   return commissions
     .filter(
       (commission) => commission.amount !== "" && commission.currency !== "",
@@ -487,14 +495,27 @@ function commissionLabel(commissions: Commission[]): string {
     .map(
       (commission) =>
         `${formatDecimal(commission.amount)} ${commission.currency}`,
-    )
-    .join(", ");
+    );
 }
 
-function tradeCommissionLabel(trade: Trade): string {
-  return trade.commission === undefined
-    ? ""
-    : commissionLabel([trade.commission]);
+function commissionLabel(commissions: Commission[]): string {
+  return commissionAmounts(commissions).join(", ");
+}
+
+/** The commission cell of a table: a line may end only between amounts. */
+function CommissionAmounts({ commissions }: { commissions: Commission[] }) {
+  const { t: tc } = useTranslation();
+  const amounts = commissionAmounts(commissions);
+  if (amounts.length === 0) return tc("value.none");
+  return amounts.map((amount, index) => (
+    <Fragment key={amount}>
+      {index > 0 && " "}
+      <Amount>
+        {amount}
+        {index < amounts.length - 1 && ","}
+      </Amount>
+    </Fragment>
+  ));
 }
 
 function ordersFilterHref({
@@ -3856,7 +3877,11 @@ function OrderDetailDialog({
                               : tc("value.none")}
                           </TableCell>
                           <TableCell className="nums text-xs text-muted-lt">
-                            {tradeCommissionLabel(trade) || tc("value.none")}
+                            <CommissionAmounts
+                              commissions={
+                                trade.commission ? [trade.commission] : []
+                              }
+                            />
                           </TableCell>
                           <TableCell>
                             <Badge>{sourceLabel(trade.source)}</Badge>
@@ -4332,7 +4357,9 @@ function OrdersTable({
               <SideText side={order.side} />
             </TableCell>
             <TableCell className="nums text-xs">
-              {amountLabel(order.amountKind, order.amountValue)}
+              <Amount>
+                {amountLabel(order.amountKind, order.amountValue)}
+              </Amount>
             </TableCell>
             <TableCell className="nums text-xs">
               {priceLabel(order.price)}
@@ -4343,7 +4370,7 @@ function OrdersTable({
                 : tc("value.none")}
             </TableCell>
             <TableCell className="nums text-xs text-muted-lt">
-              {commissionLabel(order.commissionSubtotals) || tc("value.none")}
+              <CommissionAmounts commissions={order.commissionSubtotals} />
             </TableCell>
             <TableCell className="w-[var(--orders-status-column-width)]">
               <Badge variant={statusVariant(order.status)}>
@@ -4691,7 +4718,9 @@ function TradesTable({
                 : tc("value.none")}
             </TableCell>
             <TableCell className="nums text-xs text-muted-lt">
-              {tradeCommissionLabel(trade) || tc("value.none")}
+              <CommissionAmounts
+                commissions={trade.commission ? [trade.commission] : []}
+              />
             </TableCell>
             <TableCell>
               <Badge>{sourceLabel(trade.source)}</Badge>

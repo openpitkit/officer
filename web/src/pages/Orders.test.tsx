@@ -2358,13 +2358,9 @@ describe("Orders ledger display", () => {
       "3\u202f456.7800",
       "-1\u202f234.50 USD",
     ];
+    const cells = within(row).getAllByRole("cell");
     for (const value of expected) {
-      expect(
-        within(row).getByText(value, {
-          selector: "td",
-          normalizer: (text) => text,
-        }),
-      ).toBeVisible();
+      expect(cells.map((cell) => cell.textContent)).toContain(value);
     }
 
     await userEvent.setup().click(within(row).getByText(order.id));
@@ -2380,19 +2376,44 @@ describe("Orders ledger display", () => {
     }
 
     const tradeRow = dialog.getByText(trade.id).closest("tr")!;
+    const tradeCells = within(tradeRow).getAllByRole("cell");
     for (const value of [
       "2\u202f345.00",
       "3\u202f456.78",
       "4\u202f567.8900",
       "-2\u202f345.60 USD",
     ]) {
-      expect(
-        within(tradeRow).getByText(value, {
-          selector: "td",
-          normalizer: (text) => text,
-        }),
-      ).toBeVisible();
+      expect(tradeCells.map((cell) => cell.textContent)).toContain(value);
     }
+  });
+
+  it("wraps a cell between its amounts, never between a number and its unit", () => {
+    useOrdersMock.mockReturnValue(
+      readyPage([
+        {
+          ...sampleOrder,
+          amountValue: "1.11111111111",
+          commissionSubtotals: [
+            { amount: "1234.50", currency: "USD" },
+            { amount: "-0.25", currency: "BTC" },
+          ],
+        },
+      ]),
+    );
+    renderOrders("/orders");
+
+    for (const amount of [
+      "1.11111111111 qty",
+      "1\u202f234.50 USD,",
+      "-0.25 BTC",
+    ]) {
+      expect(
+        screen.getByText(amount, { normalizer: (text) => text }),
+      ).toHaveClass("whitespace-nowrap");
+    }
+    expect(
+      screen.getByRole("cell", { name: "1\u202f234.50 USD, -0.25 BTC" }),
+    ).toBeVisible();
   });
 
   it("maps timeline badges to the domain event types", async () => {
@@ -2541,19 +2562,17 @@ describe("Orders row filters", () => {
     const link = screen.getByRole("link", { name: "ord-alpha-1" });
     expect(link).toHaveClass("text-accent", "hover:underline");
     const row = link.closest("tr")!;
-    for (const value of [
-      "1\u202f200.00",
-      "2\u202f345.67",
-      "3\u202f456.7800",
-      "-1\u202f234.50 USD",
-    ]) {
-      expect(
-        within(row).getByText(value, {
-          selector: "td",
-          normalizer: (text) => text,
-        }),
-      ).toBeVisible();
-    }
+    const cells = within(row)
+      .getAllByRole("cell")
+      .map((cell) => cell.textContent);
+    expect(cells).toEqual(
+      expect.arrayContaining([
+        "1\u202f200.00",
+        "2\u202f345.67",
+        "3\u202f456.7800",
+        "-1\u202f234.50 USD",
+      ]),
+    );
     expect(link).toHaveAttribute(
       "href",
       expect.stringContaining("order=ord-alpha-1"),

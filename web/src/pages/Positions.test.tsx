@@ -5492,9 +5492,17 @@ describe("short proceeds", () => {
       useAdjustmentsMock.mockReturnValue(readyPage([row]));
       renderPositions("/positions?tab=history");
       expect(
-        screen.getByText(`Short proceeds USD absolute ${value}`),
+        screen.getByRole("cell", {
+          name: `Short proceeds USD absolute ${value}`,
+        }),
       ).toBeVisible();
       expect(screen.getByRole("cell", { name: outcome })).toBeVisible();
+      for (const amount of [
+        `USD absolute ${value}`,
+        `USD Δ${delta} → ${result}`,
+      ]) {
+        expect(screen.getByText(amount)).toHaveClass("whitespace-nowrap");
+      }
     },
   );
   it("shows a dash for no movements in history", () => {
@@ -5844,7 +5852,9 @@ describe("short proceeds", () => {
     useAdjustmentsMock.mockReturnValue(readyPage([row]));
     fetchAdjustmentsMock.mockResolvedValue({ items, total: items.length });
     renderPositions("/positions?tab=history");
-    expect(screen.getByText(/Short proceeds USD delta -100.00/)).toBeVisible();
+    expect(
+      screen.getByRole("cell", { name: /Short proceeds USD delta -100.00/ }),
+    ).toBeVisible();
     expect(screen.getByText(/USD Δ-100 → 400/)).toBeVisible();
     await user.click(
       screen.getByRole("button", { name: "Export history CSV" }),

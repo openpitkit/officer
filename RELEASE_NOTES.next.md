@@ -223,7 +223,8 @@ Accounts, Assets, Policies and Audit now use the full width of the window, like
 Orders and Positions. In single-account mode, P&L on the Account, Positions and
 Audit pages drops the zeros at the end of its fraction: `12.50` now reads
 `12.5`. A disabled trading connection now has a red badge. Assets moved to the
-lower part of the menu, between Market data and Service.
+lower part of the menu, between Market data and Service. In tables, a number and
+its unit no longer end up on different lines.
 
 ## Links and video guides
 

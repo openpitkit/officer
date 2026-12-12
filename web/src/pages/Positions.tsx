@@ -19,6 +19,7 @@ import { errMessage, mutationErrorMessage } from "@/lib/mutationError";
 import { useLinkFilters, type LinkFilters } from "@/lib/linkFilters";
 import { ClearSortButton } from "@/components/ClearSortButton";
 import {
+  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -93,6 +94,7 @@ import { useAdjustmentsPage } from "@/api/useAdjustments";
 import { useBalancesPage } from "@/api/useBalances";
 import { ADJUSTMENT_TYPES, adjustmentTypeLabel } from "@/api/vocabulary";
 import { AdjustmentTypeField } from "@/components/AdjustmentTypeField";
+import { Amount } from "@/components/Amount";
 import { Autocomplete } from "@/components/Autocomplete";
 import { CodeSuggestionFailure } from "@/components/CodeSuggestionFailure";
 import { sortDirection } from "@/lib/sortDirection";
@@ -3658,6 +3660,17 @@ function AdjustDialog({
 // Adjustment history row - inline outcome
 // ---------------------------------------------------------------------------
 
+/** The parts of a history cell, one after another on a wrapping line. */
+function HistoryParts({ parts }: { parts: ReactNode[] }) {
+  if (parts.length === 0) return "-";
+  return parts.map((part, index) => (
+    <Fragment key={index}>
+      {index > 0 && " · "}
+      {part}
+    </Fragment>
+  ));
+}
+
 function HistoryRowOutcome({ adj }: { adj: Adjustment }) {
   const { t } = useTranslation("positions");
   const { accepted, rejected } = adj;
@@ -3671,10 +3684,12 @@ function HistoryRowOutcome({ adj }: { adj: Adjustment }) {
   }
   if (accepted) {
     const haltText = pnlHaltText(t, accepted.realizedPnlHaltReason ?? "");
-    const parts: string[] = accepted.shortProceeds.flatMap((p) => {
+    const parts: ReactNode[] = accepted.shortProceeds.flatMap((p) => {
       const cost = proceedsCostText(t, p, adj.request);
       return [
-        p.currency + " " + outcomeAmountText(undefined, p.delta, p.result),
+        <Amount key={p.currency}>
+          {p.currency} {outcomeAmountText(undefined, p.delta, p.result)}
+        </Amount>,
         ...(cost === null ? [] : [t("panel.proceedsCost") + " " + cost]),
       ];
     });
@@ -3720,7 +3735,7 @@ function HistoryRowOutcome({ adj }: { adj: Adjustment }) {
     }
     return (
       <span className={haltText ? "text-[var(--warn)]" : "nums text-text"}>
-        {parts.length > 0 ? parts.join(" · ") : "-"}
+        <HistoryParts parts={parts} />
       </span>
     );
   }
@@ -3747,7 +3762,7 @@ function HistoryRow({
   const hasPnlHalt = !!adj.accepted?.realizedPnlHaltReason;
 
   const req = adj.request;
-  const reqParts: string[] = [];
+  const reqParts: ReactNode[] = [];
   if (req.balance) {
     reqParts.push(
       req.balance.mode === "delta"
@@ -3777,12 +3792,12 @@ function HistoryRow({
   if (req.shortProceeds) {
     const { currency, amount, costBasis } = req.shortProceeds;
     reqParts.push(
-      [
-        t("balances.columns.shortProceeds"),
-        currency,
-        t(`dialog.mode.${amount.mode}`),
-        amount.value,
-      ].join(" "),
+      <>
+        {t("balances.columns.shortProceeds")}{" "}
+        <Amount>
+          {currency} {t(`dialog.mode.${amount.mode}`)} {amount.value}
+        </Amount>
+      </>,
     );
     if (costBasis !== undefined) {
       reqParts.push(t("panel.proceedsCost") + " " + costBasis);
@@ -3843,7 +3858,7 @@ function HistoryRow({
         {adjustmentTypeLabel(t, adj.request.type)}
       </TableCell>
       <TableCell className="nums text-xs text-muted-lt">
-        {reqParts.length > 0 ? reqParts.join(" · ") : "-"}
+        <HistoryParts parts={reqParts} />
       </TableCell>
       <TableCell className="w-[var(--positions-status-column-width)]">
         {isRejected ? (
