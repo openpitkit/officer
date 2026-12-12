@@ -236,8 +236,8 @@ var (
 	ErrNoDestination = registerSentinel(errors.New("no destination for the account in this mode"))
 	// ErrFeeAccountRequired prevents ambiguous attribution of unlinked fees.
 	ErrFeeAccountRequired = registerSentinel(errors.New("the connection's fee account must be set: the venue's fees cannot be split between Officer accounts"))
-	// ErrNoChange marks a successful engine command that produced no account
-	// modifications for Officer to persist.
+	// ErrNoChange marks a successful command without a record for the
+	// requested change. Registrations and account blocks can still persist.
 	ErrNoChange = registerSentinel(errors.New("no change"))
 	// ErrNotImplemented marks an operation that needs an engine SDK capability
 	// that is not available yet and cannot be represented as a full engine

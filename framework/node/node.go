@@ -460,6 +460,8 @@ type Node interface {
 	// ApplyAdjustment submits one spot-funds adjustment to the engine. If a
 	// required balance is missing, even an accepted request returns
 	// domain.ErrNoChange without recording or auditing the adjustment.
+	// This still retains name registrations, their audits and any account
+	// blocks reported by the engine.
 	// Otherwise the store applies the accepted result in the transaction that
 	// records and audits the adjustment. Unreported proceeds stay unchanged.
 	// A zero absolute removes that currency. A rejection is recorded and

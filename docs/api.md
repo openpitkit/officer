@@ -734,7 +734,9 @@ A tool answers the body its REST operation answers: `{"account": ...}`,
 execution-report body. A delete, which REST answers without a body, answers its
 own input. An adjustment the engine rejects, such as one whose resulting balance
 leaves its bounds, is recorded and answered with its `rejected` outcome, as REST
-answers it; one that changes nothing answers `{}`, where REST answers 204.
+answers it. A command without an adjustment record answers `{}`, where REST
+answers 204. Name registrations, their audit entries and any account blocks
+reported by the engine still take effect.
 
 A used adjustment `id` is refused with 409 `conflict` and changes no balance. A
 repeat of the recorded adjustment gets `adjustment "<id>": already exists`. When

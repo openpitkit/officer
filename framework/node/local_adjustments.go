@@ -256,6 +256,20 @@ func (n *localNode) registerAdjustmentIdentities(
 	return n.registerRequestedAssets(ctx, assets, "adjustment", caller)
 }
 
+// A preparation error is issued only after registration has completed
+// and before the adjustment reaches the engine.
+type adjustmentPreparationError struct{ error }
+
+func (e adjustmentPreparationError) Unwrap() error { return e.error }
+
+// AdjustmentRefusedBeforeApply identifies a preparation failure for which
+// a transaction may retain completed name registrations and their audit.
+// A store failure after the engine ran can carry the same domain error.
+func AdjustmentRefusedBeforeApply(err error) bool {
+	_, ok := err.(adjustmentPreparationError)
+	return ok
+}
+
 // ApplyAdjustment applies one spot-funds adjustment through the engine, which
 // is the authority for the resulting holdings. missing decides whether an
 // adjustment naming an unknown account registers it or is rejected; missingAsset
@@ -356,19 +370,19 @@ func (n *localNode) ApplyAdjustment(
 	}
 	eng, done, err := n.beginLane()
 	if err != nil {
-		return domain.AccountAdjustmentRecord{}, err
+		return domain.AccountAdjustmentRecord{}, adjustmentPreparationError{err}
 	}
 	defer done()
 	// A restored archive may have brought the id since the first check.
 	if err := n.ensureAdjustmentExternalIDUnused(ctx, externalID, account, req); err != nil {
-		return domain.AccountAdjustmentRecord{}, err
+		return domain.AccountAdjustmentRecord{}, adjustmentPreparationError{err}
 	}
 	if err := n.rejectArchivedAccount(ctx, account); err != nil {
-		return domain.AccountAdjustmentRecord{}, err
+		return domain.AccountAdjustmentRecord{}, adjustmentPreparationError{err}
 	}
 	source, err := eng.AccountID(account)
 	if err != nil {
-		return domain.AccountAdjustmentRecord{}, err
+		return domain.AccountAdjustmentRecord{}, adjustmentPreparationError{err}
 	}
 	state := &adjustmentChainState{
 		ctx:           ctx,
@@ -377,6 +391,7 @@ func (n *localNode) ApplyAdjustment(
 		reqs:          []domain.AdjustmentRequest{req},
 		balanceExists: true,
 	}
+	prepared := false
 	begin := func(context.Context) (*adjustmentChainState, error) {
 		if ctxErr := state.ctx.Err(); ctxErr != nil {
 			state.err = fmt.Errorf("engine: adjustment cancelled: %w", ctxErr)
@@ -432,6 +447,7 @@ func (n *localNode) ApplyAdjustment(
 			}
 		}
 		state.adjustments = adjustments
+		prepared = true
 		return state, nil
 	}
 	builder := asyncengine.Chain(source, begin)
@@ -557,6 +573,9 @@ func (n *localNode) ApplyAdjustment(
 	if runErr := accountChainRunError(
 		"apply adjustment", state.err, chainErr,
 	); runErr != nil {
+		if !prepared && state.err != nil {
+			return domain.AccountAdjustmentRecord{}, adjustmentPreparationError{runErr}
+		}
 		return domain.AccountAdjustmentRecord{}, runErr
 	}
 	return state.stored, nil

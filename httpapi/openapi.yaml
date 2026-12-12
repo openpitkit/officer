@@ -1737,8 +1737,9 @@ paths:
         duplicate is rejected with 409, code `conflict`, and changes no balance;
         when the recorded adjustment differs from the one sent, the message names
         each differing field with both values. When omitted the server generates
-        one and returns it on the record. If the engine returns no account modifications,
-        Officer records nothing and returns 204.
+        one and returns it on the record. A command without an adjustment
+        record returns 204. Registered names, their audit entries and any
+        account blocks reported by the engine remain in effect.
       tags: [adjustments]
       parameters:
         - $ref: "#/components/parameters/MissingAccount"
@@ -1761,7 +1762,7 @@ paths:
                   adjustment:
                     $ref: "#/components/schemas/Adjustment"
         "204":
-          description: The engine returned no account modifications.
+          description: The command completed without an adjustment record.
         "400":
           $ref: "#/components/responses/MalformedRequestError"
         "422":
