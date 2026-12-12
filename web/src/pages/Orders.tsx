@@ -794,7 +794,7 @@ function SubmitOrderDialog({
     sendLiveOrder,
   } = useOfficerApi();
   const can = useCan();
-  const { apiDocs } = useReferencePageFeatures();
+  const { apiDocs, submitModePreference } = useReferencePageFeatures();
   const submitTabs = allowedSubmitTabs(can);
   const venueModes = allowedVenueModes(can);
   const canCheck = can("orders.check.post");
@@ -1086,7 +1086,9 @@ function SubmitOrderDialog({
   // Reseed from initialValues whenever the dialog opens (clone path).
   useEffect(() => {
     if (open) {
-      const storedTab = readStoredPreference(SUBMIT_TAB_PREFERENCE);
+      const storedTab = submitModePreference
+        ? readStoredPreference(SUBMIT_TAB_PREFERENCE)
+        : null;
       const clonedVenue = initialValues?.venueConnection !== undefined;
       const preferredTab = clonedVenue
         ? "venue"
@@ -1108,7 +1110,9 @@ function SubmitOrderDialog({
       setAmountValue(initialValues?.amountValue ?? "");
       setPrice(initialValues?.price ?? "");
       setTab(restoredTab);
-      const storedMode = readStoredPreference(VENUE_MODE_PREFERENCE);
+      const storedMode = submitModePreference
+        ? readStoredPreference(VENUE_MODE_PREFERENCE)
+        : null;
       const preferredMode = clonedVenue
         ? (initialValues.venueMode ?? "")
         : storedMode === "paper" || storedMode === "live"
@@ -1170,7 +1174,9 @@ function SubmitOrderDialog({
 
   function changeVenueMode(mode: TradingMode) {
     setVenueMode(mode);
-    writeStoredPreference(VENUE_MODE_PREFERENCE, mode);
+    if (submitModePreference) {
+      writeStoredPreference(VENUE_MODE_PREFERENCE, mode);
+    }
   }
 
   function changeTab(next: string) {
@@ -1178,7 +1184,9 @@ function SubmitOrderDialog({
       throw new Error(`Unknown submit tab: ${next}`);
     }
     setTab(next);
-    writeStoredPreference(SUBMIT_TAB_PREFERENCE, next);
+    if (submitModePreference) {
+      writeStoredPreference(SUBMIT_TAB_PREFERENCE, next);
+    }
   }
 
   function refreshAfterSubmitDecodeFailure(err: unknown, signal: AbortSignal) {
@@ -5182,6 +5190,7 @@ function OrdersPage() {
   const globalAccountFilter = useGlobalAccountFilter();
   const { showsAccounts } = accountScope();
   const can = useCan();
+  const { mcpGuide } = useReferencePageFeatures();
   const tabAllowed = {
     orders: can("orders.list.get"),
     trades: can("trades.list.get"),
@@ -7318,7 +7327,8 @@ function OrdersPage() {
               {ordersResult.load.state === "ready" &&
                 (ordersResult.load.data.items.length === 0 ? (
                   <>
-                    {ordersResult.load.error === null &&
+                    {mcpGuide &&
+                      ordersResult.load.error === null &&
                       activeFilterChips.length === 0 && (
                         <VideoGuideNotice videos={["mcp"]} />
                       )}

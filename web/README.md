@@ -264,22 +264,25 @@ least one listed right. Both checks apply if both fields are supplied.
 Supply a complete set of host switches through `ReferencePageContext.Provider`
 above the built-in reference pages and any composition that renders `Page`
 (which reads `maintenanceNotices`). The switches are `forceDelete`, `trading`,
-`csv`, `settings`, `maintenanceNotices`, `resetPnl`, `forceExecutionReport` and
-`apiDocs`. Each accepts `permission`, `anyPermission` and `accountScope`, or
-`false` to omit the feature. The standalone panel explicitly supplies
-`openReferencePageFeatures`, an empty rule for every switch. Every read and
-action on these pages checks the route it calls through `can`, so a switch never
-replaces a route right: `trading`, `csv`, `settings`, `resetPnl` and
-`forceExecutionReport` apply together with the route rights of the elements they
-show. Without `trading`, an order under review that has a trading destination
-can only be cancelled; the switch does not stop venue orders from the add-order
-dialog, a cloned one included, so a host denies `orders.send-paper.post` and
-`orders.send-live.post` for that. Without `forceExecutionReport`, a finished
-order takes no execution report from its details. `apiDocs` shows the link to
-the REST documentation in the add-order dialog. `AssetCodeField` needs
-`AuthProvider` but no `ReferencePageContext`. The links to other pages named
-above with the page selection follow the registered routes and their
-permissions.
+`csv`, `settings`, `maintenanceNotices`, `resetPnl`, `forceExecutionReport`,
+`apiDocs`, `submitModePreference` and `mcpGuide`. Each accepts `permission`,
+`anyPermission` and `accountScope`, or `false` to omit the feature. The
+standalone panel explicitly supplies `openReferencePageFeatures`, an empty rule
+for every switch. Every read and action on these pages checks the route it calls
+through `can`, so a switch never replaces a route right: `trading`, `csv`,
+`settings`, `resetPnl` and `forceExecutionReport` apply together with the route
+rights of the elements they show. Without `trading`, an order under review that
+has a trading destination can only be cancelled; the switch does not stop venue
+orders from the add-order dialog, a cloned one included, so a host denies
+`orders.send-paper.post` and `orders.send-live.post` for that. Without
+`forceExecutionReport`, a finished order takes no execution report from its
+details. `apiDocs` shows the link to the REST documentation in the add-order
+dialog. `submitModePreference` keeps the last submit and venue modes of that
+dialog in the browser, so a host where several people share one browser omits
+it. `mcpGuide` shows the video guide about connecting an agent over MCP while
+there are no orders. `AssetCodeField` needs `AuthProvider` but no
+`ReferencePageContext`. The links to other pages named above with the page
+selection follow the registered routes and their permissions.
 
 Mount `GlobalAccountFilterProvider` inside `AuthProvider` above the built-in
 panel routes that use the global account filter. Its optional `persist` prop

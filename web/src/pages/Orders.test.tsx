@@ -9412,6 +9412,168 @@ describe("Orders features a host omits", () => {
     },
   );
 
+  // The storage spies must not outlive a test that fails.
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const SUBMIT_TAB_KEY = "pit-officer-orders-submit-tab";
+  const VENUE_MODE_KEY = "pit-officer-orders-venue-mode";
+
+  function storeSubmitChoice(tab: string, mode: string) {
+    setStoredPreference(SUBMIT_TAB_KEY, tab);
+    setStoredPreference(VENUE_MODE_KEY, mode);
+  }
+
+  /** The stored submit and venue modes, from localStorage and the cookie. */
+  function storedSubmitChoices() {
+    const cookies = new Map(
+      document.cookie
+        .split("; ")
+        .map((pair) => pair.split("=") as [string, string]),
+    );
+    return [SUBMIT_TAB_KEY, VENUE_MODE_KEY].map((key) => [
+      window.localStorage.getItem(key),
+      cookies.get(key),
+    ]);
+  }
+
+  function selectedSubmitTabs(dialog: HTMLElement) {
+    return within(dialog)
+      .queryAllByRole("tab", { selected: true })
+      .map((tab) => tab.textContent);
+  }
+
+  function pressedVenueModes(dialog: HTMLElement) {
+    return ["Paper", "Live"].filter(
+      (name) =>
+        within(dialog)
+          .getByRole("button", { name })
+          .getAttribute("aria-pressed") === "true",
+    );
+  }
+
+  it("restores and saves the submit and venue modes with submitModePreference", async () => {
+    const user = userEvent.setup();
+    storeSubmitChoice("hold", "live");
+    renderOrders("/orders", undefined, undefined, standalone);
+    const localRead = vi.spyOn(Storage.prototype, "getItem");
+    const cookieRead = vi.spyOn(Document.prototype, "cookie", "get");
+
+    let dialog = await openDialog(user, false);
+    expect(selectedSubmitTabs(dialog)).toEqual(["Submit and wait"]);
+    expect(localRead).toHaveBeenCalledWith(SUBMIT_TAB_KEY);
+    expect(localRead).toHaveBeenCalledWith(VENUE_MODE_KEY);
+    await user.click(
+      within(dialog).getByRole("tab", { name: "Send to venue" }),
+    );
+    expect(pressedVenueModes(dialog)).toEqual(["Live"]);
+    await user.click(within(dialog).getByRole("button", { name: "Paper" }));
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(storedSubmitChoices()).toEqual([
+      ["venue", "venue"],
+      ["paper", "paper"],
+    ]);
+
+    // Without localStorage values the cookie alone restores the choice.
+    window.localStorage.removeItem(SUBMIT_TAB_KEY);
+    window.localStorage.removeItem(VENUE_MODE_KEY);
+    cookieRead.mockClear();
+    dialog = await openDialog(user, false);
+    expect(selectedSubmitTabs(dialog)).toEqual(["Send to venue"]);
+    expect(pressedVenueModes(dialog)).toEqual(["Paper"]);
+    expect(cookieRead).toHaveBeenCalled();
+  });
+
+  it("asks for the submit and venue modes on every opening without submitModePreference", async () => {
+    const user = userEvent.setup();
+    storeSubmitChoice("hold", "live");
+    renderOrders(
+      "/orders",
+      undefined,
+      undefined,
+      omitting("submitModePreference"),
+    );
+    const localRead = vi.spyOn(Storage.prototype, "getItem");
+    const cookieRead = vi.spyOn(Document.prototype, "cookie", "get");
+
+    for (let opening = 0; opening < 2; opening += 1) {
+      const dialog = await openDialog(user, false);
+      expect(selectedSubmitTabs(dialog)).toEqual([]);
+      expect(within(dialog).getByText("Select a submit mode.")).toBeVisible();
+      await user.click(
+        within(dialog).getByRole("tab", { name: "Send to venue" }),
+      );
+      expect(pressedVenueModes(dialog)).toEqual([]);
+      await user.click(within(dialog).getByRole("button", { name: "Paper" }));
+      expect(pressedVenueModes(dialog)).toEqual(["Paper"]);
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    }
+
+    expect(localRead).not.toHaveBeenCalled();
+    expect(cookieRead).not.toHaveBeenCalled();
+    expect(storedSubmitChoices()).toEqual([
+      ["hold", "hold"],
+      ["live", "live"],
+    ]);
+  });
+
+  it("clones a venue order with its own venue mode without submitModePreference", async () => {
+    const user = userEvent.setup();
+    const order = {
+      ...sampleOrder,
+      venueConnection: alpacaDestination.connection,
+    };
+    useOrdersMock.mockReturnValue(readyPage([order]));
+    fetchTradingDestinationsMock.mockResolvedValue([alpacaDestination]);
+    storeSubmitChoice("hold", "live");
+    renderOrders(
+      "/orders",
+      undefined,
+      undefined,
+      omitting("submitModePreference"),
+    );
+    await user.click(
+      screen.getByRole("button", { name: `Clone order ${order.id}` }),
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Add order" });
+
+    expect(selectedSubmitTabs(dialog)).toEqual(["Send to venue"]);
+    expect(pressedVenueModes(dialog)).toEqual(["Paper"]);
+    expect(
+      await within(dialog).findByRole("combobox", { name: "Target" }),
+    ).toHaveTextContent("Primary Alpaca");
+  });
+
+  it.each([
+    ["shows", standalone, 1],
+    ["does not show", omitting("mcpGuide"), 0],
+  ] as const)(
+    "%s the MCP guide above the empty order list",
+    (_, options, guides) => {
+      renderOrders("/orders", undefined, undefined, options);
+      const panel = screen.getByRole("tabpanel", { name: /^orders$/i });
+
+      expect(
+        within(panel).queryAllByRole("link", {
+          name: "Video: connecting an agent over MCP",
+        }),
+      ).toHaveLength(guides);
+      expect(
+        within(panel).queryAllByText("Learn how this section works"),
+      ).toHaveLength(guides);
+      expect(
+        within(panel).getByText(i18n.t("orders:empty.orders.title")),
+      ).toBeVisible();
+      expect(
+        within(panel).getByText(i18n.t("orders:empty.orders.hint")),
+      ).toBeVisible();
+      expect(
+        within(panel).getByRole("button", { name: "Add order" }),
+      ).toBeVisible();
+    },
+  );
+
   const destination = {
     connection: linkedVenueOrder.connection,
     venueAccount: linkedVenueOrder.venueAccount,

@@ -93,6 +93,8 @@ describe("reference page rules", () => {
       resetPnl: true,
       forceExecutionReport: true,
       apiDocs: true,
+      submitModePreference: true,
+      mcpGuide: true,
       hasPage: expect.any(Function) as unknown,
     });
   });

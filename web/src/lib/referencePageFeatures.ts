@@ -38,7 +38,10 @@ export type ReferencePageFeature =
   | "maintenanceNotices"
   | "resetPnl"
   | "forceExecutionReport"
-  | "apiDocs";
+  | "apiDocs"
+  // The browser keeps the add-order dialog's last submit and venue modes.
+  | "submitModePreference"
+  | "mcpGuide";
 
 /** Permissions and optional desk-wide visibility required by a control. */
 export type ReferencePageFeatureRule = EntryPermissions & {
@@ -61,6 +64,8 @@ export const openReferencePageFeatures: ReferencePageFeatures = {
   resetPnl: {},
   forceExecutionReport: {},
   apiDocs: {},
+  submitModePreference: {},
+  mcpGuide: {},
 };
 
 /** Host declarations for the built-in reference pages. */
