@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
@@ -1436,6 +1437,18 @@ func TestApplyExecutionReport_CommissionOnlyFillRequiresPair(t *testing.T) {
 				t.Fatalf("commission-only fill with leaves reached service: %+v", svc.execReportIn)
 			}
 		})
+	}
+}
+
+func TestOpenAPIHistoryAuthor(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"Order", "OrderEvent", "Trade", "Adjustment"} {
+		required, properties := openAPISchemaMembers(t, string(openapiSpec), name)
+		for _, field := range []string{"principal", "principalTitle"} {
+			if !slices.Contains(properties, field) || slices.Contains(required, field) {
+				t.Errorf("%s must declare %s as optional", name, field)
+			}
+		}
 	}
 }
 

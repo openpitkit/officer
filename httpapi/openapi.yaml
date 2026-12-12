@@ -9375,6 +9375,11 @@ components:
         principal:
           type: string
           description: Principal that performed the adjustment; omitted when absent.
+        principalTitle:
+          type: string
+          description: >
+            Current display name of the principal, when the host supplies it.
+            A later read can return a different name for the same principal.
         source:
           type: string
           description: >
@@ -9422,6 +9427,11 @@ components:
         principal:
           type: string
           description: Principal that placed the order; omitted when absent.
+        principalTitle:
+          type: string
+          description: >
+            Current display name of the principal, when the host supplies it.
+            A later read can return a different name for the same principal.
         baseAsset:
           type: string
         quoteAsset:
@@ -9566,6 +9576,11 @@ components:
         principal:
           type: string
           description: Principal that caused the event; omitted when absent.
+        principalTitle:
+          type: string
+          description: >
+            Current display name of the principal, when the host supplies it.
+            A later read can return a different name for the same principal.
         rejectCode:
           type: string
           description: Present on rejected events and account-blocking fill events.
@@ -9675,6 +9690,11 @@ components:
         principal:
           type: string
           description: Principal that caused the trade; omitted when absent.
+        principalTitle:
+          type: string
+          description: >
+            Current display name of the principal, when the host supplies it.
+            A later read can return a different name for the same principal.
         baseAsset:
           type: string
         quoteAsset:
