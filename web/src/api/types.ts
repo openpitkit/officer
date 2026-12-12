@@ -634,7 +634,7 @@ export interface Order {
   account: string;
   at: string;
   principal?: string;
-  /** Current display name of the principal in this history view. */
+  /** Current display name on reads. Order mutations omit this field. */
   principalTitle?: string;
   /**
    * Trading connection the order is linked to, on GET /orders list rows only.
@@ -670,7 +670,7 @@ export interface OrderEvent {
   type: string;
   source: Source;
   principal?: string;
-  /** Current display name of the principal in this history view. */
+  /** Current display name on reads. Order mutations omit this field. */
   principalTitle?: string;
   rejectCode?: string;
   rejectScope?: string;

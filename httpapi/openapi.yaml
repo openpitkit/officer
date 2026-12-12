@@ -9434,7 +9434,8 @@ components:
         principalTitle:
           type: string
           description: >
-            Current display name of the principal, when the host supplies it.
+            Current display name on order lists and detail reads when the
+            host supplies it. Order mutations omit this field.
             A later read can return a different name for the same principal.
         baseAsset:
           type: string
@@ -9583,7 +9584,8 @@ components:
         principalTitle:
           type: string
           description: >
-            Current display name of the principal, when the host supplies it.
+            Current display name on history reads when the host supplies it.
+            Order mutations omit this field.
             A later read can return a different name for the same principal.
         rejectCode:
           type: string
@@ -12341,7 +12343,8 @@ components:
       type: object
       description: >
         The response reconstructed from the recorded event. Unsigned alert
-        outcomes are omitted. An execution report preserves the recorded blocks
+        outcomes and principal display names are omitted.
+        An execution report preserves the recorded blocks
         and returns an empty outcomes array because per-asset balance changes
         are outside the attestation.
         Exactly one facet is populated, matching the request type; the envelope

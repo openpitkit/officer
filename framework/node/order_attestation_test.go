@@ -97,9 +97,17 @@ func TestNodeOrderCommandAttestations(t *testing.T) {
 					v, _, err = n.SubmitImmediate(ctx, NewMutationKey(), order, domain.MissingAccountCreate, testCaller, nil)
 					received = v.AttestedEvent
 				case "confirm":
-					var v OrderOutcome
-					v, err = n.ConfirmOrder(ctx, NewMutationKey(), order.ExternalID, testCaller)
-					received = v.AttestedEvent
+					for range 2 {
+						var v OrderOutcome
+						v, err = n.ConfirmOrder(ctx, NewMutationKey(), order.ExternalID, testCaller)
+						if err != nil {
+							break
+						}
+						received = v.AttestedEvent
+						if v.PrincipalTitle != "" || received == nil || received.PrincipalTitle != "" {
+							t.Errorf("confirmation contains display names or lacks its event: %+v, %+v", v.Order, received)
+						}
+					}
 				case "cancel":
 					var v OrderOutcome
 					v, _, err = n.CancelOrder(ctx, NewMutationKey(), order.ExternalID, "20", "cancel", testCaller)
@@ -123,6 +131,9 @@ func TestNodeOrderCommandAttestations(t *testing.T) {
 						t.Fatal("report skipped order authorization")
 					}
 					received = v.AttestedEvent
+				}
+				if received != nil && received.PrincipalTitle != "" {
+					t.Errorf("receipt contains a current display name: %q", received.PrincipalTitle)
 				}
 				after, readErr := n.realm.GetOrder(ctx, order.ExternalID)
 				if fail {

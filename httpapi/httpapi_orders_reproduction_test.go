@@ -1207,6 +1207,7 @@ func TestOrderReproduction_ConfirmOrderShape(t *testing.T) {
 	detail.Order.Source = domain.SourceAPI
 	detail.Order.Account = "acc-renamed"
 	detail.Order.Principal = "operator"
+	detail.Order.PrincipalTitle = "Current name"
 	detail.Order.Status = domain.OrderStatusFilled
 	detail.Order.Leaves = "0"
 	detail.Order.CommissionSubtotals = []domain.Commission{{Amount: "1", Currency: "USD"}}
@@ -1236,6 +1237,9 @@ func TestOrderReproduction_ConfirmOrderShape(t *testing.T) {
 	order, ok := confirm["order"].(map[string]any)
 	if !ok {
 		t.Fatalf("want confirm.order object, got %T", confirm["order"])
+	}
+	if _, present := order["principalTitle"]; present {
+		t.Error("reproduced confirmation includes the current display name")
 	}
 	for field, want := range map[string]string{
 		"at":             detail.Order.At.Format(time.RFC3339Nano),

@@ -58,13 +58,22 @@ type ExecutionReportOutcome struct {
 }
 
 // OrderOutcome is the persisted order and the decision event stamped in the
-// same transaction. An unsigned operation has no attested event.
+// same transaction. An unsigned operation has no attested event. Neither
+// record carries a display name, which can change after the command.
 type OrderOutcome struct {
 	domain.Order
 	AttestedEvent *domain.OrderEvent
 	Verdict       domain.Verdict
 	Rejects       []domain.OrderReject
 	Reviews       []domain.ReviewMark
+}
+
+func newOrderOutcome(order domain.Order, recorded *domain.OrderEvent) OrderOutcome {
+	order.PrincipalTitle = ""
+	if recorded != nil {
+		recorded.PrincipalTitle = ""
+	}
+	return OrderOutcome{Order: order, AttestedEvent: recorded}
 }
 
 // captureEvent selects the event representing the command's result. Immediate

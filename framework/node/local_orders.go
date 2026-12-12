@@ -307,8 +307,9 @@ func (n *localNode) SubmitOrder(
 	if err != nil {
 		return OrderOutcome{}, err
 	}
-	return OrderOutcome{Order: order, AttestedEvent: recorded, Verdict: decision.Verdict,
-		Rejects: decision.Rejects, Reviews: decision.Reviews}, nil
+	outcome := newOrderOutcome(order, recorded)
+	outcome.Verdict, outcome.Rejects, outcome.Reviews = decision.Verdict, decision.Rejects, decision.Reviews
+	return outcome, nil
 }
 
 func (n *localNode) submitOrder(
@@ -910,8 +911,9 @@ func (n *localNode) SubmitImmediate(
 	if err != nil {
 		return OrderOutcome{}, engine.ImmediateResult{}, err
 	}
-	return OrderOutcome{Order: order, AttestedEvent: recorded, Verdict: decision.Verdict,
-		Rejects: decision.Rejects, Reviews: decision.Reviews}, decision, nil
+	outcome := newOrderOutcome(order, recorded)
+	outcome.Verdict, outcome.Rejects, outcome.Reviews = decision.Verdict, decision.Rejects, decision.Reviews
+	return outcome, decision, nil
 }
 
 func (n *localNode) submitImmediate(
@@ -1390,7 +1392,7 @@ func (n *localNode) ConfirmOrder(
 	if err != nil {
 		return OrderOutcome{}, err
 	}
-	return OrderOutcome{Order: stored, AttestedEvent: recorded}, err
+	return newOrderOutcome(stored, recorded), err
 }
 
 func (n *localNode) confirmOrder(
@@ -1566,7 +1568,7 @@ func (n *localNode) CancelOrder(
 	if err != nil {
 		return OrderOutcome{}, engine.ExecutionReportResult{}, err
 	}
-	return OrderOutcome{Order: stored, AttestedEvent: recorded}, result, err
+	return newOrderOutcome(stored, recorded), result, err
 }
 
 func (n *localNode) cancelOrder(

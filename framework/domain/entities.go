@@ -1280,8 +1280,8 @@ type Order struct {
 	// Principal is the code of the principal who submitted the order; empty when
 	// the reference was cleared or none was recorded.
 	Principal string
-	// PrincipalTitle is the current display name supplied by the history
-	// reader. It is not part of the stored record or its attestation.
+	// PrincipalTitle is the current display name on reads only. Stored
+	// records, attestations and mutation results omit it.
 	PrincipalTitle string `json:",omitempty"`
 	// BaseAsset is the code of the asset being bought or sold.
 	BaseAsset string
@@ -1433,8 +1433,8 @@ type OrderEvent struct {
 	// Principal is the code of the principal who triggered the event; empty when
 	// the reference was cleared or none was recorded.
 	Principal string
-	// PrincipalTitle is the current display name supplied by the history
-	// reader. It is not part of the stored record or its attestation.
+	// PrincipalTitle is the current display name on reads only. Stored
+	// records, attestations and mutation results omit it.
 	PrincipalTitle string `json:",omitempty"`
 	// Source is the channel that triggered the event.
 	Source Source

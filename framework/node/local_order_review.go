@@ -224,7 +224,7 @@ func (n *localNode) ConfirmOrderReview(
 	if err != nil {
 		return OrderOutcome{}, engine.OrderResult{}, err
 	}
-	return OrderOutcome{Order: order, AttestedEvent: recorded}, decision, nil
+	return newOrderOutcome(order, recorded), decision, nil
 }
 
 func (n *localNode) confirmOrderReview(
@@ -346,7 +346,7 @@ func (n *localNode) ConfirmImmediateReview(
 	if err != nil {
 		return OrderOutcome{}, engine.ImmediateResult{}, err
 	}
-	return OrderOutcome{Order: order, AttestedEvent: recorded}, decision, nil
+	return newOrderOutcome(order, recorded), decision, nil
 }
 
 func (n *localNode) confirmImmediateReview(
@@ -526,7 +526,7 @@ func (n *localNode) ForceOrderReview(
 	if err != nil {
 		return OrderOutcome{}, engine.OrderResult{}, err
 	}
-	return OrderOutcome{Order: order, AttestedEvent: recorded}, decision, nil
+	return newOrderOutcome(order, recorded), decision, nil
 }
 
 func (n *localNode) forceOrderReview(
@@ -610,7 +610,7 @@ func (n *localNode) ForceImmediateReview(
 	if err != nil {
 		return OrderOutcome{}, engine.ImmediateResult{}, err
 	}
-	return OrderOutcome{Order: order, AttestedEvent: recorded}, decision, nil
+	return newOrderOutcome(order, recorded), decision, nil
 }
 
 func (n *localNode) forceImmediateReview(
@@ -674,7 +674,7 @@ func (n *localNode) CancelOrderReview(
 	if err != nil {
 		return OrderOutcome{}, err
 	}
-	return OrderOutcome{Order: order, AttestedEvent: recorded}, nil
+	return newOrderOutcome(order, recorded), nil
 }
 
 func (n *localNode) cancelOrderReview(

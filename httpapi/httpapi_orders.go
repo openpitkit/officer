@@ -467,6 +467,7 @@ func orderMutationResponseFromPayload(
 	detail domain.OrderDetail, att *domain.EventAttestation, p domain.ApprovalPayload,
 ) *orderMutationResponseDTO {
 	order := detail.Order
+	order.PrincipalTitle = ""
 	// The account code is the attested one: a later rename changes the persisted
 	// order's code, not the answer the request received.
 	order.Account = domain.AccountID(p.AccountID)
