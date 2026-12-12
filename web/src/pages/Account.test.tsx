@@ -26,10 +26,11 @@ import { fetchCredentialStorage } from "@/api/credentialStorage";
 import { resetRealizedAccountPnl } from "@/api/accountPnlReset";
 import type { Account as AccountRecord } from "@/api/types";
 import { SidebarProvider } from "@/components/SidebarContext";
-import { ApiError } from "@/framework";
+import { ApiError, resetRoutes } from "@/framework";
 import i18n from "@/i18n";
 import { setAccountScope } from "@/lib/accountScope";
 import { Account } from "@/pages/Account";
+import { registerOfficerDefaults } from "@/register";
 import {
   accountRow,
   renderWithApi,
@@ -62,6 +63,20 @@ const fetchCredentialStorageMock = vi.mocked(fetchCredentialStorage);
 
 const NOT_OWN_BLOCK =
   "The block does not come from the account itself. It can be lifted in the several-accounts mode.";
+
+/** The account's links by the id of the page each one opens. */
+const PAGE_LINKS = [
+  ["positions", "Positions - spot limits for this account"],
+  ["orders", "Trading - orders & trades"],
+  ["policies", "Policies - risk barriers"],
+  ["audit", "Audit - log for this account"],
+] as const;
+
+function shownPageLinks() {
+  return PAGE_LINKS.filter(
+    ([, name]) => screen.queryByRole("button", { name }) !== null,
+  ).map(([page]) => page);
+}
 
 /** The default account as a GET /accounts row, once normalized. */
 function mainAccount(overrides: Partial<AccountRecord> = {}): AccountRecord {
@@ -129,6 +144,8 @@ function renderAccount(auth: RenderWithApiOptions["auth"] = {}) {
 
 beforeEach(async () => {
   vi.clearAllMocks();
+  resetRoutes();
+  registerOfficerDefaults(["orders", "positions", "policies", "audit"]);
   fetchTradingMock.mockResolvedValue({ providers: [], connections: [] });
   fetchCredentialStorageMock.mockResolvedValue({
     credentialsSealed: true,
@@ -235,6 +252,44 @@ describe("Account page", () => {
     renderAccount();
     expect(await screen.findByText("+12.9876")).toBeVisible();
   });
+
+  it.each(PAGE_LINKS)(
+    "shows only the link to %s when the host registers no other page",
+    async (page) => {
+      resetRoutes();
+      registerOfficerDefaults([page]);
+      answering(mainAccount());
+      renderAccount({ can: (id) => id !== "accounts.delete" });
+
+      expect(await screen.findByText("USD · account")).toBeVisible();
+      expect(shownPageLinks()).toEqual([page]);
+    },
+  );
+
+  it("keeps the position count and the delete action without the linked pages", async () => {
+    resetRoutes();
+    answering(mainAccount({ positionCount: 7 }));
+    renderAccount();
+
+    const positions = (await screen.findByText("Pos")).parentElement!;
+    expect(within(positions).getByText("7")).toBeVisible();
+    expect(shownPageLinks()).toEqual([]);
+    const actions = screen.getByText("Actions").parentElement!;
+    expect(
+      within(actions).getByRole("button", { name: /^Delete main/ }),
+    ).toBeVisible();
+  });
+
+  it("drops the actions row when it has no action to show", async () => {
+    resetRoutes();
+    registerOfficerDefaults(["positions"]);
+    answering(mainAccount());
+    renderAccount({ can: (id) => id !== "accounts.delete" });
+
+    expect(await screen.findByText("Pos")).toBeVisible();
+    expect(screen.queryByText("Actions")).not.toBeInTheDocument();
+  });
+
   it("shows authoritative P&L and confirms a supported single-account reset before refreshing", async () => {
     setAccountScope({
       accounts: false,

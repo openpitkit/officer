@@ -60,6 +60,7 @@ import { StatRow } from "@/components/StatRow";
 import { Button } from "@/components/ui/button";
 import { useCan } from "@/framework";
 import { accountScope } from "@/lib/accountScope";
+import { useReferencePageFeatures } from "@/lib/referencePageFeatures";
 import { absoluteAppUrl } from "@/lib/shareLink";
 import {
   AccountManagementSettings,
@@ -92,6 +93,11 @@ function AccountSettings({
   const { t: tc } = useTranslation("common");
   const [dialog, setDialog] = useState<AccountDialog | null>(null);
   const can = useCan();
+  const features = useReferencePageFeatures();
+  const hasOrders = features.hasPage("orders");
+  const hasPolicies = features.hasPage("policies");
+  const hasAudit = features.hasPage("audit");
+  const canDelete = can("accounts.delete");
   const active = account.status === "active";
   const canTrading = can("trading.list.get");
   const trading = useTrading(canTrading);
@@ -212,11 +218,13 @@ function AccountSettings({
               value={
                 <span className="flex items-center justify-start gap-2">
                   <span className="nums">{account.positionCount ?? 0}</span>
-                  <PositionsButton
-                    title={t("accounts.links.positions")}
-                    href={absoluteAppUrl(accountPath("positions"))}
-                    onClick={() => go("positions")}
-                  />
+                  {features.hasPage("positions") && (
+                    <PositionsButton
+                      title={t("accounts.links.positions")}
+                      href={absoluteAppUrl(accountPath("positions"))}
+                      onClick={() => go("positions")}
+                    />
+                  )}
                 </span>
               }
             />
@@ -296,42 +304,50 @@ function AccountSettings({
                 </span>
               }
             />
-            <StatRow
-              label={t("accounts.columns.actions")}
-              mono={false}
-              value={
-                <RowActions>
-                  <TradingButton
-                    title={t("accounts.links.trading")}
-                    href={absoluteAppUrl(accountPath("trading"))}
-                    onClick={() => go("trading")}
-                  />
-                  <PoliciesButton
-                    title={t("accounts.links.policies")}
-                    href={absoluteAppUrl(accountPath("policies"))}
-                    onClick={() => go("policies")}
-                  />
-                  <HistoryButton
-                    title={t("accounts.links.audit")}
-                    href={absoluteAppUrl(accountPath("audit"))}
-                    onClick={() => go("audit")}
-                  />
-                  {can("accounts.delete") && (
-                    <DeleteButton
-                      disabled={managementUnavailable}
-                      title={
-                        managementHint
-                          ? `${tc("rowActions.deleteTitle", { entity: account.code })}: ${managementHint}`
-                          : tc("rowActions.deleteTitle", {
-                              entity: account.code,
-                            })
-                      }
-                      onClick={() => setDialog("delete")}
-                    />
-                  )}
-                </RowActions>
-              }
-            />
+            {(hasOrders || hasPolicies || hasAudit || canDelete) && (
+              <StatRow
+                label={t("accounts.columns.actions")}
+                mono={false}
+                value={
+                  <RowActions>
+                    {hasOrders && (
+                      <TradingButton
+                        title={t("accounts.links.trading")}
+                        href={absoluteAppUrl(accountPath("trading"))}
+                        onClick={() => go("trading")}
+                      />
+                    )}
+                    {hasPolicies && (
+                      <PoliciesButton
+                        title={t("accounts.links.policies")}
+                        href={absoluteAppUrl(accountPath("policies"))}
+                        onClick={() => go("policies")}
+                      />
+                    )}
+                    {hasAudit && (
+                      <HistoryButton
+                        title={t("accounts.links.audit")}
+                        href={absoluteAppUrl(accountPath("audit"))}
+                        onClick={() => go("audit")}
+                      />
+                    )}
+                    {canDelete && (
+                      <DeleteButton
+                        disabled={managementUnavailable}
+                        title={
+                          managementHint
+                            ? `${tc("rowActions.deleteTitle", { entity: account.code })}: ${managementHint}`
+                            : tc("rowActions.deleteTitle", {
+                                entity: account.code,
+                              })
+                        }
+                        onClick={() => setDialog("delete")}
+                      />
+                    )}
+                  </RowActions>
+                }
+              />
+            )}
           </div>
           {account.blocked && (
             <div className="flex flex-col gap-y-1 py-2">
