@@ -187,7 +187,7 @@ describe("McpAccess protective command confirmation", () => {
           {
             ...unblock,
             name: "arm_killswitch",
-            title: "Arm kill switch",
+            title: "Block an account",
             agentDescription: "Block an existing account immediately.",
           },
         ],
@@ -203,7 +203,7 @@ describe("McpAccess protective command confirmation", () => {
     expect(
       within(row).getByText(/Агент не может разблокировать счёт\.$/),
     ).toBeInTheDocument();
-    expect(screen.queryByText("Arm kill switch")).not.toBeInTheDocument();
+    expect(screen.queryByText("Block an account")).not.toBeInTheDocument();
     expect(
       screen.queryByText("Block an existing account immediately."),
     ).not.toBeInTheDocument();

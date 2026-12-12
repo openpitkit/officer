@@ -6081,7 +6081,9 @@ describe("Add trading connection dialog", () => {
         }),
       ).toBeInTheDocument();
       expect(
-        dialog.getByText(/^Officer tracks only the orders sent through it\./),
+        dialog.getByText(
+          /^Officer tracks only the orders sent through it and what is recorded in it\./,
+        ),
       ).toBeVisible();
       expect(dialog.getAllByRole("listitem")).toHaveLength(3);
       for (const text of steps) {
@@ -7231,7 +7233,9 @@ describe("Trading provider credential fields", () => {
         dialog.getByText("Orders stay inside Officer in both modes."),
       ).toBeVisible();
       expect(
-        dialog.queryByText(/^Officer tracks only the orders sent through it\./),
+        dialog.queryByText(
+          /^Officer tracks only the orders sent through it and what is recorded in it\./,
+        ),
       ).not.toBeInTheDocument();
       expect(dialog.getByRole("listitem")).toHaveTextContent(
         /^Orders are executed locally and sent nowhere\./,

@@ -319,7 +319,7 @@ func RegisterTools(reg *frameworkmcp.ToolRegistry, src frameworkmcp.Source) {
 	), deleteAccountHandler)
 	registerTool(reg, descriptor(
 		armKillswitchToolName,
-		"Arm kill switch",
+		"Block an account",
 		armKillswitchToolDescription,
 		"Block an existing account immediately. MCP cannot unblock it.",
 		true,

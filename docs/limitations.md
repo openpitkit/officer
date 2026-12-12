@@ -5,8 +5,10 @@ not know or check what is listed here.
 
 ## The venue account
 
-- Officer tracks only the orders sent through it. Orders and positions the venue
-  account has from elsewhere are not imported and count in no limit.
+- Officer tracks the orders sent through it, the venue fees a connection
+  reports, and what you record in it yourself: drop-copy orders with their
+  fills, and adjustments. Orders and positions the venue account has from
+  elsewhere are not imported, and they count in no limit until you record them.
 - Officer does not cancel orders at a venue. Cancel them there. For an order you
   sent yourself, record the cancellation in Officer only after the venue has
   confirmed it: recording it releases the reserve at once, and while the order

@@ -35,7 +35,7 @@
       },
       "track_only": {
         "title": "Contabilidad sin bloqueos",
-        "description": "Las órdenes se aceptan desde cero y se contabilizan; solo se suprimen los rechazos por fondos insuficientes y los de ventas en corto con fondos disponibles negativos. Los saldos y las posiciones pueden ser negativos. Los ingresos por ventas en corto se mantienen separados de los fondos disponibles. La contabilidad y todas las políticas que usted defina - límites de P&L, frecuencia, tamaño de orden y posición - siguen funcionando y siguen deteniendo la negociación. La contabilidad parte de cero - solo cuentan las órdenes que pasan por Officer; no se importan las posiciones de la plataforma."
+        "description": "Las órdenes se aceptan desde cero y se contabilizan; solo se suprimen los rechazos por fondos insuficientes y los de ventas en corto con fondos disponibles negativos. Los saldos y las posiciones pueden ser negativos. Los ingresos por ventas en corto se mantienen separados de los fondos disponibles. La contabilidad y todas las políticas que usted defina - límites de P&L, frecuencia, tamaño de orden y posición - siguen funcionando y siguen deteniendo la negociación. La contabilidad parte de cero - solo cuentan las órdenes que pasan por Officer y lo que se registra en él; no se importan las posiciones de la plataforma."
       }
     },
     "loadError": "No se pudo cargar el modo de límites de Spot Funds",

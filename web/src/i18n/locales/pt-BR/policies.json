@@ -35,7 +35,7 @@
       },
       "track_only": {
         "title": "Contabilidade sem bloqueios",
-        "description": "As ordens são aceitas a partir de zero e contabilizadas; apenas as rejeições por fundos insuficientes e as de vendas a descoberto com recursos disponíveis negativos deixam de valer. Os saldos e as posições podem ficar negativos. A receita de vendas a descoberto fica separada dos recursos disponíveis. A contabilidade e todas as políticas que você definir - pisos e tetos de P&L, frequência, tamanho de ordem e posição - continuam funcionando e continuam interrompendo a negociação. A contabilidade começa em zero - apenas as ordens que passam pelo Officer contam; as posições da plataforma não são importadas."
+        "description": "As ordens são aceitas a partir de zero e contabilizadas; apenas as rejeições por fundos insuficientes e as de vendas a descoberto com recursos disponíveis negativos deixam de valer. Os saldos e as posições podem ficar negativos. A receita de vendas a descoberto fica separada dos recursos disponíveis. A contabilidade e todas as políticas que você definir - pisos e tetos de P&L, frequência, tamanho de ordem e posição - continuam funcionando e continuam interrompendo a negociação. A contabilidade começa em zero - apenas as ordens que passam pelo Officer e o que é registrado nele contam; as posições da plataforma não são importadas."
       }
     },
     "loadError": "Não foi possível carregar o modo de limites de Spot Funds",

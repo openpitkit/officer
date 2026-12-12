@@ -5195,11 +5195,12 @@ paths:
         because its pre-trade decision was not enforced. Its later
         execution reports are also unsigned and unattested. The SDK rejects
         market orders for drop-copy because they cannot be reconciled without a
-        limit price. Requests without a price therefore return the SDK
-        validation error instead of creating an order. `missingAccount` is
-        required when the request names an account and accepts only `create`:
-        a drop-copy reports an execution that already happened, so it cannot
-        refuse an unknown account.
+        limit price. A request without a price therefore still returns 201, but
+        the order is created as `rejected` and reserves nothing; its
+        `pre_trade_rejected` event carries the reject code
+        `missing_required_field`. `missingAccount` is required when the request
+        names an account and accepts only `create`: a drop-copy reports an
+        execution that already happened, so it cannot refuse an unknown account.
       tags: [orders]
       parameters:
         - $ref: "#/components/parameters/MissingAccountCreate"
@@ -12099,8 +12100,8 @@ components:
         - $ref: "#/components/schemas/OrderSubmissionRequest"
         - type: object
           description: >
-            `price` remains optional at the REST boundary, but the SDK rejects a
-            missing price for drop-copy orders as a validation error.
+            `price` remains optional at the REST boundary, but a drop-copy order
+            without one is created as `rejected`.
           properties:
             id:
               $ref: "#/components/schemas/Id"

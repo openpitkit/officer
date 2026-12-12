@@ -169,7 +169,7 @@
     "title": "Adicionar conexão {{provider}}",
     "chooseVenue": "Escolher plataforma",
     "prepareAccount": "Prepare sua conta {{provider}}",
-    "scope": "O Officer acompanha somente as ordens enviadas por ele. Ele não vê outras ordens nem posições da conta na plataforma e não cancela ordens: cancele-as na plataforma. Os requisitos de margem e a disponibilidade de ações para empréstimo em uma venda a descoberto não são verificados.",
+    "scope": "O Officer acompanha somente as ordens enviadas por ele e o que é registrado nele. Ele não vê outras ordens nem posições da conta na plataforma e não cancela ordens: cancele-as na plataforma. Os requisitos de margem e a disponibilidade de ações para empréstimo em uma venda a descoberto não são verificados.",
     "mode": "Modo",
     "apiKeyGuide": "Como criar chaves de API",
     "alpaca": {

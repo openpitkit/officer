@@ -525,12 +525,12 @@
       },
       "operations": {
         "title": "Libro del operador",
-        "copy": "Muestra posiciones, fondos retenidos, infracciones, cambios de políticas, aprobaciones, registros y estado del servicio."
+        "copy": "Muestra posiciones, fondos retenidos, alertas, cambios de políticas, aprobaciones, registros y estado del servicio."
       }
     },
     "preTrade": {
-      "copy": "Para un control pre-negociación de permitir o denegar, cree cuentas, asígneles posiciones o saldos de efectivo y, a continuación, defina las barreras de las políticas. Si no se necesita control del poder de compra, las cuentas y los saldos pueden quedar vacíos.",
-      "copyUnnamed": "Para un control pre-negociación de permitir o denegar, asigne posiciones o saldos de efectivo a la cuenta y, a continuación, defina las barreras de las políticas. Si no se necesita control del poder de compra, la cuenta puede quedar vacía."
+      "copy": "Para un control pre-negociación de permitir o denegar, cree cuentas, asígneles posiciones o saldos de efectivo y, a continuación, defina las barreras de las políticas. Con el modo de límite de fondos «Contabilidad sin bloqueos», los saldos pueden quedar vacíos. En los demás modos, una orden que no supera la comprobación de fondos se rechaza o espera la revisión de un operador.",
+      "copyUnnamed": "Para un control pre-negociación de permitir o denegar, asigne posiciones o saldos de efectivo a la cuenta y, a continuación, defina las barreras de las políticas. Con el modo de límite de fondos «Contabilidad sin bloqueos», la cuenta puede quedar vacía. En los demás modos, una orden que no supera la comprobación de fondos se rechaza o espera la revisión de un operador."
     },
     "marketData": {
       "copy": "Las órdenes de mercado, los precios fijados, la exposición entre monedas y el P&L realizado requieren una fuente de datos de mercado. Puede conectar un proveedor en tiempo real más adelante o instalar ahora un conjunto predefinido estático BYO."

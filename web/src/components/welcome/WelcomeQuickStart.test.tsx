@@ -54,9 +54,9 @@ const updateAssetClassMock = vi.fn();
 const fetchPoliciesPageMock = vi.fn();
 
 const PRE_TRADE_ACCOUNTS =
-  "For allow-or-deny pre-trade control, create accounts, assign positions or cash balances, then define policy barriers. If buying-power control is not needed, accounts and balances can stay empty.";
+  "For allow-or-deny pre-trade control, create accounts, assign positions or cash balances, then define policy barriers. When the funds limit mode is Accounting without blocking, balances can stay empty. In the other modes, an order that fails the funds check is refused or waits for review.";
 const PRE_TRADE_ACCOUNT =
-  "For allow-or-deny pre-trade control, assign positions or cash balances to the account, then define policy barriers. If buying-power control is not needed, the account can stay empty.";
+  "For allow-or-deny pre-trade control, assign positions or cash balances to the account, then define policy barriers. When the funds limit mode is Accounting without blocking, the account can stay empty. In the other modes, an order that fails the funds check is refused or waits for review.";
 
 function byoInstance(
   overrides: Partial<MarketDataInstance> = {},

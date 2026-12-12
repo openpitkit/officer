@@ -192,7 +192,7 @@ func TestCatalogParity(t *testing.T) {
 		},
 		{
 			Name:             "arm_killswitch",
-			Title:            "Arm kill switch",
+			Title:            "Block an account",
 			AgentDescription: "Block an existing account immediately. MCP cannot unblock it.",
 			Mutating:         true,
 			Protective:       true,

@@ -35,7 +35,7 @@
       },
       "track_only": {
         "title": "Accounting without blocking",
-        "description": "Orders pass from zero and are accounted; only the refusals for insufficient funds and for a short sale while free money is negative are lifted. Balances and positions may go negative. Short proceeds are kept apart from free money. Accounting and every policy you set - P&L bounds, rate, order size and position - keep working and still stop trading. Accounting starts from zero - only orders through Officer count; venue positions are not imported."
+        "description": "Orders pass from zero and are accounted; only the refusals for insufficient funds and for a short sale while free money is negative are lifted. Balances and positions may go negative. Short proceeds are kept apart from free money. Accounting and every policy you set - P&L bounds, rate, order size and position - keep working and still stop trading. Accounting starts from zero - only orders through Officer and what is recorded in it count; venue positions are not imported."
       }
     },
     "loadError": "Could not load Spot Funds limit mode",
