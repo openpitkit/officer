@@ -38,7 +38,7 @@ The operator prepares the following before an agent sends orders:
 
 1. Create a dedicated account, or a dedicated account group and its member
    accounts. Set the account currency and fund the account with paper balances.
-   The scenarios below use `BTC/USD`. Create the account with
+   The scenarios below use `AAPL/USD`. Create the account with
    `POST /accounts?missingAsset=create`:
 
    ```json
@@ -68,14 +68,14 @@ The operator prepares the following before an agent sends orders:
    Check the destination mode before sending an order.
 2. Create a disabled connection with provider `execution`, mode `paper` and
    empty credentials. Save its returned `connection.id`.
-3. Add an execution rule for base `BTC`, quote `USD`, or use masks such as
+3. Add an execution rule for base `AAPL`, quote `USD`, or use masks such as
    `*/USD`. Execution needs no external symbol mapping.
 4. Grant the account, or its group, access to that connection.
 5. Configure a market-data source with fresh bid and ask for the pair. In the
    panel, select **Add source** > **Mock**, label it `Synthetic quotes` and
    enable it. Mock supplies synthetic market data for demos and local testing;
    it does not connect to an external venue. Add an enabled instrument with
-   external symbol `BTC/USD`, base asset `BTC`, quote asset `USD` and an empty
+   external symbol `AAPL/USD`, base asset `AAPL`, quote asset `USD` and an empty
    manual price, then select **Restart feeds**.
 
    Over REST, create the source with `POST /market-data/instances`:
@@ -89,8 +89,8 @@ The operator prepares the following before an agent sends orders:
 
    ```json
    {
-     "externalSymbol": "BTC/USD",
-     "baseAsset": "BTC",
+     "externalSymbol": "AAPL/USD",
+     "baseAsset": "AAPL",
      "quoteAsset": "USD",
      "manualPrice": "",
      "enabled": true
@@ -103,7 +103,7 @@ The operator prepares the following before an agent sends orders:
    synthetic and move; read the served quote before comparing a fill. Another
    source that supplies fresh bid and ask works through the same quote path.
 
-   Keep exactly one enabled direct market-data instrument row for `BTC/USD`,
+   Keep exactly one enabled direct market-data instrument row for `AAPL/USD`,
    disable extra rows or instances, then restart feeds. Direct records take
    precedence over inverse records; an inverse is considered only when no direct
    record exists. Several direct records refuse with `execution_quote_ambiguous`,
@@ -184,12 +184,12 @@ against Officer asset codes. Matching is case-sensitive and covers the whole
 code. Only `*` is a wildcard meaning any sequence; every other character is
 literal.
 
-Examples: `*` matches all codes, `BTC` matches only `BTC`, and `USD*` matches
+Examples: `*` matches all codes, `AAPL` matches only `AAPL`, and `USD*` matches
 `USD`, `USDT` and `USDC`.
 
-For example, an `execute` rule with base `BTC`, quote `USD`, variant `normal`,
-and another `execute` rule with base `B*`, quote `USD`, variant `best`, both
-match `BTC/USD`. The first rule wins and uses `normal`. Reversing the rules
+For example, an `execute` rule with base `AAPL`, quote `USD`, variant `normal`,
+and another `execute` rule with base `A*`, quote `USD`, variant `best`, both
+match `AAPL/USD`. The first rule wins and uses `normal`. Reversing the rules
 selects `best`. Rules are checked from top to bottom; use **Higher priority**
 and **Lower priority** in the panel, then **Save**, to change their order.
 No match refuses the order as an unknown symbol with
@@ -253,8 +253,8 @@ destination's `volumeOrders` flag before choosing the amount kind.
 - Use `amountKind: "volume"` for an amount in the quote asset. Execution
   divides it by the absolute execution price and rounds the quantity down at
   the last decimal place it can hold, so the cost never exceeds the amount.
-  For example, 1,000 USD at a limit of 32,000 USD per BTC buys 0.03125 BTC, and
-  at 63,412.57 it buys 0.0157697440744003909634950925 BTC. There is no lot-size
+  For example, 1,000 USD at a limit of 200 USD per share buys 5 AAPL, and at
+  187.43 it buys 5.3353251880702128794750040014 AAPL. There is no lot-size
   rounding. Whatever the fills do not spend is released with the last fill.
 
 A zero price, an overflow or a quantity that rounds down to zero fails with
@@ -330,7 +330,7 @@ Before any policy save, the result is:
     "connection": "CONNECTION_ID",
     "policy": {
       "rules": [{
-        "mask": {"baseAsset": "BTC", "quoteAsset": "USD"},
+        "mask": {"baseAsset": "AAPL", "quoteAsset": "USD"},
         "mode": "execute",
         "priceVariant": "worst"
       }]
@@ -352,7 +352,7 @@ Send a market quantity order:
   "arguments": {
     "id": "ORDER_ID",
     "account": "ACCOUNT_CODE",
-    "baseAsset": "BTC",
+    "baseAsset": "AAPL",
     "quoteAsset": "USD",
     "side": "buy",
     "amountKind": "quantity",
@@ -383,7 +383,7 @@ acknowledgement, not proof that the fill has been applied. Read the order.
     "connection": "CONNECTION_ID",
     "policy": {
       "rules": [{
-        "mask": {"baseAsset": "BTC", "quoteAsset": "USD"},
+        "mask": {"baseAsset": "AAPL", "quoteAsset": "USD"},
         "mode": "execute",
         "priceVariant": "best"
       }]
@@ -405,7 +405,7 @@ the price table. Quotes must still be fresh when execution selects them.
     "connection": "CONNECTION_ID",
     "policy": {
       "rules": [{
-        "mask": {"baseAsset": "BTC", "quoteAsset": "USD"},
+        "mask": {"baseAsset": "AAPL", "quoteAsset": "USD"},
         "mode": "reject_even",
         "priceVariant": "normal"
       }]
@@ -428,7 +428,7 @@ Do not save the policy between those sends: a save restarts the sequence.
     "connection": "CONNECTION_ID",
     "policy": {
       "rules": [{
-        "mask": {"baseAsset": "BTC", "quoteAsset": "USD"},
+        "mask": {"baseAsset": "AAPL", "quoteAsset": "USD"},
         "mode": "rest",
         "priceVariant": "normal",
         "wait": {"kind": "finite", "seconds": 10}
@@ -470,7 +470,7 @@ These are selected fields from the send result:
     "status": "refused",
     "refusal": {
       "code": "execution_quote_side_missing",
-      "baseAsset": "BTC",
+      "baseAsset": "AAPL",
       "quoteAsset": "USD",
       "ruleIndexes": [0]
     }
@@ -487,18 +487,18 @@ does not gain a fill.
 
 For a delayed failure, set the ten-second finite `rest` rule, send an order,
 then remove the instrument row before the deadline with
-`DELETE /market-data/instances/INSTANCE_ID/instruments?externalSymbol=BTC%2FUSD`
+`DELETE /market-data/instances/INSTANCE_ID/instruments?externalSymbol=AAPL%2FUSD`
 and call `POST /market-data/restart`. The initial send is acknowledged.
 At the deadline the order is cancelled without a trade. Read
 `GET /trading`, or MCP `get_trading` with empty arguments, and find the
 connection's `diagnostics` entry with these selected machine-readable fields:
 
 ```json
-{"code": "execution_quote_missing", "instrument": "BTC/USD"}
+{"code": "execution_quote_missing", "instrument": "AAPL/USD"}
 ```
 
-The diagnostic identifies `BTC/USD` in `instrument`. Read `GET /orders/ORDER_ID`
-for the ordinary final state; selected fields are:
+The diagnostic identifies `AAPL/USD` in `instrument`. Read
+`GET /orders/ORDER_ID` for the ordinary final state; selected fields are:
 
 ```json
 {"order": {"status": "cancelled"}, "trades": []}
@@ -544,10 +544,10 @@ price while preserving realized P&L.
 The price variant changes the fill price and therefore the engine's cost
 basis and later realized result. With bid `99`, ask `101` and unchanged
 quotes, the tested one-unit worst buy/sell round trip realizes `-2`. After that
-round trip, `GET /balances?account=ACCOUNT_CODE&limit=1000` shows the BTC row
+round trip, `GET /balances?account=ACCOUNT_CODE&limit=1000` shows the AAPL row
 with `"realizedPnl": "-2.00"` and `"available": "0.00"`. In the same account,
 the following one-unit best buy/sell round trip brings cumulative realized P&L
-back to `0`. The BTC row is then no longer listed; only USD remains.
+back to `0`. The AAPL row is then no longer listed; only USD remains.
 `GET /accounts/ACCOUNT_CODE` shows `"pnl": "0.00"`. Read the stored balances
 and trades to inspect the result rather than treating an acknowledgement as
 accounting.

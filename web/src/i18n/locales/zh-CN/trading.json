@@ -15,7 +15,7 @@
     "emptyDescription": "订单没有匹配的规则，将被拒绝。",
     "baseAsset": "基础资产掩码",
     "quoteAsset": "报价资产掩码",
-    "maskHint": "* - 所有代码；BTC - 仅 BTC；USD* - USD、USDT、USDC。",
+    "maskHint": "* - 所有代码；AAPL - 仅 AAPL；USD* - USD、USDT、USDC。",
     "completeField": "规则 {{number}}：请填写“{{field}}”字段。",
     "goToRule": "转到规则 {{number}}",
     "allInstruments": "适用于所有交易品种",
@@ -278,7 +278,7 @@
     "empty": "此交易场所中没有匹配代码",
     "unavailable": "此交易场所无法解析代码",
     "notTradable": "不可交易",
-    "placeholder": "输入 BTC、BTC/USD 或 AAPL"
+    "placeholder": "输入 AAPL、BTC 或 BTC/USD"
   },
   "verify": {
     "unavailable": "校验不可用"

@@ -15,7 +15,7 @@
     "emptyDescription": "Las órdenes no tienen una regla coincidente y se rechazan.",
     "baseAsset": "Máscara del activo base",
     "quoteAsset": "Máscara del activo cotizado",
-    "maskHint": "* - todos los códigos; BTC - solo BTC; USD* - USD, USDT, USDC.",
+    "maskHint": "* - todos los códigos; AAPL - solo AAPL; USD* - USD, USDT, USDC.",
     "completeField": "Regla {{number}}: complete el campo «{{field}}».",
     "goToRule": "Ir a la regla {{number}}",
     "allInstruments": "Para todos los instrumentos",
@@ -278,7 +278,7 @@
     "empty": "No hay símbolos coincidentes en esta plataforma",
     "unavailable": "Esta plataforma no puede resolver símbolos",
     "notTradable": "No negociable",
-    "placeholder": "Escriba BTC, BTC/USD o AAPL"
+    "placeholder": "Escriba AAPL, BTC o BTC/USD"
   },
   "verify": {
     "unavailable": "Verificación no disponible"

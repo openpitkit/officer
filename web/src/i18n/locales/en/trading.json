@@ -15,7 +15,7 @@
     "emptyDescription": "Orders have no matching rule and are refused.",
     "baseAsset": "Base asset mask",
     "quoteAsset": "Quote asset mask",
-    "maskHint": "* - all codes; BTC - only BTC; USD* - USD, USDT, USDC.",
+    "maskHint": "* - all codes; AAPL - only AAPL; USD* - USD, USDT, USDC.",
     "completeField": "Rule {{number}}: complete the field “{{field}}”.",
     "goToRule": "Go to rule {{number}}",
     "allInstruments": "For all instruments",
@@ -278,7 +278,7 @@
     "empty": "No matching symbols at this venue",
     "unavailable": "This venue cannot resolve symbols",
     "notTradable": "Not tradable",
-    "placeholder": "Type BTC, BTC/USD or AAPL"
+    "placeholder": "Type AAPL, BTC or BTC/USD"
   },
   "verify": {
     "unavailable": "Verification unavailable"

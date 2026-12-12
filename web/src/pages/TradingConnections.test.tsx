@@ -1622,7 +1622,7 @@ describe("Trading connections", () => {
     expect(venueWiring.search).toHaveBeenLastCalledWith(
       expect.objectContaining({
         label: "Resolve symbol at this venue",
-        placeholder: "Type BTC, BTC/USD or AAPL",
+        placeholder: "Type AAPL, BTC or BTC/USD",
         noResultsText: "No matching symbols at this venue",
         searched: false,
         results: [],

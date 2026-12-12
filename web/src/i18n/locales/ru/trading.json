@@ -15,7 +15,7 @@
     "emptyDescription": "Для ордеров нет подходящего правила, и они отклоняются.",
     "baseAsset": "Маска базового актива",
     "quoteAsset": "Маска котируемого актива",
-    "maskHint": "* - все коды; BTC - только BTC; USD* - USD, USDT, USDC.",
+    "maskHint": "* - все коды; AAPL - только AAPL; USD* - USD, USDT, USDC.",
     "completeField": "Правило {{number}}: заполните поле «{{field}}».",
     "goToRule": "Перейти к правилу {{number}}",
     "allInstruments": "Для всех инструментов",
@@ -278,7 +278,7 @@
     "empty": "На этой площадке подходящих символов не найдено",
     "unavailable": "Поиск символов недоступен",
     "notTradable": "Недоступен для торговли",
-    "placeholder": "Введите BTC, BTC/USD или AAPL"
+    "placeholder": "Введите AAPL, BTC или BTC/USD"
   },
   "verify": {
     "unavailable": "Проверка недоступна"
