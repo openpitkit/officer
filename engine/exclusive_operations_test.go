@@ -35,7 +35,7 @@ import (
 // submitting orders through the node. Officer's lane gate interleaves the two,
 // so this proves the composition neither deadlocks nor races and ends in the
 // state the last move and retune set; TestSpotFundsRetuneWaitsForLaneWork and
-// TestLocalNode_GroupOperationsWaitForLaneWork prove the exclusive sections.
+// TestLocalNode_ExclusiveOperationsWaitForLaneWork prove the exclusive sections.
 func TestExclusiveOperationsBesideOrderFlow(t *testing.T) {
 	ctx := context.Background()
 	n, caller := newMissingAccountNode(t)

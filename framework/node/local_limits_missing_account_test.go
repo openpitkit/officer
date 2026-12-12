@@ -206,7 +206,7 @@ func TestLocalNode_PutSpotFundsPnlBoundsLimitCreatesNamedAccount(t *testing.T) {
 	ctx := context.Background()
 
 	createCurrencyAssets(t, n.realm, "USD")
-	if err := n.realm.SetGroupCurrency(ctx, "", "USD"); err != nil {
+	if err := n.realm.SetGroupCurrency(ctx, "", store.CurrencyChange{Currency: "USD"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -265,7 +265,7 @@ func TestLocalNode_PutSpotFundsPnlBoundsLimitRejectsMissingAccount(t *testing.T)
 
 			if defaultCurrency != "" {
 				createCurrencyAssets(t, n.realm, defaultCurrency)
-				if err := n.realm.SetGroupCurrency(ctx, "", defaultCurrency); err != nil {
+				if err := n.realm.SetGroupCurrency(ctx, "", store.CurrencyChange{Currency: defaultCurrency}); err != nil {
 					t.Fatal(err)
 				}
 			}

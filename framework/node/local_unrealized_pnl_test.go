@@ -45,7 +45,7 @@ func TestListBalanceRowsUnrealized(t *testing.T) {
 	eng := newFakeEngine()
 	n, realm := newTestNode(t, eng)
 	seedTestAccount(t, realm, "acc-1")
-	if err := realm.SetAccountCurrency(ctx, "acc-1", "USD"); err != nil {
+	if err := realm.SetAccountCurrency(ctx, "acc-1", store.CurrencyChange{Currency: "USD"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, balance := range []domain.Balance{

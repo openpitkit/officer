@@ -29,7 +29,13 @@ import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
-import type { Asset, AssetClass, Limit, MarketDataInstance } from "@/api/types";
+import type {
+  Account,
+  Asset,
+  AssetClass,
+  Limit,
+  MarketDataInstance,
+} from "@/api/types";
 import { sameLimitTarget } from "@/api/limitTarget";
 import { Button } from "@/components/ui/button";
 import { Section } from "@/components/welcome/Section";
@@ -409,27 +415,30 @@ export function WelcomeQuickStart() {
   };
 
   // While accounts are hidden, the demo acts on the operator's only account,
-  // which may be live: it writes only while that account holds no positions,
-  // and it does not create or describe an account of its own.
+  // which may be live: it writes only while that account holds no positions, and
+  // it does not create or describe an account of its own. In either mode it
+  // refuses to reset a realized P&L with its currency edit.
   const ensureDemoAccount = async () => {
     const demoAccount = accountFor(DEMO_ACCOUNT_ID);
     let applied = 0;
     try {
+      // The code filter matches titles too, so the page is not cut to one row.
+      const target = (
+        await fetchAccounts({ code: demoAccount, codeMatch: "exact" })
+      ).find((account) => account.code === demoAccount);
       if (!showsAccounts) {
-        await requireNoPositions(demoAccount);
+        requireNoPositions(demoAccount, target);
       }
-      const demoMissing =
-        showsAccounts &&
-        !(await fetchAccounts()).some(
-          (account) => account.code === DEMO_ACCOUNT_ID,
-        );
+      if (target !== undefined) {
+        requireNoPnlReset(target);
+      }
       await ensureWelcomePresetAssets(
         DEMO_POSITIONS.map(({ asset }) => asset),
         () => {
           applied += 1;
         },
       );
-      if (demoMissing) {
+      if (target === undefined) {
         await createAccount(DEMO_ACCOUNT_ID, "", "USD", "reject");
         applied += 1;
       }
@@ -497,10 +506,7 @@ export function WelcomeQuickStart() {
     }
   };
 
-  const requireNoPositions = async (account: string) => {
-    const row = (
-      await fetchAccounts({ code: account, codeMatch: "exact", limit: 1 })
-    ).find((candidate) => candidate.code === account);
+  const requireNoPositions = (account: string, row: Account | undefined) => {
     if (row === undefined) {
       throw new Error(t("welcome.status.accountMissing", { account }));
     }
@@ -509,6 +515,17 @@ export function WelcomeQuickStart() {
     }
     if (row.positionCount > 0) {
       throw new Error(t("welcome.status.accountHoldsPositions", { account }));
+    }
+  };
+
+  const requireNoPnlReset = (row: Account) => {
+    if (
+      row.effectiveCurrency !== "USD" &&
+      (row.pnlHaltReason !== "" || /[1-9]/.test(row.pnl ?? ""))
+    ) {
+      throw new Error(
+        t("welcome.status.accountHoldsPnl", { account: row.code }),
+      );
     }
   };
 

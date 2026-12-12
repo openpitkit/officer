@@ -2063,7 +2063,7 @@ func TestAccountRoundTripEngineIDAndGroupLink(t *testing.T) {
 			t.Fatalf("CreateAsset(%s): %v", code, err)
 		}
 	}
-	if err := rs.SetGroupCurrency(ctx, "", "USD"); err != nil {
+	if err := rs.SetGroupCurrency(ctx, "", fwstore.CurrencyChange{Currency: "USD"}); err != nil {
 		t.Fatalf("SetGroupCurrency(default): %v", err)
 	}
 	if _, err := rs.CreateGroup(ctx, domain.AccountGroup{

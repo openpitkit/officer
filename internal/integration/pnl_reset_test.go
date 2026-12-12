@@ -589,3 +589,51 @@ func TestResetBatchBeyondDefaultDispatcherCap(t *testing.T) {
 		t.Fatalf("reset = %+v, %v", result, err)
 	}
 }
+
+// The owner's case: a round trip on an account without a currency leaves every
+// balance at zero and the account's P&L stopped. The currency edit starts the
+// calculation over, in the engine as well as in the store.
+func TestLocalNode_FirstCurrencyAfterRoundTripRestartsPnl(t *testing.T) {
+	n, realm := newLocalNode(t)
+	ctx := systemCtx()
+	caller := auth.SystemCaller()
+	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk"}, caller, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, asset := range []string{"BTC", "USD"} {
+		if _, err := n.CreateAsset(ctx, node.NewMutationKey(), domain.Asset{Code: asset}, caller); err != nil {
+			t.Fatal(err)
+		}
+	}
+	trade := func(side domain.OrderSide, quantity, price string) {
+		t.Helper()
+		order, result, err := n.SubmitImmediate(ctx, node.NewMutationKey(), domain.Order{
+			Account: "desk", BaseAsset: "BTC", QuoteAsset: "USD", Side: side,
+			AmountKind: domain.OrderAmountKindQuantity, AmountValue: quantity, Price: price, DropCopy: true,
+		}, domain.MissingAccountReject, caller, nil)
+		if err != nil || result.Verdict != domain.VerdictAccept || order.Status != domain.OrderStatusFilled {
+			t.Fatalf("%s %s at %s = %+v %+v %v", side, quantity, price, order, result, err)
+		}
+	}
+	trade(domain.OrderSideBuy, "2", "10")
+	trade(domain.OrderSideSell, "2", "10")
+	account, _, err := realm.GetAccount(ctx, "desk")
+	if err != nil || account.PnlHaltReason != domain.PnlHaltReasonMissingAccountCurrency {
+		t.Fatalf("round trip left %+v %v, want the missing-currency halt", account, err)
+	}
+
+	if err := n.SetAccountCurrency(ctx, node.NewMutationKey(), "desk", "USD", caller, domain.MissingAssetReject); err != nil {
+		t.Fatalf("SetAccountCurrency: %v", err)
+	}
+	account, _, err = realm.GetAccount(ctx, "desk")
+	if err != nil || account.Currency != "USD" || account.Pnl != "0" || account.PnlHaltReason != "" {
+		t.Fatalf("edited account = %+v %v, want USD and a zero P&L", account, err)
+	}
+
+	trade(domain.OrderSideBuy, "2", "10")
+	trade(domain.OrderSideSell, "2", "13")
+	account, _, err = realm.GetAccount(ctx, "desk")
+	if err != nil || account.Pnl != "6" || account.PnlHaltReason != "" {
+		t.Fatalf("account after new trades = %+v %v, want P&L 6", account, err)
+	}
+}

@@ -2345,10 +2345,13 @@ function GroupCurrencyDialog({
         </DialogHeader>
         <div className="flex flex-col gap-y-4">
           {hasOpenPositions && (
-            <p className="text-xs text-[var(--warning)]">
+            <p className="text-xs text-[var(--warn)]">
               {t("editGroupCurrency.blockedHint")}
             </p>
           )}
+          <p className="text-xs text-[var(--warn)]">
+            {t("editGroupCurrency.pnlResetHint")}
+          </p>
           <div className="flex flex-col gap-y-2">
             <Label htmlFor="group-currency">
               {t("editGroupCurrency.currencyLabel")}

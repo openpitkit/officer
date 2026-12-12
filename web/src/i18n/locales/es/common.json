@@ -603,6 +603,7 @@
       "binanceInstanceMissing": "El servidor no devolvió la instancia de datos de mercado de Binance.",
       "accountMissing": "No se encontró la cuenta {{account}}.",
       "accountHoldsPositions": "La cuenta {{account}} ya tiene posiciones. La demostración solo escribe en una cuenta sin posiciones.",
+      "accountHoldsPnl": "El P&L realizado de la cuenta {{account}} no es cero o su cálculo se ha detenido. La demostración establece la moneda USD, lo que lo restablecería.",
       "barriersExist": "La cuenta {{account}} ya tiene una barrera inicial. La demostración solo escribe en una cuenta sin barreras iniciales.",
       "barriersUnread": "No se pudieron leer todas las barreras de la cuenta {{account}}, por lo que la demostración no escribe nada."
     }

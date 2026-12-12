@@ -325,10 +325,13 @@ export function AccountCurrencyDialog({
             </dl>
           </div>
           {showCurrencyChangeWarning && (
-            <p className="text-xs text-[var(--warning)]">
+            <p className="text-xs text-[var(--warn)]">
               {t("editCurrency.blockedHint")}
             </p>
           )}
+          <p className="text-xs text-[var(--warn)]">
+            {t("editCurrency.pnlResetHint")}
+          </p>
           <div className="flex flex-col gap-y-2">
             <Label htmlFor="account-currency">
               {t("editCurrency.currencyLabel")}

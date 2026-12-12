@@ -3906,8 +3906,11 @@ describe("Accounts business CSV", () => {
       name: /edit group currency/i,
     });
     expect(
+      within(dialog).getByText(/member accounts holding non-zero positions\./i),
+    ).toBeInTheDocument();
+    expect(
       within(dialog).getByText(
-        /member accounts holding non-zero positions or P&L/i,
+        "Changing the group currency resets to 0 the realized P&L of every account whose effective currency changes.",
       ),
     ).toBeInTheDocument();
     const currency = within(dialog).getByLabelText(/^group currency$/i);

@@ -901,7 +901,7 @@ func TestBalanceAccountCurrencyResolvesEveryCascadeTier(t *testing.T) {
 	}
 
 	// Default group tier is the last resort.
-	if err := rs.SetGroupCurrency(ctx, "", "GBP"); err != nil {
+	if err := rs.SetGroupCurrency(ctx, "", fwstore.CurrencyChange{Currency: "GBP"}); err != nil {
 		t.Fatalf("SetGroupCurrency(default): %v", err)
 	}
 	if got := currencyOf(t, "acc-grp"); got != "GBP" {
@@ -909,7 +909,7 @@ func TestBalanceAccountCurrencyResolvesEveryCascadeTier(t *testing.T) {
 	}
 
 	// The account's own group outranks the default group.
-	if err := rs.SetGroupCurrency(ctx, "grp-1", "EUR"); err != nil {
+	if err := rs.SetGroupCurrency(ctx, "grp-1", fwstore.CurrencyChange{Currency: "EUR"}); err != nil {
 		t.Fatalf("SetGroupCurrency(grp-1): %v", err)
 	}
 	if got := currencyOf(t, "acc-grp"); got != "EUR" {
@@ -917,7 +917,7 @@ func TestBalanceAccountCurrencyResolvesEveryCascadeTier(t *testing.T) {
 	}
 
 	// The account tier outranks both.
-	if err := rs.SetAccountCurrency(ctx, "acc-grp", "USD"); err != nil {
+	if err := rs.SetAccountCurrency(ctx, "acc-grp", fwstore.CurrencyChange{Currency: "USD"}); err != nil {
 		t.Fatalf("SetAccountCurrency(acc-grp): %v", err)
 	}
 	if got := currencyOf(t, "acc-grp"); got != "USD" {
@@ -951,7 +951,7 @@ func TestBalanceListRowsComparesOnlyWithinNamedCurrency(t *testing.T) {
 		}
 		if seed.currency != "" {
 			if err := rs.SetAccountCurrency(
-				ctx, seed.account, seed.currency,
+				ctx, seed.account, fwstore.CurrencyChange{Currency: seed.currency},
 			); err != nil {
 				t.Fatalf("SetAccountCurrency(%s): %v", seed.account, err)
 			}
@@ -1176,7 +1176,7 @@ func TestBalanceListRowsComparesAgainstInheritedCurrency(t *testing.T) {
 	); err != nil {
 		t.Fatalf("CreateAccount(acc-grp): %v", err)
 	}
-	if err := rs.SetGroupCurrency(ctx, "grp-1", "USD"); err != nil {
+	if err := rs.SetGroupCurrency(ctx, "grp-1", fwstore.CurrencyChange{Currency: "USD"}); err != nil {
 		t.Fatalf("SetGroupCurrency: %v", err)
 	}
 	if err := rs.UpsertBalance(ctx, domain.Balance{
@@ -1228,10 +1228,10 @@ func TestBalanceListRowsUsesEveryCurrencyCascadeTier(t *testing.T) {
 			t.Fatalf("UpsertBalance(%s): %v", account.Code, err)
 		}
 	}
-	if err := rs.SetGroupCurrency(ctx, "", "GBP"); err != nil {
+	if err := rs.SetGroupCurrency(ctx, "", fwstore.CurrencyChange{Currency: "GBP"}); err != nil {
 		t.Fatalf("SetGroupCurrency(default): %v", err)
 	}
-	if err := rs.SetGroupCurrency(ctx, "grp-1", "EUR"); err != nil {
+	if err := rs.SetGroupCurrency(ctx, "grp-1", fwstore.CurrencyChange{Currency: "EUR"}); err != nil {
 		t.Fatalf("SetGroupCurrency(grp-1): %v", err)
 	}
 

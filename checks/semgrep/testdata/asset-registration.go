@@ -91,6 +91,10 @@ func (n *localNode) fixedPolicy() {
 	n.registerRequestedAssetsExclusive(ctx, create, op, caller, base, quote)
 	// ruleid: explicit-asset-registration
 	n.registerAdjustmentIdentities(ctx, account, asset, missing, "create", caller)
+	// ruleid: explicit-asset-registration
+	n.editCurrency(ctx, currencyEdit{currency: currency, missingAsset: "create", plan: plan})
+	// ok: explicit-asset-registration
+	n.editCurrency(ctx, currencyEdit{currency: currency, missingAsset: policy, plan: plan})
 	// ok: explicit-asset-registration
 	service.ApplyAdjustment(ctx, account, id, req, "create", policy)
 }

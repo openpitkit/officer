@@ -928,40 +928,75 @@ func (r *realmStore) SetGroupNotes(ctx context.Context, code, notes string) erro
 	return notFoundIfNoRows(res, "group", code)
 }
 
-// SetGroupCurrency sets or clears the currency of a group. The empty group code
-// is the reserved default group tier and is materialized as the empty-code row.
+// SetGroupCurrency commits a currency edit of a group. The empty group code is
+// the reserved default group tier and is materialized as the empty-code row.
 func (r *realmStore) SetGroupCurrency(
-	ctx context.Context, code string, currency string,
+	ctx context.Context, code string, change fwstore.CurrencyChange,
 ) error {
+	return r.commitCurrencyChange(ctx, change, func(tx *sql.Tx, assetID any) error {
+		if code == "" {
+			_, err := tx.ExecContext(
+				ctx,
+				`INSERT INTO account_group (code, currency_asset_id)
+				 VALUES ('', ?)
+				 ON CONFLICT(code) DO UPDATE SET currency_asset_id = excluded.currency_asset_id`,
+				assetID,
+			)
+			if err != nil {
+				return fmt.Errorf("store: set default group currency: %w", err)
+			}
+			return nil
+		}
+		res, err := tx.ExecContext(
+			ctx, `UPDATE account_group SET currency_asset_id = ? WHERE code = ?`,
+			assetID, code,
+		)
+		if err != nil {
+			return fmt.Errorf("store: set group currency: %w", err)
+		}
+		return notFoundIfNoRows(res, "group", code)
+	})
+}
+
+// commitCurrencyChange writes the currency with assign, the P&L resets and the
+// audit of one currency edit in one transaction.
+func (r *realmStore) commitCurrencyChange(
+	ctx context.Context, change fwstore.CurrencyChange, assign func(tx *sql.Tx, assetID any) error,
+) (err error) {
 	db, err := r.db()
 	if err != nil {
 		return err
 	}
-	assetID, err := relational.NullableAssetID(ctx, db, currency)
+	dictionaries, err := r.dictionaries()
 	if err != nil {
 		return err
 	}
-	if code == "" {
-		_, err := db.ExecContext(
-			ctx,
-			`INSERT INTO account_group (code, currency_asset_id)
-			 VALUES ('', ?)
-			 ON CONFLICT(code) DO UPDATE SET currency_asset_id = excluded.currency_asset_id`,
-			assetID,
-		)
-		if err != nil {
-			return fmt.Errorf("store: set default group currency: %w", err)
-		}
-		return nil
-	}
-	res, err := db.ExecContext(
-		ctx, `UPDATE account_group SET currency_asset_id = ? WHERE code = ?`,
-		assetID, code,
-	)
+	tx, err := beginTx(ctx, db, nil)
 	if err != nil {
-		return fmt.Errorf("store: set group currency: %w", err)
+		return fmt.Errorf("store: begin currency change: %w", err)
 	}
-	return notFoundIfNoRows(res, "group", code)
+	defer rollbackTransaction(ctx, &err, tx)
+	assetID, err := relational.NullableAssetID(ctx, tx, change.Currency)
+	if err != nil {
+		return err
+	}
+	if err := assign(tx, assetID); err != nil {
+		return err
+	}
+	for _, account := range change.PnlResets {
+		if err := setAccountPnl(ctx, tx, account, "0", ""); err != nil {
+			return err
+		}
+	}
+	for _, entry := range change.Audit {
+		if err := appendAudit(ctx, tx, dictionaries, entry); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("store: commit currency change: %w", err)
+	}
+	return nil
 }
 
 // UpdateGroup replaces the public code and title of the identified group.
@@ -1519,26 +1554,20 @@ func (r *realmStore) SetAccountGroup(
 	return tx.Commit()
 }
 
-// SetAccountCurrency sets or clears the account-level currency asset.
+// SetAccountCurrency commits an edit of the account-level currency.
 func (r *realmStore) SetAccountCurrency(
-	ctx context.Context, code domain.AccountID, currency string,
+	ctx context.Context, code domain.AccountID, change fwstore.CurrencyChange,
 ) error {
-	db, err := r.db()
-	if err != nil {
-		return err
-	}
-	assetID, err := relational.NullableAssetID(ctx, db, currency)
-	if err != nil {
-		return err
-	}
-	res, err := db.ExecContext(
-		ctx, `UPDATE account SET currency_asset_id = ? WHERE code = ?`,
-		assetID, code.String(),
-	)
-	if err != nil {
-		return fmt.Errorf("store: set account currency: %w", err)
-	}
-	return notFoundIfNoRows(res, "account", code.String())
+	return r.commitCurrencyChange(ctx, change, func(tx *sql.Tx, assetID any) error {
+		res, err := tx.ExecContext(
+			ctx, `UPDATE account SET currency_asset_id = ? WHERE code = ?`,
+			assetID, code.String(),
+		)
+		if err != nil {
+			return fmt.Errorf("store: set account currency: %w", err)
+		}
+		return notFoundIfNoRows(res, "account", code.String())
+	})
 }
 
 // SetAccountPnl replaces the account P&L snapshot and its halt reason together.

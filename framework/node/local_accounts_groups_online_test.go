@@ -1053,11 +1053,11 @@ func TestLocalNode_DeleteAccountStillRebuilds(t *testing.T) {
 	}
 }
 
-// TestLocalNode_GroupOperationsWaitForLaneWork proves every group operation on
-// the live engine runs in an exclusive section: while a task submitted straight
+// TestLocalNode_ExclusiveOperationsWaitForLaneWork proves every group operation
+// and account currency edit on the live engine runs in an exclusive section: while a task submitted straight
 // to the dispatcher, past Officer's own lane gate, holds an account lane, the
 // operation does not finish, and it completes once the lane is free.
-func TestLocalNode_GroupOperationsWaitForLaneWork(t *testing.T) {
+func TestLocalNode_ExclusiveOperationsWaitForLaneWork(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name    string
@@ -1091,6 +1091,18 @@ func TestLocalNode_GroupOperationsWaitForLaneWork(t *testing.T) {
 			},
 			run: func(ctx context.Context, n *localNode) error {
 				return n.SetGroupCurrency(ctx, NewMutationKey(), "desk", "EUR", testCaller, domain.MissingAssetCreate)
+			},
+		},
+		{
+			name: "account currency",
+			prepare: func(ctx context.Context, n *localNode) error {
+				_, err := n.CreateAccount(
+					ctx, NewMutationKey(), domain.Account{Code: "edited", Currency: "USD"}, testCaller, domain.MissingAssetCreate,
+				)
+				return err
+			},
+			run: func(ctx context.Context, n *localNode) error {
+				return n.SetAccountCurrency(ctx, NewMutationKey(), "edited", "EUR", testCaller, domain.MissingAssetCreate)
 			},
 		},
 		{

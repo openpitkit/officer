@@ -741,8 +741,40 @@ describe("WelcomeQuickStart", () => {
     );
 
     await waitFor(() => expect(putLimitMock).toHaveBeenCalledTimes(3));
-    expect(fetchAccountsMock).toHaveBeenCalledExactlyOnceWith();
+    expect(fetchAccountsMock).toHaveBeenCalledExactlyOnceWith({
+      code: "demo-main",
+      codeMatch: "exact",
+    });
     expect(fetchPoliciesPageMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses to reset the P&L its own account already has", async () => {
+    const user = userEvent.setup();
+    fetchAccountsMock.mockResolvedValue([
+      accountRow("aaa", { title: "demo-main" }),
+      accountRow("demo-main", { effectiveCurrency: "EUR", pnl: "-12" }),
+    ]);
+    renderQuickStart();
+
+    await user.click(
+      screen.getByRole("button", {
+        name: /Create demo account and positions/i,
+      }),
+    );
+
+    expect(
+      await screen.findByText(
+        /failed: The realized P&L of the account demo-main is non-zero/,
+      ),
+    ).toBeInTheDocument();
+    for (const write of [
+      createAssetMock,
+      createAccountMock,
+      setAccountCurrencyMock,
+      createAdjustmentMock,
+    ]) {
+      expect(write).not.toHaveBeenCalled();
+    }
   });
 });
 
@@ -789,7 +821,6 @@ describe("WelcomeQuickStart while accounts are hidden", () => {
     expect(fetchAccountsMock).toHaveBeenCalledExactlyOnceWith({
       code: "main",
       codeMatch: "exact",
-      limit: 1,
     });
     expect(createAccountMock).not.toHaveBeenCalled();
     expect(setAccountNotesMock).not.toHaveBeenCalled();
@@ -873,6 +904,62 @@ describe("WelcomeQuickStart while accounts are hidden", () => {
     ]) {
       expect(write).not.toHaveBeenCalled();
     }
+  });
+
+  it.each([
+    { pnl: "-12", pnlHaltReason: "" },
+    { pnl: "0", pnlHaltReason: "missing_account_currency" },
+  ])(
+    "refuses a currency edit that would reset the P&L of the account: %o",
+    async (pnl) => {
+      const user = userEvent.setup();
+      fetchAccountsMock.mockResolvedValue([
+        accountRow("main", {
+          positionCount: 0,
+          effectiveCurrency: "EUR",
+          ...pnl,
+        }),
+      ]);
+      renderQuickStart();
+
+      await user.click(
+        screen.getByRole("button", { name: "Add demo positions" }),
+      );
+
+      expect(
+        await screen.findByText(
+          "Add demo positions failed: The realized P&L of the account main is non-zero or its calculation has stopped. The demo sets the currency USD, which would reset it.",
+        ),
+      ).toBeInTheDocument();
+      for (const write of [
+        createAssetClassMock,
+        createAssetMock,
+        setAccountCurrencyMock,
+        createAdjustmentMock,
+      ]) {
+        expect(write).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  it("funds an account whose P&L is already counted in USD", async () => {
+    const user = userEvent.setup();
+    fetchAccountsMock.mockResolvedValue([
+      accountRow("main", {
+        positionCount: 0,
+        effectiveCurrency: "USD",
+        pnl: "-12",
+      }),
+    ]);
+    renderQuickStart();
+
+    await user.click(
+      screen.getByRole("button", { name: "Add demo positions" }),
+    );
+
+    expect(
+      await screen.findByText(/^Add demo positions applied:/),
+    ).toBeInTheDocument();
   });
 
   it("allows the starter reject barriers when the demo target has a review barrier", async () => {

@@ -25,6 +25,7 @@ import (
 	"slices"
 	"strconv"
 
+	"go.openpit.dev/openpit/accounts"
 	"go.openpit.dev/openpit/asyncengine"
 	"go.openpit.dev/openpit/param"
 
@@ -33,252 +34,392 @@ import (
 	"go.openpit.dev/officer/framework/store"
 )
 
-// SetAccountCurrency sets or clears account currency through an SDK account
-// chain whose final engine hook persists the store state and audit. A first
-// assignment may retain an available balance in the assigned currency and
-// the account P&L halt for a missing currency.
+// currencyEdit is one request to change the currency of an account, of a group
+// or of the default group.
+type currencyEdit struct {
+	operation string
+	// kind and target name the edited entity in a persistence failure.
+	kind, target string
+	currency     string
+	caller       domain.Caller
+	missingAsset domain.MissingAssetPolicy
+	// plan reads the target and admits the edit, or returns domain.ErrNoChange.
+	plan    func() (currencyPlan, error)
+	persist func(store.CurrencyChange) error
+}
+
+// currencyPlan is one admitted currency edit.
+type currencyPlan struct {
+	// assign gives the target its new currency in the engine.
+	assign func(accounts.Accounts, param.Asset) error
+	// resets are the accounts whose realized P&L starts over, because the edit
+	// changes the currency it is counted in.
+	resets []domain.Account
+	entry  store.AuditEntry
+}
+
+// SetAccountCurrency sets or clears the account-level currency.
 func (n *localNode) SetAccountCurrency(
 	ctx context.Context, _ MutationKey, account domain.AccountID, currency string, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
 ) error {
-	if err := n.ensureAccountCurrencyAssetRegisteredExclusive(
-		ctx, account, currency, caller, missingAsset,
-	); err != nil {
-		return err
-	}
-	eng, endLane, err := n.beginLane()
-	if err != nil {
-		return err
-	}
-	laneHeld := true
-	defer func() {
-		if laneHeld {
-			endLane()
-		}
-	}()
-	if err := n.rejectArchivedAccount(ctx, account); err != nil {
-		return err
-	}
-	source, err := eng.AccountID(account)
-	if err != nil {
-		return err
-	}
-	resolver := eng
-	type accountCurrencyChainState struct {
-		administrativeChainState
-		previous domain.Account
-	}
-	state := &accountCurrencyChainState{
-		administrativeChainState: administrativeChainState{ctx: ctx},
-	}
-	begin := func(context.Context) (*accountCurrencyChainState, error) {
-		if ctxErr := state.ctx.Err(); ctxErr != nil {
-			state.err = ctxErr
-			return nil, state.err
-		}
-		previous, ok, readErr := n.realm.GetAccount(state.ctx, account)
-		if readErr != nil {
-			state.err = fmt.Errorf("read account for currency: %w", readErr)
-			return nil, state.err
-		}
-		if !ok {
-			state.err = fmt.Errorf(
-				"account %q: %w", account, domain.ErrNotFound,
-			)
-			return nil, state.err
-		}
-		if validateErr := validateAccountAdministrativeSource(
-			previous, source,
-		); validateErr != nil {
-			state.err = fmt.Errorf("read account for currency: %w", validateErr)
-			return nil, state.err
-		}
-		nextEffective, _ := domain.ResolveCurrencyCascade(
-			currency,
-			previous.GroupCurrency,
-			previous.DefaultCurrency,
-		)
-		if guardErr := n.guardAccountCurrencyChange(
-			state.ctx, previous, nextEffective,
-		); guardErr != nil {
-			if !errors.Is(guardErr, domain.ErrConflict) {
-				state.err = guardErr
-				return nil, state.err
-			}
-			state.err = n.auditCurrencyChangeRefusal(state.ctx, caller, store.AuditEntry{
-				Action:  domain.AuditActionSetAccountCurrency,
-				Account: account, AccountTitle: previous.Title,
-				AccountIdentity: previous.EngineAccountID,
-			}, domain.AuditDetailSetAccountCurrencyRefused, currencyDetailParams(
-				domain.AuditDetailParams{"account": account.String()},
-				previous.Currency, currency,
-			), domain.NewCurrencyChangeBlockedError(
-				domain.ScopeAccount, account.String(), guardErr,
-			))
-			return nil, state.err
-		}
-		if previous.Currency == currency {
-			state.err = domain.ErrNoChange
-			return nil, state.err
-		}
-		state.previous = previous
-		state.failureOperation = "apply account currency"
-		return state, nil
-	}
-	persist := func(state *accountCurrencyChainState) error {
-		state.engineApplied = true
-		mutationCtx := context.WithoutCancel(state.ctx)
-		state.failureOperation = "set account currency"
-		if err := n.realm.SetAccountCurrency(
-			mutationCtx, account, currency,
-		); err != nil {
-			state.err = fmt.Errorf("set account currency: %w", err)
-			return state.err
-		}
-		state.persistenceCompleted = true
-		state.failureOperation = "audit account currency"
-		if err := n.audit(mutationCtx, caller, store.AuditEntry{
-			Action:          domain.AuditActionSetAccountCurrency,
-			Account:         account,
-			AccountTitle:    state.previous.Title,
-			AccountIdentity: state.previous.EngineAccountID,
-			Detail: domain.NewAuditDetail(
-				domain.AuditDetailSetAccountCurrency,
-				currencyDetailParams(
-					domain.AuditDetailParams{"account": account.String()},
-					state.previous.Currency, currency,
-				),
-			),
-		}); err != nil {
-			state.err = fmt.Errorf("audit account currency: %w", err)
-			return state.err
-		}
-		return nil
-	}
-	builder := asyncengine.Chain(source, begin)
-	if currency == "" {
-		builder.ClearAccountCurrency(
-			asyncengine.ClearCurrencyHooks[*accountCurrencyChainState]{
-				OnCleared: func(
-					_ context.Context, state *accountCurrencyChainState,
-				) error {
-					return persist(state)
-				},
-			},
-		)
-	} else {
-		builder.SetAccountCurrency(
-			asyncengine.CurrencyHooks[*accountCurrencyChainState]{
-				Currency: func(
-					_ context.Context, state *accountCurrencyChainState,
-				) (param.Asset, error) {
-					return n.administrativeCurrencyAsset(
-						state.ctx, resolver, currency,
-					)
-				},
-				OnSet: func(
-					_ context.Context, state *accountCurrencyChainState,
-				) error {
-					return persist(state)
-				},
-			},
-		)
-	}
-	runner := builder.Finally(func(
-		_ context.Context,
-		state *accountCurrencyChainState,
-		outcome asyncengine.ChainOutcome,
-	) error {
-		state.err = n.administrativeChainTerminalError(
-			"account currency",
-			"account",
-			account.String(),
-			&state.administrativeChainState,
-			outcome,
-		)
-		return nil
+	return n.editCurrency(ctx, currencyEdit{
+		operation: "set account currency", kind: "account", target: account.String(),
+		currency: currency, caller: caller, missingAsset: missingAsset,
+		plan: func() (currencyPlan, error) {
+			return n.planAccountCurrency(ctx, account, currency, caller)
+		},
+		persist: func(change store.CurrencyChange) error {
+			return n.realm.SetAccountCurrency(context.WithoutCancel(ctx), account, change)
+		},
 	})
-	_, chainErr := runner.Run(
-		ctx, eng.AsyncEngine(),
-	).Await(context.Background())
-	runErr := accountChainRunError(
-		"set account currency", state.err, chainErr,
-	)
-	if errors.Is(runErr, domain.ErrNoChange) {
-		return nil
-	}
-	if !state.engineApplied {
-		return runErr
-	}
-	if administrativeChainNeedsReconciliation(runErr) {
-		// Reserve restart ownership before releasing the admitted account lane.
-		// beginEngineRestartFromLane consumes endLane on both outcomes.
-		if restartErr := n.beginEngineRestartFromLane(endLane); restartErr != nil {
-			laneHeld = false
-			return internalPostCommitNodeMutationError(
-				errors.Join(runErr, restartErr),
-			)
-		}
-		laneHeld = false
-		defer n.endEngineRestart()
-	}
-	return n.reconcileAdministrativeChainFailure(
-		ctx, "account currency", runErr,
-	)
 }
 
-// ensureAccountCurrencyAssetRegisteredExclusive publishes a missing currency
-// asset before the account lane opens. Its guard call is a best-effort filter,
-// not a duplicate of the lane's: publication cannot happen inside the lane, so
-// without it a change the lane rejects would still leave an asset, a resolver
-// alias and an audit row behind. The lane repeats the check under
-// serialization and stays the authority.
-func (n *localNode) ensureAccountCurrencyAssetRegisteredExclusive(
-	ctx context.Context,
-	account domain.AccountID,
-	currency string,
-	caller domain.Caller,
-	missingAsset domain.MissingAssetPolicy,
+// SetGroupCurrency sets or clears a persisted account-group currency.
+func (n *localNode) SetGroupCurrency(
+	ctx context.Context, _ MutationKey, code string, currency string, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
 ) error {
-	if err := missingAsset.ValidateFor(currency); err != nil {
+	return n.editCurrency(ctx, currencyEdit{
+		operation: "set group currency", kind: "group", target: code,
+		currency: currency, caller: caller, missingAsset: missingAsset,
+		plan: func() (currencyPlan, error) {
+			return n.planGroupCurrency(ctx, code, currency, caller, false)
+		},
+		persist: func(change store.CurrencyChange) error {
+			return n.realm.SetGroupCurrency(context.WithoutCancel(ctx), code, change)
+		},
+	})
+}
+
+// SetDefaultGroupCurrency sets or clears the reserved default group currency.
+func (n *localNode) SetDefaultGroupCurrency(
+	ctx context.Context, _ MutationKey, currency string, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
+) error {
+	return n.editCurrency(ctx, currencyEdit{
+		operation: "set default group currency", kind: "group", target: "default",
+		currency: currency, caller: caller, missingAsset: missingAsset,
+		plan: func() (currencyPlan, error) {
+			return n.planGroupCurrency(ctx, "", currency, caller, true)
+		},
+		persist: func(change store.CurrencyChange) error {
+			return n.realm.SetGroupCurrency(context.WithoutCancel(ctx), "", change)
+		},
+	})
+}
+
+// editCurrency applies one currency edit in one exclusive engine section: the
+// engine takes the P&L resets and the currency, and the store commits both with
+// their audit in one transaction before any lane task runs.
+func (n *localNode) editCurrency(ctx context.Context, edit currencyEdit) error {
+	if err := edit.missingAsset.ValidateFor(edit.currency); err != nil {
 		return err
 	}
-	if currency == "" {
-		return nil
+	if err := n.beginLiveIdentityPublication(); err != nil {
+		return err
 	}
-	previous, ok, err := n.realm.GetAccount(ctx, account)
+	defer n.endLiveIdentityPublication()
+
+	// A refused edit must leave no asset behind, so the edit is planned before
+	// its asset is registered. The section plans it again from settled state.
+	if _, err := edit.plan(); errors.Is(err, domain.ErrNoChange) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	missing, err := n.requestedAssets(ctx, edit.missingAsset, edit.currency)
 	if err != nil {
-		return fmt.Errorf("read account for currency: %w", err)
-	}
-	if !ok {
-		return fmt.Errorf("account %q: %w", account, domain.ErrNotFound)
-	}
-	if err := previous.RequireActive(); err != nil {
 		return err
 	}
-	if previous.Currency == currency {
-		return nil
+	if err := n.registerRequestedAssets(ctx, missing, edit.operation, edit.caller); err != nil {
+		return err
 	}
-	nextEffective, _ := domain.ResolveCurrencyCascade(
-		currency,
-		previous.GroupCurrency,
-		previous.DefaultCurrency,
+	eng := n.currentEngine()
+	engineEntered := false
+	// persisting reports that the engine took the whole edit. The fatal hook of a
+	// failed commit runs once the section has ended; storing a block calls its own.
+	persisting := false
+	runErr := engine.RunExclusive(
+		ctx, eng.AsyncEngine(),
+		func(driver asyncengine.Driver) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			plan, err := edit.plan()
+			if err != nil {
+				return err
+			}
+			var asset param.Asset
+			if edit.currency != "" {
+				asset, err = n.administrativeCurrencyAsset(ctx, eng, edit.currency)
+				if err != nil {
+					return err
+				}
+			}
+			change := store.CurrencyChange{Currency: edit.currency}
+			for _, account := range plan.resets {
+				change.PnlResets = append(change.PnlResets, account.Code)
+				change.Audit = append(change.Audit, accountPnlResetEntry(account, edit.caller))
+			}
+			change.Audit = append(change.Audit, plan.entry)
+
+			engineEntered = true
+			blocks, err := resetAccountsPnlExclusive(eng, driver, plan.resets)
+			if err != nil {
+				return fmt.Errorf("%s: %w", edit.operation, err)
+			}
+			if err := plan.assign(driver.Accounts(), asset); err != nil {
+				return fmt.Errorf("%s: %w", edit.operation, err)
+			}
+			persisting = true
+			// A block is stored before the reset, so a failure between the two
+			// cannot leave an account the engine rejects tradable in the store.
+			if err := n.mirrorPolicyConfigurationBlocks(
+				ctx, domain.PolicySpotFundsPnlBoundsKillSwitch, blocks,
+			); err != nil {
+				return err
+			}
+			if err := edit.persist(change); err != nil {
+				return fmt.Errorf("%s: %w", edit.operation, err)
+			}
+			return nil
+		},
 	)
-	if err := n.guardAccountCurrencyChange(ctx, previous, nextEffective); err != nil {
-		if !errors.Is(err, domain.ErrConflict) {
-			return err
+	switch {
+	case runErr == nil:
+		return nil
+	case !engineEntered:
+		if errors.Is(runErr, domain.ErrNoChange) {
+			return nil
 		}
-		return n.auditCurrencyChangeRefusal(ctx, caller, store.AuditEntry{
-			Action:  domain.AuditActionSetAccountCurrency,
-			Account: account, AccountTitle: previous.Title,
-			AccountIdentity: previous.EngineAccountID,
-		}, domain.AuditDetailSetAccountCurrencyRefused, currencyDetailParams(
-			domain.AuditDetailParams{"account": account.String()},
-			previous.Currency, currency,
-		), domain.NewCurrencyChangeBlockedError(
-			domain.ScopeAccount, account.String(), err,
-		))
+		return runErr
+	case isInternalPostCommitNodeMutation(runErr):
+		return errors.Join(runErr, asyncengine.ErrChainRetryUnsafe)
+	case persisting:
+		return errors.Join(
+			n.fatalPostEngineAuditByCode(edit.operation, edit.kind, edit.target, runErr),
+			asyncengine.ErrChainRetryUnsafe,
+		)
+	default:
+		return internalPostCommitNodeMutationError(
+			n.reconcileEngineAfterFailure(
+				context.WithoutCancel(ctx),
+				"reconcile engine after currency edit failure",
+				errors.Join(runErr, asyncengine.ErrChainRetryUnsafe),
+			).err,
+		)
 	}
-	return n.registerRequestedAssetsExclusive(ctx, missingAsset, "set account currency", caller, currency)
+}
+
+// planAccountCurrency admits a change of the account's own currency. A first
+// currency may keep the available cash the account already holds in it.
+func (n *localNode) planAccountCurrency(
+	ctx context.Context, account domain.AccountID, currency string, caller domain.Caller,
+) (currencyPlan, error) {
+	current, found, err := n.realm.GetAccount(ctx, account)
+	if err != nil {
+		return currencyPlan{}, fmt.Errorf("read account for currency: %w", err)
+	}
+	// Clearing names an unknown account to the resolver, which refuses it.
+	if !found && currency != "" {
+		return currencyPlan{}, fmt.Errorf("account %q: %w", account, domain.ErrNotFound)
+	}
+	if err := current.RequireActive(); err != nil {
+		return currencyPlan{}, err
+	}
+	source, err := n.currentEngine().AccountID(account)
+	if err != nil {
+		return currencyPlan{}, err
+	}
+	if err := validateAccountAdministrativeSource(current, source); err != nil {
+		return currencyPlan{}, fmt.Errorf("read account for currency: %w", err)
+	}
+	if current.Currency == currency {
+		return currencyPlan{}, domain.ErrNoChange
+	}
+	effective, _ := domain.ResolveCurrencyCascade(
+		currency, current.GroupCurrency, current.DefaultCurrency,
+	)
+	var changed []domain.Account
+	if effective != current.EffectiveCurrency {
+		changed = []domain.Account{current}
+	}
+	firstCurrency := ""
+	if current.EffectiveCurrency == "" {
+		firstCurrency = effective
+	}
+	entry := store.AuditEntry{
+		Actor: caller.Principal, Source: caller.Source,
+		Action:  domain.AuditActionSetAccountCurrency,
+		Account: account, AccountTitle: current.Title,
+		AccountIdentity: current.EngineAccountID,
+	}
+	params := currencyDetailParams(
+		domain.AuditDetailParams{"account": account.String()}, current.Currency, currency,
+	)
+	resets, err := n.admitCurrencyEdit(ctx, changed, firstCurrency, caller)
+	if errors.Is(err, domain.ErrConflict) {
+		return currencyPlan{}, n.auditCurrencyChangeRefusal(
+			ctx, caller, entry, domain.AuditDetailSetAccountCurrencyRefused, params,
+			domain.NewCurrencyChangeBlockedError(domain.ScopeAccount, account.String(), err),
+		)
+	}
+	if err != nil {
+		return currencyPlan{}, err
+	}
+	entry.Detail = domain.NewAuditDetail(domain.AuditDetailSetAccountCurrency, params)
+	return currencyPlan{
+		assign: func(driver accounts.Accounts, asset param.Asset) error {
+			if currency == "" {
+				driver.ClearCurrency(source)
+				return nil
+			}
+			return driver.SetCurrency(source, asset)
+		},
+		resets: resets, entry: entry,
+	}, nil
+}
+
+// planGroupCurrency admits a change of the currency the members of a group, or
+// of the default group, inherit.
+func (n *localNode) planGroupCurrency(
+	ctx context.Context, code string, currency string, caller domain.Caller, defaultGroup bool,
+) (currencyPlan, error) {
+	current, found, err := n.realm.GetGroup(ctx, code)
+	if err != nil {
+		return currencyPlan{}, fmt.Errorf("read group for currency: %w", err)
+	}
+	if !found && !defaultGroup {
+		return currencyPlan{}, fmt.Errorf("group %q: %w", code, domain.ErrNotFound)
+	}
+	if current.Currency == currency {
+		return currencyPlan{}, domain.ErrNoChange
+	}
+	entry := store.AuditEntry{
+		Actor: caller.Principal, Source: caller.Source,
+		Action: domain.AuditActionSetGroupCurrency,
+		Group:  code, GroupIdentity: current.EngineGroupID,
+	}
+	detail, refused := domain.AuditDetailSetGroupCurrency, domain.AuditDetailSetGroupCurrencyRefused
+	params, target := domain.AuditDetailParams{"group": code}, code
+	list := func() ([]domain.Account, error) { return n.realm.ListGroupAccounts(ctx, code) }
+	if defaultGroup {
+		detail, refused = domain.AuditDetailSetDefaultGroupCurrency, domain.AuditDetailSetDefaultGroupCurrencyRefused
+		params, target = nil, "-"
+		list = func() ([]domain.Account, error) { return n.realm.ListAccounts(ctx) }
+	}
+	params = currencyDetailParams(params, current.Currency, currency)
+	changed, err := list()
+	if err != nil {
+		return currencyPlan{}, fmt.Errorf("list accounts for currency: %w", err)
+	}
+	changed = slices.DeleteFunc(changed, func(account domain.Account) bool {
+		inherited, fallback := currency, account.DefaultCurrency
+		if defaultGroup {
+			inherited, fallback = account.GroupCurrency, currency
+		}
+		effective, _ := domain.ResolveCurrencyCascade(account.Currency, inherited, fallback)
+		return effective == account.EffectiveCurrency
+	})
+	resets, err := n.admitCurrencyEdit(ctx, changed, "", caller)
+	if errors.Is(err, domain.ErrConflict) {
+		return currencyPlan{}, n.auditCurrencyChangeRefusal(
+			ctx, caller, entry, refused, params,
+			domain.NewCurrencyChangeBlockedError(domain.ScopeAccountGroup, target, err),
+		)
+	}
+	if err != nil {
+		return currencyPlan{}, err
+	}
+	source, err := administrativeGroupSource(n.currentEngine(), current)
+	if err != nil {
+		return currencyPlan{}, err
+	}
+	entry.Detail = domain.NewAuditDetail(detail, params)
+	return currencyPlan{
+		assign: func(driver accounts.Accounts, asset param.Asset) error {
+			if currency == "" {
+				return driver.ClearGroupCurrency(source)
+			}
+			return driver.SetGroupCurrency(source, asset)
+		},
+		resets: resets, entry: entry,
+	}, nil
+}
+
+// admitCurrencyEdit guards the accounts whose effective currency an edit changes
+// and returns those whose realized P&L it resets. The account's own P&L and its
+// halt never block the edit, because the edit starts them over; a tighten-only
+// caller may not reset them, so the edit that would is refused for it.
+// firstCurrency, when set, is a first assignment, which keeps available cash in
+// that currency.
+func (n *localNode) admitCurrencyEdit(
+	ctx context.Context, changed []domain.Account, firstCurrency string, caller domain.Caller,
+) ([]domain.Account, error) {
+	candidates := make([]domain.AccountID, 0, len(changed))
+	var resets []domain.Account
+	for _, account := range changed {
+		candidates = append(candidates, account.Code)
+		if account.PnlHaltReason != "" ||
+			(account.Pnl != "" && store.CompareDecimalStrings(account.Pnl, "0") != 0) {
+			resets = append(resets, account)
+		}
+	}
+	if err := n.guardCurrencyCandidates(ctx, candidates, func(reason domain.CurrencyChangeReason) bool {
+		switch reason.Kind {
+		case "account_pnl", "account_pnl_halt":
+			return true
+		case "available":
+			return firstCurrency != "" && reason.Asset == firstCurrency
+		default:
+			return false
+		}
+	}); err != nil {
+		return nil, err
+	}
+	if len(resets) != 0 && caller.TightenOnly() {
+		return nil, fmt.Errorf(
+			"the currency change resets the realized P&L of %d account(s): %w",
+			len(resets), domain.ErrLoosening,
+		)
+	}
+	return resets, nil
+}
+
+// resetAccountsPnlExclusive zeroes the realized P&L of accounts in the engine
+// and clears its halt, inside an exclusive section. The engine holds no archived
+// account, so only the store resets one. It returns the blocks the engine
+// applied.
+func resetAccountsPnlExclusive(
+	eng engine.Engine, driver asyncengine.Driver, accounts []domain.Account,
+) ([]domain.AccountBlock, error) {
+	var blocks []domain.AccountBlock
+	for _, account := range accounts {
+		if account.Archived {
+			continue
+		}
+		source, err := eng.AccountID(account.Code)
+		if err != nil {
+			return nil, err
+		}
+		if err := validateAccountAdministrativeSource(account, source); err != nil {
+			return nil, err
+		}
+		assignment, err := eng.SpotFundsAccountPnlAssignment("0", "")
+		if err != nil {
+			return nil, err
+		}
+		result, err := driver.Configure().SetSpotFundsAccountPnl(
+			assignment.PolicyName, source, assignment.State,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("reset account %q P&L: %w", account.Code, err)
+		}
+		applied, err := eng.AppliedSpotFundsAccountPnl(account.Code, "0", "", result)
+		if err != nil {
+			return nil, fmt.Errorf("reset account %q P&L: %w", account.Code, err)
+		}
+		blocks = append(blocks, applied...)
+	}
+	return blocks, nil
 }
 
 func (n *localNode) administrativeCurrencyAsset(
@@ -328,306 +469,6 @@ func (n *localNode) administrativeAsset(
 	return ready, nil
 }
 
-// SetGroupCurrency sets or clears a persisted account-group currency. Group
-// currency is an exclusive operation, so the engine change runs in one exclusive
-// section, and the store and audit are committed in it after the engine change.
-func (n *localNode) SetGroupCurrency(
-	ctx context.Context, _ MutationKey, code string, currency string, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
-) error {
-	return n.setGroupCurrency(ctx, code, currency, caller, false, missingAsset)
-}
-
-// SetDefaultGroupCurrency sets or clears the reserved default group currency
-// the same way SetGroupCurrency does.
-func (n *localNode) SetDefaultGroupCurrency(
-	ctx context.Context, _ MutationKey, currency string, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
-) error {
-	return n.setGroupCurrency(ctx, "", currency, caller, true, missingAsset)
-}
-
-func (n *localNode) setGroupCurrency(
-	ctx context.Context,
-	code string,
-	currency string,
-	caller domain.Caller,
-	defaultGroup bool,
-	missingAsset domain.MissingAssetPolicy,
-) error {
-	if err := missingAsset.ValidateFor(currency); err != nil {
-		return err
-	}
-	operation := "set group currency"
-	if defaultGroup {
-		operation = "set default group currency"
-	}
-	if err := n.beginLiveIdentityPublication(); err != nil {
-		return err
-	}
-	defer n.endLiveIdentityPublication()
-
-	prevCurrency := ""
-	var previous domain.AccountGroup
-	if !defaultGroup {
-		prev, ok, err := n.realm.GetGroup(ctx, code)
-		if err != nil {
-			return fmt.Errorf("read group for currency: %w", err)
-		}
-		if !ok {
-			return fmt.Errorf("group %q: %w", code, domain.ErrNotFound)
-		}
-		prevCurrency = prev.Currency
-		if prevCurrency == currency {
-			return nil
-		}
-		if err := n.guardGroupCurrencyChange(ctx, code, currency); err != nil {
-			if !errors.Is(err, domain.ErrConflict) {
-				return err
-			}
-			return n.auditCurrencyChangeRefusal(ctx, caller, store.AuditEntry{
-				Action: domain.AuditActionSetGroupCurrency, Group: code,
-				GroupIdentity: prev.EngineGroupID,
-			}, domain.AuditDetailSetGroupCurrencyRefused, currencyDetailParams(
-				domain.AuditDetailParams{"group": code}, prevCurrency, currency,
-			), domain.NewCurrencyChangeBlockedError(
-				domain.ScopeAccountGroup, code, err,
-			))
-		}
-		previous = prev
-	} else {
-		if prev, ok, err := n.realm.GetGroup(ctx, ""); err != nil {
-			return fmt.Errorf("read default group currency: %w", err)
-		} else if ok {
-			prevCurrency = prev.Currency
-			previous = prev
-		}
-		if err := n.guardDefaultGroupCurrencyChange(ctx, currency); err != nil {
-			if !errors.Is(err, domain.ErrConflict) {
-				return err
-			}
-			return n.auditCurrencyChangeRefusal(ctx, caller, store.AuditEntry{
-				Action: domain.AuditActionSetGroupCurrency,
-			}, domain.AuditDetailSetDefaultGroupCurrencyRefused, currencyDetailParams(
-				nil, prevCurrency, currency,
-			), domain.NewCurrencyChangeBlockedError(
-				domain.ScopeAccountGroup, "-", err,
-			))
-		}
-	}
-	if prevCurrency == currency {
-		return nil
-	}
-	assets, err := n.requestedAssets(ctx, missingAsset, currency)
-	if err != nil {
-		return err
-	}
-	if err := n.registerRequestedAssets(ctx, assets, operation, caller); err != nil {
-		return err
-	}
-	eng := n.currentEngine()
-	resolver := eng
-	source, err := administrativeGroupSource(resolver, previous)
-	if err != nil {
-		return err
-	}
-	if err := validateGroupAdministrativeSource(previous, source); err != nil {
-		return fmt.Errorf("read group for currency: %w", err)
-	}
-	label := code
-	detailCode := domain.AuditDetailSetGroupCurrency
-	detailTarget := domain.AuditDetailParams{"group": code}
-	if defaultGroup {
-		label = "default"
-		detailCode = domain.AuditDetailSetDefaultGroupCurrency
-		detailTarget = nil
-	}
-	engineEntered := false
-	// persistFailure names the store step that failed after the engine changed
-	// the currency; the fatal hook runs only once the section has ended.
-	persistFailure := ""
-	runErr := engine.RunExclusive(
-		ctx, eng.AsyncEngine(),
-		func(driver asyncengine.Driver) error {
-			current, err := n.validateGroupCurrencyChange(
-				ctx, code, currency, caller, defaultGroup, source,
-			)
-			if err != nil {
-				return err
-			}
-			var asset param.Asset
-			if currency != "" {
-				asset, err = n.administrativeCurrencyAsset(ctx, resolver, currency)
-				if err != nil {
-					return err
-				}
-			}
-			engineEntered = true
-			accounts := driver.Accounts()
-			if currency == "" {
-				err = accounts.ClearGroupCurrency(source)
-			} else {
-				err = accounts.SetGroupCurrency(source, asset)
-			}
-			if err != nil {
-				return fmt.Errorf("%s: %w", operation, err)
-			}
-			// The store follows the engine inside the section, so no lane task
-			// runs between the two.
-			mutationCtx := context.WithoutCancel(ctx)
-			persistFailure = "set group currency"
-			if err := n.realm.SetGroupCurrency(mutationCtx, code, currency); err != nil {
-				return fmt.Errorf("set group currency: %w", err)
-			}
-			persistFailure = "audit group currency"
-			if err := n.audit(mutationCtx, caller, store.AuditEntry{
-				Action:        domain.AuditActionSetGroupCurrency,
-				Group:         code,
-				GroupIdentity: current.EngineGroupID,
-				Detail: domain.NewAuditDetail(detailCode, currencyDetailParams(
-					detailTarget, current.Currency, currency,
-				)),
-			}); err != nil {
-				return fmt.Errorf("audit group currency: %w", err)
-			}
-			return nil
-		},
-	)
-	switch {
-	case runErr == nil, errors.Is(runErr, domain.ErrNoChange):
-		return nil
-	case !engineEntered:
-		return runErr
-	case persistFailure != "":
-		return errors.Join(
-			n.fatalPostEngineAuditByCode(persistFailure, "group", label, runErr),
-			asyncengine.ErrChainRetryUnsafe,
-		)
-	default:
-		return errors.Join(runErr, asyncengine.ErrChainRetryUnsafe)
-	}
-}
-
-// validateGroupCurrencyChange re-reads the group inside the exclusive section
-// and refuses the change when the group's engine identity moved, when the
-// currency is already set (domain.ErrNoChange), or when the change would move
-// a guarded effective currency. It returns the group as stored.
-func (n *localNode) validateGroupCurrencyChange(
-	ctx context.Context,
-	code string,
-	currency string,
-	caller domain.Caller,
-	defaultGroup bool,
-	source param.AccountGroupID,
-) (domain.AccountGroup, error) {
-	if err := ctx.Err(); err != nil {
-		return domain.AccountGroup{}, err
-	}
-	current, found, err := n.realm.GetGroup(ctx, code)
-	if err != nil {
-		return domain.AccountGroup{}, fmt.Errorf("read group for currency: %w", err)
-	}
-	if !defaultGroup && !found {
-		return domain.AccountGroup{}, fmt.Errorf(
-			"group %q: %w", code, domain.ErrNotFound,
-		)
-	}
-	if !found {
-		current = domain.AccountGroup{Code: ""}
-	}
-	if err := validateGroupAdministrativeSource(current, source); err != nil {
-		return domain.AccountGroup{}, fmt.Errorf("read group for currency: %w", err)
-	}
-	if current.Currency == currency {
-		return domain.AccountGroup{}, domain.ErrNoChange
-	}
-	if defaultGroup {
-		guardErr := n.guardDefaultGroupCurrencyChange(ctx, currency)
-		if guardErr == nil {
-			return current, nil
-		}
-		if !errors.Is(guardErr, domain.ErrConflict) {
-			return domain.AccountGroup{}, guardErr
-		}
-		return domain.AccountGroup{}, n.auditCurrencyChangeRefusal(ctx, caller, store.AuditEntry{
-			Action: domain.AuditActionSetGroupCurrency,
-		}, domain.AuditDetailSetDefaultGroupCurrencyRefused, currencyDetailParams(
-			nil, current.Currency, currency,
-		), domain.NewCurrencyChangeBlockedError(
-			domain.ScopeAccountGroup, "-", guardErr,
-		))
-	}
-	guardErr := n.guardGroupCurrencyChange(ctx, code, currency)
-	if guardErr == nil {
-		return current, nil
-	}
-	if !errors.Is(guardErr, domain.ErrConflict) {
-		return domain.AccountGroup{}, guardErr
-	}
-	return domain.AccountGroup{}, n.auditCurrencyChangeRefusal(ctx, caller, store.AuditEntry{
-		Action: domain.AuditActionSetGroupCurrency, Group: code,
-		GroupIdentity: current.EngineGroupID,
-	}, domain.AuditDetailSetGroupCurrencyRefused, currencyDetailParams(
-		domain.AuditDetailParams{"group": code}, current.Currency, currency,
-	), domain.NewCurrencyChangeBlockedError(
-		domain.ScopeAccountGroup, code, guardErr,
-	))
-}
-
-func (n *localNode) guardGroupCurrencyChange(
-	ctx context.Context,
-	groupCode string,
-	currency string,
-) error {
-	accounts, err := n.realm.ListGroupAccounts(ctx, groupCode)
-	if err != nil {
-		return fmt.Errorf("list group accounts for currency: %w", err)
-	}
-	candidates := make([]domain.AccountID, 0, len(accounts))
-	for _, account := range accounts {
-		if account.Currency != "" {
-			continue
-		}
-		nextEffective, _ := domain.ResolveCurrencyCascade(
-			"", currency, account.DefaultCurrency,
-		)
-		if account.EffectiveCurrency != nextEffective {
-			candidates = append(candidates, account.Code)
-		}
-	}
-	return n.guardCurrencyCandidates(ctx, candidates, "")
-}
-
-func (n *localNode) guardDefaultGroupCurrencyChange(
-	ctx context.Context,
-	currency string,
-) error {
-	accounts, err := n.realm.ListAccounts(ctx)
-	if err != nil {
-		return fmt.Errorf("list accounts for default currency: %w", err)
-	}
-	candidates := make([]domain.AccountID, 0, len(accounts))
-	for _, account := range accounts {
-		if account.Currency != "" || account.GroupCurrency != "" {
-			continue
-		}
-		if account.EffectiveCurrency != currency {
-			candidates = append(candidates, account.Code)
-		}
-	}
-	return n.guardCurrencyCandidates(ctx, candidates, "")
-}
-
-func (n *localNode) guardAccountCurrencyChange(
-	ctx context.Context, account domain.Account, nextEffective string,
-) error {
-	accounts := []domain.AccountID{account.Code}
-	if account.EffectiveCurrency == "" && nextEffective != "" {
-		return n.guardCurrencyCandidates(ctx, accounts, nextEffective)
-	}
-	return n.guardEffectiveCurrencyChange(
-		ctx, accounts, account.EffectiveCurrency, nextEffective,
-	)
-}
-
 func (n *localNode) guardEffectiveCurrencyChange(
 	ctx context.Context,
 	accounts []domain.AccountID,
@@ -637,7 +478,7 @@ func (n *localNode) guardEffectiveCurrencyChange(
 	if before == after {
 		return nil
 	}
-	return n.guardCurrencyCandidates(ctx, accounts, "")
+	return n.guardCurrencyCandidates(ctx, accounts, nil)
 }
 
 type currencyChangeCandidatesBlockedError struct {
@@ -669,10 +510,13 @@ func (e currencyChangeCandidatesBlockedError) Is(target error) bool {
 	return target == domain.ErrCurrencyValuedLimit && e.currencyValuedLimit
 }
 
+// guardCurrencyCandidates refuses a change of the accounts' effective currency
+// while any of them carries blocking state. admitted, when set, names the
+// reasons this change may ignore.
 func (n *localNode) guardCurrencyCandidates(
 	ctx context.Context,
 	accounts []domain.AccountID,
-	initialCurrency string,
+	admitted func(domain.CurrencyChangeReason) bool,
 ) error {
 	if len(accounts) == 0 {
 		return nil
@@ -688,11 +532,15 @@ func (n *localNode) guardCurrencyCandidates(
 	var reasons []domain.CurrencyChangeReason
 	currencyValuedLimit := true
 	for _, offender := range offenders {
-		if initialCurrency != "" && len(offender.Reasons) != 0 {
-			offender = filterInitialCurrencyBlocker(offender, initialCurrency)
+		// A blocker the store gave no reason for cannot be admitted.
+		if admitted != nil && len(offender.Reasons) != 0 {
+			offender.Reasons = slices.DeleteFunc(offender.Reasons, admitted)
 			if len(offender.Reasons) == 0 && !offender.CurrencyValuedLimit {
 				continue
 			}
+			offender.Other = slices.ContainsFunc(offender.Reasons, func(reason domain.CurrencyChangeReason) bool {
+				return reason.Kind != "pnl_limit"
+			})
 		}
 		blockedAccounts = append(blockedAccounts, offender.Account)
 		reasons = append(reasons, offender.Reasons...)
@@ -707,27 +555,6 @@ func (n *localNode) guardCurrencyCandidates(
 		offenders: blockedAccounts, currencyValuedLimit: currencyValuedLimit,
 		reasons: reasons,
 	}
-}
-
-func filterInitialCurrencyBlocker(
-	blocker store.CurrencyChangeBlocker, currency string,
-) store.CurrencyChangeBlocker {
-	matchingBalance := func(reason domain.CurrencyChangeReason) bool {
-		return reason.Kind == "available" && reason.Asset == currency
-	}
-	if !slices.ContainsFunc(blocker.Reasons, matchingBalance) {
-		return blocker
-	}
-	blocker.Reasons = slices.DeleteFunc(slices.Clone(blocker.Reasons),
-		func(reason domain.CurrencyChangeReason) bool {
-			return matchingBalance(reason) || (reason.Kind == "account_pnl_halt" &&
-				reason.Value == string(domain.PnlHaltReasonMissingAccountCurrency))
-		},
-	)
-	blocker.Other = slices.ContainsFunc(blocker.Reasons, func(reason domain.CurrencyChangeReason) bool {
-		return reason.Kind != "pnl_limit"
-	})
-	return blocker
 }
 
 func (n *localNode) guardGroupDeleteCurrencyChange(
@@ -745,7 +572,7 @@ func (n *localNode) guardGroupDeleteCurrencyChange(
 			candidates = append(candidates, account.Code)
 		}
 	}
-	return n.guardCurrencyCandidates(ctx, candidates, "")
+	return n.guardCurrencyCandidates(ctx, candidates, nil)
 }
 
 // auditCurrencyChangeRefusal records the attempted denomination change before

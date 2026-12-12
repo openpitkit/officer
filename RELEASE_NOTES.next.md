@@ -143,6 +143,15 @@ quote to the account currency.
 Read-time unrealized P&L includes counted foreign proceeds. Balance rows name
 missing quote assets through `unrealizedPnlMissingQuotes`.
 
+## Account currency and realized P&L
+
+A currency edit is no longer refused because of the account's realized P&L or
+because its calculation has stopped. When an edit of an account, group or
+default currency changes the currency an account's P&L is counted in, that P&L
+starts again from 0, and the audit keeps the previous value and the reason of
+the stop. Open positions, balances, active orders and P&L bounds still refuse
+the change. An agent is refused an edit that would reset a P&L.
+
 ## Alerts on blocked accounts
 
 Every active account with a block of its own now has an open alert, whoever set
@@ -254,6 +263,9 @@ total P&L policies now open a video on stopping on a loss that is still open.
   `realizedPnlResult` is gone. The library needs an Officer of the same version.
 - Panel library: the `assets` menu entry is now in the `footer` section, not in
   `primary`. A host that lists menu sections itself finds it there.
+- `RealmStore.SetAccountCurrency` and `SetGroupCurrency` take a
+  `store.CurrencyChange` and commit the currency, the P&L resets and the audit
+  records of one edit in one transaction.
 - `domain.LimitPosition`: `MaxPosition` is optional and `MaxShort` is new.
   `RealmStore.PutPositionLimit` and `ListPositionLimits` store an unset ceiling
   as `NULL` and keep at least one. Position rows of a format 7 archive omit an
@@ -321,6 +333,9 @@ total P&L policies now open a video on stopping on a loss that is still open.
 - REST and MCP: only list rows carry `positionCount`. A single account or
   group read no longer answers a fixed zero, and a group read counts the
   returned members in `accountCount`. Write responses omit both counts.
+- The three REST currency edits require the `currency` member. An omitted or
+  null one, which used to clear the currency, answers `422` `validation`; an
+  empty string still clears it.
 - Before the first fill, `submitted`, `accepted` and `committed` reports may
   repeat in any order. After a partial fill, all three answer `409` `conflict`.
   Moving a symbol mapping to another asset pair or removing it

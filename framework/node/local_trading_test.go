@@ -695,7 +695,7 @@ func TestMemoryTradingGroupAccess(t *testing.T) {
 	}
 	// A default currency materialises the default group with an empty code;
 	// the test node already holds the USD asset.
-	if err := realm.SetGroupCurrency(ctx, "", "USD"); err != nil {
+	if err := realm.SetGroupCurrency(ctx, "", store.CurrencyChange{Currency: "USD"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := realm.PutTradingAccess(ctx, domain.TradingAccess{AccountGroup: "", Connection: first.ExternalID}); !errors.Is(err, domain.ErrInvalid) {

@@ -144,7 +144,7 @@ func newLimitWriteNode(t *testing.T) (*localNode, *rebuildProbe) {
 		probe.builds++
 		return build(snapshot)
 	}
-	if err := n.realm.SetGroupCurrency(context.Background(), "", "USD"); err != nil {
+	if err := n.realm.SetGroupCurrency(context.Background(), "", store.CurrencyChange{Currency: "USD"}); err != nil {
 		t.Fatal(err)
 	}
 	return n, probe

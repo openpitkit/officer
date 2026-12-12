@@ -271,6 +271,7 @@ type Node interface {
 	) error
 
 	// SetAccountCurrency sets or clears the account-level realized P&L currency.
+	// A change of the effective currency resets the account's realized P&L.
 	SetAccountCurrency(
 		ctx context.Context, mutationKey MutationKey, account domain.AccountID, currency string,
 		caller domain.Caller, missingAsset domain.MissingAssetPolicy,
@@ -416,13 +417,15 @@ type Node interface {
 		code, notes string, caller domain.Caller,
 	) error
 
-	// SetGroupCurrency sets or clears a group-level realized P&L currency.
+	// SetGroupCurrency sets or clears a group-level realized P&L currency. It
+	// resets the realized P&L of the members whose effective currency changes.
 	SetGroupCurrency(
 		ctx context.Context, mutationKey MutationKey,
 		code, currency string, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
 	) error
 
 	// SetDefaultGroupCurrency sets or clears the reserved default group currency.
+	// It resets the realized P&L of the accounts whose effective currency changes.
 	SetDefaultGroupCurrency(
 		ctx context.Context, mutationKey MutationKey,
 		currency string, caller domain.Caller, missingAsset domain.MissingAssetPolicy,

@@ -600,6 +600,7 @@
       "binanceInstanceMissing": "服务器没有返回 Binance 行情数据实例。",
       "accountMissing": "未找到账户 {{account}}。",
       "accountHoldsPositions": "账户 {{account}} 已有持仓。演示数据只写入没有持仓的账户。",
+      "accountHoldsPnl": "账户 {{account}} 的已实现 P&L 不为零或其计算已停止。演示会将货币设为 USD，从而重置该 P&L。",
       "barriersExist": "账户 {{account}} 已有入门屏障。演示数据只写入没有这些屏障的账户。",
       "barriersUnread": "无法读取账户 {{account}} 的全部屏障，因此演示不写入任何数据。"
     }

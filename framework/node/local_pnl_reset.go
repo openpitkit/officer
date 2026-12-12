@@ -200,19 +200,9 @@ func (n *localNode) startPnlReset(ctx context.Context, eng engine.Engine, journa
 	}
 	record := func(previous domain.Account) error {
 		durable := context.WithoutCancel(ctx)
-		detailCode := domain.AuditDetailResetAccountPnl
-		params := domain.AuditDetailParams{"account": code.String(), "previousPnl": previous.Pnl}
-		if previous.PnlHaltReason != "" {
-			detailCode = domain.AuditDetailResetAccountPnlPreviousHalt
-			params["previousHalt"] = string(previous.PnlHaltReason)
-		}
-		entry := store.AuditEntry{
-			Actor: caller.Principal, Source: caller.Source,
-			Action: domain.AuditActionResetAccountPnl, Account: code,
-			AccountTitle: previous.Title, AccountIdentity: previous.EngineAccountID,
-			Detail: domain.NewAuditDetail(detailCode, params),
-		}
-		if err := journal.RecordAccountPnlReset(durable, previous, runID, entry); err != nil {
+		if err := journal.RecordAccountPnlReset(
+			durable, previous, runID, accountPnlResetEntry(previous, caller),
+		); err != nil {
 			return err
 		}
 		current, found, err := n.realm.GetAccount(durable, code)
@@ -262,4 +252,21 @@ func (n *localNode) startPnlReset(ctx context.Context, eng engine.Engine, journa
 		}
 		return result, applied, err
 	}, nil
+}
+
+// accountPnlResetEntry records the realized P&L, or its halt, that a reset of
+// the account replaced with zero.
+func accountPnlResetEntry(previous domain.Account, caller domain.Caller) store.AuditEntry {
+	detailCode := domain.AuditDetailResetAccountPnl
+	params := domain.AuditDetailParams{"account": previous.Code.String(), "previousPnl": previous.Pnl}
+	if previous.PnlHaltReason != "" {
+		detailCode = domain.AuditDetailResetAccountPnlPreviousHalt
+		params["previousHalt"] = string(previous.PnlHaltReason)
+	}
+	return store.AuditEntry{
+		Actor: caller.Principal, Source: caller.Source,
+		Action: domain.AuditActionResetAccountPnl, Account: previous.Code,
+		AccountTitle: previous.Title, AccountIdentity: previous.EngineAccountID,
+		Detail: domain.NewAuditDetail(detailCode, params),
+	}
 }

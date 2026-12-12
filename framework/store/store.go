@@ -950,6 +950,17 @@ type BalanceListPage struct {
 	Total int
 }
 
+// CurrencyChange is one currency edit with everything that commits with it.
+type CurrencyChange struct {
+	// Currency is the new currency asset code; empty clears the currency.
+	Currency string
+	// PnlResets are the accounts whose realized P&L becomes zero and whose P&L
+	// halt is cleared.
+	PnlResets []domain.AccountID
+	// Audit are the records of the edit, in the order they are appended.
+	Audit []AuditEntry
+}
+
 // CurrencyChangeBlocker describes the independent reasons one account blocks
 // an effective-currency change.
 type CurrencyChangeBlocker struct {
@@ -1715,9 +1726,10 @@ type RealmStore interface {
 	// domain.ErrNotFound when absent.
 	SetGroupNotes(ctx context.Context, code, notes string) error
 
-	// SetGroupCurrency sets or clears the currency asset for the identified
-	// group. The empty code addresses the reserved default group tier.
-	SetGroupCurrency(ctx context.Context, code, currency string) error
+	// SetGroupCurrency commits change for the identified group in one
+	// transaction. The empty code addresses the reserved default group tier.
+	// Returns domain.ErrNotFound when the group or a reset account is absent.
+	SetGroupCurrency(ctx context.Context, code string, change CurrencyChange) error
 
 	// UpdateGroup replaces the public code and mutable title of the identified
 	// group. Returns domain.ErrNotFound when oldCode is absent, or
@@ -1783,8 +1795,10 @@ type RealmStore interface {
 	// group code is unknown.
 	SetAccountGroup(ctx context.Context, code domain.AccountID, groupCode string) error
 
-	// SetAccountCurrency sets or clears the account-level currency asset.
-	SetAccountCurrency(ctx context.Context, code domain.AccountID, currency string) error
+	// SetAccountCurrency commits change for the account-level currency in one
+	// transaction. Returns domain.ErrNotFound when the account or a reset account
+	// is absent.
+	SetAccountCurrency(ctx context.Context, code domain.AccountID, change CurrencyChange) error
 
 	// SetAccountPnl replaces the account-currency P&L snapshot and its halt
 	// reason together, mirroring an assignment the engine already applied. An

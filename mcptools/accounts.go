@@ -74,8 +74,12 @@ const (
 		"inherits its group's, then the default group's, and tracks no realized " +
 		"P&L when no tier is set. A change of the account's effective currency " +
 		"is refused with currency_change_blocked while the account holds any " +
-		"non-zero balance, position, cost-basis, short-sale proceeds or P&L value, a P&L halt or an " +
-		"active order, or while a Spot Funds P&L bound applies to it. Mutates " +
+		"non-zero balance, position, cost-basis, position P&L or short-sale " +
+		"proceeds, a position P&L halt or an active order, or while a Spot " +
+		"Funds P&L bound applies to it; a first effective currency may keep " +
+		"the available cash already held in it. The change would reset a " +
+		"non-zero or halted realized P&L of the account to 0, so it is refused " +
+		"with loosening_refused while the account has one. Mutates " +
 		"Officer control-plane config; protected and disabled by default."
 )
 

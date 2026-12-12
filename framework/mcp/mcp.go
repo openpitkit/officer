@@ -99,7 +99,9 @@ type Source interface {
 	// clears it when currency is empty. A change of the account's effective
 	// currency while the account is not economically empty, or while a
 	// currency-valued limit applies to it, is refused with a
-	// domain.CurrencyChangeBlockedError.
+	// domain.CurrencyChangeBlockedError. The change resets the account's realized
+	// P&L, so an agent's is refused with domain.ErrLoosening while that P&L is
+	// non-zero or halted.
 	SetAccountCurrency(ctx context.Context, id domain.AccountID, currency string, missingAsset domain.MissingAssetPolicy) error
 	// ApplyAdjustment applies one adjustment to an account's balances of one
 	// asset through the engine and returns the recorded adjustment: one the

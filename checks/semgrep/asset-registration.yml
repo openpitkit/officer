@@ -67,11 +67,12 @@ rules:
                   - pattern: $N.requestedAssets($CTX, $CHOICE, ...)
                   - pattern: $N.registerRequestedAssetsExclusive($CTX, $CHOICE, ...)
                   - pattern: $N.registerAdjustmentIdentities(..., $CHOICE, $CALLER)
+                  - pattern: 'currencyEdit{..., missingAsset: $CHOICE, ...}'
                   - patterns:
                       - pattern: $N.$WRITE(..., $CHOICE)
                       - metavariable-regex:
                           metavariable: $WRITE
-                          regex: '^(ApplyAdjustment|SetBalanceRealizedPnl|CreateAccount|CreateGroup|SetAccountCurrency|SetGroupCurrency|SetDefaultGroupCurrency|setGroupCurrency|ensureAccountCurrencyAssetRegisteredExclusive|PutRateLimit|PutOrderSizeLimit|PutPositionLimit|UpsertTradingInstrument|UpsertMarketDataInstrument)$'
+                          regex: '^(ApplyAdjustment|SetBalanceRealizedPnl|CreateAccount|CreateGroup|SetAccountCurrency|SetGroupCurrency|SetDefaultGroupCurrency|PutRateLimit|PutOrderSizeLimit|PutPositionLimit|UpsertTradingInstrument|UpsertMarketDataInstrument)$'
               - metavariable-pattern:
                   metavariable: $CHOICE
                   pattern: '"create"'

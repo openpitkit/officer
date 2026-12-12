@@ -25,6 +25,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -507,6 +508,42 @@ func TestSetAccountCurrency(t *testing.T) {
 	}
 	if acc["code"] != "acc-1" || acc["currency"] != "USD" {
 		t.Fatalf("unexpected account currency response: %v", acc)
+	}
+}
+
+// An empty currency clears the tier, so an omitted or null one is refused before
+// it reaches the service.
+func TestSetCurrency_RequiresCurrency(t *testing.T) {
+	for _, target := range []string{
+		"/api/v1/accounts/acc-1/currency",
+		"/api/v1/groups/grp-1/currency",
+		"/api/v1/groups/-/default/currency",
+	} {
+		for _, body := range []string{`{}`, `{"currency":null}`} {
+			t.Run(target+" "+body, func(t *testing.T) {
+				svc := &fakeService{
+					accounts: []domain.Account{{Code: "acc-1", Currency: "USD"}},
+					groups:   []domain.AccountGroup{{Code: "", Currency: "USD"}, {Code: "grp-1", Currency: "USD"}},
+				}
+				r, err := newRouter(svc)
+				if err != nil {
+					t.Fatal(err)
+				}
+				rec := httptest.NewRecorder()
+				r.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, target, strings.NewReader(body)))
+				if rec.Code != http.StatusUnprocessableEntity {
+					t.Fatalf("want 422, got %d: %s", rec.Code, rec.Body)
+				}
+				for _, want := range []string{`"/currency"`, `"required"`} {
+					if !strings.Contains(rec.Body.String(), want) {
+						t.Fatalf("problem = %s, want %s", rec.Body, want)
+					}
+				}
+				if svc.accounts[0].Currency != "USD" || svc.groups[0].Currency != "USD" || svc.groups[1].Currency != "USD" {
+					t.Fatalf("a refused edit changed %+v, %+v", svc.accounts, svc.groups)
+				}
+			})
+		}
 	}
 }
 

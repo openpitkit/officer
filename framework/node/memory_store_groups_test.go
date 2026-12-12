@@ -145,15 +145,10 @@ func (r *memoryRealm) SetGroupNotes(_ context.Context, code, notes string) error
 }
 
 func (r *memoryRealm) SetGroupCurrency(
-	_ context.Context, code, currency string,
+	_ context.Context, code string, change store.CurrencyChange,
 ) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if currency != "" {
-		if _, ok := r.assets[currency]; !ok {
-			return domain.ErrInvalid
-		}
-	}
 	group, ok := r.groups[code]
 	if !ok {
 		if code != "" {
@@ -161,9 +156,10 @@ func (r *memoryRealm) SetGroupCurrency(
 		}
 		group = domain.AccountGroup{Code: ""}
 	}
-	group.Currency = currency
-	r.groups[code] = group
-	return nil
+	return r.commitCurrencyChange(change, func() {
+		group.Currency = change.Currency
+		r.groups[code] = group
+	})
 }
 
 func (r *memoryRealm) UpdateGroup(

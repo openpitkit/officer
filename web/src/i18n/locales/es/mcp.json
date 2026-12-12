@@ -156,7 +156,7 @@
     },
     "set_account_currency": {
       "title": "Definir o quitar la moneda de una cuenta",
-      "description": "Definir o quitar la moneda en la que se calcula el P&L realizado de una cuenta. Sin moneda propia, la cuenta usa la de su grupo y, si este no tiene, la del grupo predeterminado. Officer normalmente rechaza el cambio de la moneda efectiva mientras la cuenta tenga saldos, posiciones, P&L, órdenes activas o un límite de P&L, y siempre lo rechaza para una cuenta archivada."
+      "description": "Definir o quitar la moneda en la que se calcula el P&L realizado de una cuenta. Sin moneda propia, la cuenta usa la de su grupo y, si este no tiene, la del grupo predeterminado. Officer normalmente rechaza el cambio de la moneda efectiva mientras la cuenta tenga saldos, posiciones, órdenes activas o un límite de P&L, y siempre lo rechaza para una cuenta archivada. A un agente también se le rechaza si el P&L realizado de la cuenta no es 0 o su cálculo está detenido, porque el cambio lo restablece a 0."
     },
     "delete_account": {
       "title": "Eliminar una cuenta",

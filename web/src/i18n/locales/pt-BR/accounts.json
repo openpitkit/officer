@@ -275,7 +275,8 @@
       "group": "grupo",
       "default": "padrão"
     },
-    "blockedHint": "Esta conta tem posições ou P&L diferentes de zero. O servidor rejeitará uma alteração que modifique a moeda efetiva dela.",
+    "blockedHint": "Esta conta tem posições diferentes de zero. O servidor rejeitará uma alteração que modifique a moeda efetiva dela.",
+    "pnlResetHint": "Ao alterar a moeda efetiva, o P&L realizado desta conta é reposto para 0.",
     "currencyLabel": "Moeda da conta",
     "currencyHint": "Limpe o campo para herdar dos níveis de grupo e padrão. Sem uma moeda de conta efetiva, o P&L realizado desta conta não é calculado.",
     "cancel": "Cancelar",
@@ -285,7 +286,8 @@
     "title": "Editar a moeda do grupo",
     "description": "Defina a moeda do grupo {{group}}.",
     "defaultDescription": "Defina a moeda do grupo padrão reservado.",
-    "blockedHint": "O servidor rejeita alterações que modificariam a moeda efetiva das contas do grupo com posições ou P&L diferentes de zero.",
+    "blockedHint": "O servidor rejeita alterações que modificariam a moeda efetiva das contas do grupo com posições diferentes de zero.",
+    "pnlResetHint": "Ao alterar a moeda do grupo, é reposto para 0 o P&L realizado de cada conta cuja moeda efetiva muda.",
     "currencyLabel": "Moeda do grupo",
     "cancel": "Cancelar",
     "submit": "Salvar"

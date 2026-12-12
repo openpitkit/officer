@@ -128,9 +128,11 @@ var tightenOnlyClassification = map[string]tightenOnlyEntry{
 		reason: "The core changes an account's effective realized P&L currency " +
 			"only while the account is economically empty and no Spot Funds P&L " +
 			"bound applies to it, and refuses it otherwise with " +
-			"currency_change_blocked for every caller " +
-			"(framework/node/local_currency.go: SetAccountCurrency), so no balance, " +
-			"bound or block the account is subject to moves.",
+			"currency_change_blocked for every caller. The change resets the " +
+			"account's realized P&L, so the core refuses an agent the change of an " +
+			"account with a non-zero or stopped one " +
+			"(framework/node/local_currency.go: editCurrency, admitCurrencyEdit).",
+		proof: TestSetAccountCurrencyRefusesPnlResetOnControlPlane,
 	},
 	"apply_adjustment": {
 		reason: "An agent may only lower the balance, held or incoming of the " +

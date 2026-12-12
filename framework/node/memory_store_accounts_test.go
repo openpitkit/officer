@@ -272,7 +272,7 @@ func (r *memoryRealm) SetAccountGroup(
 }
 
 func (r *memoryRealm) SetAccountCurrency(
-	_ context.Context, code domain.AccountID, currency string,
+	_ context.Context, code domain.AccountID, change store.CurrencyChange,
 ) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -280,13 +280,39 @@ func (r *memoryRealm) SetAccountCurrency(
 	if !ok {
 		return domain.ErrNotFound
 	}
-	if currency != "" {
-		if _, ok := r.assets[currency]; !ok {
+	return r.commitCurrencyChange(change, func() {
+		account.Currency = change.Currency
+		r.accounts[code] = account
+	})
+}
+
+// commitCurrencyChange checks the whole change before assign writes the
+// currency. The caller holds r.mu.
+func (r *memoryRealm) commitCurrencyChange(change store.CurrencyChange, assign func()) error {
+	if change.Currency != "" {
+		if _, ok := r.assets[change.Currency]; !ok {
 			return domain.ErrInvalid
 		}
 	}
-	account.Currency = currency
-	r.accounts[code] = account
+	for _, code := range change.PnlResets {
+		if _, ok := r.accounts[code]; !ok {
+			return domain.ErrNotFound
+		}
+	}
+	for _, entry := range change.Audit {
+		if err := validateMemoryAudit(entry); err != nil {
+			return err
+		}
+	}
+	assign()
+	for _, code := range change.PnlResets {
+		account := r.accounts[code]
+		account.Pnl, account.PnlHaltReason = "0", ""
+		r.accounts[code] = account
+	}
+	for _, entry := range change.Audit {
+		r.audit = append(r.audit, r.auditRow(entry))
+	}
 	return nil
 }
 

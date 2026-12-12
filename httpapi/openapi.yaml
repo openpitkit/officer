@@ -1591,9 +1591,13 @@ paths:
       description: >
         Sets the account-level currency asset code. Pass an empty string to clear
         the account tier and inherit from group/default tiers. Changing the
-        effective currency returns 409 `currency_change_blocked` when the account
-        has any non-zero balance, position, cost-basis, short-sale proceeds, or P&L value. Setting
-        or clearing currency on an archived account returns 409 `conflict`.
+        effective currency resets a non-zero or halted realized P&L of the
+        account to 0. The change returns 409 `currency_change_blocked` and resets
+        nothing when the account has any non-zero balance, position, cost-basis,
+        position P&L or short-sale proceeds, a position P&L halt, an active
+        order, or an applicable Spot Funds P&L bound. A first effective currency
+        may keep the available cash already held in it. Setting or clearing
+        currency on an archived account returns 409 `conflict`.
       tags: [accounts]
       parameters:
         - $ref: "#/components/parameters/MissingAssetOptional"
@@ -2091,9 +2095,12 @@ paths:
       summary: Set or clear the reserved default group currency
       description: >
         Sets the reserved default account group currency asset code. Pass an
-        empty string to clear the default tier. Changing effective currency is
-        rejected with 409 for accounts that resolve through this tier and have
-        any non-zero balance, position, cost-basis, short-sale proceeds, or P&L value.
+        empty string to clear the default tier. The change resets to 0 every
+        non-zero or halted realized P&L of the accounts whose effective currency
+        it changes. It returns 409 and resets nothing when any such account has a
+        non-zero balance, position, cost-basis, position P&L or short-sale
+        proceeds, a position P&L halt, an active order, or an applicable Spot
+        Funds P&L bound.
       tags: [groups]
       parameters:
         - $ref: "#/components/parameters/MissingAssetOptional"
@@ -2148,8 +2155,11 @@ paths:
       description: >
         Sets the group-level currency asset code. Pass an empty string to clear
         the group tier and inherit from the reserved default group. The change
-        returns 409 if a member whose effective currency would change has a
-        non-zero balance, position, cost basis, short-sale proceeds, or P&L value.
+        resets to 0 every non-zero or halted realized P&L of the members whose
+        effective currency it changes. It returns 409 and resets nothing when
+        any such member has a non-zero balance, position, cost-basis, position
+        P&L or short-sale proceeds, a position P&L halt, an active order, or an
+        applicable Spot Funds P&L bound.
       tags: [groups]
       parameters:
         - $ref: "#/components/parameters/MissingAssetOptional"

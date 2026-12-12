@@ -362,10 +362,16 @@ describe("Account page", () => {
         await screen.findByRole("button", { name: "Edit account currency" }),
       );
 
-      const hint = within(
+      const dialog = within(
         screen.getByRole("dialog", { name: "Edit account currency" }),
-      ).queryByText(
-        "This account holds non-zero positions or P&L. The backend will reject a change that would alter its effective currency.",
+      );
+      expect(
+        dialog.getByText(
+          "Changing the effective currency resets this account's realized P&L to 0.",
+        ),
+      ).toBeInTheDocument();
+      const hint = dialog.queryByText(
+        "This account holds non-zero positions. The backend will reject a change that would alter its effective currency.",
       );
       if (currency === "") {
         expect(hint).not.toBeInTheDocument();

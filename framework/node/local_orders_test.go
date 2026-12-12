@@ -3478,7 +3478,7 @@ func TestLocalNode_SubmitImmediateDoesNotUseEffectiveCurrencyToInferAccountPnl(t
 	n.engine = &currencyChangingOrderModelEngine{
 		fakeEngine: eng,
 		beforeLane: func() error {
-			return st.SetAccountCurrency(ctx, "acc-1", "EUR")
+			return st.SetAccountCurrency(ctx, "acc-1", store.CurrencyChange{Currency: "EUR"})
 		},
 	}
 	n.engineMu.Unlock()

@@ -275,7 +275,8 @@
       "group": "grupo",
       "default": "predeterminada"
     },
-    "blockedHint": "Esta cuenta tiene posiciones o P&L distintos de cero. El servidor rechazará un cambio que altere su moneda efectiva.",
+    "blockedHint": "Esta cuenta tiene posiciones distintas de cero. El servidor rechazará un cambio que altere su moneda efectiva.",
+    "pnlResetHint": "Al cambiar la moneda efectiva, el P&L realizado de esta cuenta se restablece a 0.",
     "currencyLabel": "Moneda de la cuenta",
     "currencyHint": "Borre el campo para heredar de los niveles de grupo y predeterminado. Sin una moneda de cuenta efectiva, no se calcula el P&L realizado de esta cuenta.",
     "cancel": "Cancelar",
@@ -285,7 +286,8 @@
     "title": "Editar la moneda del grupo",
     "description": "Defina la moneda del grupo {{group}}.",
     "defaultDescription": "Defina la moneda del grupo predeterminado reservado.",
-    "blockedHint": "El servidor rechaza los cambios que alterarían la moneda efectiva de las cuentas miembro con posiciones o P&L distintos de cero.",
+    "blockedHint": "El servidor rechaza los cambios que alterarían la moneda efectiva de las cuentas miembro con posiciones distintas de cero.",
+    "pnlResetHint": "Al cambiar la moneda del grupo, se restablece a 0 el P&L realizado de cada cuenta cuya moneda efectiva cambia.",
     "currencyLabel": "Moneda del grupo",
     "cancel": "Cancelar",
     "submit": "Guardar"

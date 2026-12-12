@@ -335,6 +335,37 @@ func TestSetAccountCurrencyOnControlPlane(t *testing.T) {
 	}
 }
 
+// TestSetAccountCurrencyRefusesPnlResetOnControlPlane drives
+// set_account_currency for an account with a realized P&L: a change of its
+// effective currency would reset the P&L, which an agent may not do, so the tool
+// is refused and the operator's own change goes through.
+func TestSetAccountCurrencyRefusesPnlResetOnControlPlane(t *testing.T) {
+	t.Parallel()
+	ctx := systemCtx()
+	service, src := controlPlaneTools(t)
+	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk", Currency: "USD", Pnl: "-12"}, domain.MissingAssetCreate); err != nil {
+		t.Fatalf("create account desk: %v", err)
+	}
+	before, _, err := service.GetAccountState(ctx, "desk")
+	if err != nil || before.Pnl != "-12" {
+		t.Fatalf("account desk = %+v, err = %v, want P&L -12", before, err)
+	}
+	requireLooseningRefused(t, "set_account_currency over a realized P&L",
+		callTool[map[string]any](t, src, "set_account_currency",
+			map[string]any{"account": "desk", "missingAsset": "create", "currency": "EUR"}))
+	after, _, err := service.GetAccountState(ctx, "desk")
+	if err != nil || after != before {
+		t.Fatalf("account desk after the refusal = %+v, err = %v, want %+v", after, err, before)
+	}
+	if err := service.SetAccountCurrency(ctx, "desk", "EUR", domain.MissingAssetCreate); err != nil {
+		t.Fatalf("operator currency change: %v", err)
+	}
+	after, _, err = service.GetAccountState(ctx, "desk")
+	if err != nil || after.Currency != "EUR" || after.Pnl != "0" {
+		t.Fatalf("account desk = %+v, err = %v, want EUR and P&L 0", after, err)
+	}
+}
+
 // TestAssetToolsOnControlPlane drives the asset tools through the control-plane
 // Source into a local service: each result is the asset the service lists, the
 // update moves the asset from its old code to its new one, and the delete

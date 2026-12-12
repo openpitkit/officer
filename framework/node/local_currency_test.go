@@ -22,6 +22,7 @@ import (
 	"errors"
 	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -32,7 +33,7 @@ import (
 	"go.openpit.dev/officer/framework/store"
 )
 
-func TestLocalNode_FirstCurrencyAssignmentRetainsMatchingCashAndPnlHalt(t *testing.T) {
+func TestLocalNode_FirstCurrencyAssignmentRetainsMatchingCashAndResetsPnlHalt(t *testing.T) {
 	t.Parallel()
 	eng := newFakeEngine()
 	n, st := newTestNode(t, eng)
@@ -53,25 +54,19 @@ func TestLocalNode_FirstCurrencyAssignmentRetainsMatchingCashAndPnlHalt(t *testi
 			t.Fatal(err)
 		}
 	}
-	previous, _, err := n.GetAccountState(ctx, id)
-	if err != nil {
-		t.Fatal(err)
-	}
 	if err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "EUR", testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("SetAccountCurrency: %v", err)
 	}
 	account, _, err := n.GetAccountState(ctx, id)
 	if err != nil || account.EffectiveCurrency != "EUR" ||
-		account.Pnl != previous.Pnl || account.PnlHaltReason != halt {
+		account.Pnl != "0" || account.PnlHaltReason != "" {
 		t.Fatalf("account = %+v, err = %v", account, err)
 	}
 	balance, found, err := st.GetBalance(ctx, id, "EUR")
 	if err != nil || !found || balance.Available != amount {
 		t.Fatalf("balance = %+v, found = %v, err = %v", balance, found, err)
 	}
-	if len(eng.accountPnlStateCalls) != 0 {
-		t.Fatalf("assignment changed runtime P&L: %v", eng.accountPnlStateCalls)
-	}
+	assertAccountPnlResets(t, eng, id)
 }
 
 func TestLocalNode_FirstCurrencyAssignmentReportsOtherCurrencyBalance(t *testing.T) {
@@ -719,127 +714,225 @@ func TestLocalNode_SetAccountCurrencyGuardsRetainedBalancePnlHalt(t *testing.T) 
 	}
 }
 
-// A P&L halt rejects before currency, runtime state or audit can mutate.
-func TestLocalNode_SetAccountCurrencyBlocksAccountPnlHalt(t *testing.T) {
+// The account's own P&L is denominated in the currency being replaced, so an
+// edit that changes the effective currency starts it from zero instead of being
+// refused by it.
+func TestLocalNode_SetAccountCurrencyResetsAccountPnl(t *testing.T) {
 	t.Parallel()
-	eng := newFakeEngine()
-	n, st := newTestNode(t, eng)
-	ctx := context.Background()
-	createCurrencyAssets(t, st, "EUR", "USD")
+	for _, test := range []struct {
+		name       string
+		account    domain.Account
+		currency   string
+		resetAudit string
+	}{
+		{
+			name:       "first currency after a halt without one",
+			account:    domain.Account{PnlHaltReason: domain.PnlHaltReasonMissingAccountCurrency},
+			currency:   "USD",
+			resetAudit: "missing_account_currency",
+		},
+		{
+			name:       "halt of another reason",
+			account:    domain.Account{Currency: "EUR", PnlHaltReason: domain.PnlHaltReasonMissingFx},
+			currency:   "USD",
+			resetAudit: "missing_fx",
+		},
+		{
+			name:       "profit",
+			account:    domain.Account{Currency: "EUR", Pnl: "12.50"},
+			currency:   "USD",
+			resetAudit: "12.50",
+		},
+		{
+			name:       "loss with the currency cleared",
+			account:    domain.Account{Currency: "EUR", Pnl: "-50000"},
+			resetAudit: "-50000",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			eng := newFakeEngine()
+			n, st := newTestNode(t, eng)
+			ctx := t.Context()
+			createCurrencyAssets(t, st, "EUR", "USD")
+			const id domain.AccountID = "acc-1"
+			account := test.account
+			account.Code = id
+			if _, err := n.CreateAccount(ctx, NewMutationKey(), account, testCaller, domain.MissingAssetCreate); err != nil {
+				t.Fatalf("CreateAccount: %v", err)
+			}
+			eng.accountPnlStateCalls = nil
+			beforeAudit, err := n.ListAudit(ctx, 100)
+			if err != nil {
+				t.Fatalf("ListAudit(before): %v", err)
+			}
 
-	const id domain.AccountID = "acc-1"
-	if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
-		Code: id, Currency: "EUR",
-		PnlHaltReason: domain.PnlHaltReasonMissingAccountCurrency,
-	}, testCaller, domain.MissingAssetCreate); err != nil {
-		t.Fatalf("CreateAccount: %v", err)
-	}
-	beforeAudit, err := n.ListAudit(ctx, 100)
-	if err != nil {
-		t.Fatalf("ListAudit(before): %v", err)
-	}
+			if err := n.SetAccountCurrency(ctx, NewMutationKey(), id, test.currency, testCaller, domain.MissingAssetCreate); err != nil {
+				t.Fatalf("SetAccountCurrency: %v", err)
+			}
 
-	err = n.SetAccountCurrency(ctx, NewMutationKey(), id, "USD", testCaller, domain.MissingAssetCreate)
-	var blocked domain.CurrencyChangeBlockedError
-	if !errors.Is(err, domain.ErrConflict) || !errors.As(err, &blocked) ||
-		blocked.Scope != domain.ScopeAccount || blocked.TargetID != id.String() {
-		t.Fatalf("SetAccountCurrency = %#v, want typed account refusal", err)
-	}
-	account, ok, getErr := st.GetAccount(ctx, id)
-	if getErr != nil || !ok {
-		t.Fatalf("GetAccount: ok=%v err=%v", ok, getErr)
-	}
-	if account.Currency != "EUR" || account.EffectiveCurrency != "EUR" {
-		t.Fatalf("account after refusal = %+v, want EUR unchanged", account)
-	}
-	if len(eng.accountPnlStateCalls) != 0 {
-		t.Fatalf("halt refusal restated runtime P&L: %v", eng.accountPnlStateCalls)
-	}
-	afterAudit, auditErr := n.ListAudit(ctx, 100)
-	if auditErr != nil {
-		t.Fatalf("ListAudit(after): %v", auditErr)
-	}
-	if len(afterAudit) != len(beforeAudit)+1 || !reflect.DeepEqual(afterAudit[1:], beforeAudit) {
-		t.Fatalf("refusal must append one audit row: before=%+v after=%+v", beforeAudit, afterAudit)
-	}
-	row := afterAudit[0]
-	if row.Action != domain.AuditActionSetAccountCurrency || row.Account != id ||
-		row.Actor != "operator" || row.Source != "api" ||
-		!strings.HasPrefix(row.Detail.Text, "Account acc-1 currency change EUR → USD refused: ") {
-		t.Fatalf("currency refusal audit = %+v", row)
+			stored, ok, err := st.GetAccount(ctx, id)
+			if err != nil || !ok || stored.Currency != test.currency ||
+				stored.Pnl != "0" || stored.PnlHaltReason != "" {
+				t.Fatalf("account = %+v, ok=%v err=%v, want %q and zero P&L", stored, ok, err, test.currency)
+			}
+			assertAccountPnlResets(t, eng, id)
+			afterAudit, err := n.ListAudit(ctx, 100)
+			if err != nil {
+				t.Fatalf("ListAudit(after): %v", err)
+			}
+			if len(afterAudit) != len(beforeAudit)+2 || !reflect.DeepEqual(afterAudit[2:], beforeAudit) {
+				t.Fatalf("edit must append two audit rows: before=%+v after=%+v", beforeAudit, afterAudit)
+			}
+			for i, action := range []domain.AuditAction{
+				domain.AuditActionSetAccountCurrency, domain.AuditActionResetAccountPnl,
+			} {
+				if row := afterAudit[i]; row.Action != action || row.Account != id ||
+					row.Actor != "operator" || row.Source != "api" {
+					t.Fatalf("audit row %d = %+v, want %s", i, row, action)
+				}
+			}
+			if text := afterAudit[1].Detail.Text; !strings.Contains(text, test.resetAudit) {
+				t.Fatalf("reset audit = %q, want previous %q", text, test.resetAudit)
+			}
+		})
 	}
 }
 
-func TestLocalNode_InheritedCurrencyChangesBlockHaltedPnl(t *testing.T) {
+// assertAccountPnlResets checks that the engine was asked for exactly one zero
+// P&L per listed account and for no other P&L state.
+func assertAccountPnlResets(t *testing.T, eng *fakeEngine, accounts ...domain.AccountID) {
+	t.Helper()
+	want := make([]accountPnlStateCall, 0, len(accounts))
+	for _, account := range accounts {
+		want = append(want, accountPnlStateCall{id: account, pnl: "0"})
+	}
+	if !slices.Equal(eng.accountPnlStateCalls, want) {
+		t.Fatalf("engine P&L calls = %+v, want %+v", eng.accountPnlStateCalls, want)
+	}
+}
+
+// A group or default edit resets the members whose effective currency it
+// changes, and no one else.
+func TestLocalNode_InheritedCurrencyEditsResetAccountPnl(t *testing.T) {
 	t.Parallel()
+	for _, test := range []struct {
+		name string
+		// inheriting is the group of the members the edit reaches.
+		inheriting string
+		set        func(context.Context, *localNode, string) error
+	}{
+		{
+			name: "group currency", inheriting: "desk",
+			set: func(ctx context.Context, n *localNode, currency string) error {
+				return n.SetGroupCurrency(ctx, NewMutationKey(), "desk", currency, testCaller, domain.MissingAssetCreate)
+			},
+		},
+		{
+			name: "default group currency",
+			set: func(ctx context.Context, n *localNode, currency string) error {
+				return n.SetDefaultGroupCurrency(ctx, NewMutationKey(), currency, testCaller, domain.MissingAssetCreate)
+			},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			eng := newFakeEngine()
+			n, st := newTestNode(t, eng)
+			ctx := t.Context()
+			createPublishedCurrencyAssets(t, n, "EUR", "GBP", "JPY")
+			for _, group := range []domain.AccountGroup{
+				{Code: "desk"}, {Code: "other", Currency: "JPY"},
+			} {
+				if _, err := n.CreateGroup(ctx, NewMutationKey(), group, testCaller, domain.MissingAssetCreate); err != nil {
+					t.Fatalf("CreateGroup(%s): %v", group.Code, err)
+				}
+			}
+			if err := test.set(ctx, n, "EUR"); err != nil {
+				t.Fatalf("set EUR: %v", err)
+			}
+			for _, account := range []domain.Account{
+				{Code: "archived", GroupCode: test.inheriting, Pnl: "3"},
+				{Code: "clean", GroupCode: test.inheriting},
+				{Code: "halted", GroupCode: test.inheriting, PnlHaltReason: domain.PnlHaltReasonMissingFx},
+				{Code: "loss", GroupCode: test.inheriting, Pnl: "-7"},
+				{Code: "own", GroupCode: test.inheriting, Currency: "JPY", Pnl: "5"},
+				{Code: "outside", GroupCode: "other", Pnl: "6"},
+			} {
+				if _, err := n.CreateAccount(ctx, NewMutationKey(), account, testCaller, domain.MissingAssetCreate); err != nil {
+					t.Fatalf("CreateAccount(%s): %v", account.Code, err)
+				}
+			}
+			// Creating an account seeds no P&L in the engine, so the test gives it the
+			// stored ones.
+			for account, state := range map[domain.AccountID]domain.Account{
+				"halted": {PnlHaltReason: domain.PnlHaltReasonMissingFx},
+				"loss":   {Pnl: "-7"}, "own": {Pnl: "5"}, "outside": {Pnl: "6"},
+			} {
+				source, err := eng.AccountID(account)
+				if err != nil {
+					t.Fatal(err)
+				}
+				assignment, err := eng.SpotFundsAccountPnlAssignment(state.Pnl, state.PnlHaltReason)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := eng.administrativeDriver().Configure().SetSpotFundsAccountPnl(
+					assignment.PolicyName, source, assignment.State,
+				); err != nil {
+					t.Fatalf("seed engine P&L of %s: %v", account, err)
+				}
+			}
+			if err := st.SetAccountArchived(ctx, "archived", true, nil); err != nil {
+				t.Fatalf("SetAccountArchived: %v", err)
+			}
+			clean, _, err := st.GetAccount(ctx, "clean")
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertFakeAccountPnl(t, eng, "loss", "EUR", "-7")
+			eng.accountPnlStateCalls = nil
+			beforeAudit, err := n.ListAudit(ctx, 100)
+			if err != nil {
+				t.Fatal(err)
+			}
 
-	t.Run("group currency", func(t *testing.T) {
-		t.Parallel()
-		eng := newFakeEngine()
-		n, st := newTestNode(t, eng)
-		ctx := context.Background()
-		createPublishedCurrencyAssets(t, n, "EUR", "GBP")
-		if _, err := n.CreateGroup(ctx, NewMutationKey(), domain.AccountGroup{
-			Code: "desk", Currency: "EUR",
-		}, testCaller, domain.MissingAssetCreate); err != nil {
-			t.Fatalf("CreateGroup: %v", err)
-		}
-		if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
-			Code: "acc-1", GroupCode: "desk",
-			PnlHaltReason: domain.PnlHaltReasonMissingFx,
-		}, testCaller, domain.MissingAssetCreate); err != nil {
-			t.Fatalf("CreateAccount: %v", err)
-		}
-		eng.accountPnlStateCalls = nil
-		assertAuditRefusal := assertCurrencyRefusalAudit(t, n, ctx, domain.AuditRow{
-			Action: domain.AuditActionSetGroupCurrency, Group: "desk",
-		}, "Group desk currency change EUR → GBP refused: ")
-		err := n.SetGroupCurrency(ctx, NewMutationKey(), "desk", "GBP", testCaller, domain.MissingAssetCreate)
-		var blocked domain.CurrencyChangeBlockedError
-		if !errors.Is(err, domain.ErrConflict) || !errors.As(err, &blocked) ||
-			blocked.Scope != domain.ScopeAccountGroup || blocked.TargetID != "desk" {
-			t.Fatalf("SetGroupCurrency = %#v, want typed group refusal", err)
-		}
-		group, ok, getErr := st.GetGroup(ctx, "desk")
-		if getErr != nil || !ok || group.Currency != "EUR" {
-			t.Fatalf("group after refusal = %+v, ok=%v err=%v", group, ok, getErr)
-		}
-		if len(eng.accountPnlStateCalls) != 0 {
-			t.Fatalf("group refusal restated runtime P&L: %v", eng.accountPnlStateCalls)
-		}
-		assertAuditRefusal()
-	})
+			if err := test.set(ctx, n, "GBP"); err != nil {
+				t.Fatalf("set GBP: %v", err)
+			}
 
-	t.Run("default group currency", func(t *testing.T) {
-		t.Parallel()
-		eng := newFakeEngine()
-		n, st := newTestNode(t, eng)
-		ctx := context.Background()
-		createCurrencyAssets(t, st, "USD")
-		if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
-			Code:          "acc-1",
-			PnlHaltReason: domain.PnlHaltReasonMissingAccountCurrency,
-		}, testCaller, domain.MissingAssetCreate); err != nil {
-			t.Fatalf("CreateAccount: %v", err)
-		}
-		eng.accountPnlStateCalls = nil
-		assertAuditRefusal := assertCurrencyRefusalAudit(t, n, ctx, domain.AuditRow{
-			Action: domain.AuditActionSetGroupCurrency,
-		}, "Default group currency change <unset> → USD refused: ")
-		err := n.SetDefaultGroupCurrency(ctx, NewMutationKey(), "USD", testCaller, domain.MissingAssetCreate)
-		var blocked domain.CurrencyChangeBlockedError
-		if !errors.Is(err, domain.ErrConflict) || !errors.As(err, &blocked) ||
-			blocked.Scope != domain.ScopeAccountGroup || blocked.TargetID != "-" {
-			t.Fatalf("SetDefaultGroupCurrency = %#v, want typed default refusal", err)
-		}
-		if _, ok, getErr := st.GetGroup(ctx, ""); getErr != nil || ok {
-			t.Fatalf("default group after refusal: ok=%v err=%v", ok, getErr)
-		}
-		if len(eng.accountPnlStateCalls) != 0 {
-			t.Fatalf("default refusal restated runtime P&L: %v", eng.accountPnlStateCalls)
-		}
-		assertAuditRefusal()
-	})
+			for account, want := range map[domain.AccountID][2]string{
+				"archived": {"GBP", "0"}, "clean": {"GBP", clean.Pnl}, "halted": {"GBP", "0"},
+				"loss": {"GBP", "0"}, "own": {"JPY", "5"}, "outside": {"JPY", "6"},
+			} {
+				stored, ok, err := st.GetAccount(ctx, account)
+				if err != nil || !ok || stored.EffectiveCurrency != want[0] ||
+					stored.Pnl != want[1] || stored.PnlHaltReason != "" {
+					t.Fatalf("%s = %+v, ok=%v err=%v, want %v", account, stored, ok, err, want)
+				}
+			}
+			// The engine holds no archived account, so only its stored P&L resets.
+			assertAccountPnlResets(t, eng, "halted", "loss")
+			for account, want := range map[domain.AccountID][2]string{
+				"halted": {"GBP", "0"}, "loss": {"GBP", "0"}, "own": {"JPY", "5"}, "outside": {"JPY", "6"},
+			} {
+				assertFakeAccountPnl(t, eng, account, want[0], want[1])
+			}
+			afterAudit, err := n.ListAudit(ctx, 100)
+			if err != nil {
+				t.Fatal(err)
+			}
+			added := afterAudit[:len(afterAudit)-len(beforeAudit)]
+			if len(added) != 4 || added[0].Action != domain.AuditActionSetGroupCurrency {
+				t.Fatalf("added audit = %+v, want the edit and three resets", added)
+			}
+			for i, account := range []domain.AccountID{"loss", "halted", "archived"} {
+				if row := added[i+1]; row.Action != domain.AuditActionResetAccountPnl || row.Account != account {
+					t.Fatalf("audit row %d = %+v, want the reset of %s", i+1, row, account)
+				}
+			}
+		})
+	}
 }
 
 func TestLocalNode_CurrencyChangeBlocksActiveOrder(t *testing.T) {
@@ -1162,44 +1255,6 @@ func TestLocalNode_SetAccountCurrencyDoesNotRestateHaltWhenEffectiveUnchanged(
 	}
 }
 
-// A retained numeric value and its halt both belong to the current
-// denomination, so the guard preserves them and rejects before mutation.
-func TestLocalNode_SetAccountCurrencyBlocksStalePnlBehindHalt(t *testing.T) {
-	t.Parallel()
-	eng := newFakeEngine()
-	n, st := newTestNode(t, eng)
-	ctx := context.Background()
-	createCurrencyAssets(t, st, "EUR", "USD")
-
-	const id domain.AccountID = "acc-1"
-	if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
-		Code:          id,
-		Currency:      "EUR",
-		Pnl:           "-50000",
-		PnlHaltReason: domain.PnlHaltReasonMissingAccountCurrency,
-	}, testCaller, domain.MissingAssetCreate); err != nil {
-		t.Fatalf("CreateAccount: %v", err)
-	}
-
-	err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "USD", testCaller, domain.MissingAssetCreate)
-	var blocked domain.CurrencyChangeBlockedError
-	if !errors.As(err, &blocked) || blocked.Scope != domain.ScopeAccount ||
-		blocked.TargetID != id.String() {
-		t.Fatalf("SetAccountCurrency = %#v, want retained-P&L refusal", err)
-	}
-	if len(eng.accountPnlStateCalls) != 0 {
-		t.Fatalf("refusal restated runtime P&L: %v", eng.accountPnlStateCalls)
-	}
-	account, ok, getErr := st.GetAccount(ctx, id)
-	if getErr != nil || !ok {
-		t.Fatalf("GetAccount: ok=%v err=%v", ok, getErr)
-	}
-	if account.Currency != "EUR" || account.Pnl != "-50000" ||
-		account.PnlHaltReason != domain.PnlHaltReasonMissingAccountCurrency {
-		t.Fatalf("account after refusal = %+v, want retained halted state", account)
-	}
-}
-
 // A blocker lookup failure rejects before currency state can mutate.
 func TestLocalNode_SetAccountCurrencyBlockerReadFailureLeavesStateUntouched(t *testing.T) {
 	t.Parallel()
@@ -1254,93 +1309,148 @@ func TestLocalNode_SetAccountCurrencyGuardsAverageEntryPriceOne(t *testing.T) {
 	}
 }
 
-// A healthy P&L is a real number: setting the currency must not zero it, and no
-// engine assignment is issued for it.
-func TestLocalNode_SetAccountCurrencyKeepsHealthyPnl(t *testing.T) {
+// An account with nothing accumulated has nothing to reset: the edit issues no
+// engine assignment, records no reset and keeps an unset P&L unset.
+func TestLocalNode_SetAccountCurrencyLeavesEmptyPnlAlone(t *testing.T) {
+	t.Parallel()
+	for name, pnl := range map[string]string{"unset": "", "zero": "0"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			eng := newFakeEngine()
+			n, st := newTestNode(t, eng)
+			ctx := context.Background()
+			createCurrencyAssets(t, st, "USD")
+
+			const id domain.AccountID = "acc-1"
+			if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{Code: id}, testCaller, domain.MissingAssetCreate); err != nil {
+				t.Fatalf("CreateAccount: %v", err)
+			}
+			if err := st.SetAccountPnl(ctx, id, pnl, ""); err != nil {
+				t.Fatalf("SetAccountPnl: %v", err)
+			}
+			if err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "USD", testCaller, domain.MissingAssetCreate); err != nil {
+				t.Fatalf("SetAccountCurrency: %v", err)
+			}
+			if len(eng.accountPnlStateCalls) != 0 {
+				t.Fatalf("engine pnl calls = %v, want none", eng.accountPnlStateCalls)
+			}
+			account, _, err := n.GetAccountState(ctx, id)
+			if err != nil {
+				t.Fatalf("GetAccountState: %v", err)
+			}
+			if account.EffectiveCurrency != "USD" || account.Pnl != pnl || account.PnlHaltReason != "" {
+				t.Fatalf("account = %+v, want USD and P&L %q", account, pnl)
+			}
+			rows, err := n.ListAudit(ctx, 100)
+			if err != nil {
+				t.Fatalf("ListAudit: %v", err)
+			}
+			for _, row := range rows {
+				if row.Action == domain.AuditActionResetAccountPnl {
+					t.Fatalf("audit records a reset of an empty P&L: %+v", row)
+				}
+			}
+		})
+	}
+}
+
+// A refused edit resets nothing, and its reasons name only what blocks it: the
+// account's own P&L is not one of them.
+func TestLocalNode_RefusedAccountCurrencyKeepsPnl(t *testing.T) {
+	t.Parallel()
+	for _, account := range []domain.Account{
+		{Pnl: "-12"}, {PnlHaltReason: domain.PnlHaltReasonMissingFx},
+	} {
+		t.Run(account.Pnl+string(account.PnlHaltReason), func(t *testing.T) {
+			t.Parallel()
+			eng := newFakeEngine()
+			n, st := newTestNode(t, eng)
+			ctx := t.Context()
+			createCurrencyAssets(t, st, "USD", "EUR")
+			const id domain.AccountID = "acc-1"
+			account.Code, account.Currency = id, "USD"
+			if _, err := n.CreateAccount(ctx, NewMutationKey(), account, testCaller, domain.MissingAssetCreate); err != nil {
+				t.Fatalf("CreateAccount: %v", err)
+			}
+			if err := st.UpsertBalance(ctx, domain.Balance{
+				Account: id, Asset: "USD", Available: "4",
+				RealizedPnlHaltReason: domain.PnlHaltReasonMissingFx,
+			}); err != nil {
+				t.Fatalf("UpsertBalance: %v", err)
+			}
+			before, _, err := st.GetAccount(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			eng.accountPnlStateCalls = nil
+			assertAuditRefusal := assertCurrencyRefusalAudit(t, n, ctx, domain.AuditRow{
+				Action: domain.AuditActionSetAccountCurrency, Account: id,
+			}, "Account acc-1 currency change USD → EUR refused: ")
+
+			err = n.SetAccountCurrency(ctx, NewMutationKey(), id, "EUR", testCaller, domain.MissingAssetCreate)
+			var blocked domain.CurrencyChangeBlockedError
+			if !errors.Is(err, domain.ErrConflict) || !errors.As(err, &blocked) {
+				t.Fatalf("SetAccountCurrency = %v, want a currency refusal", err)
+			}
+			kinds := make([]string, 0, len(blocked.Reasons))
+			for _, reason := range blocked.Reasons {
+				kinds = append(kinds, reason.Kind)
+			}
+			slices.Sort(kinds)
+			if want := []string{"available", "balance_pnl_halt"}; !slices.Equal(kinds, want) {
+				t.Fatalf("refusal reasons = %v, want %v", kinds, want)
+			}
+			after, _, err := st.GetAccount(ctx, id)
+			if err != nil || !reflect.DeepEqual(after, before) {
+				t.Fatalf("refused edit changed the account: before=%+v after=%+v err=%v", before, after, err)
+			}
+			assertAccountPnlResets(t, eng)
+			assertAuditRefusal()
+		})
+	}
+}
+
+// An agent may not reset P&L, so it may not do it by an edit of the currency.
+func TestLocalNode_AgentCurrencyEditCannotResetPnl(t *testing.T) {
 	t.Parallel()
 	eng := newFakeEngine()
 	n, st := newTestNode(t, eng)
-	ctx := context.Background()
+	ctx := t.Context()
 	createCurrencyAssets(t, st, "USD")
-
-	const id domain.AccountID = "acc-1"
-	if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{Code: id}, testCaller, domain.MissingAssetCreate); err != nil {
-		t.Fatalf("CreateAccount: %v", err)
+	for _, account := range []domain.Account{
+		{Code: "clean", Currency: "USD"},
+		{Code: "halted", Currency: "USD", PnlHaltReason: domain.PnlHaltReasonMissingFx},
+		{Code: "loss", Currency: "USD", Pnl: "-12"},
+	} {
+		if _, err := n.CreateAccount(ctx, NewMutationKey(), account, testCaller, domain.MissingAssetCreate); err != nil {
+			t.Fatalf("CreateAccount(%s): %v", account.Code, err)
+		}
 	}
-	// A healthy non-zero P&L would be guarded, so the account carries none: the
-	// assertion is that a non-halted account is never reset.
-	if err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "USD", testCaller, domain.MissingAssetCreate); err != nil {
-		t.Fatalf("SetAccountCurrency: %v", err)
+	eng.accountPnlStateCalls = nil
+	for _, id := range []domain.AccountID{"halted", "loss"} {
+		before, _, err := st.GetAccount(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "CHF", agentCaller, domain.MissingAssetCreate); !errors.Is(err, domain.ErrLoosening) {
+			t.Fatalf("agent SetAccountCurrency(%s) = %v, want ErrLoosening", id, err)
+		}
+		after, _, err := st.GetAccount(ctx, id)
+		if err != nil || !reflect.DeepEqual(after, before) {
+			t.Fatalf("refused agent edit changed %s: before=%+v after=%+v err=%v", id, before, after, err)
+		}
 	}
-	if len(eng.accountPnlStateCalls) != 0 {
-		t.Fatalf(
-			"engine pnl calls = %v, want none for a healthy account",
-			eng.accountPnlStateCalls,
-		)
+	if _, found, err := st.GetAsset(ctx, "CHF"); err != nil || found {
+		t.Fatalf("refused agent edit registered the asset: found=%v err=%v", found, err)
 	}
-	account, _, err := n.GetAccountState(ctx, id)
-	if err != nil {
-		t.Fatalf("GetAccountState: %v", err)
+	if err := n.SetAccountCurrency(ctx, NewMutationKey(), "clean", "CHF", agentCaller, domain.MissingAssetCreate); err != nil {
+		t.Fatalf("agent SetAccountCurrency(clean): %v", err)
 	}
-	if account.PnlHaltReason != "" {
-		t.Fatalf("account halt = %q, want none", account.PnlHaltReason)
-	}
+	assertAccountPnlResets(t, eng)
 }
 
-// A halted account still holding a number is guarded: the number is denominated
-// in the old currency and would need recomputing.
-func TestLocalNode_SetAccountCurrencyGuardsHaltedAccountHoldingPositions(t *testing.T) {
+func TestLocalNode_MembershipCurrencyGuardsAccountPnl(t *testing.T) {
 	t.Parallel()
-	n, st := newTestNode(t, newFakeEngine())
-	ctx := context.Background()
-	createCurrencyAssets(t, st, "USD", "EUR")
-
-	const id domain.AccountID = "acc-1"
-	if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
-		Code:          id,
-		Currency:      "USD",
-		PnlHaltReason: domain.PnlHaltReasonMissingFx,
-	}, testCaller, domain.MissingAssetCreate); err != nil {
-		t.Fatalf("CreateAccount: %v", err)
-	}
-	if err := st.UpsertBalance(ctx, domain.Balance{
-		Account:               id,
-		Asset:                 "USD",
-		Available:             "4",
-		RealizedPnlHaltReason: domain.PnlHaltReasonMissingFx,
-	}); err != nil {
-		t.Fatalf("UpsertBalance: %v", err)
-	}
-
-	err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "EUR", testCaller, domain.MissingAssetCreate)
-	if !errors.Is(err, domain.ErrConflict) ||
-		!strings.Contains(err.Error(), "state that prevents a currency change") {
-		t.Fatalf("SetAccountCurrency guarded = %v, want ErrConflict", err)
-	}
-}
-
-func TestLocalNode_CurrencyGuardsAccountPnlWithoutBalanceRows(t *testing.T) {
-	t.Parallel()
-
-	t.Run("direct account set and clear", func(t *testing.T) {
-		t.Parallel()
-		n, st := newTestNode(t, newFakeEngine())
-		ctx := context.Background()
-		createCurrencyAssets(t, st, "USD", "EUR")
-		if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
-			Code: "account", Currency: "USD", Pnl: "1",
-		}, testCaller, domain.MissingAssetCreate); err != nil {
-			t.Fatalf("CreateAccount: %v", err)
-		}
-
-		for _, currency := range []string{"EUR", ""} {
-			assertAccountPnlCurrencyGuard(
-				t,
-				n.SetAccountCurrency(ctx, NewMutationKey(), "account", currency, testCaller, domain.MissingAssetCreate),
-				"account",
-			)
-		}
-	})
 
 	t.Run("group assignment", func(t *testing.T) {
 		t.Parallel()
@@ -1378,53 +1488,6 @@ func TestLocalNode_CurrencyGuardsAccountPnlWithoutBalanceRows(t *testing.T) {
 			t.Fatalf("SetAccountGroup error = %#v, want typed account currency guard", err)
 		}
 		assertAuditRefusal()
-	})
-
-	t.Run("group currency mutation", func(t *testing.T) {
-		t.Parallel()
-		n, st := newTestNode(t, newFakeEngine())
-		ctx := context.Background()
-		createCurrencyAssets(t, st, "USD", "EUR")
-		if err := n.SetDefaultGroupCurrency(ctx, NewMutationKey(), "USD", testCaller, domain.MissingAssetCreate); err != nil {
-			t.Fatalf("SetDefaultGroupCurrency: %v", err)
-		}
-		if _, err := n.CreateGroup(ctx, NewMutationKey(), domain.AccountGroup{
-			Code: "desk", Currency: "USD",
-		}, testCaller, domain.MissingAssetCreate); err != nil {
-			t.Fatalf("CreateGroup: %v", err)
-		}
-		if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
-			Code: "account", GroupCode: "desk", Pnl: "1",
-		}, testCaller, domain.MissingAssetCreate); err != nil {
-			t.Fatalf("CreateAccount: %v", err)
-		}
-
-		assertAccountPnlCurrencyGuard(
-			t,
-			n.SetGroupCurrency(ctx, NewMutationKey(), "desk", "EUR", testCaller, domain.MissingAssetCreate),
-			"account",
-		)
-	})
-
-	t.Run("default currency mutation and clear", func(t *testing.T) {
-		t.Parallel()
-		n, st := newTestNode(t, newFakeEngine())
-		ctx := context.Background()
-		createCurrencyAssets(t, st, "USD", "EUR")
-		if err := n.SetDefaultGroupCurrency(ctx, NewMutationKey(), "USD", testCaller, domain.MissingAssetCreate); err != nil {
-			t.Fatalf("SetDefaultGroupCurrency: %v", err)
-		}
-		if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{Code: "account", Pnl: "1"}, testCaller, domain.MissingAssetCreate); err != nil {
-			t.Fatalf("CreateAccount: %v", err)
-		}
-
-		for _, currency := range []string{"EUR", ""} {
-			assertAccountPnlCurrencyGuard(
-				t,
-				n.SetDefaultGroupCurrency(ctx, NewMutationKey(), currency, testCaller, domain.MissingAssetCreate),
-				"account",
-			)
-		}
 	})
 
 	t.Run("group delete", func(t *testing.T) {
@@ -1586,16 +1649,29 @@ func (r *mismatchedCurrencyAssetEngineIDRealm) GetAsset(
 	return asset, ok, err
 }
 
-type failAccountCurrencyStoreRealm struct {
+type failCurrencyStoreRealm struct {
 	store.RealmStore
 	err error
 }
 
-func (r *failAccountCurrencyStoreRealm) SetAccountCurrency(
-	context.Context,
-	domain.AccountID,
-	string,
+func (r *failCurrencyStoreRealm) SetAccountCurrency(
+	context.Context, domain.AccountID, store.CurrencyChange,
 ) error {
+	return r.err
+}
+
+func (r *failCurrencyStoreRealm) SetGroupCurrency(
+	context.Context, string, store.CurrencyChange,
+) error {
+	return r.err
+}
+
+type failAccountBlockRealm struct {
+	store.RealmStore
+	err error
+}
+
+func (r *failAccountBlockRealm) SetAccountBlock(context.Context, domain.AccountBlock) error {
 	return r.err
 }
 
@@ -1791,34 +1867,162 @@ func TestLocalNode_SetAccountCurrencyRejectsStoredLiveAssetMismatch(t *testing.T
 	}
 }
 
-func TestLocalNode_SetAccountCurrencyPostEngineStoreFailureFatals(t *testing.T) {
+// The store is the last step of an edit: when it fails after the engine took the
+// new currency and the reset, the node stops and the store keeps both.
+func TestLocalNode_CurrencyEditPostEngineStoreFailureFatals(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
-	n, st := newTestNode(t, newFakeEngine())
-	createCurrencyAssets(t, st, "EUR", "USD")
+	for _, test := range []struct {
+		name string
+		set  func(context.Context, *localNode) error
+	}{
+		{name: "account", set: func(ctx context.Context, n *localNode) error {
+			return n.SetAccountCurrency(ctx, NewMutationKey(), "acc-1", "USD", testCaller, domain.MissingAssetCreate)
+		}},
+		{name: "group", set: func(ctx context.Context, n *localNode) error {
+			return n.SetGroupCurrency(ctx, NewMutationKey(), "desk", "USD", testCaller, domain.MissingAssetCreate)
+		}},
+		{name: "default group", set: func(ctx context.Context, n *localNode) error {
+			return n.SetDefaultGroupCurrency(ctx, NewMutationKey(), "USD", testCaller, domain.MissingAssetCreate)
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			eng := newFakeEngine()
+			n, st := newTestNode(t, eng)
+			createCurrencyAssets(t, st, "EUR", "USD")
+			if err := n.SetDefaultGroupCurrency(ctx, NewMutationKey(), "EUR", testCaller, domain.MissingAssetCreate); err != nil {
+				t.Fatalf("SetDefaultGroupCurrency: %v", err)
+			}
+			if _, err := n.CreateGroup(ctx, NewMutationKey(), domain.AccountGroup{Code: "desk"}, testCaller, domain.MissingAssetCreate); err != nil {
+				t.Fatalf("CreateGroup: %v", err)
+			}
+			if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
+				Code: "acc-1", GroupCode: "desk", Pnl: "-12",
+			}, testCaller, domain.MissingAssetCreate); err != nil {
+				t.Fatalf("CreateAccount: %v", err)
+			}
+			eng.accountPnlStateCalls = nil
+			cause := errors.New("store currency failed")
+			n.realm = &failCurrencyStoreRealm{RealmStore: n.realm, err: cause}
+			var fatalErr error
+			n.fatal = func(err error) { fatalErr = err }
 
-	const id domain.AccountID = "acc-1"
-	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount(id), testCaller, domain.MissingAssetCreate); err != nil {
-		t.Fatalf("CreateAccount: %v", err)
+			err := test.set(ctx, n)
+			if !errors.Is(err, cause) || !errors.Is(err, asyncengine.ErrChainRetryUnsafe) {
+				t.Fatalf("edit error = %v, want cause and retry-unsafe marker", err)
+			}
+			if !errors.Is(fatalErr, cause) {
+				t.Fatalf("fatal error = %v, want store cause", fatalErr)
+			}
+			assertAccountPnlResets(t, eng, "acc-1")
+			account, ok, getErr := st.GetAccount(ctx, "acc-1")
+			if getErr != nil || !ok || account.EffectiveCurrency != "EUR" || account.Pnl != "-12" {
+				t.Fatalf("stored account = %+v ok=%v err=%v, want EUR and -12", account, ok, getErr)
+			}
+		})
 	}
-	if err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "EUR", testCaller, domain.MissingAssetCreate); err != nil {
-		t.Fatalf("SetAccountCurrency initial: %v", err)
-	}
-	cause := errors.New("store account currency failed")
-	n.realm = &failAccountCurrencyStoreRealm{RealmStore: n.realm, err: cause}
-	var fatalErr error
-	n.fatal = func(err error) { fatalErr = err }
+}
 
-	err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "USD", testCaller, domain.MissingAssetCreate)
-	if !errors.Is(err, cause) || !errors.Is(err, asyncengine.ErrChainRetryUnsafe) {
-		t.Fatalf("SetAccountCurrency error = %v, want cause and retry-unsafe marker", err)
+// An engine failure inside the edit, even one after the engine took the reset,
+// leaves the engine unknown, so it is rebuilt from the store, which has neither
+// the new currency nor the reset.
+func TestLocalNode_CurrencyEditEngineFailureRebuilds(t *testing.T) {
+	t.Parallel()
+	afterReset := errors.New("reset result is unreadable")
+	for _, test := range []struct {
+		name  string
+		fail  func(*testing.T, *fakeEngine)
+		cause error
+	}{
+		{name: "stopped engine", fail: stopFakeAdministrativeDriver},
+		{name: "after the reset", cause: afterReset, fail: func(_ *testing.T, eng *fakeEngine) {
+			eng.accountPnlErr = afterReset
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			eng := newFakeEngine()
+			n, probe := newRebuildProbeNode(t, eng)
+			ctx := t.Context()
+			createCurrencyAssets(t, n.realm, "EUR", "USD")
+			const id domain.AccountID = "acc-1"
+			if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
+				Code: id, Currency: "EUR", Pnl: "-12",
+			}, testCaller, domain.MissingAssetCreate); err != nil {
+				t.Fatalf("CreateAccount: %v", err)
+			}
+			test.fail(t, eng)
+			next := newFakeEngine()
+			var rebuilt engine.Snapshot
+			n.build = func(snapshot engine.Snapshot) (engine.Engine, error) {
+				probe.builds++
+				return fakeBuild(next, &rebuilt)(snapshot)
+			}
+
+			err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "USD", testCaller, domain.MissingAssetCreate)
+			if !errors.Is(err, asyncengine.ErrChainRetryUnsafe) || (test.cause != nil && !errors.Is(err, test.cause)) {
+				t.Fatalf("SetAccountCurrency = %v, want the cause and the retry-unsafe marker", err)
+			}
+			if probe.builds != 2 {
+				t.Fatalf("engine builds = %d, want the initial one and a rebuild", probe.builds)
+			}
+			if n.currentEngine() != engine.Engine(next) {
+				t.Fatal("the node still serves the engine that failed half way")
+			}
+			for _, account := range rebuilt.Accounts {
+				if account.Code == id && account.Currency == "EUR" && account.Pnl == "-12" {
+					return
+				}
+			}
+			t.Fatalf("rebuilt accounts = %+v, want %s with EUR and -12", rebuilt.Accounts, id)
+		})
 	}
-	if !errors.Is(fatalErr, cause) {
-		t.Fatalf("fatal error = %v, want store cause", fatalErr)
-	}
-	account, ok, getErr := st.GetAccount(ctx, id)
-	if getErr != nil || !ok || account.Currency != "EUR" {
-		t.Fatalf("stored account = %+v ok=%v err=%v, want EUR", account, ok, getErr)
+}
+
+// A block the engine reports for a reset is stored before the edit commits. When
+// it cannot be stored, neither the currency nor the P&L changes.
+func TestLocalNode_CurrencyEditStoresBlockBeforeReset(t *testing.T) {
+	t.Parallel()
+	for name, cause := range map[string]error{
+		"stored": nil, "store failure": errors.New("store block failed"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			eng := newFakeEngine()
+			n, st := newTestNode(t, eng)
+			createCurrencyAssets(t, st, "EUR", "USD")
+			const id domain.AccountID = "acc-1"
+			if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
+				Code: id, Currency: "EUR", Pnl: "-12",
+			}, testCaller, domain.MissingAssetCreate); err != nil {
+				t.Fatalf("CreateAccount: %v", err)
+			}
+			eng.accountPnlBlocks = map[domain.AccountID][]domain.AccountBlock{
+				id: {{Account: id, Reason: "risk"}},
+			}
+			var fatalErr error
+			n.fatal = func(err error) { fatalErr = err }
+			want := domain.Account{Currency: "USD", Pnl: "0", Blocked: true}
+			if cause != nil {
+				n.realm = &failAccountBlockRealm{RealmStore: n.realm, err: cause}
+				want = domain.Account{Currency: "EUR", Pnl: "-12"}
+			}
+
+			err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "USD", testCaller, domain.MissingAssetCreate)
+			if !errors.Is(err, cause) || !errors.Is(fatalErr, cause) {
+				t.Fatalf("edit error = %v, fatal = %v, want %v", err, fatalErr, cause)
+			}
+			if cause != nil && !errors.Is(err, asyncengine.ErrChainRetryUnsafe) {
+				t.Fatalf("edit error = %v, want the retry-unsafe marker", err)
+			}
+			account, ok, getErr := st.GetAccount(ctx, id)
+			if getErr != nil || !ok || account.Currency != want.Currency ||
+				account.Pnl != want.Pnl || account.Blocked != want.Blocked {
+				t.Fatalf("stored account = %+v ok=%v err=%v, want %+v", account, ok, getErr, want)
+			}
+		})
 	}
 }
 

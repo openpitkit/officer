@@ -275,7 +275,8 @@
       "group": "分组",
       "default": "默认"
     },
-    "blockedHint": "此账户持有非零持仓或 P&L。若变更会改变有效货币，后端将拒绝该操作。",
+    "blockedHint": "此账户持有非零持仓。若变更会改变有效货币，后端将拒绝该操作。",
+    "pnlResetHint": "更改有效货币会将此账户的已实现 P&L 重置为 0。",
     "currencyLabel": "账户货币",
     "currencyHint": "清空字段可从分组和默认层级继承。未设置账户有效货币时，不计算该账户的已实现 P&L。",
     "cancel": "取消",
@@ -285,7 +286,8 @@
     "title": "编辑分组货币",
     "description": "为 {{group}} 设置分组货币。",
     "defaultDescription": "设置保留默认分组货币。",
-    "blockedHint": "若变更会改变持有非零持仓或 P&L 的成员账户有效货币，后端将拒绝该操作。",
+    "blockedHint": "若变更会改变持有非零持仓的成员账户有效货币，后端将拒绝该操作。",
+    "pnlResetHint": "更改分组货币会将有效货币随之改变的每个账户的已实现 P&L 重置为 0。",
     "currencyLabel": "分组货币",
     "cancel": "取消",
     "submit": "保存"

@@ -156,7 +156,7 @@
     },
     "set_account_currency": {
       "title": "Set or clear an account's currency",
-      "description": "Set or clear the currency in which an account's realized P&L is counted. Without a currency of its own, the account takes its group's, then the default group's. Officer usually refuses to change the currency that applies while the account has balances, positions, P&L, active orders or a P&L bound, and always refuses for an archived account."
+      "description": "Set or clear the currency in which an account's realized P&L is counted. Without a currency of its own, the account takes its group's, then the default group's. Officer usually refuses to change the currency that applies while the account has balances, positions, active orders or a P&L bound, and always refuses for an archived account. An agent is also refused while the account's realized P&L is not 0 or its calculation is stopped, as the change resets it to 0."
     },
     "delete_account": {
       "title": "Delete an account",

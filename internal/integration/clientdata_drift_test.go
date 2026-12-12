@@ -1779,7 +1779,7 @@ func seedClientDataDriftRealm(
 	}); err != nil {
 		t.Fatalf("CreateGroup: %v", err)
 	}
-	must(t, "SetGroupCurrency default", rs.SetGroupCurrency(ctx, "", "USD"))
+	must(t, "SetGroupCurrency default", rs.SetGroupCurrency(ctx, "", store.CurrencyChange{Currency: "USD"}))
 	// Pnl and PnlHaltReason are mutually exclusive by design: a halted
 	// accumulator has no numeric value, so the store writes pnl = NULL whenever
 	// a halt reason is set. One account cannot carry both sentinels, so the

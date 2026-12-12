@@ -220,18 +220,16 @@ func handleSetGroupCurrency(svc backend.ControlPlane) http.HandlerFunc {
 		if refuseReservedGroup(w, code) {
 			return
 		}
-		var req struct {
-			Currency string `json:"currency"`
-		}
-		if !httpx.DecodeBody(w, r, &req) {
+		currency, ok := decodeCurrency(w, r)
+		if !ok {
 			return
 		}
-		missingAsset, err := missingAssetQuery(r, req.Currency)
+		missingAsset, err := missingAssetQuery(r, currency)
 		if err != nil {
 			httpx.WriteErr(w, err)
 			return
 		}
-		if err := svc.SetGroupCurrency(r.Context(), code, req.Currency, missingAsset); err != nil {
+		if err := svc.SetGroupCurrency(r.Context(), code, currency, missingAsset); err != nil {
 			writeGroupErr(w, err)
 			return
 		}
@@ -242,25 +240,23 @@ func handleSetGroupCurrency(svc backend.ControlPlane) http.HandlerFunc {
 // handleSetDefaultGroupCurrency handles PUT /api/v1/groups/-/default/currency.
 func handleSetDefaultGroupCurrency(svc backend.ControlPlane) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		var req struct {
-			Currency string `json:"currency"`
-		}
-		if !httpx.DecodeBody(w, r, &req) {
+		currency, ok := decodeCurrency(w, r)
+		if !ok {
 			return
 		}
-		missingAsset, err := missingAssetQuery(r, req.Currency)
+		missingAsset, err := missingAssetQuery(r, currency)
 		if err != nil {
 			httpx.WriteErr(w, err)
 			return
 		}
-		if err := svc.SetDefaultGroupCurrency(r.Context(), req.Currency, missingAsset); err != nil {
+		if err := svc.SetDefaultGroupCurrency(r.Context(), currency, missingAsset); err != nil {
 			httpx.WriteErr(w, err)
 			return
 		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{
 			"group": httpx.ToGroupDTO(domain.AccountGroup{
 				Code:     "",
-				Currency: req.Currency,
+				Currency: currency,
 			}),
 		})
 	}

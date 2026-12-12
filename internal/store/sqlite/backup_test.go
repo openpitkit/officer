@@ -1183,7 +1183,7 @@ func seedGroupCurrencies(t *testing.T, ctx context.Context, rs fwstore.RealmStor
 	t.Helper()
 	mustCreateAsset(t, ctx, rs, domain.Asset{Code: "USD", Title: "US Dollar"})
 	mustCreateAsset(t, ctx, rs, domain.Asset{Code: "EUR", Title: "Euro"})
-	if err := rs.SetGroupCurrency(ctx, "", "USD"); err != nil {
+	if err := rs.SetGroupCurrency(ctx, "", fwstore.CurrencyChange{Currency: "USD"}); err != nil {
 		t.Fatalf("SetGroupCurrency(default): %v", err)
 	}
 	if _, err := rs.CreateGroup(ctx, domain.AccountGroup{

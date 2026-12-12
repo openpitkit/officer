@@ -121,7 +121,7 @@ func TestLocalNode_PnlBoundAccountCurrency(t *testing.T) {
 				setLiveConfigureProbe(t, n, eng)
 				createCurrencyAssets(t, st, "USD", "EUR")
 				if tc.def != "" {
-					if err := st.SetGroupCurrency(ctx, "", tc.def); err != nil {
+					if err := st.SetGroupCurrency(ctx, "", store.CurrencyChange{Currency: tc.def}); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -878,7 +878,7 @@ func TestLocalNode_SpotFundsLimitAuditFailureFatalsAfterConfigure(t *testing.T) 
 	})
 	seedTestAccount(t, n.realm, "acc-1")
 	createCurrencyAssets(t, n.realm, "USD")
-	if err := n.realm.SetGroupCurrency(ctx, "", "USD"); err != nil {
+	if err := n.realm.SetGroupCurrency(ctx, "", store.CurrencyChange{Currency: "USD"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -939,7 +939,7 @@ func TestLocalNode_FailedSpotFundsConfigureRebuildsFromRevertedStore(t *testing.
 	ctx := context.Background()
 
 	createCurrencyAssets(t, n.realm, "USD")
-	if err := n.realm.SetGroupCurrency(ctx, "", "USD"); err != nil {
+	if err := n.realm.SetGroupCurrency(ctx, "", store.CurrencyChange{Currency: "USD"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -988,7 +988,7 @@ func TestLocalNode_FailedSpotFundsConfigureRebuildFailureFatals(t *testing.T) {
 	n, _ := newRebuildProbeNode(t, eng)
 	ctx := context.Background()
 	createCurrencyAssets(t, n.realm, "USD")
-	if err := n.realm.SetGroupCurrency(ctx, "", "USD"); err != nil {
+	if err := n.realm.SetGroupCurrency(ctx, "", store.CurrencyChange{Currency: "USD"}); err != nil {
 		t.Fatal(err)
 	}
 

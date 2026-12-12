@@ -448,8 +448,10 @@ the realized P&L: another asset - a position included - an account without a
 currency of its own, a delta above zero, an absolute above the field's current
 value and an `averageEntryPrice` or `realizedPnl` other than the current one
 are refused, and so is any `realizedPnl` while the position's P&L calculation
-is halted, as it would restart it. An `id` starting with `trading:` is refused
-too, as that namespace is reserved for the trading runtime. Any valid
+is halted, as it would restart it. `set_account_currency` is refused when it
+would change the effective currency of an account whose realized P&L is non-zero
+or halted, as the change resets that P&L. An `id` starting with `trading:` is
+refused too, as that namespace is reserved for the trading runtime. Any valid
 `shortProceeds` object is refused with `loosening_refused`, even for zero
 or the current amount. A null field counts as absent. `delete_asset`
 without `force` and a code change in
@@ -705,10 +707,23 @@ of a group. The panel translates reason kinds and keeps decimal strings exact.
 When `PUT /accounts/{code}/currency` assigns the first effective currency, an
 available cash balance in that currency can remain. Any non-zero balance in
 another asset, held or incoming amounts, short-sale proceeds, position
-accounting state, active
-orders, applicable P&L limits, or non-zero account P&L still block the
-assignment. The account P&L halt for a missing currency may remain alongside
-that cash balance. A separate account P&L reset starts a new calculation.
+accounting state, active orders or applicable P&L limits still block the
+assignment.
+
+The account's own realized P&L, non-zero or halted, blocks no edit of an
+account, group or default currency. When the edit changes the effective
+currency of an account, a non-zero or halted realized P&L of that account
+becomes 0 and its halt is cleared in the same operation; an unset one stays
+unset. An edit that is refused, or that leaves the effective currency as it
+was, resets nothing. Each reset writes a
+`reset_account_pnl` audit row with the previous value and halt reason beside
+the row of the currency edit. A block the account already has stays. Moving an
+account between groups and deleting a group reset nothing: where they change the
+effective currency of an account, `account_pnl` and `account_pnl_halt` still
+block them.
+
+The `currency` member of the three currency requests is required: an empty
+string clears the currency, and an omitted or null one is refused with 422.
 
 A tool answers the body its REST operation answers: `{"account": ...}`,
 `{"asset": ...}`, `{"group": ...}`, `{"adjustment": ...}`, `{"rateLimit": ...}`,

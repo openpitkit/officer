@@ -600,6 +600,7 @@
       "binanceInstanceMissing": "Binance market-data instance was not returned by the server.",
       "accountMissing": "The account {{account}} was not found.",
       "accountHoldsPositions": "The account {{account}} already holds positions. The demo writes only into an account without positions.",
+      "accountHoldsPnl": "The realized P&L of the account {{account}} is non-zero or its calculation has stopped. The demo sets the currency USD, which would reset it.",
       "barriersExist": "The account {{account}} already has a starter barrier. The demo writes only into an account without them.",
       "barriersUnread": "Not every barrier of the account {{account}} could be read, so the demo writes nothing."
     }

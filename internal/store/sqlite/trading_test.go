@@ -1093,7 +1093,7 @@ func TestTradingGroupAccessPutReplaceRemove(t *testing.T) {
 	}
 	// A default currency materialises the default group as a row with an
 	// empty code; no grant may ever reach it.
-	if err := rs.SetGroupCurrency(ctx, "", "USD"); err != nil {
+	if err := rs.SetGroupCurrency(ctx, "", store.CurrencyChange{Currency: "USD"}); err != nil {
 		t.Fatal(err)
 	}
 	check := func(step string, want ...domain.TradingAccess) {
