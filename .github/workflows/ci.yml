@@ -148,6 +148,9 @@ jobs:
     steps:
       - name: Check out officer
         uses: actions/checkout@v7
+        # The migration tests compare the tree with every release tag.
+        with:
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v7
