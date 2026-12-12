@@ -35,6 +35,8 @@ COPY web/package.json web/package-lock.json ./
 RUN npm ci
 
 COPY web/ ./
+# The build type-checks the tests too, and one reads the cases it shares with Go.
+COPY framework/domain/testdata/passwords.json /app/framework/domain/testdata/
 RUN npm run build
 
 # Stage 2: build the pit-officer binary (cgo required by the openpit binding).
