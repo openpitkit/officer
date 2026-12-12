@@ -120,6 +120,7 @@ import {
   isDecimalString,
   isOptionalPositiveDecimalString,
 } from "@/lib/numberStep";
+import { articleLink } from "@/lib/siteLinks";
 import { useDisplayPreferences } from "@/theme/display-context";
 
 interface InstanceForm {
@@ -2513,7 +2514,7 @@ export function MarketData() {
   const [expandedInstanceId, setExpandedInstanceId] = useState<string | null>(
     null,
   );
-  const { t } = useTranslation("marketData");
+  const { t, i18n } = useTranslation("marketData");
   const { t: tc } = useTranslation();
   const can = useCan();
   const canList = can("market-data.list.get");
@@ -2778,6 +2779,10 @@ export function MarketData() {
         open={guideOpen}
         title={t("instances.title")}
         description={t("providers.guideTitle")}
+        detailsHref={articleLink(i18n.language, {
+          slug: "prices",
+          section: "where-from",
+        })}
         providers={providerOptions.map((provider) => ({
           type: provider.type,
           title: t(`providers.${provider.type}.title`, {

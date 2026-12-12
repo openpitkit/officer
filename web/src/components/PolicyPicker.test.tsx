@@ -41,7 +41,7 @@ function renderPicker(allowed: (policy: Policy) => boolean = () => true) {
 }
 
 describe("PolicyPicker", () => {
-  it("opens a group and selects a policy immediately while wiki links remain independent", async () => {
+  it("opens a group and selects a policy immediately while article links remain independent", async () => {
     const user = userEvent.setup();
     const onSelect = renderPicker();
     expect(screen.getAllByRole("button")).toHaveLength(3);
@@ -54,12 +54,12 @@ describe("PolicyPicker", () => {
     const button = screen.getByRole("button", { name: /^Order size limit/ });
     const tile = button.parentElement;
     if (!tile) throw new Error("Policy tile missing");
-    const wiki = within(tile).getByRole("link", { name: "Details" });
-    expect(wiki).toHaveAttribute(
+    const article = within(tile).getByRole("link", { name: "Details" });
+    expect(article).toHaveAttribute(
       "href",
-      "https://wiki.openpit.dev/Policies/?officer#ordersizelimitpolicy",
+      "https://officer.openpit.dev/how-it-works/order-size-and-rate/?officer#extra-zero",
     );
-    await user.click(wiki);
+    await user.click(article);
     expect(onSelect).not.toHaveBeenCalled();
     await user.click(button);
     expect(onSelect).toHaveBeenCalledExactlyOnceWith("order_size_limit");

@@ -33,7 +33,7 @@
   },
   "funds": {
     "title": "¿Comprobar los fondos antes de una orden?",
-    "lead": "Officer puede rechazar una orden con fondos insuficientes, enviarla a revisión de un operador o dejarla pasar y mantener la contabilidad. Todas las demás políticas que defina se aplican en todos los modos. El modo puede cambiarse más tarde en la página Políticas.",
+    "lead": "¿Qué debe hacer Officer cuando faltan fondos para una orden?",
     "chooseFirst": "Elija un modo para continuar."
   },
   "encryption": {

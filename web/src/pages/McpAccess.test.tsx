@@ -226,10 +226,18 @@ describe("McpAccess protective command confirmation", () => {
     });
     renderPage();
 
+    expect(
+      within(
+        screen.getByText(/^Choose the commands the agent may call/),
+      ).getByRole("link", { name: "Details" }),
+    ).toHaveAttribute(
+      "href",
+      "https://officer.openpit.dev/how-it-works/rest-and-mcp/?officer#ai-agent",
+    );
     const guide = (name: string) =>
       screen.getByRole("link", { name: `Video guide on YouTube: ${name}` });
     expect(guide("what an agent may do").previousElementSibling).toBe(
-      screen.getByText(/^Controls which MCP commands/),
+      screen.getByText(/^Choose the commands the agent may call/),
     );
     for (const [name, title] of [
       [

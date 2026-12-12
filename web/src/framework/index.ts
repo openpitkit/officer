@@ -315,6 +315,7 @@ export {
   kindHint,
   policyCatalogDescription,
   policyCatalogLabel,
+  policyDetailsHref,
   policyFieldHint,
   registerPolicy,
   registerScope,

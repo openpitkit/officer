@@ -153,7 +153,7 @@
     "added": "Ordem adicionada",
     "dialog": {
       "title": "Adicionar ordem",
-      "description": "Adicione uma ordem para avaliá-la no motor de risco. Trata-se de uma emulação - nada é enviado a nenhum mercado. Sem preço, ela é tratada como ordem a mercado e pode ser rejeitada.",
+      "description": "O motor de risco verifica a ordem. Trata-se de uma emulação - nada é enviado a nenhum mercado. Sem preço, ela é tratada como ordem a mercado e pode ser rejeitada.",
       "account": "Conta",
       "accountPlaceholder": "ex.: desk-alpha",
       "baseAsset": "Ativo base",
@@ -194,7 +194,7 @@
       "submitModeRequired": "Selecione um modo de envio.",
       "amountKindRequired": "Selecione um tipo de montante.",
       "sideRequired": "Selecione um lado.",
-      "submitModeVenueHelp": "Executar as verificações pré-negociação, reservar fundos e enviar a ordem aprovada à conexão de negociação selecionada. A execução é registrada a partir dos relatórios dessa conexão.",
+      "submitModeVenueHelp": "A ordem aprovada é enviada à conexão de negociação selecionada e seus fundos ficam retidos. A execução é registrada a partir dos relatórios dessa conexão.",
       "openApi": "OpenAPI",
       "submitBusy": "Adicionando…",
       "submit": "Adicionar ordem",

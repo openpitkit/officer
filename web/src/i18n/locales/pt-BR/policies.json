@@ -14,28 +14,29 @@
   "ruleMode": {
     "label": "Modo da barreira",
     "descriptions": {
-      "review_with_hold": "Uma ordem bloqueada por esta barreira aguarda a revisão de um operador com seus fundos retidos até que uma confirmação passe pelo controle pré-negociação ou a ordem seja cancelada.",
-      "reject": "Uma ordem bloqueada por esta barreira é rejeitada.",
-      "review_without_hold": "Uma ordem bloqueada por esta barreira aguarda a revisão de um operador sem ser enviada e sem reter fundos."
+      "review_with_hold": "Uma ordem que esta barreira impede aguarda a sua decisão com os fundos retidos.",
+      "reject": "Uma ordem que esta barreira impede é rejeitada.",
+      "review_without_hold": "Uma ordem que esta barreira impede aguarda a sua decisão sem reter fundos."
     }
   },
   "spotFundsMode": {
+    "returnToEnforceNote": "Os saldos são mantidos como estão, inclusive os negativos, e as ordens que exigem fundos contra eles são rejeitadas. A recompra de uma posição vendida aberta pode deixar os fundos disponíveis abaixo de zero.",
     "modes": {
       "enforce": {
         "title": "Verificar fundos",
-        "description": "Uma ordem que exige mais fundos do que a conta possui é rejeitada. Se um ativo tem “Posição vendida máx.”, a venda é limitada por esse valor, e não pela quantidade detida. A recompra da parte de uma posição vendida que o saldo a receber positivo do ativo, geralmente de compras abertas, ainda não cobre não é rejeitada por falta de fundos; apenas o restante exige fundos. Uma ordem de recompra aberta retém seu custo integral e não libera receita de vendas a descoberto até ser executada, de modo que os recursos disponíveis podem ficar negativos nesse intervalo, mesmo com uma recompra lucrativa, e continuar negativos após uma recompra com prejuízo. Enquanto os recursos disponíveis estiverem negativos, uma venda que abra ou aumente uma posição vendida nessa moeda é rejeitada. Ao voltar para este modo, os saldos são mantidos como estão, inclusive os negativos, e as ordens que exigem fundos contra eles são rejeitadas."
+        "description": "Uma ordem com fundos insuficientes é rejeitada."
       },
       "review_with_hold": {
         "title": "Revisão com retenção",
-        "description": "Uma ordem com fundos insuficientes aguarda a revisão de um operador. O valor integral fica retido durante a espera, de modo que os fundos disponíveis podem ficar negativos. A retenção é mantida após a confirmação."
+        "description": "A ordem aguarda a sua decisão com o valor integral retido, inclusive após a confirmação. Os fundos disponíveis podem ficar negativos."
       },
       "review_without_hold": {
         "title": "Revisão sem retenção",
-        "description": "Uma ordem com fundos insuficientes aguarda a revisão de um operador sem retenção de fundos. Após a confirmação, a ordem é contabilizada mesmo que os fundos disponíveis fiquem negativos."
+        "description": "A ordem aguarda a sua decisão sem nenhuma retenção. Após a confirmação, os fundos disponíveis podem ficar negativos."
       },
       "track_only": {
         "title": "Contabilidade sem bloqueios",
-        "description": "As ordens são aceitas a partir de zero e contabilizadas; apenas as rejeições por fundos insuficientes e as de vendas a descoberto com recursos disponíveis negativos deixam de valer. Os saldos e as posições podem ficar negativos. A receita de vendas a descoberto fica separada dos recursos disponíveis. A contabilidade e todas as políticas que você definir - pisos e tetos de P&L, frequência, tamanho de ordem e posição - continuam funcionando e continuam interrompendo a negociação. A contabilidade começa em zero - apenas as ordens que passam pelo Officer e o que é registrado nele contam; as posições da plataforma não são importadas."
+        "description": "A falta de fundos não impede a ordem, inclusive uma venda a descoberto, e a ordem é contabilizada; os demais limites continuam valendo. Os saldos e as posições podem ficar negativos. A contabilidade começa em zero: apenas as ordens que passam pelo Officer e o que é registrado nele contam, e as posições da plataforma não são importadas."
       }
     },
     "loadError": "Não foi possível carregar o modo de limites de Spot Funds",
@@ -139,12 +140,14 @@
     "atLeastOneFootnote": "É necessário pelo menos um valor.",
     "pnlBoundsFootnote": "São necessários a moeda e pelo menos um piso ou teto de P&L.",
     "modeFootnote": "É necessário escolher um modo.",
-    "fxFailSafeNote": "Proteção contra falha de FX: em uma conta sob controle de P&L, liquidar um negócio ou uma comissão em um ativo diferente da moeda da conta, ou recomprar uma posição vendida cuja receita esteja em tal ativo, exige uma cotação desse ativo para a moeda da conta. Se ela faltar, o cálculo de P&L é interrompido e a conta pode ser bloqueada. Adicione as cotações em Dados de mercado antes de definir um limite.",
+    "fxFailSafeTitle": "Proteção contra falha de FX:",
+    "fxFailSafeNote": "negócios, comissões e receita de vendas a descoberto em um ativo diferente da moeda da conta exigem uma cotação para ela. Sem a cotação, o cálculo de P&L é interrompido e a conta pode ser bloqueada. Adicione as cotações em Dados de mercado antes de definir um limite.",
     "heldWithoutQuoteRealized": "Ativos em carteira sem cotação agora: {{pairs}}. Liquidar um negócio ou uma comissão em um deles, ou recomprar uma posição vendida cuja receita esteja em um deles, pode interromper o cálculo de P&L da conta, e então este limite a bloqueia. Primeiro adicione os pares a uma fonte em Dados de mercado e reinicie os fluxos de dados.",
     "heldWithoutQuoteOpen": "Ativos em carteira sem cotação agora: {{pairs}}. Enquanto faltar a cotação, este limite pode bloquear uma conta com posição aberta em um deles ou com posição vendida cuja receita esteja em um deles. Primeiro adicione os pares a uma fonte em Dados de mercado e reinicie os fluxos de dados.",
     "heldQuotesPartlyChecked": "Somente os primeiros {{checked}} de {{total}} saldos foram verificados.",
     "heldQuotesNotChecked": "Nem todos os ativos em carteira tiveram a cotação verificada: {{error}}",
-    "positionFailSafeNote": "Proteção contra falha de preço: uma conta sob controle de P&L é bloqueada quando falta um dado obrigatório, por exemplo o preço atual de um ativo em carteira ou uma cotação FX necessária para avaliar a posição aberta na moeda da conta. FX só é exigido quando necessário, não para ativos que já estão na moeda da conta nem para contas fora do controle de P&L.",
+    "positionFailSafeTitle": "Proteção contra falha de preço:",
+    "positionFailSafeNote": "uma conta sob controle de P&L é bloqueada quando falta um dado obrigatório, por exemplo o preço atual de um ativo em carteira ou uma cotação FX necessária para avaliar a posição aberta na moeda da conta.",
     "save": "Salvar"
   },
   "duration": {

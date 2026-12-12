@@ -1,10 +1,9 @@
 {
   "access": {
     "title": "MCP access",
-    "descriptionPre": "Controls which MCP commands the AI agent may invoke. Disabled commands return a “disabled in panel” notice to the agent and have no effect on the engine. Commands marked",
+    "descriptionPre": "Choose the commands the agent may call. A disabled command does nothing and tells the agent that it is off. Commands marked",
     "descriptionProtected": "protected",
-    "descriptionPost": "require explicit confirmation to enable. The MCP endpoint is served at",
-    "descriptionEnd": "."
+    "descriptionPost": "need confirmation to enable."
   },
   "filters": {
     "search": "Search commands",

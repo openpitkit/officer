@@ -1236,6 +1236,12 @@ describe("Orders submit mode", () => {
     const dialog = await openDialog(user);
     await fillOrderFields(user, dialog);
     await within(dialog).findByText("Preview: would pass");
+    expect(
+      within(dialog).getByRole("link", { name: "Details" }),
+    ).toHaveAttribute(
+      "href",
+      "https://officer.openpit.dev/how-it-works/pre-trade-checks/?officer#three-answers",
+    );
     await user.click(within(dialog).getByRole("tab", { name: "Drop copy" }));
     checkOrderMock.mockClear();
     const content = within(dialog).getByRole("tabpanel", { name: "Drop copy" });
@@ -1244,6 +1250,12 @@ describe("Orders submit mode", () => {
         "Run every policy but enforce no rejects or account and group blocks. A limit price is required.",
       ),
     ).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("link", { name: "Details" }),
+    ).toHaveAttribute(
+      "href",
+      "https://officer.openpit.dev/how-it-works/drop-copy/?officer#report-a-trade",
+    );
     const price = within(content).getByLabelText(
       "Limit price (required for drop-copy)",
     );
@@ -4598,7 +4610,15 @@ describe("Orders venue sending", () => {
         within(dialog).getByRole("link", { name: "OpenAPI" }),
       ).toHaveAttribute("href", "/docs");
       expect(
-        within(dialog).getByText(/Run pre-trade checks, reserve funds/),
+        within(dialog).getByRole("link", { name: "Details" }),
+      ).toHaveAttribute(
+        "href",
+        "https://officer.openpit.dev/how-it-works/pre-trade-checks/?officer#who-sends",
+      );
+      expect(
+        within(dialog).getByText(
+          /An approved order goes to the selected trading connection, and its funds are held\./,
+        ),
       ).toBeVisible();
       expect(
         within(dialog).queryByRole("combobox", { name: "Time in force" }),

@@ -61,7 +61,7 @@ export function WelcomeIntro() {
               </div>
               <p className="text-xs">{t(`welcome.useCases.${key}.copy`)}</p>
               <DetailsLink
-                href={articleLink(i18n.language, article)}
+                href={articleLink(i18n.language, { slug: article })}
                 titleId={`${id}-${key}-title`}
               />
             </div>

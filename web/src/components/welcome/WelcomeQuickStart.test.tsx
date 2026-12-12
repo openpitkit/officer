@@ -54,9 +54,9 @@ const updateAssetClassMock = vi.fn();
 const fetchPoliciesPageMock = vi.fn();
 
 const PRE_TRADE_ACCOUNTS =
-  "For allow-or-deny pre-trade control, create accounts, assign positions or cash balances, then define policy barriers. When the funds limit mode is Accounting without blocking, balances can stay empty. In the other modes, an order that fails the funds check is refused or waits for review.";
+  "Create accounts with balances, then add policy barriers. Orders without enough funds are refused or wait for your decision, except in the Accounting without blocking mode.";
 const PRE_TRADE_ACCOUNT =
-  "For allow-or-deny pre-trade control, assign positions or cash balances to the account, then define policy barriers. When the funds limit mode is Accounting without blocking, the account can stay empty. In the other modes, an order that fails the funds check is refused or waits for review.";
+  "Set the account's balances, then add policy barriers. Orders without enough funds are refused or wait for your decision, except in the Accounting without blocking mode.";
 
 function byoInstance(
   overrides: Partial<MarketDataInstance> = {},
@@ -709,6 +709,20 @@ describe("WelcomeQuickStart", () => {
         "Created from the first-run guide. Replace with the real account identifier before production use.",
       ),
     );
+  });
+
+  it("links each section to its article", () => {
+    renderQuickStart();
+
+    expect(
+      screen
+        .getAllByRole("link", { name: /^Details / })
+        .map((link) => link.getAttribute("href")),
+    ).toEqual([
+      "https://officer.openpit.dev/how-it-works/balances/?officer#own-record",
+      "https://officer.openpit.dev/how-it-works/prices/?officer#what-for",
+      "https://officer.openpit.dev/how-it-works/drop-copy/?officer#start-and-correct",
+    ]);
   });
 
   it("links the accounts page under its several-accounts label", () => {

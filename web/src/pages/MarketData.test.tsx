@@ -542,9 +542,15 @@ describe("provider references", () => {
     expect(within(tile).getByText("Alpaca")).toBeInTheDocument();
     expect(
       within(tile).getByText(
-        "Live US equity prices from Alpaca IEX. Requires API key credentials; external symbols use stock tickers such as AAPL.",
+        "Live US equity prices from IEX. Needs an API key and secret. Symbols such as AAPL.",
       ),
     ).toBeInTheDocument();
+    expect(
+      within(guide).getByRole("link", { name: "Details" }),
+    ).toHaveAttribute(
+      "href",
+      "https://officer.openpit.dev/how-it-works/prices/?officer#where-from",
+    );
     const card = tile.parentElement!;
     for (const [name, href] of [
       ["Site", "https://alpaca.markets"],

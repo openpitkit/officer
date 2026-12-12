@@ -109,10 +109,13 @@ describe("articleLink", () => {
   ])(
     "addresses an article and its section in $language",
     ({ language, article, section }) => {
-      expect(articleLink(language, "drop-copy")).toBe(article);
-      expect(articleLink(language, "fund-check-modes", "check-funds")).toBe(
-        section,
-      );
+      expect(articleLink(language, { slug: "drop-copy" })).toBe(article);
+      expect(
+        articleLink(language, {
+          slug: "fund-check-modes",
+          section: "check-funds",
+        }),
+      ).toBe(section);
     },
   );
 });

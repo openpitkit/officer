@@ -29,7 +29,7 @@ import {
   registerScope,
   type PolicyGroup,
 } from "@/framework";
-import { siteLink } from "@/lib/siteLinks";
+import { siteLink, type Article } from "@/lib/siteLinks";
 import type { OfficerDefaultPageId } from "@/register";
 import {
   AccountAuditAction,
@@ -51,13 +51,19 @@ function registerBuiltInPolicy(
   allowedScopes: string[],
   group: PolicyGroup | null,
   wikiUrl: string,
+  article: Article,
 ): void {
   const fields = BUILT_IN_POLICY_FIELDS[id];
   registerPolicy({
     id,
     allowedScopes,
     kinds: fields.map((kind) => ({ kind })),
-    catalog: { wikiUrl, group, fields: fields.map((key) => ({ key })) },
+    catalog: {
+      wikiUrl,
+      article,
+      group,
+      fields: fields.map((key) => ({ key })),
+    },
   });
 }
 
@@ -79,6 +85,7 @@ export function registerAppVocabulary(): void {
     ["broker", "asset", "account", "account_asset"],
     "orders",
     siteLink("wiki", "/Policies/", "ratelimitpolicy"),
+    { slug: "order-size-and-rate", section: "too-many" },
   );
   registerBuiltInPolicy(
     "order_size_limit",
@@ -91,12 +98,14 @@ export function registerAppVocabulary(): void {
     ],
     "orders",
     siteLink("wiki", "/Policies/", "ordersizelimitpolicy"),
+    { slug: "order-size-and-rate", section: "extra-zero" },
   );
   registerBuiltInPolicy(
     "position_limit",
     ["account_asset"],
     "orders",
     siteLink("wiki", "/Spot-Funds/", "position-limit"),
+    { slug: "positions-and-short-sales", section: "set-the-limit" },
   );
   for (const [id, anchor] of [
     ["spot_funds_pnl_bounds_kill_switch", "self-computed-pnl-kill-switch"],
@@ -114,6 +123,7 @@ export function registerAppVocabulary(): void {
       ["global", "account_group", "account"],
       "pnl",
       siteLink("wiki", "/Spot-Funds/", anchor),
+      { slug: "loss-limit", section: "three-kinds" },
     );
   }
   registerBuiltInPolicy(
@@ -121,6 +131,7 @@ export function registerAppVocabulary(): void {
     ["global"],
     null,
     siteLink("wiki", "/Spot-Funds/", "funds-limit-mode"),
+    { slug: "fund-check-modes" },
   );
 }
 

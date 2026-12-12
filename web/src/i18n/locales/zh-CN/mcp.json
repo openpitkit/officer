@@ -1,10 +1,9 @@
 {
   "access": {
     "title": "MCP 访问",
-    "descriptionPre": "控制 AI 智能体可调用的 MCP 命令。已禁用的命令将向智能体返回「面板已禁用」提示，对引擎无影响。标记为",
+    "descriptionPre": "选择智能体可调用的命令。已禁用的命令不执行任何操作，并告知智能体该命令已禁用。标记为",
     "descriptionProtected": "受保护",
-    "descriptionPost": "的命令启用前需明确确认。MCP 端点服务地址为",
-    "descriptionEnd": "。"
+    "descriptionPost": "的命令启用前需要确认。"
   },
   "filters": {
     "search": "搜索命令",

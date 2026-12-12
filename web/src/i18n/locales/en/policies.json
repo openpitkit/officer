@@ -14,28 +14,29 @@
   "ruleMode": {
     "label": "Barrier mode",
     "descriptions": {
-      "review_with_hold": "An order this barrier stops waits for operator review with its funds held until a confirmation passes the pre-trade checks or the order is cancelled.",
+      "review_with_hold": "An order this barrier stops waits for your decision with its funds held.",
       "reject": "An order this barrier stops is refused.",
-      "review_without_hold": "An order this barrier stops waits unsent for operator review, with no funds held."
+      "review_without_hold": "An order this barrier stops waits for your decision with no funds held."
     }
   },
   "spotFundsMode": {
+    "returnToEnforceNote": "Balances stay as they are, including negative ones, and orders that need funds against them are refused. Buying back an open short can take available funds below zero.",
     "modes": {
       "enforce": {
         "title": "Check funds",
-        "description": "Refuses an order that needs more funds than the account holds. Where Max short position is set for an asset, it bounds the sale instead of the holdings. Buying back the part of an open short that the asset's positive incoming amount, usually from open buys, does not cover yet is not refused for funds; only the rest needs funds. An open buy-back holds its full cost, and it releases no short proceeds until it fills, so free money can go negative meanwhile, even for a profitable buy-back, and stay negative after a losing one. While free money is negative, a sale that opens or extends a short in that currency is refused. Switching back to this mode keeps balances as they are, including negative balances, and refuses orders that need funds against them."
+        "description": "An order with insufficient funds is refused."
       },
       "review_with_hold": {
         "title": "Review with hold",
-        "description": "An order with insufficient funds waits for operator review. The full amount is held while the order waits, so available funds can go negative. The hold remains in place after confirmation."
+        "description": "The order waits for your decision with the full amount held, and the hold stays after confirmation. Available funds can go negative."
       },
       "review_without_hold": {
         "title": "Review without hold",
-        "description": "An order with insufficient funds waits for operator review without holding funds. After confirmation, the order is accounted for even if available funds go negative."
+        "description": "The order waits for your decision with nothing held. After confirmation, available funds can go negative."
       },
       "track_only": {
         "title": "Accounting without blocking",
-        "description": "Orders pass from zero and are accounted; only the refusals for insufficient funds and for a short sale while free money is negative are lifted. Balances and positions may go negative. Short proceeds are kept apart from free money. Accounting and every policy you set - P&L bounds, rate, order size and position - keep working and still stop trading. Accounting starts from zero - only orders through Officer and what is recorded in it count; venue positions are not imported."
+        "description": "Missing funds do not stop the order, a short sale included, and it is accounted for; other limits still apply. Balances and positions can go negative. Accounting starts from zero: only orders through Officer and what is recorded in it count, and venue positions are not imported."
       }
     },
     "loadError": "Could not load Spot Funds limit mode",
@@ -139,12 +140,14 @@
     "atLeastOneFootnote": "At least one value is required.",
     "pnlBoundsFootnote": "Currency and at least one P&L bound are required.",
     "modeFootnote": "A mode is required.",
-    "fxFailSafeNote": "FX fail-safe: on an account under P&L control, settling a trade or a commission in an asset other than the account currency, or covering a short position whose proceeds are in such an asset, needs a quote of that asset to the account currency. If it is missing, the P&L calculation stops and the account can be blocked. Add the quotes under Market data before setting a bound.",
+    "fxFailSafeTitle": "FX fail-safe:",
+    "fxFailSafeNote": "trades, commissions and short proceeds in an asset other than the account currency need a quote to it. Without the quote the P&L calculation stops and the account can be blocked. Add the quotes under Market data before setting a bound.",
     "heldWithoutQuoteRealized": "Held assets without a quote now: {{pairs}}. Settling a trade or a commission in one of them, or covering a short position whose proceeds are in one of them, can stop the P&L calculation of the account, and this bound then blocks it. First add the pairs to a source under Market data and restart the feeds.",
     "heldWithoutQuoteOpen": "Held assets without a quote now: {{pairs}}. While the quote is missing, this bound can block an account with an open position in one of them. A short position whose proceeds are in one of them counts too. First add the pairs to a source under Market data and restart the feeds.",
     "heldQuotesPartlyChecked": "Only the first {{checked}} of {{total}} balances were checked.",
     "heldQuotesNotChecked": "Not every held asset was checked for quotes: {{error}}",
-    "positionFailSafeNote": "Price fail-safe: an account under P&L control is blocked when a required input is missing, for example the current price of a held asset or an FX quote needed to value the open position in the account currency. FX is required only when needed, not for assets already in the account currency and not for accounts outside P&L control.",
+    "positionFailSafeTitle": "Price fail-safe:",
+    "positionFailSafeNote": "an account under P&L control is blocked when a required input is missing, for example the current price of a held asset or an FX quote needed to value the open position in the account currency.",
     "save": "Save"
   },
   "duration": {

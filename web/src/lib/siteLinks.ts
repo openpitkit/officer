@@ -44,19 +44,35 @@ export function siteLink(
   return `${SITES[site]}${suffix}${marker}${hash}`;
 }
 
-type ArticleSlug =
-  | "drop-copy"
-  | "fund-check-modes"
-  | "operator-journal"
-  | "pre-trade-checks"
-  | "rest-and-mcp";
+/**
+ * The "How it works" articles the panel links to, each with the sections it
+ * links to: the anchors of the article's page.
+ */
+interface ArticleSections {
+  balances: "own-record";
+  "drop-copy": "report-a-trade" | "start-and-correct";
+  "fund-check-modes":
+    | "accounting-without-blocking"
+    | "check-funds"
+    | "review-with-hold"
+    | "review-without-hold";
+  "loss-limit": "missing-price" | "three-kinds";
+  "operator-journal": never;
+  "order-review": "ask-or-reject";
+  "order-size-and-rate": "extra-zero" | "too-many";
+  "positions-and-short-sales": "buy-back" | "set-the-limit";
+  "pre-trade-checks": "three-answers" | "who-sends";
+  prices: "what-for" | "where-from";
+  "rest-and-mcp": "ai-agent";
+}
 
-/** The sections of `fund-check-modes`, one per funds mode. */
-type ArticleSection =
-  | "accounting-without-blocking"
-  | "check-funds"
-  | "review-with-hold"
-  | "review-without-hold";
+/** An article of the site, or one of its sections. */
+export type Article = {
+  [Slug in keyof ArticleSections]: {
+    slug: Slug;
+    section?: ArticleSections[Slug];
+  };
+}[keyof ArticleSections];
 
 /**
  * Builds the address of a "How it works" article of the Officer site in
@@ -65,8 +81,7 @@ type ArticleSection =
  */
 export function articleLink(
   language: string,
-  slug: ArticleSlug,
-  section?: ArticleSection,
+  { slug, section }: Article,
 ): string {
   const prefix = language === DEFAULT_LOCALE ? "" : `/${language}`;
   return siteLink("officer", `${prefix}/how-it-works/${slug}/`, section);

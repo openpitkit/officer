@@ -33,7 +33,7 @@
   },
   "funds": {
     "title": "Check funds before an order?",
-    "lead": "Officer can refuse an order with insufficient funds, send it for operator review, or let it pass and keep the accounting. Every other policy you set applies in all modes. The mode can be changed later on the Policies page.",
+    "lead": "What should Officer do when an order lacks funds?",
     "chooseFirst": "Choose a mode to continue."
   },
   "encryption": {

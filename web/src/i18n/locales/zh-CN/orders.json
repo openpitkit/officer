@@ -153,7 +153,7 @@
     "added": "订单已添加",
     "dialog": {
       "title": "添加订单",
-      "description": "添加订单以对风控引擎进行评估。这是模拟操作，不会向任何市场发送任何内容。未指定价格时视为市价单，可能被拒绝。",
+      "description": "风控引擎会检查该订单。这是模拟操作，不会向任何市场发送任何内容。未指定价格时视为市价单，可能被拒绝。",
       "account": "账户",
       "accountPlaceholder": "如 desk-alpha",
       "baseAsset": "基础资产",
@@ -194,7 +194,7 @@
       "submitModeRequired": "请选择提交模式。",
       "amountKindRequired": "请选择数量类型。",
       "sideRequired": "请选择方向。",
-      "submitModeVenueHelp": "执行交易前检查，预留资金，并将获批订单发送至所选交易连接。根据连接返回的执行报告记录成交。",
+      "submitModeVenueHelp": "获批订单将发送至所选交易连接，并预留其资金。根据连接返回的执行报告记录成交。",
       "openApi": "OpenAPI",
       "submitBusy": "添加中…",
       "submit": "添加订单",

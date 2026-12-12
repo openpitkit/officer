@@ -32,67 +32,67 @@
     "addSource": "Add a market-data source",
     "ib": {
       "title": "Interactive Brokers",
-      "description": "Live market data from Interactive Brokers TWS or IB Gateway. Use contract settings when a plain symbol is ambiguous.",
+      "description": "Live prices from TWS or IB Gateway. If a plain symbol is ambiguous, use the contract settings.",
       "createHint": "Create an Interactive Brokers source connected to TWS/Gateway. Configure host, port, client ID, and market-data mode."
     },
     "binance": {
       "title": "Binance",
-      "description": "Live spot-market prices streamed from Binance. External symbols use Binance notation such as BTCUSDT.",
+      "description": "Live spot prices, no credentials needed. Symbols such as BTCUSDT.",
       "createHint": "Create a Binance source for live spot prices. No credentials are needed for public ticker streams."
     },
     "kraken": {
       "title": "Kraken",
-      "description": "Live spot-market prices streamed from Kraken WebSocket v2. External symbols use Kraken pair notation such as BTC/USD.",
+      "description": "Live spot prices, no credentials needed. Symbols such as BTC/USD.",
       "createHint": "Create a Kraken source for live spot prices. No credentials are needed for public ticker streams."
     },
     "bitget": {
       "title": "Bitget",
-      "description": "Live spot tickers from Bitget. External symbols use Bitget notation such as BTCUSDT.",
+      "description": "Live spot prices, no credentials needed. Symbols such as BTCUSDT.",
       "createHint": "Create a Bitget source for live spot prices. No credentials are needed for public ticker streams."
     },
     "coinbase": {
       "title": "Coinbase",
-      "description": "Live product tickers from Coinbase Exchange. External symbols use product IDs such as BTC-USD.",
+      "description": "Live spot prices from Coinbase Exchange, no credentials needed. Symbols such as BTC-USD.",
       "createHint": "Create a Coinbase source for live exchange tickers. No credentials are needed for the public feed."
     },
     "alpaca": {
       "title": "Alpaca",
-      "description": "Live US equity prices from Alpaca IEX. Requires API key credentials; external symbols use stock tickers such as AAPL.",
+      "description": "Live US equity prices from IEX. Needs an API key and secret. Symbols such as AAPL.",
       "createHint": "Create an Alpaca source for IEX equity prices. Add the API key and secret."
     },
     "okx": {
       "title": "OKX",
-      "description": "Live spot tickers from OKX. External symbols use OKX instrument IDs such as BTC-USDT.",
+      "description": "Live spot prices, no credentials needed. Symbols such as BTC-USDT.",
       "createHint": "Create an OKX source for public spot tickers. No credentials are needed for the public feed."
     },
     "bybit": {
       "title": "Bybit",
-      "description": "Live tickers from Bybit v5. External symbols use Bybit symbols; category can be configured in credentials.",
+      "description": "Live prices, no credentials needed. Bybit symbols; the market category is set in the connection settings.",
       "createHint": "Create a Bybit source for public v5 tickers. Choose the market category."
     },
     "oanda": {
       "title": "OANDA",
-      "description": "Live FX pricing from OANDA v20. Requires account credentials; external symbols use instruments such as EUR_USD.",
+      "description": "Live FX prices from OANDA v20. Needs account credentials. Symbols such as EUR_USD.",
       "createHint": "Create an OANDA source for FX prices. Add the token, account ID, and environment."
     },
     "finnhub": {
       "title": "Finnhub",
-      "description": "Live trade prices from Finnhub WebSocket. Requires an API token; external symbols use Finnhub-supported symbols.",
+      "description": "Live trade prices. Needs an API token. Symbols as listed by Finnhub.",
       "createHint": "Create a Finnhub source for live trade prices. Add the API token."
     },
     "openalgo": {
       "title": "OpenAlgo",
-      "description": "Last traded prices of NSE and BSE instruments from your OpenAlgo's quote stream. Requires OpenAlgo's REST and WebSocket addresses and its API key; external symbols use EXCHANGE:SYMBOL, such as NSE:RELIANCE.",
+      "description": "Last traded NSE and BSE prices from your OpenAlgo. Needs its REST and WebSocket addresses and API key. Symbols such as NSE:RELIANCE.",
       "createHint": "Create an OpenAlgo source for live NSE and BSE prices. Enter your OpenAlgo's addresses and API key."
     },
     "byo": {
       "title": "BYO",
-      "description": "Manual marks maintained by the operator. Use it for static FX or feeds that are injected by another system. A manual price sets only the mark, without bid or ask, so an order on that pair through an Execution connection needs a limit price to be filled.",
+      "description": "Prices you set yourself or another system supplies. A manual price sets only the mark, without bid or ask, so an order on that pair through an Execution connection needs a limit price to be filled.",
       "createHint": "Create a manual source. After creation, add instruments and send operator-maintained prices."
     },
     "mock": {
       "title": "Mock",
-      "description": "Synthetic market data for demos and local testing. It does not connect to an external venue.",
+      "description": "Synthetic prices for demos and local tests. They do not come from a venue. Trading connections keep working, and orders can still reach a broker.",
       "createHint": "Create a synthetic source for demos and local tests."
     }
   },

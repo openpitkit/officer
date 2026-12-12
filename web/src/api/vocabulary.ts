@@ -28,6 +28,7 @@ export {
   kindHint,
   policyCatalogDescription,
   policyCatalogLabel,
+  policyDetailsHref,
   policyFieldHint,
   policyFieldLabel,
   policyLabel,

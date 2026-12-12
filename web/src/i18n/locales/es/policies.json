@@ -14,28 +14,29 @@
   "ruleMode": {
     "label": "Modo de la barrera",
     "descriptions": {
-      "review_with_hold": "Una orden detenida por esta barrera espera la revisión de un operador con sus fondos retenidos hasta que una confirmación supere el control pre-negociación o la orden se cancele.",
-      "reject": "Se rechaza toda orden que esta barrera detiene.",
-      "review_without_hold": "Una orden detenida por esta barrera espera la revisión de un operador sin enviarse y sin retener fondos."
+      "review_with_hold": "Una orden que esta barrera detiene espera su decisión con sus fondos retenidos.",
+      "reject": "Una orden que esta barrera detiene se rechaza.",
+      "review_without_hold": "Una orden que esta barrera detiene espera su decisión sin retener fondos."
     }
   },
   "spotFundsMode": {
+    "returnToEnforceNote": "Los saldos se mantienen tal como están, incluidos los negativos, y se rechazan las órdenes que requieren fondos contra ellos. La recompra de una posición corta abierta puede dejar los fondos disponibles por debajo de cero.",
     "modes": {
       "enforce": {
         "title": "Comprobar fondos",
-        "description": "Se rechaza una orden que necesita más fondos de los que tiene la cuenta. Si un activo tiene «Posición corta máx.», la venta queda limitada por ese valor y no por la tenencia. La recompra de la parte de una posición corta que la cantidad entrante positiva del activo, normalmente de compras abiertas, aún no cubre no se rechaza por falta de fondos; solo el resto necesita fondos. Una orden de recompra abierta retiene su coste completo y no libera ingresos por ventas en corto hasta que se ejecuta, por lo que los fondos disponibles pueden quedar en negativo entretanto, incluso con una recompra rentable, y seguir en negativo tras una recompra con pérdidas. Mientras los fondos disponibles sean negativos, se rechaza una venta que abra o amplíe una posición corta en esa moneda. Al volver a este modo, los saldos se mantienen tal como están, incluidos los negativos, y se rechazan las órdenes que requieren fondos contra ellos."
+        "description": "Una orden con fondos insuficientes se rechaza."
       },
       "review_with_hold": {
         "title": "Revisión con retención",
-        "description": "Una orden con fondos insuficientes espera la revisión de un operador. Se retiene el importe completo durante la espera, por lo que los fondos disponibles pueden quedar en negativo. La retención se mantiene tras la confirmación."
+        "description": "La orden espera su decisión con el importe completo retenido, también tras la confirmación. Los fondos disponibles pueden quedar en negativo."
       },
       "review_without_hold": {
         "title": "Revisión sin retención",
-        "description": "Una orden con fondos insuficientes espera la revisión de un operador sin retener fondos. Tras la confirmación, la orden se contabiliza aunque los fondos disponibles queden en negativo."
+        "description": "La orden espera su decisión sin retener nada. Tras la confirmación, los fondos disponibles pueden quedar en negativo."
       },
       "track_only": {
         "title": "Contabilidad sin bloqueos",
-        "description": "Las órdenes se aceptan desde cero y se contabilizan; solo se suprimen los rechazos por fondos insuficientes y los de ventas en corto con fondos disponibles negativos. Los saldos y las posiciones pueden ser negativos. Los ingresos por ventas en corto se mantienen separados de los fondos disponibles. La contabilidad y todas las políticas que usted defina - límites de P&L, frecuencia, tamaño de orden y posición - siguen funcionando y siguen deteniendo la negociación. La contabilidad parte de cero - solo cuentan las órdenes que pasan por Officer y lo que se registra en él; no se importan las posiciones de la plataforma."
+        "description": "La falta de fondos no detiene la orden, ni siquiera una venta en corto, y la orden se contabiliza; los demás límites siguen vigentes. Los saldos y las posiciones pueden quedar en negativo. La contabilidad parte de cero: solo cuentan las órdenes que pasan por Officer y lo que se registra en él, y no se importan las posiciones de la plataforma."
       }
     },
     "loadError": "No se pudo cargar el modo de límites de Spot Funds",
@@ -142,12 +143,14 @@
     "atLeastOneFootnote": "Se requiere al menos un valor.",
     "pnlBoundsFootnote": "Se requieren la moneda y al menos un límite de P&L.",
     "modeFootnote": "Se requiere elegir un modo.",
-    "fxFailSafeNote": "Seguridad ante fallos de FX: en una cuenta bajo control de P&L, liquidar una operación o una comisión en un activo distinto de la moneda de la cuenta, o recomprar una posición corta cuyos ingresos estén en tal activo, necesita una cotización de ese activo a la moneda de la cuenta. Si falta, el cálculo de P&L se detiene y la cuenta puede quedar bloqueada. Añada las cotizaciones en Datos de mercado antes de fijar un límite.",
+    "fxFailSafeTitle": "Seguridad ante fallos de FX:",
+    "fxFailSafeNote": "las operaciones, las comisiones y los ingresos por ventas en corto en un activo distinto de la moneda de la cuenta necesitan una cotización a ella. Sin la cotización, el cálculo de P&L se detiene y la cuenta puede quedar bloqueada. Añada las cotizaciones en Datos de mercado antes de fijar un límite.",
     "heldWithoutQuoteRealized": "Activos en cartera sin cotización ahora: {{pairs}}. Liquidar una operación o una comisión en uno de ellos, o recomprar una posición corta cuyos ingresos estén en uno de ellos, puede detener el cálculo de P&L de la cuenta, y entonces este límite la bloquea. Primero añada los pares a una fuente en Datos de mercado y reinicie los flujos.",
     "heldWithoutQuoteOpen": "Activos en cartera sin cotización ahora: {{pairs}}. Mientras falte la cotización, este límite puede bloquear una cuenta con una posición abierta en uno de ellos o con una posición corta cuyos ingresos estén en uno de ellos. Primero añada los pares a una fuente en Datos de mercado y reinicie los flujos.",
     "heldQuotesPartlyChecked": "Solo se comprobaron los primeros {{checked}} de {{total}} saldos.",
     "heldQuotesNotChecked": "No se comprobó la cotización de todos los activos en cartera: {{error}}",
-    "positionFailSafeNote": "Seguridad ante fallos de precio: una cuenta bajo control de P&L se bloquea cuando falta un dato obligatorio, por ejemplo el precio actual de un activo en cartera o una cotización FX necesaria para valorar la posición abierta en la moneda de la cuenta. FX solo se requiere cuando es necesario, no para activos que ya están en la moneda de la cuenta ni para cuentas fuera del control de P&L.",
+    "positionFailSafeTitle": "Seguridad ante fallos de precio:",
+    "positionFailSafeNote": "una cuenta bajo control de P&L se bloquea cuando falta un dato obligatorio, por ejemplo el precio actual de un activo en cartera o una cotización FX necesaria para valorar la posición abierta en la moneda de la cuenta.",
     "save": "Guardar"
   },
   "duration": {

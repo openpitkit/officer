@@ -18,6 +18,7 @@
 import type { TFunction } from "i18next";
 
 import { isSpotFundsPnlPolicy } from "../../api/spotFundsPnlPolicies";
+import { articleLink, type Article } from "../../lib/siteLinks";
 
 export type Policy = string;
 export type Scope = string;
@@ -37,6 +38,9 @@ export interface PolicyCatalogEntry {
   id: string;
   group: PolicyGroup | null;
   wikiUrl: string;
+  /** The article of the Officer site on the policy, linked instead of
+   *  `wikiUrl`. */
+  article?: Article;
   fields: PolicyField[];
 }
 
@@ -47,6 +51,9 @@ export interface PolicyRegistration {
   catalog: {
     group: PolicyGroup | null;
     wikiUrl: string;
+    /** The article of the Officer site on the policy, linked instead of
+     *  `wikiUrl`. */
+    article?: Article;
     fields: PolicyField[];
   };
 }
@@ -111,6 +118,7 @@ export function getPolicyCatalogEntry(
     id,
     group: entry.group,
     wikiUrl: entry.wikiUrl,
+    article: entry.article,
     fields: [...entry.fields],
   };
 }
@@ -249,6 +257,14 @@ export function policyCatalogLabel(t: TFunction, id: string): string {
 
 export function policyCatalogDescription(t: TFunction, id: string): string {
   return t(`domain:policy.${id}.description`);
+}
+
+/** The page that explains a policy, in `language` where it is an article. */
+export function policyDetailsHref(
+  { article, wikiUrl }: PolicyCatalogEntry,
+  language: string,
+): string {
+  return article === undefined ? wikiUrl : articleLink(language, article);
 }
 
 export function policyFieldHint(

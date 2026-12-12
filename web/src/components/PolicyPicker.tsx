@@ -28,6 +28,7 @@ import {
   getPolicyCatalogEntry,
   policyCatalogDescription,
   policyCatalogLabel,
+  policyDetailsHref,
   type Policy,
 } from "@/api/vocabulary";
 import type { PolicyGroup } from "@/framework/registries/vocabulary";
@@ -49,7 +50,7 @@ export function PolicyPicker({
   allowed: (policy: Policy) => boolean;
   onSelect: (policy: Policy) => void;
 }) {
-  const { t } = useTranslation("policies");
+  const { t, i18n } = useTranslation("policies");
   const [group, setGroup] = useState<PolicyGroup | null>(null);
   const policies = getPolicies();
   const offered = policies.filter(allowed);
@@ -104,7 +105,7 @@ export function PolicyPicker({
               onSelect={() => onSelect(policy)}
             >
               <div className="flex items-center justify-between gap-2 border-t border-border px-4 py-2">
-                <DetailsLink href={entry.wikiUrl} />
+                <DetailsLink href={policyDetailsHref(entry, i18n.language)} />
                 <PolicyVideoButton policy={policy} size="link" />
               </div>
             </SelectionTile>

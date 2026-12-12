@@ -153,7 +153,7 @@
     "added": "Order added",
     "dialog": {
       "title": "Add order",
-      "description": "Add an order to evaluate it against the risk engine. This is an emulation - nothing is sent to any market. Without a price it is treated as a market order and may be rejected.",
+      "description": "The risk engine checks the order. This is an emulation - nothing is sent to any market. Without a price it is a market order and may be rejected.",
       "account": "Account",
       "accountPlaceholder": "e.g. desk-alpha",
       "baseAsset": "Base asset",
@@ -194,7 +194,7 @@
       "submitModeRequired": "Select a submit mode.",
       "amountKindRequired": "Select an amount kind.",
       "sideRequired": "Select a side.",
-      "submitModeVenueHelp": "Run pre-trade checks, reserve funds, and send the approved order to the selected trading connection. Execution is recorded from the connection's reports.",
+      "submitModeVenueHelp": "An approved order goes to the selected trading connection, and its funds are held. Execution is recorded from the connection's reports.",
       "openApi": "OpenAPI",
       "submitBusy": "Adding…",
       "submit": "Add order",

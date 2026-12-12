@@ -29,6 +29,7 @@ function renderCards(auth?: { can: (routeId: string) => boolean }) {
       <SpotFundsModeCards
         label="Funds mode"
         value="enforce"
+        stored={null}
         onChange={vi.fn()}
       />
     </I18nextProvider>,
@@ -47,6 +48,27 @@ describe("SpotFundsModeCards", () => {
     expect(
       screen.getByRole("radiogroup", { name: "Funds mode" }),
     ).toBeVisible();
+  });
+
+  it.each([
+    [
+      "Review with hold",
+      "The order waits for your decision with the full amount held, and the hold stays after confirmation. Available funds can go negative.",
+    ],
+    [
+      "Review without hold",
+      "The order waits for your decision with nothing held. After confirmation, available funds can go negative.",
+    ],
+    [
+      "Accounting without blocking",
+      /^Missing funds do not stop the order, .*; other limits still apply\. Balances and positions can go negative\. Accounting starts from zero: .* not imported\.$/,
+    ],
+  ])("keeps the risk of %s on its card", (name, risk) => {
+    renderCards();
+
+    expect(screen.getByRole("radio", { name })).toHaveAccessibleDescription(
+      risk,
+    );
   });
 
   it.each([

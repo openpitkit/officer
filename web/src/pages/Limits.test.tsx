@@ -988,8 +988,13 @@ describe("Limits funds limit mode policy", () => {
       ),
     ).toEqual(expect.objectContaining({ policy: "spot_funds_limit_mode" }));
     expect(
-      screen.getByText(/how Officer handles orders with insufficient funds/),
-    ).toBeInTheDocument();
+      within(screen.getByText(/One mode for all accounts/)).getByRole("link", {
+        name: "Details",
+      }),
+    ).toHaveAttribute(
+      "href",
+      "https://officer.openpit.dev/how-it-works/fund-check-modes/?officer",
+    );
   });
 
   it("accepts the funds limit mode filter from the URL", () => {
@@ -2452,7 +2457,126 @@ async function openDeleteConfirm(
   return screen.findByRole("alertdialog", { name: "Delete policy barrier?" });
 }
 
+describe("LimitDialog articles", () => {
+  const barrier = (policy: string): Limit => ({
+    policy,
+    mode: "reject",
+    scope: "global",
+    account: "",
+    accountGroup: "",
+    asset: "",
+    values: {},
+  });
+  const links = () =>
+    within(screen.getByRole("dialog"))
+      .getAllByRole("link", { name: /^Details/ })
+      .map((link) => link.getAttribute("href"));
+  const article = (path: string) =>
+    `https://officer.openpit.dev/how-it-works/${path}`;
+  const ORDER_REVIEW = article("order-review/?officer#ask-or-reject");
+  const MISSING_PRICE = article("loss-limit/?officer#missing-price");
+  const THREE_KINDS = article("loss-limit/?officer#three-kinds");
+
+  it.each([
+    [
+      "rate_limit",
+      [article("order-size-and-rate/?officer#too-many"), ORDER_REVIEW],
+    ],
+    [
+      "order_size_limit",
+      [article("order-size-and-rate/?officer#extra-zero"), ORDER_REVIEW],
+    ],
+    [
+      "position_limit",
+      [
+        article("positions-and-short-sales/?officer#set-the-limit"),
+        ORDER_REVIEW,
+        article("positions-and-short-sales/?officer#buy-back"),
+      ],
+    ],
+    [
+      "spot_funds_pnl_bounds_kill_switch",
+      [MISSING_PRICE, THREE_KINDS, ORDER_REVIEW],
+    ],
+    [
+      "spot_funds_unrealized_pnl_bounds_kill_switch",
+      [MISSING_PRICE, THREE_KINDS, ORDER_REVIEW],
+    ],
+    [
+      "spot_funds_total_pnl_bounds_kill_switch",
+      [MISSING_PRICE, THREE_KINDS, ORDER_REVIEW],
+    ],
+    [
+      "spot_funds_limit_mode",
+      [
+        article("fund-check-modes/?officer"),
+        article("fund-check-modes/?officer#check-funds"),
+        article("fund-check-modes/?officer#review-without-hold"),
+        article("fund-check-modes/?officer#review-with-hold"),
+        article("fund-check-modes/?officer#accounting-without-blocking"),
+      ],
+    ],
+  ])("links the choices of %s to their articles", (policy, expected) => {
+    renderLimitDialog(barrier(policy));
+
+    expect(links()).toEqual(expected);
+  });
+
+  it("names the fail-safe link by the note's title", () => {
+    renderLimitDialog(barrier("spot_funds_pnl_bounds_kill_switch"));
+
+    expect(
+      screen.getByRole("link", { name: "Details FX fail-safe:" }),
+    ).toHaveAttribute("href", MISSING_PRICE);
+  });
+
+  it("keeps the risks of a short beside its limit", () => {
+    renderLimitDialog(barrier("position_limit"));
+
+    expect(
+      screen.getByText(
+        /replaces the check that the asset is held, not the check of funds\. Buying back a short can take available funds below zero even at a profit, and after a loss they can stay there\.$/,
+      ),
+    ).toBeVisible();
+  });
+
+  it.each([
+    [
+      "spot_funds_pnl_bounds_kill_switch",
+      /Reject mode blocks the account\. If P&L cannot be calculated, .* the account is blocked in any mode\. Not counted: .* OpenAlgo fills count once the order ends\.$/,
+    ],
+    [
+      "spot_funds_total_pnl_bounds_kill_switch",
+      /Reject mode refuses the next order and blocks the account; in review modes the order waits and the account is not blocked for it\. Not counted: .* OpenAlgo fills count once the order ends\.$/,
+    ],
+  ])("keeps what %s blocks and leaves out of the count", (policy, text) => {
+    renderLimitDialog(barrier(policy));
+
+    expect(screen.getByText(text)).toBeVisible();
+  });
+});
+
 describe("LimitDialog funds limit mode", () => {
+  it("warns that a return to the funds check keeps negative balances", async () => {
+    const user = userEvent.setup();
+    const warning = /^Balances stay as they are, including negative ones/;
+    renderLimitDialog(modeLimit("track_only"));
+
+    expect(screen.queryByText(warning)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: "Check funds" }));
+    expect(screen.getByText(warning)).toBeVisible();
+    await user.click(screen.getByRole("radio", { name: "Review with hold" }));
+    expect(screen.queryByText(warning)).not.toBeInTheDocument();
+  });
+
+  it("gives no return warning while the stored mode is the funds check", () => {
+    renderLimitDialog(modeLimit("enforce"));
+
+    expect(
+      screen.queryByText(/^Balances stay as they are/),
+    ).not.toBeInTheDocument();
+  });
+
   it("edits the permanent global mode without identity choices", () => {
     renderLimitDialog(modeLimit("enforce"));
     const dialog = screen.getByRole("dialog");
@@ -2868,7 +2992,7 @@ describe("Limits with accounts hidden", () => {
         );
         await user.click(screen.getByRole("option", { name: unit }));
       }
-      const field = within(dialog).getByLabelText(label);
+      const field = within(dialog).getByRole("textbox", { name: label });
       await user.clear(field);
       await user.paste(text);
       expect(field).toHaveValue(text);
@@ -3225,7 +3349,7 @@ describe("LimitDialog position ceilings", () => {
       );
     }
     await user.type(
-      within(dialog).getByLabelText("Max short position"),
+      within(dialog).getByRole("textbox", { name: "Max short position" }),
       maxShort,
     );
     await user.click(add);
@@ -3251,7 +3375,7 @@ describe("LimitDialog position ceilings", () => {
       ["Max position", "8"],
       ["Max short position", "4"],
     ]) {
-      const field = within(dialog).getByLabelText(label);
+      const field = within(dialog).getByRole("textbox", { name: label });
       await user.clear(field);
       await user.type(field, value);
     }
@@ -3271,8 +3395,12 @@ describe("LimitDialog position ceilings", () => {
       async (value) => {
         const user = userEvent.setup();
         const { dialog, write } = openRow({ [kind]: value, [other]: "3" });
-        expect(within(dialog).getByLabelText(label)).toHaveValue(value);
-        const edited = within(dialog).getByLabelText(otherLabel);
+        expect(
+          within(dialog).getByRole("textbox", { name: label }),
+        ).toHaveValue(value);
+        const edited = within(dialog).getByRole("textbox", {
+          name: otherLabel,
+        });
         await user.clear(edited);
         await user.type(edited, "7");
         await user.click(within(dialog).getByRole("button", { name: "Save" }));
@@ -3283,7 +3411,7 @@ describe("LimitDialog position ceilings", () => {
     it("steps a stored value in its exact decimal form down to zero", async () => {
       const user = userEvent.setup();
       const { dialog, write } = openRow({ [kind]: "0010.50", [other]: "7" });
-      const field = within(dialog).getByLabelText(label);
+      const field = within(dialog).getByRole("textbox", { name: label });
       await user.click(field);
       await user.keyboard("{ArrowUp}");
       expect(field).toHaveValue("15.5");
@@ -3298,7 +3426,7 @@ describe("LimitDialog position ceilings", () => {
     it("clears on purpose and leaves the other ceiling", async () => {
       const user = userEvent.setup();
       const { dialog, write } = openRow({ [kind]: "5", [other]: "7" });
-      await user.clear(within(dialog).getByLabelText(label));
+      await user.clear(within(dialog).getByRole("textbox", { name: label }));
       await user.click(within(dialog).getByRole("button", { name: "Save" }));
       await waitFor(() => expect(write()).toEqual(["PUT", body("")]));
     });
@@ -3306,7 +3434,7 @@ describe("LimitDialog position ceilings", () => {
     it("refuses to clear the only ceiling", async () => {
       const user = userEvent.setup();
       const { dialog, fetchMock } = openRow({ [kind]: "5", [other]: "" });
-      await user.clear(within(dialog).getByLabelText(label));
+      await user.clear(within(dialog).getByRole("textbox", { name: label }));
       expect(within(dialog).getByRole("alert")).toHaveTextContent(
         "Enter Max position, Max short position, or both",
       );
@@ -3334,7 +3462,7 @@ describe("LimitDialog position ceilings", () => {
         [kind]: "5",
         [other]: "7",
       });
-      const field = within(dialog).getByLabelText(label);
+      const field = within(dialog).getByRole("textbox", { name: label });
       const save = within(dialog).getByRole("button", { name: "Save" });
       await user.clear(field);
       if (how === "typed") {
@@ -3368,7 +3496,7 @@ describe("LimitDialog position ceilings", () => {
     it("blocks a stored spelling the field cannot hold until retyped", async () => {
       const user = userEvent.setup();
       const { dialog, write } = openRow({ [kind]: "1_000", [other]: "7" });
-      const field = within(dialog).getByLabelText(label);
+      const field = within(dialog).getByRole("textbox", { name: label });
       expect(field).toHaveValue("1_000");
       expect(field).toHaveAttribute("aria-invalid", "true");
       const save = within(dialog).getByRole("button", { name: "Save" });
@@ -3402,7 +3530,7 @@ describe("LimitDialog position ceilings", () => {
             422,
           ),
       );
-      const field = within(dialog).getByLabelText(label);
+      const field = within(dialog).getByRole("textbox", { name: label });
       await user.clear(field);
       await user.type(field, huge);
       await user.click(within(dialog).getByRole("button", { name: "Save" }));
@@ -3533,7 +3661,7 @@ describe("LimitDialog hidden ceilings", () => {
           }),
         );
         expect(within(dialog).queryByLabelText(hidden[1])).toBeNull();
-        const field = within(dialog).getByLabelText(shown[1]);
+        const field = within(dialog).getByRole("textbox", { name: shown[1] });
         await user.clear(field);
         await user.type(field, "6");
         const save = within(dialog).getByRole("button", { name: "Save" });
@@ -3630,7 +3758,7 @@ describe("LimitDialog hidden ceilings", () => {
       );
       const save = within(dialog).getByRole("button", { name: "Save" });
       expect(save).toBeEnabled();
-      const field = within(dialog).getByLabelText(label);
+      const field = within(dialog).getByRole("textbox", { name: label });
       await user.clear(field);
       await user.click(field);
       await user.paste(text);

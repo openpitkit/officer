@@ -49,6 +49,7 @@ const MODE_SECTIONS = {
 export function SpotFundsModeCards({
   label,
   value,
+  stored,
   onChange,
   disabled = false,
 }: {
@@ -56,6 +57,8 @@ export function SpotFundsModeCards({
   label: string;
   /** The selected mode, or null while none is chosen yet. */
   value: SpotFundsLimitMode | null;
+  /** The mode the choice replaces, or null when none is stored. */
+  stored: SpotFundsLimitMode | null;
   onChange: (mode: SpotFundsLimitMode) => void;
   disabled?: boolean;
 }) {
@@ -65,22 +68,29 @@ export function SpotFundsModeCards({
     return null;
   }
   return (
-    <ChoiceCards
-      label={label}
-      options={SPOT_FUNDS_LIMIT_MODES.map((mode) => ({
-        value: mode,
-        title: t(`spotFundsMode.modes.${mode}.title`),
-        description: t(`spotFundsMode.modes.${mode}.description`),
-        detailsHref: articleLink(
-          i18n.language,
-          "fund-check-modes",
-          MODE_SECTIONS[mode],
-        ),
-        icon: MODE_ICONS[mode],
-      }))}
-      value={value}
-      onChange={onChange}
-      disabled={disabled}
-    />
+    <div className="flex flex-col gap-y-1.5">
+      <ChoiceCards
+        label={label}
+        options={SPOT_FUNDS_LIMIT_MODES.map((mode) => ({
+          value: mode,
+          title: t(`spotFundsMode.modes.${mode}.title`),
+          description: t(`spotFundsMode.modes.${mode}.description`),
+          detailsHref: articleLink(i18n.language, {
+            slug: "fund-check-modes",
+            section: MODE_SECTIONS[mode],
+          }),
+          icon: MODE_ICONS[mode],
+        }))}
+        value={value}
+        onChange={onChange}
+        disabled={disabled}
+      />
+      <p role="status" className="text-xs text-muted-lt">
+        {value === "enforce" &&
+          stored !== null &&
+          stored !== "enforce" &&
+          t("spotFundsMode.returnToEnforceNote")}
+      </p>
+    </div>
   );
 }

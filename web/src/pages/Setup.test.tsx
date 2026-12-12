@@ -826,6 +826,9 @@ describe("Setup", () => {
 
       await openFunds(user);
       await user.click(screen.getByRole("radio", { name: /^Check funds/ }));
+      expect(
+        screen.getByText(/^Balances stay as they are, including negative ones/),
+      ).toHaveAttribute("role", "status");
       await user.click(next());
 
       await heading(TITLES.encryption);

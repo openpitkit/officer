@@ -547,6 +547,7 @@ function Wizard({ pass }: { pass: WizardPass }) {
                   <SpotFundsModeCards
                     label={t("funds.title")}
                     value={fundsChoice}
+                    stored={funds.stored ? funds.mode : null}
                     onChange={setFundsPick}
                     disabled={moving || review}
                   />

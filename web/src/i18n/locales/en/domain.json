@@ -41,8 +41,8 @@
       "max_notional": "Notional per order in units of the settlement asset, greater than 0"
     },
     "position_limit": {
-      "max_position": "Maximum long or short position including open orders, in units of the asset, at least 0. On its own it does not lift the check of the asset's holdings on a sale.",
-      "max_short": "How far below zero a sale may take the position, including open orders, in units of the asset, at least 0. In any barrier mode it lifts only the check of the asset's holdings; the settlement side of the sale still follows the funds limit mode. Each barrier mode acts on its own. Short proceeds do not fund other buys. Buying back the part of an open short that the asset's positive incoming amount, usually from open buys, does not cover yet skips the funds check; only the rest needs funds. An open buy-back holds its full cost, and it releases no short proceeds until it fills, so free money can go negative meanwhile, even for a profitable buy-back, and stay negative after a losing one; while it is negative, a sale that opens or extends a short in that currency is handled per the funds limit mode."
+      "max_position": "Maximum long or short position including open orders, in units of the asset, at least 0. A position equal to it passes. On its own it does not lift the check of the asset's holdings on a sale.",
+      "max_short": "How far below zero sales may take the position, in units of the asset. In any mode it replaces the check that the asset is held, not the check of funds. Buying back a short can take available funds below zero even at a profit, and after a loss they can stay there."
     },
     "spot_funds_pnl_bounds_kill_switch": {
       "currency": "Asset code for the currency used to measure P&L (e.g. USD)",
@@ -63,31 +63,31 @@
   "policy": {
     "rate_limit": {
       "label": "Rate limit",
-      "description": "Counts order attempts within a time window. Above the cap, Reject mode rejects the order and review modes make it wait for operator review. Rejected attempts still count, so retries cannot bypass the limit. The Asset and Account + asset scopes count the settlement asset of an order, not the traded one: a limit on BTC does not stop BTC/USD orders. The window of the Broker and Asset scopes is fixed, not sliding: a limit of 5 per 10s can let up to 10 orders through in a row."
+      "description": "Caps order attempts within a time window; refused attempts count too. The window of the Broker and Asset scopes is fixed: up to twice the limit can pass in a row. The Asset and Account + asset scopes count the settlement asset: a limit on BTC does not stop BTC/USD orders."
     },
     "order_size_limit": {
       "label": "Order size limit",
-      "description": "Caps the size of a single order by quantity and notional value to prevent fat-finger errors. The order price is not compared with the market, so a limit order far from the market price passes. Each order counts on its own: the limit does not see the total of several orders. A market order is refused with \"Order value calculation failed\" when the limit has Max notional and the order is given as a quantity, or Max quantity and it is given as a volume: use a limit order."
+      "description": "Caps a single order by quantity and notional value. The order price is not compared with the market. A market order is refused with \"Order value calculation failed\" when the limit has Max notional and the order is given as a quantity, or Max quantity and it is given as a volume: use a limit order."
     },
     "position_limit": {
       "label": "Position limit",
-      "description": "Caps an account's worst-case position in one asset, including open orders. Max position bounds both the long and the short side; Max short position permits sales beyond the holdings down to that depth below zero. Within one barrier mode the smaller of the two bounds such a sale, and each mode acts on its own. A position equal to a ceiling does not exceed it. An order beyond a ceiling is refused in Reject mode and goes to review in either review mode."
+      "description": "Caps an account's position in one asset, open orders included. Max short position permits sales beyond the holdings, below zero."
     },
     "spot_funds_pnl_bounds_kill_switch": {
       "label": "Realized profit and loss kill switch",
-      "description": "Uses realized P&L in the account currency, net of any commission supplied with the trade. The engine blocks the account if it cannot calculate realized P&L because a required input is missing (an FX quote, the account currency, the position cost basis, the cost of its short proceeds, or the initial P&L) or the calculation overflows. Venue fees that are not tied to orders, such as those of Alpaca, change the balance, and P&L does not count them as a cost. OpenAlgo reports no commission, and eToro reports none on sells, so their P&L does not include it. OpenAlgo fills enter P&L only when the order ends."
+      "description": "Realized P&L of the account in its currency, net of reported commissions. Past the bounds, Reject mode blocks the account. If P&L cannot be calculated, for example without an FX quote, the account is blocked in any mode. Not counted: venue fees not tied to orders (such as Alpaca's), commissions of OpenAlgo and eToro sells. OpenAlgo fills count once the order ends."
     },
     "spot_funds_unrealized_pnl_bounds_kill_switch": {
       "label": "Unrealized profit and loss kill switch",
-      "description": "Uses engine-computed unrealized profit and loss (P&L) of the account's positions in the account currency, valued at the current market price. When P&L leaves its bounds, Reject mode rejects the next order and blocks the account. Review modes make the order wait for operator review without blocking the account. OpenAlgo fills enter P&L only when the order ends."
+      "description": "Unrealized P&L of the account's positions in its currency, at the latest known prices. When P&L leaves its bounds, Reject mode refuses the next order and blocks the account. Review modes make the order wait, and leaving the bounds does not block the account. OpenAlgo fills count only when the order ends."
     },
     "spot_funds_total_pnl_bounds_kill_switch": {
       "label": "Total profit and loss kill switch",
-      "description": "Uses engine-computed total profit and loss (P&L) in the account currency: realized P&L plus the unrealized P&L of the account's positions at the current market price. When P&L leaves its bounds, Reject mode rejects the next order and blocks the account. Review modes make the order wait for operator review without blocking the account. Venue fees that are not tied to orders, such as those of Alpaca, change the balance, and P&L does not count them as a cost. OpenAlgo reports no commission, and eToro reports none on sells, so their P&L does not include it. OpenAlgo fills enter P&L only when the order ends."
+      "description": "Realized P&L of the account plus unrealized P&L at the latest known prices, in the account currency. Past the bounds, Reject mode refuses the next order and blocks the account; in review modes the order waits and the account is not blocked for it. Not counted: venue fees not tied to orders (such as Alpaca's), commissions of OpenAlgo and eToro sells. OpenAlgo fills count once the order ends."
     },
     "spot_funds_limit_mode": {
       "label": "Funds limit mode",
-      "description": "Sets how Officer handles orders with insufficient funds across all accounts. With no row stored, the mode is Check funds."
+      "description": "One mode for all accounts: what to do with an order when funds are insufficient. With no row stored, the mode is Check funds."
     }
   },
   "policyField": {
@@ -114,11 +114,11 @@
     "position_limit": {
       "max_position": {
         "label": "Max position",
-        "hint": "Maximum long or short position including open orders, in units of the asset, at least 0. On its own it does not lift the check of the asset's holdings on a sale."
+        "hint": "Maximum long or short position including open orders, in units of the asset, at least 0. A position equal to it passes. On its own it does not lift the check of the asset's holdings on a sale."
       },
       "max_short": {
         "label": "Max short position",
-        "hint": "How far below zero a sale may take the position, including open orders, in units of the asset, at least 0. In any barrier mode it lifts only the check of the asset's holdings; the settlement side of the sale still follows the funds limit mode. Each barrier mode acts on its own. Short proceeds do not fund other buys. Buying back the part of an open short that the asset's positive incoming amount, usually from open buys, does not cover yet skips the funds check; only the rest needs funds. An open buy-back holds its full cost, and it releases no short proceeds until it fills, so free money can go negative meanwhile, even for a profitable buy-back, and stay negative after a losing one; while it is negative, a sale that opens or extends a short in that currency is handled per the funds limit mode."
+        "hint": "How far below zero sales may take the position, in units of the asset. In any mode it replaces the check that the asset is held, not the check of funds. Buying back a short can take available funds below zero even at a profit, and after a loss they can stay there."
       }
     },
     "spot_funds_pnl_bounds_kill_switch": {
@@ -166,7 +166,7 @@
     "spot_funds_limit_mode": {
       "mode": {
         "label": "Mode",
-        "hint": "How to handle insufficient funds for new orders. Takes effect immediately."
+        "hint": "Applies to new orders immediately."
       }
     }
   }

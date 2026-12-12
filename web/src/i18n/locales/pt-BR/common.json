@@ -560,35 +560,35 @@
       "optional": "Quando os controles são opcionais"
     },
     "product": {
-      "copy": "Pit Officer é o painel do operador para controle de risco. Ele reúne em um único serviço local contas, saldos, políticas, fontes de dados de mercado, registros de auditoria, acesso REST, comandos MCP e chaves de assinatura."
+      "copy": "O Pit Officer é um serviço local que verifica as ordens conforme os seus limites e mantém o registro das suas contas."
     },
     "useCases": {
       "dropCopy": {
         "title": "Registrador drop-copy",
-        "copy": "Registra ordens, execuções, estado das contas e eventos de auditoria após a execução, sem bloquear a plataforma de origem."
+        "copy": "Registra negócios já executados e não os impede."
       },
       "preTrade": {
         "title": "Filtro pré-negociação",
-        "copy": "Aprova ou rejeita ordens antes que saiam do sistema, aplicando primeiro os saldos das contas e as barreiras das políticas."
+        "copy": "Verifica as ordens antes do envio."
       },
       "surfaces": {
         "title": "REST e MCP",
-        "copy": "Opera a partir do painel, de clientes REST e de agentes MCP."
+        "copy": "Funciona com o seu programa e com o seu agente de IA."
       },
       "operations": {
         "title": "Livro do operador",
-        "copy": "Exibe posições, fundos retidos, alertas, alterações de políticas, aprovações, registros e saúde do serviço."
+        "copy": "Mostra o que aconteceu com cada ordem e com o dinheiro."
       }
     },
     "preTrade": {
-      "copy": "Para um controle pré-negociação de permitir ou negar, crie contas, atribua a elas posições ou saldos em dinheiro e, em seguida, defina as barreiras das políticas. No modo de limite de fundos “Contabilidade sem bloqueios”, os saldos podem ficar vazios. Nos demais modos, uma ordem que não passa na verificação de fundos é rejeitada ou aguarda a revisão de um operador.",
-      "copyUnnamed": "Para um controle pré-negociação de permitir ou negar, atribua posições ou saldos em dinheiro à conta e, em seguida, defina as barreiras das políticas. No modo de limite de fundos “Contabilidade sem bloqueios”, a conta pode ficar vazia. Nos demais modos, uma ordem que não passa na verificação de fundos é rejeitada ou aguarda a revisão de um operador."
+      "copy": "Crie contas com saldos e, em seguida, adicione as barreiras das políticas. As ordens sem fundos suficientes são rejeitadas ou aguardam a sua decisão, exceto no modo “Contabilidade sem bloqueios”.",
+      "copyUnnamed": "Defina os saldos da conta e, em seguida, adicione as barreiras das políticas. As ordens sem fundos suficientes são rejeitadas ou aguardam a sua decisão, exceto no modo “Contabilidade sem bloqueios”."
     },
     "marketData": {
-      "copy": "Ordens a mercado, preços travados, exposição entre moedas e P&L realizado exigem uma fonte de dados de mercado. Você pode conectar um provedor em tempo real mais tarde ou instalar agora uma predefinição estática BYO."
+      "copy": "Ordens a mercado e P&L precisam de preços. Obtenha-os em tempo real da Binance ou instale preços estáticos."
     },
     "optional": {
-      "copy": "Um uso apenas de registro ou auditoria pode começar sem contas, saldos ou fluxos de dados. Adicione os controles somente quando o Pit precisar permitir ou bloquear o caminho das ordens."
+      "copy": "Para manter apenas o registro, é possível começar sem limites nem fontes de preços e adicioná-los depois."
     },
     "actions": {
       "demoAccount": "Criar conta e posições de demonstração",

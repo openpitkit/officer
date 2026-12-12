@@ -1,10 +1,9 @@
 {
   "access": {
     "title": "Acceso MCP",
-    "descriptionPre": "Controla qué comandos MCP puede invocar el agente de IA. Los comandos desactivados devuelven al agente el aviso «desactivado en el panel» y no tienen ningún efecto en el motor. Los comandos marcados como",
+    "descriptionPre": "Elija los comandos que puede invocar el agente. Un comando desactivado no hace nada e informa al agente de que está desactivado. Los comandos marcados como",
     "descriptionProtected": "protegidos",
-    "descriptionPost": "requieren una confirmación explícita para habilitarse. El punto de conexión MCP está disponible en",
-    "descriptionEnd": "."
+    "descriptionPost": "requieren confirmación para habilitarse."
   },
   "filters": {
     "search": "Buscar comandos",

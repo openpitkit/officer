@@ -26,7 +26,7 @@ import {
 } from "react";
 import type { KeyboardEvent } from "react";
 import type { TFunction } from "i18next";
-import { ExternalLink, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
 
@@ -51,6 +51,7 @@ import { isInPlacePolicy } from "@/api/spotFundsPnlPolicies";
 import {
   getPolicyCatalogEntry,
   policyCatalogDescription,
+  policyDetailsHref,
   policyLabel,
   scopeLabel,
   type Policy,
@@ -62,6 +63,7 @@ import {
   StaleState,
   TableSkeleton,
 } from "@/components/PageStates";
+import { DetailsLink } from "@/components/DetailsLink";
 import { Page } from "@/components/Page";
 import { VideoGuideNotice } from "@/components/video/VideoGuideNotice";
 import { DuplicateOrderGuard } from "@/components/DuplicateOrderGuard";
@@ -203,7 +205,7 @@ function usePolicyCount(
 
 // Policy description strip shown near the filter when a single policy is selected.
 function PolicyDescription({ policy }: { policy: PolicyFilter }) {
-  const { t } = useTranslation("policies");
+  const { t, i18n } = useTranslation("policies");
   if (policy === ALL) {
     return null;
   }
@@ -214,15 +216,7 @@ function PolicyDescription({ policy }: { policy: PolicyFilter }) {
   return (
     <p className="text-xs text-muted-lt">
       {policyCatalogDescription(t, entry.id)}{" "}
-      <a
-        href={entry.wikiUrl}
-        target="_blank"
-        rel="noreferrer"
-        className="inline-flex items-center gap-0.5 text-accent hover:underline"
-      >
-        {t("wikiDetails")}
-        <ExternalLink className="h-3 w-3" />
-      </a>
+      <DetailsLink href={policyDetailsHref(entry, i18n.language)} />
     </p>
   );
 }

@@ -32,67 +32,67 @@
     "addSource": "添加行情数据源",
     "ib": {
       "title": "Interactive Brokers",
-      "description": "来自 Interactive Brokers TWS 或 IB Gateway 的实时行情。普通代码不明确时，请使用合约设置。",
+      "description": "来自 TWS 或 IB Gateway 的实时价格。普通代码不明确时，请使用合约设置。",
       "createHint": "创建连接到 TWS 或 IB Gateway 的 Interactive Brokers 来源。配置 Host、Port、Client ID 和行情数据模式。"
     },
     "binance": {
       "title": "Binance",
-      "description": "从 Binance 推送的现货市场实时价格。外部代码使用 Binance 格式，例如 BTCUSDT。",
+      "description": "实时现货价格，无需凭据。代码格式例如 BTCUSDT。",
       "createHint": "创建 Binance 来源以接收实时现货价格。公共行情推送不需要凭据。"
     },
     "kraken": {
       "title": "Kraken",
-      "description": "来自 Kraken WebSocket v2 的实时现货价格。外部代码使用 Kraken 交易对格式，例如 BTC/USD。",
+      "description": "实时现货价格，无需凭据。代码格式例如 BTC/USD。",
       "createHint": "创建 Kraken 来源以接收实时现货价格。公共行情推送不需要凭据。"
     },
     "bitget": {
       "title": "Bitget",
-      "description": "来自 Bitget 的实时现货行情。外部代码使用 Bitget 格式，例如 BTCUSDT。",
+      "description": "实时现货价格，无需凭据。代码格式例如 BTCUSDT。",
       "createHint": "创建 Bitget 来源以接收实时现货价格。公共行情推送不需要凭据。"
     },
     "coinbase": {
       "title": "Coinbase",
-      "description": "来自 Coinbase Exchange 的实时产品行情。外部代码使用产品 ID，例如 BTC-USD。",
+      "description": "来自 Coinbase Exchange 的实时现货价格，无需凭据。代码格式例如 BTC-USD。",
       "createHint": "创建 Coinbase 来源以接收实时交易所行情。公共数据源不需要凭据。"
     },
     "alpaca": {
       "title": "Alpaca",
-      "description": "来自 Alpaca IEX 的美股实时价格。需要 API 凭据；外部代码使用股票代码，例如 AAPL。",
+      "description": "来自 IEX 的美股实时价格。需要 API key 和 API secret。代码格式例如 AAPL。",
       "createHint": "创建 Alpaca 来源以接收 IEX 股票价格。填写 API key 和 API secret。"
     },
     "okx": {
       "title": "OKX",
-      "description": "来自 OKX 的实时现货行情。外部代码使用 OKX 工具 ID，例如 BTC-USDT。",
+      "description": "实时现货价格，无需凭据。代码格式例如 BTC-USDT。",
       "createHint": "创建 OKX 来源以接收公共现货行情。公共数据源不需要凭据。"
     },
     "bybit": {
       "title": "Bybit",
-      "description": "来自 Bybit v5 的实时行情。外部代码使用 Bybit 代码；类别可在凭据中配置。",
+      "description": "实时价格，无需凭据。使用 Bybit 代码；市场类别在连接设置中选择。",
       "createHint": "创建 Bybit 来源以接收公共 v5 行情。选择市场类别。"
     },
     "oanda": {
       "title": "OANDA",
-      "description": "来自 OANDA v20 的实时外汇价格。需要账户凭据；外部代码使用 EUR_USD 等工具。",
+      "description": "来自 OANDA v20 的实时外汇价格。需要账户凭据。代码格式例如 EUR_USD。",
       "createHint": "创建 OANDA 来源以接收外汇价格。填写 Token、Account ID 和环境。"
     },
     "finnhub": {
       "title": "Finnhub",
-      "description": "来自 Finnhub WebSocket 的实时成交价格。需要 API 令牌；外部代码必须是 Finnhub 支持的代码。",
+      "description": "实时成交价格。需要 API 令牌。使用 Finnhub 列出的代码。",
       "createHint": "创建 Finnhub 来源以接收实时成交价格。填写 API 令牌。"
     },
     "openalgo": {
       "title": "OpenAlgo",
-      "description": "来自您 OpenAlgo 报价流的 NSE 和 BSE 工具的最新成交价格。需要 OpenAlgo 的 REST 和 WebSocket 地址及其 API 密钥；外部代码使用 EXCHANGE:SYMBOL，例如 NSE:RELIANCE。",
+      "description": "来自您 OpenAlgo 的 NSE 和 BSE 最新成交价格。需要其 REST 和 WebSocket 地址及 API 密钥。代码格式例如 NSE:RELIANCE。",
       "createHint": "创建 OpenAlgo 来源以接收 NSE 和 BSE 实时价格。请输入您的 OpenAlgo 地址和 API 密钥。"
     },
     "byo": {
       "title": "BYO",
-      "description": "由操作员维护的手动价格。适用于静态外汇或由其他系统注入的行情。手动价格仅设置标记价格，不提供买价和卖价，因此该交易对经由 Execution 连接的订单需要填写限价才能成交。",
+      "description": "由您自行设置或由其他系统提供的价格。手动价格仅设置标记价格，不提供买价和卖价，因此该交易对经由 Execution 连接的订单需要填写限价才能成交。",
       "createHint": "创建手动来源。创建后添加工具并发送由操作员维护的价格。"
     },
     "mock": {
       "title": "Mock",
-      "description": "用于演示和本地测试的合成行情数据，不连接外部交易场所。",
+      "description": "用于演示和本地测试的合成价格，并非来自交易场所。交易连接仍然有效，订单仍可能发送至经纪商。",
       "createHint": "创建用于演示和本地测试的合成来源。"
     }
   },

@@ -22,6 +22,7 @@ import { useTranslation } from "react-i18next";
 import type { McpCommand } from "@/api/types";
 import { useMcpAccess } from "@/api/useMcpAccess";
 import { ConnectAgent } from "@/components/ConnectAgent";
+import { DetailsLink } from "@/components/DetailsLink";
 import {
   FieldLabel,
   FilterBar,
@@ -67,6 +68,7 @@ import {
   mcpCommandTone,
   type McpCommandGroup,
 } from "@/lib/mcpCommands";
+import { articleLink } from "@/lib/siteLinks";
 import { cn } from "@/lib/utils";
 
 // ---------------------------------------------------------------------------
@@ -548,7 +550,7 @@ export function McpAccess() {
     });
   }
 
-  const { t } = useTranslation("mcp");
+  const { t, i18n } = useTranslation("mcp");
 
   const isLoading = load.state === "loading";
 
@@ -588,8 +590,13 @@ export function McpAccess() {
           <span className="font-medium text-[var(--danger)]">
             {t("access.descriptionProtected")}
           </span>{" "}
-          {t("access.descriptionPost")} <span className="nums">/mcp</span>
-          {t("access.descriptionEnd")}
+          {t("access.descriptionPost")}{" "}
+          <DetailsLink
+            href={articleLink(i18n.language, {
+              slug: "rest-and-mcp",
+              section: "ai-agent",
+            })}
+          />
         </p>
         <VideoGuideButton video="agentPermissions" />
       </div>

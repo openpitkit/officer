@@ -150,6 +150,7 @@ import { shareUrl, textParam } from "@/lib/shareLink";
 import { sortDirection } from "@/lib/sortDirection";
 import { localDateTimeFilter } from "@/lib/dateTimeFilter";
 import { useAssetCodeSuggestions } from "@/lib/useAssetCodeSuggestions";
+import { articleLink } from "@/lib/siteLinks";
 import { cn } from "@/lib/utils";
 import {
   readStoredPreference,
@@ -165,6 +166,7 @@ import {
   StaleState,
   TableSkeleton,
 } from "@/components/PageStates";
+import { DetailsLink } from "@/components/DetailsLink";
 import { Page } from "@/components/Page";
 import { RefreshButton } from "@/components/RefreshButton";
 import { SplitTime } from "@/components/SplitTime";
@@ -779,7 +781,7 @@ function SubmitOrderDialog({
   tradingSnapshot,
   initialValues,
 }: SubmitOrderDialogProps) {
-  const { t } = useTranslation("orders");
+  const { t, i18n } = useTranslation("orders");
   const { t: tt } = useTranslation("trading");
   const { t: tc } = useTranslation();
   const {
@@ -1873,6 +1875,17 @@ function SubmitOrderDialog({
                 : "addOrder.dialog.description",
             )}
           </DialogDescription>
+          <DetailsLink
+            href={articleLink(
+              i18n.language,
+              tab === "drop_copy"
+                ? { slug: "drop-copy", section: "report-a-trade" }
+                : {
+                    slug: "pre-trade-checks",
+                    section: tab === "venue" ? "who-sends" : "three-answers",
+                  },
+            )}
+          />
         </DialogHeader>
 
         <Tabs value={tab} onValueChange={changeTab} activationMode="manual">

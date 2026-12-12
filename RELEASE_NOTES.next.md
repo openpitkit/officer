@@ -249,11 +249,14 @@ filters, CSV files, the API and MCP keep the full value.
 
 The About dialog and the welcome screen no longer link to the issue tracker and
 discussions. The "Order review" video now stands beside the choice of the funds
-limit mode, in the first setup and in the limit dialog. The welcome screen and
-the choice of the funds limit mode now link to the site's "How it works"
-articles, in the panel's language. 21 new videos stand beside the controls they
-explain, in English with captions in every panel language. The unrealized and
-total P&L policies now open a video on stopping on a loss that is still open.
+limit mode, in the first setup and in the limit dialog. The long explanations
+on the welcome screen, in the choice of the funds limit mode, in the policy
+dialogs, in the choice of a price source, in the order form and on the MCP
+access page are now short, and each links to its "How it works" article on the
+site, in the panel's language. What an operator risks with a choice is still
+said in the panel. 21 new videos stand beside the controls they explain, in
+English with captions in every panel language. The unrealized and total P&L
+policies now open a video on stopping on a loss that is still open.
 
 ## Custom hosts and web clients
 

@@ -557,35 +557,35 @@
       "optional": "When controls are optional"
     },
     "product": {
-      "copy": "Pit Officer is the operator panel for risk control. It keeps accounts, balances, policies, market-data sources, audit records, REST access, MCP commands, and signing keys in one local service."
+      "copy": "Pit Officer is a local service that checks orders against your limits and keeps the record of your accounts."
     },
     "useCases": {
       "dropCopy": {
         "title": "Drop-copy registrar",
-        "copy": "Record orders, fills, account state, and audit events after execution without blocking the upstream venue."
+        "copy": "Records trades that have already happened and does not stop them."
       },
       "preTrade": {
         "title": "Pre-trade gate",
-        "copy": "Approve or reject orders before they leave the system, with account balances and policy barriers applied first."
+        "copy": "Checks orders before they are sent."
       },
       "surfaces": {
         "title": "REST and MCP",
-        "copy": "Operate from the panel, REST clients, and MCP agents."
+        "copy": "Works with your program and your AI agent."
       },
       "operations": {
         "title": "Operator ledger",
-        "copy": "Inspect positions, held funds, alerts, policy changes, approvals, logs, and service health."
+        "copy": "Shows what happened to every order and to the money."
       }
     },
     "preTrade": {
-      "copy": "For allow-or-deny pre-trade control, create accounts, assign positions or cash balances, then define policy barriers. When the funds limit mode is Accounting without blocking, balances can stay empty. In the other modes, an order that fails the funds check is refused or waits for review.",
-      "copyUnnamed": "For allow-or-deny pre-trade control, assign positions or cash balances to the account, then define policy barriers. When the funds limit mode is Accounting without blocking, the account can stay empty. In the other modes, an order that fails the funds check is refused or waits for review."
+      "copy": "Create accounts with balances, then add policy barriers. Orders without enough funds are refused or wait for your decision, except in the Accounting without blocking mode.",
+      "copyUnnamed": "Set the account's balances, then add policy barriers. Orders without enough funds are refused or wait for your decision, except in the Accounting without blocking mode."
     },
     "marketData": {
-      "copy": "Market orders, locked prices, cross-currency exposure, and realized P&L need a market-data source. You can connect a live provider later or install a static BYO preset now."
+      "copy": "Market orders and P&L need prices. Take live ones from Binance or install static ones."
     },
     "optional": {
-      "copy": "A pure registry or audit workflow can start without accounts, balances, or feeds. Add the controls only when the order path must be allowed or blocked by Pit."
+      "copy": "To only keep records, you can start without limits or price sources and add them later."
     },
     "actions": {
       "demoAccount": "Create demo account and positions",

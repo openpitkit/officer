@@ -41,8 +41,8 @@
       "max_notional": "Valor nocional por orden en unidades del activo de liquidación, mayor que 0"
     },
     "position_limit": {
-      "max_position": "Posición máxima larga o corta, incluidas las órdenes abiertas, en unidades del activo, igual o superior a 0. Por sí sola no suprime la comprobación de la tenencia del activo en una venta.",
-      "max_short": "Hasta dónde por debajo de cero puede llevar una venta la posición, incluidas las órdenes abiertas, en unidades del activo, igual o superior a 0. En cualquier modo de la barrera, suprime solo la comprobación de la tenencia del activo; el lado de liquidación de la venta sigue tratándose según el modo de límite de fondos. Cada modo de la barrera actúa de forma independiente. Los ingresos por ventas en corto no financian otras compras. La recompra de la parte de una posición corta que la cantidad entrante positiva del activo, normalmente de compras abiertas, aún no cubre no pasa por la comprobación de fondos; solo el resto necesita fondos. Una orden de recompra abierta retiene su coste completo y no libera ingresos por ventas en corto hasta que se ejecuta, por lo que los fondos disponibles pueden quedar en negativo entretanto, incluso con una recompra rentable, y seguir en negativo tras una recompra con pérdidas; mientras lo estén, una venta que abra o amplíe una posición corta en esa moneda se trata según el modo de límite de fondos."
+      "max_position": "Posición máxima larga o corta, incluidas las órdenes abiertas, en unidades del activo, igual o superior a 0. Una posición igual a ella se acepta. Por sí sola no suprime la comprobación de la tenencia del activo en una venta.",
+      "max_short": "Hasta dónde por debajo de cero pueden llevar las ventas la posición, en unidades del activo. En cualquier modo sustituye la comprobación de la tenencia del activo, no la de los fondos. Recomprar una posición corta puede dejar los fondos disponibles en negativo incluso con ganancia y, tras una pérdida, pueden seguir así."
     },
     "spot_funds_pnl_bounds_kill_switch": {
       "currency": "Código del activo de la moneda en la que se mide el P&L (por ejemplo, USD)",
@@ -63,31 +63,31 @@
   "policy": {
     "rate_limit": {
       "label": "Límite de frecuencia",
-      "description": "Cuenta los intentos de envío de órdenes dentro de una ventana de tiempo. Si se supera el tope, el modo de rechazo rechaza la orden y los modos de revisión la dejan pendiente de revisión por el operador. Los intentos rechazados también cuentan, por lo que los reintentos no pueden eludir el límite. Los ámbitos Activo y Cuenta + activo cuentan el activo de liquidación de la orden, no el negociado: un límite sobre BTC no detiene las órdenes BTC/USD. La ventana de los ámbitos Bróker y Activo es fija, no móvil: un límite de 5 cada 10 segundos puede dejar pasar hasta 10 órdenes seguidas."
+      "description": "Limita los intentos de envío de órdenes dentro de una ventana de tiempo; los intentos rechazados también cuentan. La ventana de los ámbitos Bróker y Activo es fija: puede pasar seguido hasta el doble del límite. Los ámbitos Activo y Cuenta + activo cuentan el activo de liquidación: un límite sobre BTC no detiene las órdenes BTC/USD."
     },
     "order_size_limit": {
       "label": "Límite de tamaño de orden",
-      "description": "Limita el tamaño de una sola orden por cantidad y por valor nocional para evitar errores de introducción. El precio de la orden no se compara con el mercado, por lo que una orden limitada muy alejada del precio de mercado se acepta. Cada orden cuenta por separado: el límite no ve el total de varias órdenes. Una orden de mercado se rechaza con «Error al calcular el valor de la orden» si el límite tiene Nocional máx. y la orden se indica por cantidad, o si tiene Cantidad máx. y la orden se indica por volumen: utilice una orden limitada."
+      "description": "Limita una sola orden por cantidad y por valor nocional. El precio de la orden no se compara con el mercado. Una orden de mercado se rechaza con «Error al calcular el valor de la orden» si el límite tiene Nocional máx. y la orden se indica por cantidad, o si tiene Cantidad máx. y la orden se indica por volumen: utilice una orden limitada."
     },
     "position_limit": {
       "label": "Límite de posición",
-      "description": "Limita la posición máxima posible de una cuenta en un activo, incluidas las órdenes abiertas. «Posición máx.» limita tanto la posición larga como la corta; «Posición corta máx.» permite ventas que superen la tenencia hasta esa profundidad por debajo de cero. Dentro de un mismo modo de la barrera, a esa venta se le aplica el menor de los dos valores, y cada modo actúa de forma independiente. Una posición igual al límite no lo supera. Una orden que supera el límite se rechaza en el modo «Rechazo» y pasa a revisión en los modos de revisión."
+      "description": "Limita la posición de una cuenta en un activo, incluidas las órdenes abiertas. «Posición corta máx.» permite ventas que superen la tenencia, por debajo de cero."
     },
     "spot_funds_pnl_bounds_kill_switch": {
       "label": "Interruptor de emergencia por pérdidas y ganancias realizadas",
-      "description": "Utiliza el P&L realizado en la moneda de la cuenta, descontando la comisión si se indicó en la operación. El motor bloquea la cuenta si no puede calcular el P&L realizado porque falta un dato necesario (una cotización FX, la moneda de la cuenta, la base de coste de la posición, el coste de sus ingresos por ventas en corto o el P&L inicial) o porque el cálculo supera el rango numérico admitido. Las comisiones de la plataforma no vinculadas a órdenes, como las de Alpaca, modifican el saldo, pero no se cuentan como coste en el P&L. OpenAlgo no informa comisiones y eToro no las informa en las ventas, por lo que su P&L no las incluye. Las ejecuciones de OpenAlgo entran en el P&L solo cuando la orden termina."
+      "description": "P&L realizado de la cuenta en su moneda, descontando las comisiones indicadas. Fuera de los límites, el modo de rechazo bloquea la cuenta. Si el P&L no se puede calcular, por ejemplo sin una cotización FX, la cuenta se bloquea en cualquier modo. No se cuentan las comisiones de la plataforma no vinculadas a órdenes (como las de Alpaca) ni las de OpenAlgo y de las ventas en eToro. Las ejecuciones de OpenAlgo cuentan cuando la orden termina."
     },
     "spot_funds_unrealized_pnl_bounds_kill_switch": {
       "label": "Interruptor de emergencia por pérdidas y ganancias no realizadas",
-      "description": "Utiliza las pérdidas y ganancias (P&L) no realizadas de las posiciones de la cuenta que calcula el motor en la moneda de la cuenta, al precio de mercado actual. Cuando el P&L sale de sus límites, el modo de rechazo rechaza la siguiente orden y bloquea la cuenta. Los modos de revisión dejan la orden pendiente de revisión por el operador sin bloquear la cuenta. Las ejecuciones de OpenAlgo entran en el P&L solo cuando la orden termina."
+      "description": "P&L no realizado de las posiciones de la cuenta en su moneda, a los últimos precios conocidos. Cuando el P&L sale de sus límites, el modo de rechazo rechaza la siguiente orden y bloquea la cuenta. Los modos de revisión dejan la orden en espera, y salir de los límites no bloquea la cuenta. Las ejecuciones de OpenAlgo cuentan solo cuando la orden termina."
     },
     "spot_funds_total_pnl_bounds_kill_switch": {
       "label": "Interruptor de emergencia por pérdidas y ganancias totales",
-      "description": "Utiliza las pérdidas y ganancias (P&L) totales que calcula el motor en la moneda de la cuenta: el P&L realizado más el P&L no realizado de las posiciones de la cuenta al precio de mercado actual. Cuando el P&L sale de sus límites, el modo de rechazo rechaza la siguiente orden y bloquea la cuenta. Los modos de revisión dejan la orden pendiente de revisión por el operador sin bloquear la cuenta. Las comisiones de la plataforma no vinculadas a órdenes, como las de Alpaca, modifican el saldo, pero no se cuentan como costo en el P&L. OpenAlgo no informa comisiones y eToro no las informa en las ventas, por lo que su P&L no las incluye. Las ejecuciones de OpenAlgo entran en el P&L solo cuando la orden termina."
+      "description": "P&L realizado de la cuenta más el no realizado a los últimos precios conocidos, en la moneda de la cuenta. Fuera de los límites, el modo de rechazo rechaza la siguiente orden y bloquea la cuenta; en los modos de revisión la orden espera y la cuenta no se bloquea por ello. No se cuentan las comisiones de la plataforma no vinculadas a órdenes (como las de Alpaca) ni las de OpenAlgo y de las ventas en eToro. Las ejecuciones de OpenAlgo cuentan cuando la orden termina."
     },
     "spot_funds_limit_mode": {
       "label": "Modo de límite de fondos",
-      "description": "Define cómo gestiona Officer las órdenes con fondos insuficientes en todas las cuentas. Si no hay ninguna fila guardada, el modo es «Comprobar fondos»."
+      "description": "Un solo modo para todas las cuentas: qué hacer con una orden cuando faltan fondos. Si no hay ninguna fila guardada, el modo es «Comprobar fondos»."
     }
   },
   "policyField": {
@@ -114,11 +114,11 @@
     "position_limit": {
       "max_position": {
         "label": "Posición máx.",
-        "hint": "Posición máxima larga o corta, incluidas las órdenes abiertas, en unidades del activo, igual o superior a 0. Por sí sola no suprime la comprobación de la tenencia del activo en una venta."
+        "hint": "Posición máxima larga o corta, incluidas las órdenes abiertas, en unidades del activo, igual o superior a 0. Una posición igual a ella se acepta. Por sí sola no suprime la comprobación de la tenencia del activo en una venta."
       },
       "max_short": {
         "label": "Posición corta máx.",
-        "hint": "Hasta dónde por debajo de cero puede llevar una venta la posición, incluidas las órdenes abiertas, en unidades del activo, igual o superior a 0. En cualquier modo de la barrera, suprime solo la comprobación de la tenencia del activo; el lado de liquidación de la venta sigue tratándose según el modo de límite de fondos. Cada modo de la barrera actúa de forma independiente. Los ingresos por ventas en corto no financian otras compras. La recompra de la parte de una posición corta que la cantidad entrante positiva del activo, normalmente de compras abiertas, aún no cubre no pasa por la comprobación de fondos; solo el resto necesita fondos. Una orden de recompra abierta retiene su coste completo y no libera ingresos por ventas en corto hasta que se ejecuta, por lo que los fondos disponibles pueden quedar en negativo entretanto, incluso con una recompra rentable, y seguir en negativo tras una recompra con pérdidas; mientras lo estén, una venta que abra o amplíe una posición corta en esa moneda se trata según el modo de límite de fondos."
+        "hint": "Hasta dónde por debajo de cero pueden llevar las ventas la posición, en unidades del activo. En cualquier modo sustituye la comprobación de la tenencia del activo, no la de los fondos. Recomprar una posición corta puede dejar los fondos disponibles en negativo incluso con ganancia y, tras una pérdida, pueden seguir así."
       }
     },
     "spot_funds_pnl_bounds_kill_switch": {
@@ -166,7 +166,7 @@
     "spot_funds_limit_mode": {
       "mode": {
         "label": "Modo",
-        "hint": "Tratamiento de las nuevas órdenes con fondos insuficientes. Se aplica de inmediato."
+        "hint": "Se aplica de inmediato a las órdenes nuevas."
       }
     }
   }

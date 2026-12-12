@@ -32,67 +32,67 @@
     "addSource": "Adicionar uma fonte de dados de mercado",
     "ib": {
       "title": "Interactive Brokers",
-      "description": "Dados de mercado em tempo real do TWS ou do IB Gateway da Interactive Brokers. Use as configurações do contrato quando um símbolo simples for ambíguo.",
+      "description": "Preços em tempo real do TWS ou do IB Gateway. Se um símbolo simples for ambíguo, use as configurações do contrato.",
       "createHint": "Crie uma fonte Interactive Brokers conectada ao TWS ou ao IB Gateway. Configure Host, Port, Client ID e o modo de dados de mercado."
     },
     "binance": {
       "title": "Binance",
-      "description": "Preços do mercado à vista transmitidos em tempo real pela Binance. Os símbolos externos usam a notação da Binance, como BTCUSDT.",
+      "description": "Preços à vista em tempo real, sem credenciais. Símbolos como BTCUSDT.",
       "createHint": "Crie uma fonte Binance para preços à vista em tempo real. Os fluxos públicos de cotações não exigem credenciais."
     },
     "kraken": {
       "title": "Kraken",
-      "description": "Preços do mercado à vista transmitidos em tempo real pelo Kraken WebSocket v2. Os símbolos externos usam a notação de pares da Kraken, como BTC/USD.",
+      "description": "Preços à vista em tempo real, sem credenciais. Símbolos como BTC/USD.",
       "createHint": "Crie uma fonte Kraken para preços à vista em tempo real. Os fluxos públicos de cotações não exigem credenciais."
     },
     "bitget": {
       "title": "Bitget",
-      "description": "Cotações à vista em tempo real da Bitget. Os símbolos externos usam a notação da Bitget, como BTCUSDT.",
+      "description": "Preços à vista em tempo real, sem credenciais. Símbolos como BTCUSDT.",
       "createHint": "Crie uma fonte Bitget para preços à vista em tempo real. Os fluxos públicos de cotações não exigem credenciais."
     },
     "coinbase": {
       "title": "Coinbase",
-      "description": "Cotações de produtos em tempo real da Coinbase Exchange. Os símbolos externos usam IDs de produto, como BTC-USD.",
+      "description": "Preços à vista em tempo real da Coinbase Exchange, sem credenciais. Símbolos como BTC-USD.",
       "createHint": "Crie uma fonte Coinbase para cotações de bolsa em tempo real. O fluxo público não exige credenciais."
     },
     "alpaca": {
       "title": "Alpaca",
-      "description": "Preços de ações dos EUA em tempo real da Alpaca IEX. Exige credenciais de API; os símbolos externos usam códigos de negociação de ações, como AAPL.",
+      "description": "Preços de ações dos EUA em tempo real da IEX. Exige chave e segredo de API. Símbolos como AAPL.",
       "createHint": "Crie uma fonte Alpaca para preços de ações da IEX. Adicione a chave e o segredo de API."
     },
     "okx": {
       "title": "OKX",
-      "description": "Cotações à vista em tempo real da OKX. Os símbolos externos usam IDs de instrumento da OKX, como BTC-USDT.",
+      "description": "Preços à vista em tempo real, sem credenciais. Símbolos como BTC-USDT.",
       "createHint": "Crie uma fonte OKX para cotações públicas à vista. O fluxo público não exige credenciais."
     },
     "bybit": {
       "title": "Bybit",
-      "description": "Cotações em tempo real da Bybit v5. Os símbolos externos usam símbolos da Bybit; a categoria pode ser configurada nas credenciais.",
+      "description": "Preços em tempo real, sem credenciais. Símbolos da Bybit; a categoria de mercado é definida nas configurações da conexão.",
       "createHint": "Crie uma fonte Bybit para cotações públicas v5. Escolha a categoria de mercado."
     },
     "oanda": {
       "title": "OANDA",
-      "description": "Preços FX em tempo real da OANDA v20. Exige credenciais de conta; os símbolos externos usam instrumentos como EUR_USD.",
+      "description": "Preços de FX em tempo real da OANDA v20. Exige credenciais da conta. Símbolos como EUR_USD.",
       "createHint": "Crie uma fonte OANDA para preços FX. Adicione Token, Account ID e o ambiente."
     },
     "finnhub": {
       "title": "Finnhub",
-      "description": "Preços de negócios em tempo real do Finnhub WebSocket. Exige um token de API; os símbolos externos devem ser suportados pelo Finnhub.",
+      "description": "Preços de negócios em tempo real. Exige um token de API. Símbolos da lista da Finnhub.",
       "createHint": "Crie uma fonte Finnhub para preços de negócios em tempo real. Adicione o token de API."
     },
     "openalgo": {
       "title": "OpenAlgo",
-      "description": "Preços dos últimos negócios de instrumentos de NSE e BSE do fluxo de cotações do seu OpenAlgo. Exige os endereços REST e WebSocket do OpenAlgo e sua chave de API; os símbolos externos usam EXCHANGE:SYMBOL, como NSE:RELIANCE.",
+      "description": "Preços dos últimos negócios de NSE e BSE do seu OpenAlgo. Exige os endereços REST e WebSocket e a chave de API dele. Símbolos como NSE:RELIANCE.",
       "createHint": "Crie uma fonte OpenAlgo para preços de NSE e BSE em tempo real. Informe os endereços e a chave de API do seu OpenAlgo."
     },
     "byo": {
       "title": "BYO",
-      "description": "Preços de marcação manuais mantidos pelo operador. Use-a para FX estático ou fluxos injetados por outro sistema. O preço manual define somente o preço de marcação, sem preço de compra nem de venda, portanto uma ordem nesse par por uma conexão Execution precisa de um preço limite para ser executada.",
+      "description": "Preços que você define ou que outro sistema fornece. O preço manual define somente o preço de marcação, sem preço de compra nem de venda, portanto uma ordem nesse par por uma conexão Execution precisa de um preço limite para ser executada.",
       "createHint": "Crie uma fonte manual. Após a criação, adicione instrumentos e envie preços mantidos pelo operador."
     },
     "mock": {
       "title": "Mock",
-      "description": "Dados de mercado sintéticos para demonstrações e testes locais. Não se conecta a nenhuma plataforma externa.",
+      "description": "Preços sintéticos para demonstrações e testes locais. Não vêm de nenhuma plataforma. As conexões de negociação continuam ativas, e as ordens ainda podem chegar a uma corretora.",
       "createHint": "Crie uma fonte sintética para demonstrações e testes locais."
     }
   },

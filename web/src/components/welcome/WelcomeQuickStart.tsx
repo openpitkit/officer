@@ -41,6 +41,7 @@ import { Button } from "@/components/ui/button";
 import { Section } from "@/components/welcome/Section";
 import { ApiError, MAX_LIST_LIMIT, useOfficerApi } from "@/framework";
 import { accountScope } from "@/lib/accountScope";
+import { articleLink } from "@/lib/siteLinks";
 import { cn } from "@/lib/utils";
 
 const DEMO_ACCOUNT_ID = "demo-main";
@@ -349,7 +350,7 @@ function ActionButton({
  * demo and the barriers go onto the operator's only account.
  */
 export function WelcomeQuickStart() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const {
     createAsset,
     createAssetClass,
@@ -700,7 +701,14 @@ export function WelcomeQuickStart() {
   return (
     <>
       {registration.dialog}
-      <Section icon={WalletCards} label={t("welcome.sections.preTrade")}>
+      <Section
+        icon={WalletCards}
+        label={t("welcome.sections.preTrade")}
+        detailsHref={articleLink(i18n.language, {
+          slug: "balances",
+          section: "own-record",
+        })}
+      >
         <p>
           {showsAccounts
             ? t("welcome.preTrade.copy")
@@ -746,7 +754,14 @@ export function WelcomeQuickStart() {
         </div>
       </Section>
 
-      <Section icon={ChartCandlestick} label={t("welcome.sections.marketData")}>
+      <Section
+        icon={ChartCandlestick}
+        label={t("welcome.sections.marketData")}
+        detailsHref={articleLink(i18n.language, {
+          slug: "prices",
+          section: "what-for",
+        })}
+      >
         <p>{t("welcome.marketData.copy")}</p>
         <div className="mt-3 flex flex-wrap gap-2">
           <ActionButton
@@ -787,7 +802,14 @@ export function WelcomeQuickStart() {
         </div>
       </Section>
 
-      <Section icon={BookOpen} label={t("welcome.sections.optional")}>
+      <Section
+        icon={BookOpen}
+        label={t("welcome.sections.optional")}
+        detailsHref={articleLink(i18n.language, {
+          slug: "drop-copy",
+          section: "start-and-correct",
+        })}
+      >
         <p>{t("welcome.optional.copy")}</p>
       </Section>
 

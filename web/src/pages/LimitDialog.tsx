@@ -40,6 +40,7 @@ import {
   kindHint,
   policyCatalogDescription,
   policyCatalogLabel,
+  policyDetailsHref,
   policyFieldHint,
   policyFieldLabel,
   scopeHasAccount,
@@ -81,6 +82,7 @@ import {
   useDebouncedValue,
 } from "@/lib/useDebounce";
 import { useAssetCodeSuggestions } from "@/lib/useAssetCodeSuggestions";
+import { articleLink } from "@/lib/siteLinks";
 import { cn } from "@/lib/utils";
 import {
   AlertDialog,
@@ -254,7 +256,7 @@ export function LimitDialog({
   onOpenChange: (open: boolean) => void;
   onSaved: () => void;
 }) {
-  const { t } = useTranslation("policies");
+  const { t, i18n } = useTranslation("policies");
   const { t: tv } = useTranslation("validation");
   const { t: tc } = useTranslation();
   const officerApi = useOfficerApi();
@@ -613,11 +615,27 @@ export function LimitDialog({
             <>
               <fieldset disabled={busy} className="flex flex-col gap-y-4">
                 {isSpotFundsPnl && (
-                  <p className="text-xs text-muted-lt">
-                    {form.policy === "spot_funds_pnl_bounds_kill_switch"
-                      ? t("dialog.fxFailSafeNote")
-                      : t("dialog.positionFailSafeNote")}
-                  </p>
+                  <div className="flex flex-col gap-1">
+                    <p className="text-xs text-muted-lt">
+                      <span id="limit-fail-safe-title">
+                        {form.policy === "spot_funds_pnl_bounds_kill_switch"
+                          ? t("dialog.fxFailSafeTitle")
+                          : t("dialog.positionFailSafeTitle")}
+                      </span>{" "}
+                      <span>
+                        {form.policy === "spot_funds_pnl_bounds_kill_switch"
+                          ? t("dialog.fxFailSafeNote")
+                          : t("dialog.positionFailSafeNote")}
+                      </span>
+                    </p>
+                    <DetailsLink
+                      href={articleLink(i18n.language, {
+                        slug: "loss-limit",
+                        section: "missing-price",
+                      })}
+                      titleId="limit-fail-safe-title"
+                    />
+                  </div>
                 )}
                 {checksHeldQuotes && pnlCurrency && (
                   <HeldQuoteWarning
@@ -644,7 +662,12 @@ export function LimitDialog({
                           {policyCatalogLabel(t, form.policy)}
                         </p>
                         {catalogEntry && (
-                          <DetailsLink href={catalogEntry.wikiUrl} />
+                          <DetailsLink
+                            href={policyDetailsHref(
+                              catalogEntry,
+                              i18n.language,
+                            )}
+                          />
                         )}
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
@@ -766,8 +789,17 @@ export function LimitDialog({
                 {limitPolicyHasMode(form.policy) && (
                   <div className="flex flex-col gap-y-1.5">
                     <div className="flex items-center justify-between gap-2">
-                      <Label>{t("ruleMode.label")}</Label>
-                      <VideoGuideButton video="orderReview" />
+                      <Label id="limit-rule-mode">{t("ruleMode.label")}</Label>
+                      <div className="flex items-center gap-1">
+                        <DetailsLink
+                          href={articleLink(i18n.language, {
+                            slug: "order-review",
+                            section: "ask-or-reject",
+                          })}
+                          titleId="limit-rule-mode"
+                        />
+                        <VideoGuideButton video="orderReview" />
+                      </div>
                     </div>
                     <ChoiceCards
                       label={t("ruleMode.label")}
@@ -809,7 +841,10 @@ export function LimitDialog({
                     const isMode = kind === "mode";
                     const kindVideo = KIND_VIDEOS.get(kind);
                     const label = (
-                      <Label htmlFor={isMode ? undefined : `kind-${kind}`}>
+                      <Label
+                        id={`kind-${kind}-label`}
+                        htmlFor={isMode ? undefined : `kind-${kind}`}
+                      >
                         {fieldLabel}
                       </Label>
                     );
@@ -841,6 +876,12 @@ export function LimitDialog({
                               value={
                                 isSpotFundsLimitMode(chosenMode)
                                   ? chosenMode
+                                  : null
+                              }
+                              stored={
+                                isEdit &&
+                                isSpotFundsLimitMode(editing.values[kind])
+                                  ? editing.values[kind]
                                   : null
                               }
                               onChange={(mode) => setValue(kind, mode)}
@@ -939,6 +980,15 @@ export function LimitDialog({
                             <p className="text-[0.6875rem] text-muted">
                               {fieldHint}
                             </p>
+                            {kind === "max_short" && (
+                              <DetailsLink
+                                href={articleLink(i18n.language, {
+                                  slug: "positions-and-short-sales",
+                                  section: "buy-back",
+                                })}
+                                titleId={`kind-${kind}-label`}
+                              />
+                            )}
                           </>
                         )}
                       </div>
