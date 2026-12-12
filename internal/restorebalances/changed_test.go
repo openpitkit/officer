@@ -18,6 +18,7 @@
 package restorebalances
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -169,5 +170,32 @@ func TestRebuildReasonAverage(t *testing.T) {
 	}
 	if _, err := RebuildReason(row("1", "0", "50", false), row("bad", "0", "", false)); err == nil {
 		t.Error("accepted a malformed amount")
+	}
+}
+
+func TestProceedsCostRestoreChanged(t *testing.T) {
+	entry := func(cost string) []Entry {
+		var p []domain.ShortProceeds
+		if err := json.Unmarshal([]byte(`[{"currency":"EUR","amount":"2","costBasis":"`+cost+`"}]`), &p); err != nil {
+			t.Fatal(err)
+		}
+		return []Entry{{Account: "A", Asset: "X", Proceeds: p}}
+	}
+	for _, pair := range [][2]string{{"3", "4"}, {"3", ""}, {"", "0"}, {"", "-3"}} {
+		t.Run(pair[0]+"/"+pair[1], func(t *testing.T) {
+			for _, reverse := range []bool{false, true} {
+				a, b := pair[0], pair[1]
+				if reverse {
+					a, b = b, a
+				}
+				changed, err := proceedsChanged(entry(a), entry(b))
+				if err != nil || !changed {
+					t.Fatalf("cost %q -> %q: changed=%v err=%v", a, b, changed, err)
+				}
+			}
+		})
+	}
+	if changed, err := proceedsChanged(entry("3"), entry("3.00")); err != nil || changed {
+		t.Fatalf("equal costs changed=%v err=%v", changed, err)
 	}
 }

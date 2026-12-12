@@ -51,6 +51,10 @@ Accounting without blocking included:
   released proceeds received in that asset, and trades of instruments settled in
   their own asset, release proceeds only when they close the short completely.
 
+Short-sale proceeds now retain the engine-published cost in account currency
+through restarts, rebuilds and archive restores. Unknown cost stays unknown,
+and a known zero stays zero.
+
 Officer does not reconstruct proceeds for shorts opened by an earlier version,
 including those restored from an earlier version's archive, and changes no
 balance on its own: the money of those sales stays in free money. Reconcile
@@ -70,11 +74,17 @@ remove `maxPosition`, even when no limit has a `maxShort`.
 An adjustment can set or change short proceeds in the request field
 `shortProceeds`, one currency per request, as an absolute amount or a delta;
 the engine decides whether it is valid. Agents are refused, and `null` counts
-as absent. The answer and the history list the engine's movements as
-`{currency, delta, result}`. In both Positions editors, any adjustment that ends
-in a server error, a network error or an unreadable answer is now shown as an
-unknown outcome, and Positions and the history are read again. An accepted
-result stays on the page when that read removes the row it was made from.
+as absent. Operators can state the cost of the whole resulting amount with
+`shortProceeds.costBasis`; use delta `"0"` to change only the cost. A cost with
+absolute zero is refused. Positions shows the cost of proceeds that are not in
+the account currency, an unknown one as unknown, and both of its editors take
+it. The answer and the history list the engine's movements as
+`{currency, delta, result, costBasis}`. Accepted results always include the
+named currency, including a zero change. In both Positions editors, any
+adjustment that ends in a server error, a network error or an unreadable answer
+is now shown as an unknown outcome, and Positions and the history are read
+again. An accepted result stays on the page when that read removes the row it
+was made from.
 
 An adjustment without an average entry price that empties a position or turns it
 from long to short, or back, now drops the old price. It used to stay with the
@@ -86,7 +96,8 @@ it had a price.
 
 An execution that leaves a position without an average entry price, for example
 a purchase whose currency has no quote, now clears the stored one too. Positions
-used to show unrealized P&L against the old price.
+used to show unrealized P&L against the old price. Restarts and direct restores
+preserve the stored average of a halted open position.
 
 An online restore that leaves an open position without an average entry price,
 and does not halt its P&L, now takes the price from the running engine too, by
@@ -96,9 +107,10 @@ have now also leaves the running engine.
 
 A restore seeds the balances it wrote, and those of accounts it reactivated,
 into an isolated engine before it commits, and is refused if the engine does
-not take them. An online restore that changes active short proceeds, or clears
-the average entry price or P&L halt of an open position and leaves neither,
-checks every active balance of the resulting state, then rebuilds the engine.
+not take them. An online restore that changes active short proceeds, including
+only their cost, or clears the average entry price or P&L halt of an open
+position and leaves neither, checks every active balance of the resulting
+state, then rebuilds the engine.
 Under tighten-only rights it is refused if any rate limit was stored before. See
 [Backups](docs/api.md#backups).
 
@@ -110,12 +122,16 @@ refuses every new order, including one that closes a position. Nothing about the
 block itself has changed.
 
 A P&L calculation stopped by a missing quote now says what to do: add the pair
-to a source under Market data, restart the feeds, wait for its quote, reset the
-realized P&L, set the average entry price of a position that lost it, and
-unblock the account if the stop blocked it. The Positions row and the details of
+to a source under Market data, restart the feeds, wait for its quote and restore
+any lost average entry price or short proceeds cost with an adjustment before
+resetting realized P&L, then unblock the account if the stop blocked it.
+The Positions row and the details of
 the blocked account name the pairs that have no quote now. When you set a P&L
 bound, the panel names the assets held on the covered accounts that have no
 quote to the account currency.
+
+Read-time unrealized P&L includes counted foreign proceeds. Balance rows name
+missing quote assets through `unrealizedPnlMissingQuotes`.
 
 ## Alerts on blocked accounts
 
@@ -175,6 +191,10 @@ more than the reserve before.
   holding them by value, such as `store.BalanceListRow`,
   `httpapi.BalanceDTO` and `httpapi.AdjustmentAcceptedDTO`. Compare their
   contents.
+- REST and MCP: balance proceeds and accepted proceeds results now carry
+  `costBasis`, empty when unknown and `"0"` for a known zero. Handle the new
+  `unrealizedPnlMissingQuotes` array and the always-present `accountArchived`
+  boolean in balance rows, true when the account is archived.
 - Installing a balance seed check is mandatory for a host that restores
   backups: `RestoreOptions.CheckBalanceSeed`, or the new option
   `node.WithBalanceSeedCheck` of a local node. A restore that needs the check

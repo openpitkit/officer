@@ -1212,3 +1212,22 @@ func TestValidateAccountBlocksRejectsPnlWithHalt(t *testing.T) {
 		t.Fatalf("error = %v", err)
 	}
 }
+
+func TestProceedsCostArchiveJSON(t *testing.T) {
+	const wire = `{"shortProceeds":[{"currency":"EUR","amount":"2","costBasis":"-3"},{"currency":"USD","amount":"1"}]}`
+	var row Balance
+	if err := json.Unmarshal([]byte(wire), &row); err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if string(fields["shortProceeds"]) != `[{"currency":"EUR","amount":"2","costBasis":"-3"},{"currency":"USD","amount":"1"}]` {
+		t.Fatalf("archive proceeds = %s", fields["shortProceeds"])
+	}
+}

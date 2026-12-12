@@ -2463,8 +2463,9 @@ describe("balances client", () => {
             account: "desk-alpha",
             asset: "AAPL",
             shortProceeds: [
-              { currency: "EUR", amount: "5.00" },
-              { currency: "USD", amount: "2" },
+              { currency: "CHF", amount: "1", costBasis: "0" },
+              { currency: "EUR", amount: "5.00", costBasis: "-2500.10" },
+              { currency: "GBP", amount: "2", costBasis: "" },
             ],
             available: "-10",
             held: "0",
@@ -2472,6 +2473,7 @@ describe("balances client", () => {
             averageEntryPrice: "",
             realizedPnl: "0.000",
             realized_pnl_halt_reason: "missing_cost_basis",
+            accountArchived: true,
             updatedAt: "2026-06-24T00:00:00Z",
           },
         ],
@@ -2508,10 +2510,12 @@ describe("balances client", () => {
           incoming: "0",
           realizedPnl: "0.000",
           shortProceeds: [
-            { currency: "EUR", amount: "5.00" },
-            { currency: "USD", amount: "2" },
+            { currency: "CHF", amount: "1", costBasis: "0" },
+            { currency: "EUR", amount: "5.00", costBasis: "-2500.10" },
+            { currency: "GBP", amount: "2", costBasis: "" },
           ],
           realizedPnlHaltReason: "missing_cost_basis",
+          accountArchived: true,
         },
       ],
     });
@@ -2530,13 +2534,16 @@ describe("balances client", () => {
             incoming: "0",
             averageEntryPrice: "100",
             accountCurrency: "USD",
+            accountArchived: false,
             unrealizedPnl: "12.50",
           },
           {
             account: "desk-alpha",
             asset: "MSFT",
             shortProceeds: [],
+            accountArchived: false,
             unrealizedPnlHaltReason: "missing_fx",
+            unrealizedPnlMissingQuotes: ["MSFT", "EUR"],
           },
         ],
         total: 2,
@@ -2545,15 +2552,30 @@ describe("balances client", () => {
 
     const result = await fetchBalancesPage();
     expect(result.items).toMatchObject([
-      { unrealizedPnl: "12.50", unrealizedPnlHaltReason: "" },
-      { unrealizedPnl: "", unrealizedPnlHaltReason: "missing_fx" },
+      {
+        unrealizedPnl: "12.50",
+        unrealizedPnlHaltReason: "",
+        unrealizedPnlMissingQuotes: [],
+      },
+      {
+        unrealizedPnl: "",
+        unrealizedPnlHaltReason: "missing_fx",
+        unrealizedPnlMissingQuotes: ["MSFT", "EUR"],
+      },
     ]);
   });
 
   it("normalizes omitted unrealized P&L fields to empty strings", async () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       jsonResponse({
-        balances: [{ account: "desk-alpha", asset: "USD", shortProceeds: [] }],
+        balances: [
+          {
+            account: "desk-alpha",
+            asset: "USD",
+            shortProceeds: [],
+            accountArchived: false,
+          },
+        ],
         total: 1,
       }),
     );
@@ -2576,6 +2598,7 @@ describe("balances client", () => {
           incoming: "0",
           averageEntryPrice: "",
           realizedPnl: "-12.50",
+          accountArchived: false,
           updatedAt: "2026-06-24T00:00:00Z",
         },
       }),
@@ -2608,7 +2631,7 @@ describe("balances client", () => {
     });
   });
 
-  const entry = { currency: "USD", amount: "1" };
+  const entry = { currency: "USD", amount: "1", costBasis: "1" };
   it.each([
     { shortProceeds: undefined },
     { shortProceeds: null },
@@ -2619,13 +2642,51 @@ describe("balances client", () => {
     { shortProceeds: [{ ...entry, currency: 1 }] },
     { shortProceeds: [{ ...entry, amount: "" }] },
     { shortProceeds: [{ ...entry, amount: 1 }] },
+    { shortProceeds: [{ currency: "USD", amount: "1" }] },
+    { shortProceeds: [{ ...entry, costBasis: null }] },
+    { shortProceeds: [{ ...entry, costBasis: 1 }] },
     { shortProceeds: [entry, entry] },
-  ])("rejects invalid short proceeds %j", async (row) => {
+  ])("rejects invalid short proceeds %j", async (fields) => {
+    const row = { accountArchived: false, ...fields };
     vi.mocked(fetch).mockResolvedValueOnce(
       jsonResponse({ balances: [row], total: 1 }),
     );
     await expect(fetchBalancesPage()).rejects.toBeInstanceOf(ApiError);
   });
+
+  const missingFx = { unrealizedPnlHaltReason: "missing_fx" };
+  it.each([
+    missingFx,
+    { ...missingFx, unrealizedPnlMissingQuotes: null },
+    { ...missingFx, unrealizedPnlMissingQuotes: "AAPL" },
+    { ...missingFx, unrealizedPnlMissingQuotes: [] },
+    { ...missingFx, unrealizedPnlMissingQuotes: [""] },
+    { ...missingFx, unrealizedPnlMissingQuotes: ["AAPL", 1] },
+    { unrealizedPnl: "1", unrealizedPnlMissingQuotes: ["AAPL"] },
+    {
+      unrealizedPnlHaltReason: "missing_cost_basis",
+      unrealizedPnlMissingQuotes: ["AAPL"],
+    },
+  ])("rejects inconsistent missing quotes %j", async (fields) => {
+    const row = { shortProceeds: [], accountArchived: false, ...fields };
+    vi.mocked(fetch).mockResolvedValueOnce(
+      jsonResponse({ balances: [row], total: 1 }),
+    );
+    await expect(fetchBalancesPage()).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it.each([{}, { accountArchived: null }, { accountArchived: "false" }])(
+    "rejects a balance that does not say whether its account is archived %j",
+    async (fields) => {
+      const row = { shortProceeds: [], ...fields };
+      vi.mocked(fetch).mockResolvedValueOnce(
+        jsonResponse({ balances: [row], total: 1 }),
+      );
+      await expect(fetchBalancesPage()).rejects.toThrow(
+        "Invalid or missing accountArchived in the API response",
+      );
+    },
+  );
 });
 
 describe("business CSV client", () => {
@@ -7912,7 +7973,8 @@ describe("access error decode", () => {
 
 describe("short proceeds contracts", () => {
   const amount = { mode: "delta", value: "-100.000000000000000001" } as const;
-  const pair = { currency: "USD", amount };
+  const costBasis = "-2500.000000000000000001";
+  const pair = { currency: "USD", amount, costBasis };
   const request = {
     asset: "AAPL",
     type: "correction",
@@ -7922,6 +7984,7 @@ describe("short proceeds contracts", () => {
     currency: "USD",
     delta: "-100.000000000000000001",
     result: "399.999999999999999999",
+    costBasis,
   };
   const accepted = {
     shortProceeds: [result],
@@ -7933,7 +7996,6 @@ describe("short proceeds contracts", () => {
     incomingResult: "",
     realizedPnlResult: { delta: "", result: "" },
   };
-  const noMovement = { ...accepted, shortProceeds: [] };
   const rejected = {
     code: "invalid_field_value",
     reason: "negative",
@@ -7950,6 +8012,7 @@ describe("short proceeds contracts", () => {
       shortProceeds: {
         currency: "USD",
         amount: { mode: "delta", value: "-100.000000000000000001" },
+        costBasis: "-2500.000000000000000001",
       },
     },
     status: "accepted",
@@ -7960,7 +8023,12 @@ describe("short proceeds contracts", () => {
     type: "correction",
     balance: { mode: "delta", value: "1" },
   } as const;
-  const balance = { ...noMovement, balanceDelta: "1", balanceResult: "-4" };
+  const balance = {
+    ...accepted,
+    shortProceeds: [],
+    balanceDelta: "1",
+    balanceResult: "-4",
+  };
   it.each(["POST", "account", "global"])(
     "checks %s responses",
     async (method) => {
@@ -8011,9 +8079,22 @@ describe("short proceeds contracts", () => {
         request,
         accepted: { shortProceeds: [result] },
       });
+      for (const costBasis of ["", "0"]) {
+        const shortProceeds = [{ ...result, costBasis }];
+        expect(
+          await read({
+            ...record,
+            outcome: { accepted: { ...accepted, shortProceeds } },
+          }),
+        ).toMatchObject({ accepted: { shortProceeds } });
+      }
+      const withoutCost = {
+        ...request,
+        shortProceeds: { currency: "USD", amount },
+      };
       expect(
-        await read({ ...record, outcome: { accepted: noMovement } }),
-      ).toMatchObject({ accepted: { shortProceeds: [] } });
+        (await read({ ...record, request: withoutCost }))?.request,
+      ).toStrictEqual(withoutCost);
       expect(
         await read({ ...record, status: "rejected", outcome: { rejected } }),
       ).toMatchObject({ rejected });
@@ -8047,6 +8128,9 @@ describe("short proceeds contracts", () => {
         { currency: "", amount },
         { currency: 2, amount },
         { currency: "USD", amount: null },
+        { ...pair, costBasis: "" },
+        { ...pair, costBasis: null },
+        { ...pair, costBasis: 5 },
         ...[
           {},
           { mode: "set", value: "1" },
@@ -8059,7 +8143,8 @@ describe("short proceeds contracts", () => {
           read({
             ...record,
             request: { ...request, shortProceeds },
-            outcome: { accepted: noMovement },
+            status: "rejected",
+            outcome: { rejected },
           }),
         ).rejects.toBeInstanceOf(ApiError);
       }
@@ -8069,6 +8154,7 @@ describe("short proceeds contracts", () => {
         {},
         1,
         [null],
+        [],
         [result, result],
         [{ ...result, currency: "EUR" }],
         [{ ...result, delta: "" }],
@@ -8076,6 +8162,9 @@ describe("short proceeds contracts", () => {
         [{ ...result, result: "" }],
         [{ ...result, delta: 0 }],
         [{ ...result, currency: "" }],
+        [{ ...result, costBasis: undefined }],
+        [{ ...result, costBasis: null }],
+        [{ ...result, costBasis: 0 }],
       ]) {
         await expect(
           read({

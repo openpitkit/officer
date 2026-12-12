@@ -525,3 +525,9 @@ func TestProceedsRename(t *testing.T) {
 	}
 	storetest.CheckProceedsRename(t, r)
 }
+
+func TestProceedsCostMemoryStore(t *testing.T) {
+	proceedsMemoryNode(t, func(t *testing.T, n *localNode, _ *fakeEngine) {
+		storetest.CheckProceedsCosts(t, n.realm, "review-account")
+	})
+}

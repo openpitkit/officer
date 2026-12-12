@@ -39,6 +39,8 @@ func TestProceedsGenerated(t *testing.T) {
 				}
 			})
 			h := newProceedsOracle(t, false, false, nil)
+			// EUR/USD = 10, GBP/USD = 1, so EUR/GBP = 10.
+			h.eurUSD = "10"
 			x := []string{"X", "Y"}[rng.IntN(2)]
 			usd, eur := bucketKey{"A", x, "USD"}, bucketKey{"A", x, "EUR"}
 			other := bucketKey{"B", x, "USD"}
@@ -59,6 +61,15 @@ func TestProceedsGenerated(t *testing.T) {
 				c := h.sell(k.account, k.asset, k.currency, "1", price)
 				if m := c.proceeds[k]; m.delta != price || m.absolute == prev || m.absolute == "0" || exists && !number(t, m.absolute).GreaterThan(number(t, prev)) {
 					t.Fatalf("sale %+v prior %s raw %+v", k, prev, c)
+				}
+				// The whole cost is EUR amount * 10 USD/EUR, or USD amount * 1.
+				rate := "1"
+				if k.currency == "EUR" {
+					rate = "10"
+				}
+				cost := number(t, c.proceeds[k].absolute).Mul(number(t, rate))
+				if !number(t, c.costs[k]).Equal(cost) {
+					t.Fatalf("sale cost %q want %s", c.costs[k], cost)
 				}
 				advance()
 			}
@@ -83,7 +94,7 @@ func TestProceedsGenerated(t *testing.T) {
 			rebuild()
 			h.reservation(hold)
 			_, partial := h.report(&hold, "1")
-			requireCover(t, partial, 2, false)
+			h.requireCover(partial, 2, false)
 			advance()
 			before := maps.Clone(h.buckets)
 			h.report(&hold, "")
@@ -92,7 +103,7 @@ func TestProceedsGenerated(t *testing.T) {
 			}
 			advance()
 			rebuild()
-			requireCover(t, h.buy("A", x, cur, "2", price), 2, true)
+			h.requireCover(h.buy("A", x, cur, "2", price), 2, true)
 			if len(h.buckets) != 1 || h.buckets[other] != before[other] {
 				t.Fatalf("full cover touched neighbour %v", h.buckets)
 			}

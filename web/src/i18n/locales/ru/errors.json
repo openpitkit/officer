@@ -4,7 +4,7 @@
     "halt_missing_fx": "необходимая валютная котировка недоступна",
     "halt_missing_account_currency": "не задана валюта счёта",
     "halt_missing_initial_pnl": "исходное подтверждённое значение P&L недоступно",
-    "halt_missing_cost_basis": "недоступна стоимостная база позиции",
+    "halt_missing_cost_basis": "недоступна стоимостная база позиции или стоимость её выручки от коротких продаж",
     "halt_arithmetic_overflow": "точный расчёт превысил допустимый числовой диапазон",
     "available": "Счёт {{account}}: доступный остаток {{asset}} = {{value}}.",
     "held": "Счёт {{account}}: удержанный остаток {{asset}} = {{value}}.",

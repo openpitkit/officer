@@ -272,12 +272,12 @@ still apply to its stored balance of realized P&L.
 An operator's status change rebuilds the engine and resets rate-limit windows
 for all accounts, including other accounts. An online restore that rebuilds
 the engine has the same cost. An online restore that changes any active
-balance's short-sale proceeds, or clears the average entry price or P&L halt of
+balance's short-sale proceeds amount or cost, or clears the average entry price or P&L halt of
 an open position and leaves neither, rebuilds the engine. In that case the
 isolated SDK seed check before commit includes every active balance in the resulting
 state. A refusal can name an untouched balance. This check covers balance
-seeding only. A rebuild replaces live average prices with stored values and
-loses the average on a halted position. A cleared P&L kill-switch block can
+seeding only. A rebuild replaces live average prices with stored values,
+including on halted open positions. A cleared P&L kill-switch block can
 latch again if the breach persists. Halted P&L on another account's closed
 position may resume.
 
@@ -536,31 +536,45 @@ including the request-time position valuation described below.
 
 ### Balance valuation
 
+`accountArchived` reports whether the account is archived and takes no adjustments.
+
 `GET /balances` and MCP `list_balances` return exactly one of
 `unrealizedPnl` and `unrealizedPnlHaltReason` for every served position row:
-one with an `averageEntryPrice` or a nonempty `realizedPnlHaltReason`.
+one with an `averageEntryPrice`, a nonempty `realizedPnlHaltReason`, or a
+short in the account-currency asset holding foreign proceeds.
 Both fields are absent on other balances. Unrealized P&L is an exact decimal
 in `accountCurrency`, computed by the SDK rule at request time from
-`available + held`, the average entry price and the engine-resolved mark.
+`available + held`, the average entry price and engine-resolved marks. A short
+adds its counted foreign proceeds as `amount * rate - cost`. A short counts
+its foreign proceeds when it has an average, is in the account-currency asset,
+or its realized halt is not `missing_cost_basis`. A missing average of the
+account-currency asset reads as one.
 Expired quotes are accepted; a direct mark precedes a reciprocal reverse
 mark, without conversion through a third currency. The account-currency
 asset prices at one without a quote. A flat position is `"0"` even when
 currency, quote and cost basis are missing. A realized halt's reason is not
-inherited by this independent calculation.
+copied into the unrealized halt; which proceeds count is described above.
 
 A halt is not zero. `missing_account_currency` asks the operator to set the
 account's effective currency; `missing_fx` asks for a direct or reverse mark
-against it; `missing_cost_basis` asks for the missing average entry price;
+against it; `unrealizedPnlMissingQuotes` names the missing assets in row order,
+including proceeds currencies. It appears only with `missing_fx`.
+`missing_cost_basis` asks for the missing average entry price or proceeds cost;
 `arithmetic_overflow` asks for correction of values outside the SDK decimal
 range. Their priority is arithmetic overflow, missing account currency,
 missing FX, missing cost basis. A quote-service failure fails the request.
+
+After restoring quotes, use adjustments to restore any lost average entry price
+or short proceeds cost before restarting P&L.
 
 This is a snapshot: a later order may use a newer quote. `updatedAt` remains
 the holdings timestamp. The values are never stored or exported in business
 CSV and cannot be sorted or filtered. The realized-P&L PUT response
 omits both unrealized fields. Like GET and MCP, it includes `shortProceeds`,
 an array ordered by unique currency code or `[]` when empty. Each entry holds
-a `currency` and its strictly positive `amount` as stored. These proceeds are
+a `currency`, its strictly positive `amount` as stored and `costBasis`: the
+signed cost of the whole amount in account currency. It is always present,
+empty when unknown; `"0"` is a known zero. These proceeds are
 separate from free money and cannot be sorted or filtered.
 
 ### Other list filters
@@ -1179,8 +1193,21 @@ a separate, independently committed request. Clear other currencies before
 closing a short. The engine checks the combined operation and can reject it
 with a recorded reason and details. POST and both history lists echo the
 request and return `outcome.accepted.shortProceeds` as an array of
-`{currency, delta, result}` with exact decimal strings, empty when the engine
-reported no movement or the record predates proceeds.
+`{currency, delta, result, costBasis}` with exact decimal strings. The named
+currency is required in every accepted result, including a zero delta.
+`costBasis` is empty when unknown or no proceeds remain. Without a proceeds
+request the array is empty.
+
+Optional `shortProceeds.costBasis` states the signed cost of the whole resulting
+amount in account currency. An omitted or empty cost preserves the engine's cost
+per unit; when the currency had no proceeds, that cost is unknown. The engine
+ignores a stated cost for proceeds in account currency. A cost with an absolute
+zero (`0`, `0.00`, `-0`) is refused with 422 `validation` at
+`/shortProceeds/costBasis`, as is a malformed cost. To set only the cost, send
+`amount` in delta mode with value `"0"`. To recover a cost-basis halt, state the
+proceeds cost, then restate position realized P&L, then reset account P&L only
+if the account's own P&L is halted. Cost alone does not resume a halted
+calculation.
 
 Start with `reject`. An unknown code returns 404 `asset_missing` with the
 asset code. Check it before retrying with `create`. Creation on request

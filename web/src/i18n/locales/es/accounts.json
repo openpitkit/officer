@@ -148,10 +148,11 @@
     "clearFilter": "(borrar filtro)",
     "pnlHalt": {
       "missingFx": "Cálculo de P&L detenido: faltaba la cotización a la moneda de la cuenta que necesitaba una operación o una comisión.",
-      "missingFxNow": "Cálculo de P&L detenido: faltaba la cotización a la moneda de la cuenta que necesitaba una operación o una comisión. Añada el par a una fuente en Datos de mercado, reinicie los flujos, espere su cotización y luego restablezca el P&L realizado. Si una posición perdió su precio medio de entrada, fíjelo con un ajuste. Si esta detención bloqueó la cuenta, desbloquéela al final.",
+      "missingFxNow": "Cálculo de P&L detenido: faltaba la cotización a la moneda de la cuenta que necesitaba una operación o una comisión. Añada el par a una fuente en Datos de mercado, reinicie los flujos, espere su cotización y luego restablezca el P&L realizado. Si una posición perdió su precio medio de entrada o el coste de sus ingresos por ventas en corto, fíjelo con un ajuste. Si esta detención bloqueó la cuenta, desbloquéela al final.",
       "missingAccountCurrency": "Cálculo de P&L detenido: la moneda de la cuenta no está disponible.",
       "missingInitialPnl": "Cálculo de P&L detenido: no está disponible un valor de P&L inicial fidedigno.",
-      "missingCostBasis": "Cálculo de P&L detenido: la base de costo de la posición no está disponible.",
+      "missingCostBasis": "Cálculo de P&L detenido: la base de coste de la posición o el coste de sus ingresos por ventas en corto no está disponible.",
+      "missingCostBasisNow": "Cálculo de P&L detenido: la base de coste de la posición o el coste de sus ingresos por ventas en corto no está disponible. Mediante ajustes, fije el precio medio de entrada y el coste de los ingresos por ventas en corto, si se desconocen, y luego el P&L realizado de la posición. Después restablezca el P&L realizado de la cuenta. Si esta detención bloqueó la cuenta, desbloquéela al final.",
       "arithmeticOverflow": "Cálculo de P&L detenido: la aritmética exacta superó el rango numérico admitido.",
       "unknown": "El motor detuvo el cálculo de P&L."
     },

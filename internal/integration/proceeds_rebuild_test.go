@@ -55,12 +55,25 @@ func (h *proceedsOracle) duplicate(in domain.ExecutionReportInput) {
 	h.checkpoint("duplicate")
 }
 
-func requireCover(t *testing.T, c changes, count int, closed bool) {
+func (h *proceedsOracle) requireCover(c changes, count int, closed bool) {
+	t := h.t
 	t.Helper()
 	if len(c.proceeds) != count {
 		t.Fatalf("cover movements %+v", c)
 	}
 	for k, m := range c.proceeds {
+		// A remaining EUR bucket costs its amount * EUR/USD; USD costs its amount.
+		// Deleting the currency publishes no cost.
+		wantCost := m.absolute
+		if k.currency == "EUR" {
+			wantCost = number(t, m.absolute).Mul(number(t, h.eurUSD)).String()
+		}
+		if closed {
+			wantCost = ""
+		}
+		if c.costs[k] != wantCost {
+			t.Fatalf("cover cost %+v: %q want %q", k, c.costs[k], wantCost)
+		}
 		if !number(t, m.delta).IsNegative() || (m.absolute == "0") != closed {
 			t.Fatalf("cover %+v %+v closed=%v", k, m, closed)
 		}
@@ -98,7 +111,7 @@ func TestProceedsContinuations(t *testing.T) {
 			h.reservation(hold)
 			h.coverage(domain.RejectCodeInsufficientFunds)
 			in, c := h.report(&hold, "1")
-			requireCover(t, c, 2, false)
+			h.requireCover(c, 2, false)
 			if h.live.reports != 1 || hold.left != "2" {
 				t.Fatalf("partial %d %s", h.live.reports, hold.left)
 			}
@@ -128,7 +141,7 @@ func TestProceedsContinuations(t *testing.T) {
 			} else {
 				_, c = h.report(&hold, "2")
 			}
-			requireCover(t, c, 2, true)
+			h.requireCover(c, 2, true)
 			if len(h.buckets) != 0 {
 				t.Fatalf("left proceeds %v", h.buckets)
 			}
@@ -165,8 +178,8 @@ func TestProceedsOrdinaryAdjustment(t *testing.T) {
 		t.Fatalf("adjusted proceeds %v -> %v", saved, h.buckets)
 	}
 	h.rebuild()
-	requireCover(t, h.buy("A", "X", "USD", "1", "70"), 2, false)
-	requireCover(t, h.buy("A", "X", "USD", "2", "70"), 2, true)
+	h.requireCover(h.buy("A", "X", "USD", "1", "70"), 2, false)
+	h.requireCover(h.buy("A", "X", "USD", "2", "70"), 2, true)
 	h.checkpoint("adjusted cover")
 }
 
@@ -217,7 +230,7 @@ func TestProceedsDeletionAxes(t *testing.T) {
 			h.rebuild()
 			h.reservation(hold)
 			_, c := h.report(&hold, "1")
-			requireCover(t, c, 1, true)
+			h.requireCover(c, 1, true)
 			if c.fields["Y/pnl"] != (movement{"0", "0"}) {
 				t.Fatalf("want explicit zero Y P&L movement, got %+v", c.fields)
 			}
@@ -228,7 +241,7 @@ func TestProceedsDeletionAxes(t *testing.T) {
 				t.Fatalf("zero P&L parent retained %v", err)
 			}
 			h.rebuild()
-			requireCover(t, h.buy("A", "X", "USD", "2", "60"), 2, true)
+			h.requireCover(h.buy("A", "X", "USD", "2", "60"), 2, true)
 			if b, ok, err := h.r.GetBalance(systemCtx(), "A", "X"); err != nil || !ok || b.AverageEntryPrice != "" || number(t, b.RealizedPnl).IsZero() {
 				t.Fatalf("nonzero P&L parent %+v %v", b, err)
 			}

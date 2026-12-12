@@ -535,7 +535,8 @@ const currencyChangeMessages: Record<string, string> = {
   halt_missing_fx: "a required FX quote is unavailable",
   halt_missing_account_currency: "the account currency is not set",
   halt_missing_initial_pnl: "an authoritative initial P&L value is unavailable",
-  halt_missing_cost_basis: "the position cost basis is unavailable",
+  halt_missing_cost_basis:
+    "the position cost basis or the cost of its short proceeds is unavailable",
   halt_arithmetic_overflow:
     "exact arithmetic exceeded the supported numeric range",
 };

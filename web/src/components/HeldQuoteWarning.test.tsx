@@ -45,7 +45,9 @@ function held(asset: string, fields: Partial<Balance> = {}): Balance {
     realizedPnlHaltReason: "",
     unrealizedPnl: "",
     unrealizedPnlHaltReason: "",
+    unrealizedPnlMissingQuotes: [],
     accountCurrency: "USD",
+    accountArchived: false,
     updatedAt: "2026-06-24T16:41:52Z",
     ...fields,
   };
@@ -102,6 +104,22 @@ function render(
     restartRequired: false,
   });
   renderWarning();
+}
+
+function proceeds(...currencies: string[]): Balance["shortProceeds"] {
+  return currencies.map((currency) => ({
+    currency,
+    amount: "80",
+    costBasis: "",
+  }));
+}
+
+/** The server's answer for a position it found no quotes for. */
+function missingFx(...assets: string[]): Partial<Balance> {
+  return {
+    unrealizedPnlHaltReason: "missing_fx",
+    unrealizedPnlMissingQuotes: assets,
+  };
 }
 
 function renderWarning() {
@@ -181,17 +199,62 @@ describe("HeldQuoteWarning", () => {
     );
   });
 
-  it("takes the engine's word on the quote of a position", async () => {
+  it("takes the engine's word on the quotes of a position", async () => {
     render(
       [
-        held("BNB", { unrealizedPnlHaltReason: "missing_fx" }),
+        held("BNB", missingFx("BNB")),
         held("SOL", { unrealizedPnl: "5" }),
+        // Its own quote is there; the proceeds have none.
+        held("AAPL", {
+          available: "-1",
+          shortProceeds: proceeds("CHF", "EUR"),
+          ...missingFx("EUR"),
+        }),
       ],
       [pair("BNB", "USD", quote)],
     );
 
     expect(await screen.findByRole("status")).toHaveTextContent(
-      /^Missing: BNB\/USD$/,
+      /^Missing: BNB\/USD, EUR\/USD$/,
+    );
+  });
+
+  it("checks the proceeds currencies of a short position", async () => {
+    render(
+      [
+        held("AAPL", {
+          available: "-3",
+          held: "1",
+          shortProceeds: proceeds("CHF", "EUR", "USD"),
+        }),
+        // Money owed in the account currency needs no quote of its own.
+        held("USD", { available: "-100", shortProceeds: proceeds("GBP") }),
+        held("SOL", {
+          available: "-1",
+          held: "1",
+          shortProceeds: proceeds("JPY"),
+        }),
+      ],
+      [pair("AAPL", "USD", quote), pair("USD", "CHF", quote)],
+    );
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      /^Missing: EUR\/USD, GBP\/USD$/,
+    );
+  });
+
+  it("leaves out the proceeds of a row whose side cannot be read", async () => {
+    render([
+      held("AAPL", { available: "?", shortProceeds: proceeds("EUR") }),
+      held("SOL", {
+        available: "-3",
+        held: "?",
+        shortProceeds: proceeds("GBP"),
+      }),
+    ]);
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      /^Missing: AAPL\/USD, SOL\/USD$/,
     );
   });
 
@@ -209,6 +272,17 @@ describe("HeldQuoteWarning", () => {
     );
   });
 
+  it("names the engine's pairs while the market data has not come", async () => {
+    const items = [held("BNB", missingFx("BNB", "EUR")), held("SOL")];
+    fetchBalancesPage.mockResolvedValue({ items, total: items.length });
+    fetchMarketData.mockReturnValue(new Promise(() => {}));
+    renderWarning();
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      /^Missing: BNB\/USD, EUR\/USD$/,
+    );
+  });
+
   it("says when some balances were not checked", async () => {
     render([held("USD")], [], 1500);
 
@@ -223,7 +297,28 @@ describe("HeldQuoteWarning", () => {
     renderWarning();
 
     expect(await screen.findByRole("status")).toHaveTextContent(
-      "Held assets were not checked for quotes: feeds are down",
+      /^Not every held asset was checked for quotes: feeds are down$/,
     );
   });
+
+  it.each([
+    ["and the error beside an unanswered one", [held("SOL")], true],
+    ["alone when every position is answered", [], false],
+  ])(
+    "names the engine's pairs without market data, %s",
+    async (_, unanswered, reported) => {
+      const answered = [
+        held("BNB", missingFx("BNB", "EUR")),
+        held("ETH", { unrealizedPnl: "5" }),
+      ];
+      const items = [...answered, ...unanswered];
+      fetchBalancesPage.mockResolvedValue({ items, total: items.length });
+      fetchMarketData.mockRejectedValue(new Error("feeds are down"));
+      renderWarning();
+
+      const status = await screen.findByRole("status");
+      expect(status).toHaveTextContent(/^Missing: BNB\/USD, EUR\/USD/);
+      expect(status.textContent?.includes("feeds are down")).toBe(reported);
+    },
+  );
 });

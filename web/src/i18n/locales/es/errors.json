@@ -4,7 +4,7 @@
     "halt_missing_fx": "no está disponible una cotización de divisas necesaria",
     "halt_missing_account_currency": "no se ha establecido la moneda de la cuenta",
     "halt_missing_initial_pnl": "no está disponible un valor inicial autorizado de P&L",
-    "halt_missing_cost_basis": "no está disponible la base de coste de la posición",
+    "halt_missing_cost_basis": "no está disponible la base de coste de la posición o el coste de sus ingresos por ventas en corto",
     "halt_arithmetic_overflow": "el cálculo exacto superó el rango numérico admitido",
     "available": "Cuenta {{account}}: saldo disponible de {{asset}} = {{value}}.",
     "held": "Cuenta {{account}}: saldo retenido de {{asset}} = {{value}}.",

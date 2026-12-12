@@ -403,13 +403,7 @@ var clientDataAllowlist = []clientDataAllow{
 		Kind:    "optional-sentinel",
 		Why:     "a non-negative position holds no proceeds; the negative sentinel covers the field",
 	},
-	{
-		Surface: driftBusinessCSV,
-		Entity:  "positions",
-		Field:   "ShortProceeds",
-		Kind:    "uncovered",
-		Why:     "business positions omit the internal short proceeds bucket",
-	},
+
 	{
 		Surface: driftBackup,
 		Entity:  "positions",
@@ -858,13 +852,13 @@ var businessCSVEntityContracts = []businessCSVEntityContract{
 		table:      "balance",
 		source:     reflect.TypeOf(domain.Balance{}),
 		keyColumns: []string{"account_code", "asset"},
-		keyValues:  []string{"acc-1", "USD"},
+		keyValues:  []string{"acc-1", "AAPL"},
 		// Realized P&L and its halt reason are mutually exclusive, like the
 		// account-level accumulator above.
 		omitColumns: []string{"realized_pnl_halt_reason"},
 		extraRows: []csvSentinelRow{{
 			keyValues:   []string{"acc-halted", "AAPL"},
-			omitColumns: []string{"realized_pnl"},
+			omitColumns: []string{"realized_pnl", "short_proceeds"},
 		}},
 	},
 	{
@@ -1051,7 +1045,7 @@ var schemaClientTables = map[string]schemaSurfaceSpec{
 	"balance_short_proceeds": {
 		backup: map[string]string{
 			"account_id": "Account", "asset_id": "Asset",
-			"currency_asset_id": "ShortProceeds[].Currency", "amount": "ShortProceeds[].Amount",
+			"currency_asset_id": "ShortProceeds[].Currency", "amount": "ShortProceeds[].Amount", "cost_basis": "ShortProceeds[].CostBasis",
 		},
 	},
 	"balance": {
@@ -1842,7 +1836,7 @@ func seedClientDataDriftRealm(
 	must(t, "UpsertBalance short", rs.UpsertBalance(ctx, domain.Balance{
 		Account: "acc-1", Asset: "AAPL", Available: "-9", Held: "1", Incoming: "2",
 		RealizedPnl: "3", AverageEntryPrice: "107", UpdatedAt: time.Date(2026, 7, 8, 10, 12, 10, 0, time.UTC),
-		ShortProceeds: []domain.ShortProceeds{{Currency: "EUR", Amount: "200"}, {Currency: "USD", Amount: "656"}},
+		ShortProceeds: []domain.ShortProceeds{{Currency: "EUR", Amount: "200", CostBasis: "-17.00"}, {Currency: "USD", Amount: "656", CostBasis: "0"}},
 	}))
 	must(t, "UpsertBalance halted", rs.UpsertBalance(ctx, domain.Balance{
 		Account:               "acc-halted",
@@ -2055,7 +2049,7 @@ func seedClientDataDriftRealm(
 			Type:                  domain.AdjustmentTypeDeposit,
 			Asset:                 "USD",
 			AverageEntryPrice:     "101.23",
-			ShortProceeds:         &domain.ShortProceedsAdjustment{Currency: "EUR", Amount: *adjustmentAmount(domain.AdjustmentModeDelta, "-3.00")},
+			ShortProceeds:         &domain.ShortProceedsAdjustment{Currency: "EUR", Amount: *adjustmentAmount(domain.AdjustmentModeDelta, "-3.00"), CostBasis: "-23.50"},
 			Balance:               adjustmentAmount(domain.AdjustmentModeDelta, "5.50"),
 			BalanceBounds:         adjustmentBounds("1", "200"),
 			Held:                  adjustmentAmount(domain.AdjustmentModeDelta, "1.25"),
@@ -2067,7 +2061,7 @@ func seedClientDataDriftRealm(
 		},
 		Accepted: &domain.AdjustmentOutcomeAccepted{
 			BalanceDelta:          "5.50",
-			ShortProceeds:         []domain.ShortProceedsOutcome{{Currency: "EUR", Delta: "-3", Absolute: "8"}},
+			ShortProceeds:         []domain.ShortProceedsOutcome{{Currency: "EUR", Delta: "-3", Absolute: "8", CostBasis: "-23.50"}},
 			BalanceResult:         "128.95",
 			HeldDelta:             "1.25",
 			HeldResult:            "8.03",
@@ -2091,7 +2085,7 @@ func seedClientDataDriftRealm(
 			Type:                  domain.AdjustmentTypeWithdrawal,
 			Asset:                 "USD",
 			AverageEntryPrice:     "102.34",
-			ShortProceeds:         &domain.ShortProceedsAdjustment{Currency: "EUR", Amount: *adjustmentAmount(domain.AdjustmentModeAbsolute, "-5")},
+			ShortProceeds:         &domain.ShortProceedsAdjustment{Currency: "EUR", Amount: *adjustmentAmount(domain.AdjustmentModeAbsolute, "-5"), CostBasis: "-31.00"},
 			Balance:               adjustmentAmount(domain.AdjustmentModeDelta, "6.50"),
 			BalanceBounds:         adjustmentBounds("1", "200"),
 			Held:                  adjustmentAmount(domain.AdjustmentModeDelta, "2.25"),
@@ -2277,6 +2271,9 @@ func buildBusinessCSVColumnSpecs() []csvColumnSpec {
 			}
 			spec.omitted[field] = "not carried by the business CSV contract"
 		}
+		if contract.entity == string(businesscsv.EntityPositions) {
+			spec.fields["ShortProceeds"] = "short_proceeds"
+		}
 		out = append(out, spec)
 	}
 	return out
@@ -2294,6 +2291,9 @@ func buildBusinessCSVSentinelSpecs() map[string][]csvSentinelSpec {
 			if column != "" {
 				columns = append(columns, column)
 			}
+		}
+		if contract.entity == string(businesscsv.EntityPositions) {
+			columns = append(columns, "short_proceeds")
 		}
 		sort.Strings(columns)
 		rows := append(
@@ -3203,8 +3203,8 @@ func TestShortProceedsHistoryJSON(t *testing.T) {
 	for _, with := range []bool{false, true} {
 		req, result := request, accepted
 		if with {
-			req = `{"short_proceeds":{"currency":"USD","amount":{"mode":"delta","value":"-3.00"}},` + request[1:]
-			result = `{"short_proceeds":[{"currency":"USD","delta":"-3","result":"8"}],` + accepted[1:]
+			req = `{"short_proceeds":{"currency":"USD","amount":{"mode":"delta","value":"-3.00"},"cost_basis":"-7"},` + request[1:]
+			result = `{"short_proceeds":[{"currency":"USD","delta":"-3","result":"8","cost_basis":"-7"}],` + accepted[1:]
 		}
 		var r domain.AdjustmentRequest
 		var a domain.AdjustmentOutcomeAccepted

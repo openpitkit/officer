@@ -98,6 +98,7 @@ type movement struct{ delta, absolute string }
 type changes struct {
 	fields   map[string]movement
 	proceeds map[bucketKey]movement
+	costs    map[bucketKey]string
 }
 
 func amountChange(a aa.OutcomeAmount) movement {
@@ -117,7 +118,7 @@ func pnlChange(t *testing.T, p aa.PnlOutcome) movement {
 
 // A second proceeds currency can occupy a separate record of the same asset.
 func (ids proceedsIDs) decodeRows(t *testing.T, account domain.AccountID, rows []aa.Outcome, pnls []aa.AccountPnlOutcome) changes {
-	c := changes{map[string]movement{}, map[bucketKey]movement{}}
+	c := changes{map[string]movement{}, map[bucketKey]movement{}, map[bucketKey]string{}}
 	put := func(key string, m movement) {
 		if _, ok := c.fields[key]; ok {
 			t.Fatalf("duplicate %s", key)
@@ -148,6 +149,11 @@ func (ids proceedsIDs) decodeRows(t *testing.T, account domain.AccountID, rows [
 				t.Fatalf("duplicate %+v", k)
 			}
 			c.proceeds[k] = amountChange(v.Amount)
+			cost := ""
+			if known, ok := v.CostBasis.Get(); ok {
+				cost = known.Decimal().String()
+			}
+			c.costs[k] = cost
 		}
 	}
 	for _, p := range pnls {
@@ -171,8 +177,10 @@ type proceedsOracle struct {
 	currencies  []string
 	fields      map[positionKey]map[string]string
 	buckets     map[bucketKey]string
+	costs       map[bucketKey]string
 	mode        domain.SpotFundsLimitMode
 	missingFX   bool
+	eurUSD      string
 	groups      int
 	snapshot    []domain.Balance
 	mutant      string
@@ -180,7 +188,8 @@ type proceedsOracle struct {
 
 func newProceedsOracle(t *testing.T, reverse, missingFX bool, wrap func(store.Store) store.Store) *proceedsOracle {
 	t.Helper()
-	h := &proceedsOracle{t: t, fields: map[positionKey]map[string]string{}, buckets: map[bucketKey]string{}, missingFX: missingFX, mode: domain.SpotFundsLimitModeTrackOnly}
+	h := &proceedsOracle{t: t, fields: map[positionKey]map[string]string{}, buckets: map[bucketKey]string{}, costs: map[bucketKey]string{}, missingFX: missingFX, mode: domain.SpotFundsLimitModeTrackOnly}
+	h.eurUSD = "1"
 	h.positions = []string{"X", "Y"}
 	h.currencies = []string{"USD", "EUR", "GBP"}
 	assets := []string{"USD", "EUR", "X", "Y", "Z", "GBP"}
@@ -282,7 +291,7 @@ func (h *proceedsOracle) quotes() {
 		return
 	}
 	now := time.Now()
-	for _, pair := range [][2]string{{"EUR", "USD"}, {"GBP", "USD"}, {"EUR", "GBP"}} {
+	for _, pair := range [][3]string{{"EUR", "USD", h.eurUSD}, {"GBP", "USD", "1"}, {"EUR", "GBP", h.eurUSD}} {
 		for _, side := range []struct {
 			ids  proceedsIDs
 			sink marketdata.Sink
@@ -292,7 +301,7 @@ func (h *proceedsOracle) quotes() {
 				must(h.t, "parse asset ID", err)
 				return domain.EngineAssetID(v)
 			}
-			must(h.t, "publish quote", side.sink.Push(marketdata.QuoteUpdate{Base: id(pair[0]), Quote: id(pair[1]), Mark: "1", Bid: "1", Ask: "1", AsOf: now}))
+			must(h.t, "publish quote", side.sink.Push(marketdata.QuoteUpdate{Base: id(pair[0]), Quote: id(pair[1]), Mark: pair[2], Bid: pair[2], Ask: pair[2], AsOf: now}))
 		}
 	}
 }
@@ -312,8 +321,14 @@ func (h *proceedsOracle) apply(account domain.AccountID, c changes, execution bo
 	for k, m := range c.proceeds {
 		if m.absolute == "0" {
 			delete(h.buckets, k)
+			delete(h.costs, k)
 		} else {
 			h.buckets[k] = m.absolute
+			cost, ok := c.costs[k]
+			if !ok {
+				h.t.Fatalf("missing published cost for %+v", k)
+			}
+			h.costs[k] = cost
 		}
 	}
 	for k, f := range h.fields {
@@ -340,8 +355,12 @@ func (h *proceedsOracle) apply(account domain.AccountID, c changes, execution bo
 			h.t.Fatalf("unsafe read of flat average %+v %v", k, f)
 		}
 		// Money in the account currency has no cost basis. Another currency is a
-		// position opened at its rate, and every rate here is one.
-		if avg := f["average"]; avg != "" && (k.asset == "USD" || slices.Contains(h.currencies, k.asset) && avg != "1") {
+		// position opened at its constant rate: EUR at eurUSD, GBP at one.
+		rate := "1"
+		if k.asset == "EUR" {
+			rate = h.eurUSD
+		}
+		if avg := f["average"]; avg != "" && (k.asset == "USD" || slices.Contains(h.currencies, k.asset) && avg != rate) {
 			h.t.Fatalf("cash basis %+v %v", k, f)
 		}
 		for b := range h.buckets {
@@ -449,6 +468,10 @@ func (h *proceedsOracle) balances() {
 		check(k, "held", b.Held, f["held"])
 		check(k, "incoming", b.Incoming, f["incoming"])
 		check(k, "average", b.AverageEntryPrice, f["average"])
+		for _, proceeds := range b.ShortProceeds {
+			key := bucketKey{k.account, k.asset, proceeds.Currency}
+			check(k, "proceeds cost/"+proceeds.Currency, proceeds.CostBasis, h.costs[key])
+		}
 		if f["pnl"] == "missing_fx" {
 			if b.RealizedPnl != "" || b.RealizedPnlHaltReason != "missing_fx" {
 				t.Fatalf("position halt %+v", b)
@@ -508,6 +531,7 @@ func (h *proceedsOracle) read(e fw.Engine, ids proceedsIDs) map[string]string {
 						t.Fatalf("nonzero read %+v %+v", k, m)
 					}
 					got[string(a)+"/"+k.asset+"/"+k.currency] = m.absolute
+					got[string(a)+"/"+k.asset+"/"+k.currency+"/cost"] = c.costs[k]
 				}
 			}
 			for _, field := range []string{"available", "held", "incoming", "average"} {
@@ -524,6 +548,9 @@ func (h *proceedsOracle) read(e fw.Engine, ids proceedsIDs) map[string]string {
 					want, ok := h.buckets[bucketKey{a, asset, cur}]
 					if !ok {
 						want = "0"
+					}
+					if got[prefix+cur+"/cost"] != h.costs[bucketKey{a, asset, cur}] {
+						t.Fatalf("reference cost %s%s=%s want %s", prefix, cur, got[prefix+cur+"/cost"], h.costs[bucketKey{a, asset, cur}])
 					}
 					if got[prefix+cur] != want {
 						t.Fatalf("reference read %s%s=%s want %s", prefix, cur, got[prefix+cur], want)

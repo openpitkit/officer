@@ -57,7 +57,7 @@
       "adjust": "Ajuste"
     },
     "columnDescriptions": {
-      "shortProceeds": "Los ingresos por ventas en corto en cada moneda se mantienen separados de los fondos disponibles.",
+      "shortProceeds": "Los ingresos por ventas en corto en cada moneda se mantienen separados de los fondos disponibles. Su coste se expresa en la moneda de la cuenta.",
       "account": "Cuenta a la que corresponden los saldos disponible, retenido y entrante.",
       "asset": "Los tres saldos se expresan en unidades de este activo.",
       "available": "Cantidad disponible del activo para uso inmediato.",
@@ -69,14 +69,19 @@
       "updated": "Hora del último cambio en el saldo.",
       "adjust": "Acción para abrir un ajuste de posición."
     },
+    "proceedsCost": "Coste",
     "noAccountCurrencyHint": "La cuenta no define una moneda, por lo que este valor no tiene unidad.",
     "pnlHalt": {
       "missingFx": "Cálculo de P&L detenido: faltaba la cotización a la moneda de la cuenta que necesitaba una operación o una comisión.",
-      "missingFxNow": "Cálculo de P&L detenido: faltaba la cotización a la moneda de la cuenta que necesitaba una operación o una comisión. Añada el par a una fuente en Datos de mercado, reinicie los flujos, espere su cotización y luego fije el P&L realizado de la posición y, si está vacío, su precio medio de entrada.",
-      "missingQuote": "No hay cotización de {{asset}} en {{currency}}, por lo que el P&L no realizado no se calcula. Añada el par {{asset}}/{{currency}} a una fuente en Datos de mercado y reinicie los flujos.",
+      "missingFxNow": "Cálculo de P&L detenido: faltaba la cotización a la moneda de la cuenta que necesitaba una operación o una comisión. Añada el par a una fuente en Datos de mercado, reinicie los flujos, espere su cotización y luego fije el P&L realizado de la posición y, si se desconocen, su precio medio de entrada y el coste de sus ingresos por ventas en corto.",
+      "missingQuote_one": "No hay cotización de {{assets}} en {{currency}}, por lo que el P&L no realizado no se calcula. Añada el par {{pairs}} a una fuente en Datos de mercado y reinicie los flujos.",
+      "missingQuote_many": "No hay cotizaciones de {{assets}} en {{currency}}, por lo que el P&L no realizado no se calcula. Añada los pares {{pairs}} a una fuente en Datos de mercado y reinicie los flujos.",
+      "missingQuote_other": "No hay cotizaciones de {{assets}} en {{currency}}, por lo que el P&L no realizado no se calcula. Añada los pares {{pairs}} a una fuente en Datos de mercado y reinicie los flujos.",
+      "missingCost": "Se desconoce el precio medio de entrada o el coste de los ingresos por ventas en corto, por lo que el P&L no realizado no se calcula. Fíjelo con un ajuste.",
       "missingAccountCurrency": "Cálculo de P&L detenido: la moneda de la cuenta no está disponible.",
       "missingInitialPnl": "Cálculo de P&L detenido: no está disponible un valor de P&L inicial fidedigno.",
-      "missingCostBasis": "Cálculo de P&L detenido: la base de costo de la posición no está disponible.",
+      "missingCostBasis": "Cálculo de P&L detenido: la base de coste de la posición o el coste de sus ingresos por ventas en corto no está disponible.",
+      "missingCostBasisNow": "Cálculo de P&L detenido: la base de coste de la posición o el coste de sus ingresos por ventas en corto no está disponible. Mediante ajustes, fije el precio medio de entrada y el coste de los ingresos por ventas en corto, si se desconocen, y luego el P&L realizado de la posición. Después, si el P&L realizado de la cuenta también está detenido, restablézcalo. El coste por sí solo no reanuda el cálculo.",
       "arithmeticOverflow": "Cálculo de P&L detenido: la aritmética exacta superó el rango numérico admitido.",
       "unknown": "El motor detuvo el cálculo de P&L."
     },
@@ -105,6 +110,11 @@
   "panel": {
     "proceedsCurrency": "Moneda de los ingresos por ventas en corto",
     "currencyRequired": "Indique la moneda de los ingresos por ventas en corto.",
+    "proceedsCost": "Coste de los ingresos por ventas en corto",
+    "proceedsCostHint": "Por todo el importe resultante, en la moneda de la cuenta. Para indicar solo el coste, elija «delta» e introduzca 0.",
+    "proceedsAmountRequired": "Introduzca también el importe de los ingresos por ventas en corto.",
+    "proceedsCostWithoutAmount": "Un importe absoluto de 0 no tiene coste. Borre el coste o elija «delta» para mantener el importe.",
+    "proceedsCostNotApplied": "no aplicado: no quedan ingresos por ventas en corto en {{currency}}",
     "unknown": "Desconocido",
     "mismatch": "El ajuste recibido no coincide con la solicitud",
     "uncertain": "Se desconoce el resultado del ajuste de {{account}} / {{asset}} del {{time}} ({{message}}). Consulte el historial antes de volver a enviarlo.",

@@ -83,10 +83,11 @@ func TestProceedsWire(t *testing.T) {
 			t.Fatalf("short %+v %v", b, err)
 		}
 		want := map[string]any{
-			"account": "desk", "asset": "AAPL", "available": "-2", "held": "0", "incoming": "0",
+			"accountArchived": false,
+			"account":         "desk", "asset": "AAPL", "available": "-2", "held": "0", "incoming": "0",
 			"averageEntryPrice": "130", "realizedPnl": realized, "realizedPnlHaltReason": "",
 			"accountCurrency": "USD", "updatedAt": b.UpdatedAt.Format(time.RFC3339Nano),
-			"shortProceeds": []any{map[string]any{"currency": "EUR", "amount": "80"}, map[string]any{"currency": "USD", "amount": "100"}},
+			"shortProceeds": []any{map[string]any{"currency": "EUR", "amount": "80", "costBasis": "160"}, map[string]any{"currency": "USD", "amount": "100", "costBasis": "100"}},
 		}
 		if put {
 			assertResultBody(t, wire, map[string]any{"balance": want})
@@ -163,10 +164,11 @@ func TestProceedsWireCurrencyBlock(t *testing.T) {
 			t.Fatalf("proceeds-only balance %d %s", page.status, page.body)
 		}
 		assertUnvaluedBalance(t, stored.Balances[0], map[string]any{
-			"account": account.Code.String(), "asset": "AAPL", "available": "0", "held": "0", "incoming": "0",
+			"accountArchived": false,
+			"account":         account.Code.String(), "asset": "AAPL", "available": "0", "held": "0", "incoming": "0",
 			"averageEntryPrice": "", "realizedPnl": "", "realizedPnlHaltReason": "",
 			"accountCurrency": "USD", "updatedAt": "2026-01-02T03:04:05Z",
-			"shortProceeds": []any{map[string]any{"currency": "USD", "amount": tc.amount}},
+			"shortProceeds": []any{map[string]any{"currency": "USD", "amount": tc.amount, "costBasis": ""}},
 		})
 		kind, id, constraint := "account", "desk", "economically_empty"
 		if account.GroupCode != "" {
@@ -391,7 +393,12 @@ func TestAdjustmentProceedsRoundTrip(t *testing.T) {
 		record := postProceeds(t, router, "A", body+`"shortProceeds":{"currency":"`+tc.cur+`","amount":{"mode":"`+tc.mode+`","value":"`+tc.value+`"}}}`, "accepted")
 		records = append(records, record)
 		got := record["outcome"].(map[string]any)["accepted"].(map[string]any)["shortProceeds"]
-		if !reflect.DeepEqual(got, []any{map[string]any{"currency": tc.cur, "delta": tc.delta, "result": tc.result}}) {
+		// Own-currency proceeds cost their amount; EUR was adjusted without a cost.
+		cost := ""
+		if tc.cur == "USD" {
+			cost = tc.result
+		}
+		if !reflect.DeepEqual(got, []any{map[string]any{"currency": tc.cur, "delta": tc.delta, "result": tc.result, "costBasis": cost}}) {
 			t.Fatalf("reported movement %v want %+v", got, tc)
 		}
 		h.checkpoint(tc.value)
@@ -400,7 +407,7 @@ func TestAdjustmentProceedsRoundTrip(t *testing.T) {
 		}
 		if i == 2 {
 			b, ok, err := h.r.GetBalance(ctx, "A", "X")
-			if err != nil || !ok || b.Available != "-5" || !slices.Equal(b.ShortProceeds, []domain.ShortProceeds{{Currency: "EUR", Amount: "10"}, {Currency: "USD", Amount: "400.00"}}) {
+			if err != nil || !ok || b.Available != "-5" || !slices.Equal(b.ShortProceeds, []domain.ShortProceeds{{Currency: "EUR", Amount: "10"}, {Currency: "USD", Amount: "400.00", CostBasis: "400.00"}}) {
 				t.Fatalf("stored proceeds %+v %v", b, err)
 			}
 			checkArchive()

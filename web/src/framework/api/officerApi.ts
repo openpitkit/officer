@@ -444,6 +444,22 @@ function normalizeGroupRow(v: unknown): Group {
   return group;
 }
 
+/** The assets a balance row has no quote for: named by the `missing_fx` halt
+ *  and by nothing else. */
+function missingQuotes(row: Json, haltReason: string): string[] {
+  const named = row.unrealizedPnlMissingQuotes;
+  if (haltReason !== "missing_fx" && named === undefined) return [];
+  if (
+    haltReason !== "missing_fx" ||
+    !Array.isArray(named) ||
+    named.length === 0 ||
+    !named.every((asset) => typeof asset === "string" && asset !== "")
+  ) {
+    throw new ApiError("Inconsistent unrealizedPnlMissingQuotes", "internal");
+  }
+  return named;
+}
+
 function normalizeBalance(v: unknown): Balance {
   if (!isObject(v) || !Array.isArray(v.shortProceeds)) {
     throw new ApiError("Expected a shortProceeds array", "internal");
@@ -460,8 +476,10 @@ function normalizeBalance(v: unknown): Balance {
       throw new ApiError("Invalid proceeds currency or amount", "internal");
     }
     seen.add(currency);
-    return { currency, amount };
+    const costBasis = requireStringField(item, "Proceeds cost", "costBasis");
+    return { currency, amount, costBasis };
   });
+  const unrealizedPnlHaltReason = asString(o.unrealizedPnlHaltReason);
   return {
     shortProceeds,
     account: asString(pick(o, "account", "Account")),
@@ -484,10 +502,12 @@ function normalizeBalance(v: unknown): Balance {
       ),
     ),
     unrealizedPnl: asString(o.unrealizedPnl),
-    unrealizedPnlHaltReason: asString(o.unrealizedPnlHaltReason),
+    unrealizedPnlHaltReason,
+    unrealizedPnlMissingQuotes: missingQuotes(o, unrealizedPnlHaltReason),
     accountCurrency: asString(
       pick(o, "accountCurrency", "AccountCurrency", "account_currency"),
     ),
+    accountArchived: requireBooleanField(o, "accountArchived"),
     updatedAt: asString(pick(o, "updatedAt", "UpdatedAt", "updated_at")),
   };
 }
@@ -555,6 +575,9 @@ function normalizeAdjustmentRequest(v: unknown): AdjustmentRequest {
       currency: proceedsText(p, "currency"),
       amount: { mode: p.amount.mode, value: proceedsText(p.amount, "value") },
     };
+    if ("costBasis" in p) {
+      req.shortProceeds.costBasis = proceedsText(p, "costBasis");
+    }
   }
   const id = pick(o, "id", "Id", "ID");
   if (id !== undefined) {
@@ -623,6 +646,7 @@ function normalizeAdjustmentAccepted(
       currency: proceedsText(p, "currency"),
       delta: proceedsText(p, "delta"),
       result: proceedsText(p, "result"),
+      costBasis: requireStringField(p, "shortProceeds.costBasis", "costBasis"),
     };
   });
   const pnl = v.realizedPnlResult;
@@ -680,8 +704,11 @@ function normalizeAdjustment(v: unknown): Adjustment {
     );
   }
   const accepted = normalizeAdjustmentAccepted(outcome.accepted);
-  const movement = accepted?.shortProceeds[0];
-  if (movement && movement.currency !== request.shortProceeds?.currency) {
+  // The movement of the named currency is reported even when nothing moved.
+  if (
+    accepted &&
+    accepted.shortProceeds[0]?.currency !== request.shortProceeds?.currency
+  ) {
     throw new ApiError("Inconsistent shortProceeds outcome", "internal");
   }
   return {

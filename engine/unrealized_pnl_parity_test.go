@@ -19,8 +19,10 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math/rand"
+	"slices"
 	"strings"
 	"testing"
 
@@ -101,7 +103,7 @@ func TestUnrealizedPnlParity(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			value, halt, err := pnl.Unrealized(row, func(base, quote string) (param.Price, bool, error) {
+			value, halt, _, err := pnl.Unrealized(row, func(base, quote string) (param.Price, bool, error) {
 				return eng.AccountingMark(ctx, row.Account, base, quote)
 			})
 			if err != nil || halt != "" || value == "" {
@@ -134,29 +136,7 @@ func TestUnrealizedPnlParity(t *testing.T) {
 				{"lower equality", value, "", false}, {"upper equality", "", value, false},
 				{"lower one step past", above.String(), "", true}, {"upper one step past", "", below.String(), true},
 			} {
-				limit := domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject, Axis: domain.SpotFundsPnlAxisUnrealized,
-					Scope: domain.ScopeAccount, Currency: testQuote, Account: testAccount, LowerBound: check.lower, UpperBound: check.upper}
-				barrier, err := spotFundsPnlBoundsBarrier(limit, e.res)
-				if err != nil {
-					t.Fatal(err)
-				}
-				err = fwengine.RunExclusive(ctx, e.AsyncEngine(), func(driver asyncengine.Driver) error {
-					_, err := driver.Configure().SpotFundsPnlBoundsAxis(policies.SpotFundsPolicyName, policies.SpotFundsPnlBoundsAxisPositionUnrealized,
-						[]policies.SpotFundsPnlBoundsBarrier{barrier}, nil, nil)
-					return err
-				})
-				if err != nil {
-					t.Fatal(err)
-				}
-				// Retuning Reject barriers may latch a block. Clear it before each
-				// independent dry run; dry runs themselves never persist their block.
-				if err := unblockAccountOnLane(ctx, eng, testAccount); err != nil {
-					t.Fatal(err)
-				}
-				result, err := materializeCheckedOrder(eng, checkProbe(testAccount, domain.OrderSideBuy, "1", "1"))
-				if err != nil {
-					t.Fatalf("seed %d %s: %v", seed, check.name, err)
-				}
+				result := unrealizedBoundProbe(t, e, check.lower, check.upper)
 				if result.Passed == check.breached {
 					t.Fatalf("seed %d %s V=%s step=%s: passed=%v, want breached=%v; result=%+v", seed, check.name, value, stepText, result.Passed, check.breached, result)
 				}
@@ -169,4 +149,162 @@ func TestUnrealizedPnlParity(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestProceedsCostParity(t *testing.T) {
+	const max = "79228162514264337593543950335"
+	for _, tc := range []struct {
+		name, asset, average, amount, cost, rate, value string
+		halt, realized                                  domain.PnlHaltReason
+		missing                                         []string
+		second                                          bool
+	}{
+		{name: "one currency", asset: "AAPL", average: "2500", amount: "0.05", cost: "2500", rate: "60000", value: "0"},
+		{name: "two currencies", asset: "AAPL", average: "2500", amount: "0.05", cost: "2500", rate: "60000", value: "2", second: true},
+		{name: "account currency no average", asset: "USD", amount: "0.05", cost: "2500", rate: "60000", value: "500"},
+		{name: "account currency average", asset: "USD", average: "1", amount: "0.05", cost: "2500", rate: "60000", value: "500"},
+		{name: "missing basis ignores proceeds", asset: "AAPL", amount: "1", realized: domain.PnlHaltReasonMissingCostBasis, halt: domain.PnlHaltReasonMissingCostBasis},
+		{name: "other halt counts proceeds", asset: "AAPL", amount: "1", realized: domain.PnlHaltReasonMissingFx, halt: domain.PnlHaltReasonMissingFx, missing: []string{"EUR"}},
+		{name: "product before unknown", asset: "AAPL", average: "2500", amount: "2", rate: max, halt: domain.PnlHaltReasonArithmeticOverflow},
+		{name: "subtraction overflow", asset: "AAPL", average: "2500", amount: "1", rate: "1", cost: "-" + max, halt: domain.PnlHaltReasonArithmeticOverflow},
+		// EUR is missing, but the GBP contribution overflows the sum: no assets remain.
+		{name: "running sum after missing quote", asset: "AAPL", average: max, amount: "1", halt: domain.PnlHaltReasonArithmeticOverflow, second: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			row := domain.Balance{Account: testAccount, Asset: tc.asset, Available: "-1", Held: "0", Incoming: "0", AverageEntryPrice: tc.average, AccountCurrency: "USD", RealizedPnlHaltReason: tc.realized}
+			if err := json.Unmarshal([]byte(`[{"currency":"EUR","amount":"`+tc.amount+`","costBasis":"`+tc.cost+`"}]`), &row.ShortProceeds); err != nil {
+				t.Fatal(err)
+			}
+			if tc.second {
+				var extra domain.ShortProceeds
+				if err := json.Unmarshal([]byte(`{"currency":"GBP","amount":"2","costBasis":"4"}`), &extra); err != nil {
+					t.Fatal(err)
+				}
+				row.ShortProceeds = append(row.ShortProceeds, extra)
+			}
+			acct := account(testAccount)
+			acct.Currency = "USD"
+			acct.EffectiveCurrency = "USD"
+			eng, err := newTestOpenPitEngineBuildFunc(t)(fwengine.Snapshot{SpotFundsLimitMode: domain.SpotFundsLimitModeTrackOnly, Accounts: []domain.Account{acct}, Assets: testAssets(), Balances: []domain.Balance{row}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			e := eng.(*openPitEngine)
+			mark := "3000"
+			if tc.average == max {
+				mark = "0"
+			}
+			for code, rate := range map[string]string{"AAPL": mark, "EUR": tc.rate, "GBP": "3"} {
+				if rate == "" {
+					continue
+				}
+				base, err := e.res.asset(code)
+				if err != nil {
+					t.Fatal(err)
+				}
+				currency, err := e.res.asset("USD")
+				if err != nil {
+					t.Fatal(err)
+				}
+				id, err := e.marketDataService.service.Register(param.NewInstrument(base, currency))
+				if err != nil {
+					t.Fatal(err)
+				}
+				price, err := param.NewPriceFromString(rate)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := e.marketDataService.service.Push(id, bindmd.NewQuote().WithMark(price), 0); err != nil {
+					t.Fatal(err)
+				}
+			}
+			value, halt, missing, err := pnl.Unrealized(row, func(base, quote string) (param.Price, bool, error) {
+				return eng.AccountingMark(ctx, row.Account, base, quote)
+			})
+			// One currency: -500 + 500 = 0. GBP adds 2 * 3 - 4 = 2.
+			if err != nil || halt != tc.halt || (tc.value == "" && value != "") || (tc.value != "" && !equalReservation(value, tc.value)) {
+				t.Fatalf("read value=%q halt=%q err=%v, want %q %q", value, halt, err, tc.value, tc.halt)
+			}
+			if (halt == domain.PnlHaltReasonMissingFx) != (len(missing) != 0) || !slices.Equal(missing, tc.missing) {
+				t.Fatalf("missing assets = %v for halt %s, want %v", missing, halt, tc.missing)
+			}
+			checks := []struct {
+				lower, upper string
+				breached     bool
+			}{{"0", "", true}}
+			if halt == "" {
+				v, err := param.NewPriceFromString(value)
+				if err != nil {
+					t.Fatal(err)
+				}
+				one, err := param.NewPriceFromInt64(1)
+				if err != nil {
+					t.Fatal(err)
+				}
+				above, err := v.CheckedAdd(one)
+				if err != nil {
+					t.Fatal(err)
+				}
+				checks = []struct {
+					lower, upper string
+					breached     bool
+				}{{value, "", false}, {"", value, false}, {above.String(), "", true}}
+			}
+			for _, check := range checks {
+				result := unrealizedBoundProbe(t, e, check.lower, check.upper)
+				if result.Passed == check.breached {
+					t.Fatalf("bounds %s/%s value=%s halt=%s: %+v", check.lower, check.upper, value, halt, result)
+				}
+				if check.breached && halt == "" {
+					details := fmt.Sprintf("%+v", result)
+					if !strings.Contains(details, "position unrealized pnl") || !strings.Contains(details, "asset \""+row.Asset+"\"") {
+						t.Fatalf("missing position-unrealized reason for %s: %+v", row.Asset, result)
+					}
+				}
+				if halt != "" {
+					want := map[domain.PnlHaltReason]string{domain.PnlHaltReasonMissingFx: "MissingFx", domain.PnlHaltReasonMissingCostBasis: "MissingCostBasis", domain.PnlHaltReasonArithmeticOverflow: "ArithmeticOverflow"}[halt]
+					if want == "" {
+						t.Fatalf("unexpected halt %s", halt)
+					}
+					if !strings.Contains(fmt.Sprintf("%+v", result), "halt reason "+want) {
+						t.Fatalf("engine halt %+v want %v", result, want)
+					}
+				}
+			}
+		})
+	}
+}
+
+func unrealizedBoundProbe(t *testing.T, e *openPitEngine, lower, upper string) domain.CheckResult {
+	t.Helper()
+	ctx := t.Context()
+	limit := domain.LimitSpotFundsPnlBounds{
+		Mode: domain.RuleModeReject, Axis: domain.SpotFundsPnlAxisUnrealized,
+		Scope: domain.ScopeAccount, Currency: testQuote, Account: testAccount,
+		LowerBound: lower, UpperBound: upper,
+	}
+	barrier, err := spotFundsPnlBoundsBarrier(limit, e.res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = fwengine.RunExclusive(ctx, e.AsyncEngine(), func(driver asyncengine.Driver) error {
+		_, err := driver.Configure().SpotFundsPnlBoundsAxis(policies.SpotFundsPolicyName,
+			policies.SpotFundsPnlBoundsAxisPositionUnrealized,
+			[]policies.SpotFundsPnlBoundsBarrier{barrier}, nil, nil)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Retuning Reject barriers may latch a block. Clear it before each probe;
+	// dry runs themselves never persist their block.
+	if err := unblockAccountOnLane(ctx, e, testAccount); err != nil {
+		t.Fatal(err)
+	}
+	result, err := materializeCheckedOrder(e, checkProbe(testAccount, domain.OrderSideBuy, "1", "1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result
 }

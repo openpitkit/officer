@@ -148,10 +148,11 @@
     "clearFilter": "(clear filter)",
     "pnlHalt": {
       "missingFx": "P&L calculation stopped: a trade or a commission needed a quote to the account currency that was missing.",
-      "missingFxNow": "P&L calculation stopped: a trade or a commission needed a quote to the account currency that was missing. Add the pair to a source under Market data, restart the feeds, wait for its quote, then reset the realized P&L. If a position lost its average entry price, set it with an adjustment. If this stop blocked the account, unblock it last.",
+      "missingFxNow": "P&L calculation stopped: a trade or a commission needed a quote to the account currency that was missing. Add the pair to a source under Market data, restart the feeds, wait for its quote, then reset the realized P&L. If a position lost its average entry price or its short proceeds cost, set it with an adjustment. If this stop blocked the account, unblock it last.",
       "missingAccountCurrency": "P&L calculation stopped: the account currency is unavailable.",
       "missingInitialPnl": "P&L calculation stopped: an authoritative initial P&L value is unavailable.",
-      "missingCostBasis": "P&L calculation stopped: the position cost basis is unavailable.",
+      "missingCostBasis": "P&L calculation stopped: the position cost basis or the cost of its short proceeds is unavailable.",
+      "missingCostBasisNow": "P&L calculation stopped: the position cost basis or the cost of its short proceeds is unavailable. With adjustments, set the average entry price and the short proceeds cost if they are unknown, then the realized P&L of the position. Then reset the realized P&L of the account. If this stop blocked the account, unblock it last.",
       "arithmeticOverflow": "P&L calculation stopped: exact arithmetic exceeded the supported numeric range.",
       "unknown": "P&L calculation stopped by the engine."
     },

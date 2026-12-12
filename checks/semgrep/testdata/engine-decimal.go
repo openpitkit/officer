@@ -395,7 +395,7 @@ func checkedSnapshot(balance, other domain.Balance) error {
 	}
 	expected := make(map[string]param.PositionSize, len(balance.ShortProceeds))
 	for _, item := range balance.ShortProceeds {
-		// ok: sdk-decimal-text, sdk-decimal-text-domain, sdk-decimal-text-unrealized
+		// ruleid: sdk-decimal-text, sdk-decimal-text-domain, sdk-decimal-text-unrealized
 		size, err := param.NewPositionSizeFromString(item.Amount)
 		if err != nil {
 			return err
@@ -419,4 +419,43 @@ func otherSnapshot(balance, other domain.Balance) error {
 		expected[item.Currency] = size
 	}
 	return nil
+}
+
+func ownedUnrealized(averageText string, row domain.Balance) (param.Price, error) {
+	{
+		// ruleid: sdk-decimal-text, sdk-decimal-text-domain, sdk-decimal-text-unrealized
+		average, err := param.NewPriceFromString(averageText)
+		if err != nil {
+			return average, err
+		}
+	}
+	var average param.Price
+	var err error
+	// ruleid: sdk-decimal-text, sdk-decimal-text-domain
+	average, err = param.NewPriceFromString(row.AverageEntryPrice)
+	if err != nil {
+		return average, err
+	}
+	// ruleid: sdk-decimal-text, sdk-decimal-text-domain, sdk-decimal-text-unrealized
+	return param.NewPriceFromString(row.Incoming)
+}
+
+func proceedsUnrealized(proceeds domain.ShortProceeds) (param.PositionSize, error) {
+	// ruleid: sdk-decimal-text, sdk-decimal-text-domain
+	amount, err := param.NewQuantityFromString(proceeds.Amount)
+	if err != nil {
+		return param.PositionSize{}, err
+	}
+	_ = amount
+	// ruleid: sdk-decimal-text, sdk-decimal-text-domain
+	cost, err := param.NewPositionSizeFromString(proceeds.CostBasis)
+	return cost, err
+}
+
+func conversionFactor(digits string) (param.Price, error) {
+	var factor param.Price
+	var err error
+	// ruleid: sdk-decimal-text, sdk-decimal-text-domain
+	factor, err = param.NewPriceFromString(digits)
+	return factor, err
 }

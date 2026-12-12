@@ -26,6 +26,7 @@ import (
 
 	"go.openpit.dev/officer/framework/backup"
 	httpx "go.openpit.dev/officer/framework/web/httpapi"
+	"go.openpit.dev/officer/framework/web/httpapi/dto"
 )
 
 const (
@@ -52,7 +53,7 @@ func TestOpenAPIBackupDataContract(t *testing.T) {
 
 func TestOpenAPIBalanceContract(t *testing.T) {
 	spec := string(openapiSpec)
-	for name, value := range map[string]any{"Balance": httpx.BalanceDTO{}, "ShortProceeds": httpx.ShortProceedsDTO{}} {
+	for name, value := range map[string]any{"Balance": httpx.BalanceDTO{}, "ShortProceeds": dto.ShortProceedsDTO{}} {
 		wantRequired, wantProperties := jsonMembers(reflect.TypeOf(value))
 		required, properties := openAPISchemaMembers(t, spec, name)
 		if !reflect.DeepEqual(required, wantRequired) || !reflect.DeepEqual(properties, wantProperties) {
@@ -65,6 +66,10 @@ func TestOpenAPIBalanceContract(t *testing.T) {
 	}
 	balance := openAPIFields(t, "Balance", schemas["Balance"])
 	fields := openAPIFields(t, "Balance.properties", balance["properties"])
+	archived := openAPIFields(t, "accountArchived", fields["accountArchived"])
+	if strings.TrimSpace(archived["type"]) != "type: boolean" {
+		t.Fatal("accountArchived must be a boolean")
+	}
 	bucket := openAPIFields(t, "shortProceeds", fields["shortProceeds"])
 	element := openAPIFields(t, "ShortProceeds", schemas["ShortProceeds"])
 	members := openAPIFields(t, "ShortProceeds.properties", element["properties"])

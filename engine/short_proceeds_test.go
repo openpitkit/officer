@@ -112,7 +112,7 @@ func requireFree(t *testing.T, e *openPitEngine, eur, usd string) {
 
 func seedShort(t *testing.T, e *openPitEngine, eng *openpit.Engine, quantity, eur, usd string) {
 	t.Helper()
-	err := seedBalance(eng, domain.Balance{Account: testAccount, Asset: testBase, Available: quantity, AverageEntryPrice: "100", ShortProceeds: []domain.ShortProceeds{{Currency: "EUR", Amount: eur}, {Currency: "USD", Amount: usd}}}, e.res)
+	err := seedBalance(eng, domain.Balance{AccountCurrency: testQuote, Account: testAccount, Asset: testBase, Available: quantity, AverageEntryPrice: "100", ShortProceeds: []domain.ShortProceeds{{Currency: "EUR", Amount: eur}, {Currency: "USD", Amount: usd}}}, e.res)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,16 +125,16 @@ func TestShortProceedsSeed(t *testing.T) {
 			e, eng := proceedsEngine(t, mode)
 			bucket := []domain.ShortProceeds{{Currency: "EUR", Amount: "+010.00"}, {Currency: "USD", Amount: "20"}}
 			for _, b := range []domain.Balance{{Available: "0"}, {Available: "1"}, {Available: "-5", Held: "5"}} {
-				b.Account, b.Asset, b.ShortProceeds = testAccount, testBase, bucket
+				b.Account, b.Asset, b.AccountCurrency, b.ShortProceeds = testAccount, testBase, testQuote, bucket
 				err := seedBalance(eng, b, e.res)
 				if err == nil || !strings.Contains(err.Error(), "adjustment 0 (EUR)") || !strings.Contains(err.Error(), "without a short") {
 					t.Fatalf("non-short seed %+v: %v", b, err)
 				}
 			}
-			if err := seedBalance(eng, domain.Balance{Account: testAccount, Asset: testQuote, Available: "-20", Held: "30"}, e.res); err != nil {
+			if err := seedBalance(eng, domain.Balance{AccountCurrency: testQuote, Account: testAccount, Asset: testQuote, Available: "-20", Held: "30"}, e.res); err != nil {
 				t.Fatal(err)
 			}
-			b := domain.Balance{Account: testAccount, Asset: testBase, Available: "-5", Held: "2", Incoming: "3", ShortProceeds: bucket}
+			b := domain.Balance{AccountCurrency: testQuote, Account: testAccount, Asset: testBase, Available: "-5", Held: "2", Incoming: "3", ShortProceeds: bucket}
 			if err := seedBalance(eng, b, e.res); err != nil {
 				t.Fatal(err)
 			}
@@ -155,7 +155,7 @@ func TestShortProceedsSeed(t *testing.T) {
 
 func TestShortProceedsThreeCurrencySeed(t *testing.T) {
 	e, _ := proceedsEngine(t, domain.SpotFundsLimitModeTrackOnly)
-	reqs := balanceSeedRequests(domain.Balance{Asset: testBase, Available: "-5", Held: "2", ShortProceeds: []domain.ShortProceeds{{Currency: "EUR", Amount: "10"}, {Currency: "USD", Amount: "20"}, {Currency: "GBP", Amount: "30"}}})
+	reqs := balanceSeedRequests(domain.Balance{AccountCurrency: testQuote, Asset: testBase, Available: "-5", Held: "2", ShortProceeds: []domain.ShortProceeds{{Currency: "EUR", Amount: "10"}, {Currency: "USD", Amount: "20"}, {Currency: "GBP", Amount: "30"}}})
 	if len(reqs) != 3 {
 		t.Fatalf("seed requests: got %d, want 3", len(reqs))
 	}
@@ -225,32 +225,32 @@ func TestShortProceedsSeedRejectReason(t *testing.T) {
 
 func TestShortProceedsSeedEqualAmounts(t *testing.T) {
 	e, _ := proceedsEngine(t, domain.SpotFundsLimitModeTrackOnly)
-	reqs := balanceSeedRequests(domain.Balance{Asset: testBase, Available: "-1", ShortProceeds: []domain.ShortProceeds{{Currency: "EUR", Amount: "5"}}})
+	reqs := balanceSeedRequests(domain.Balance{AccountCurrency: testQuote, Asset: testBase, Available: "-1", ShortProceeds: []domain.ShortProceeds{{Currency: "EUR", Amount: "5"}}})
 	batch := rawRequestBatch(t, e, testAccount, reqs...)
 	five, err := param.NewPositionSizeFromString("5.00")
 	if err != nil {
 		t.Fatal(err)
 	}
 	expected := map[string]param.PositionSize{"EUR": five}
-	if err := verifySeedOutcomes(testBase, reqs, expected, batch.Outcomes, e.res); err != nil {
+	if err := verifySeedOutcomes(expectedSeedBalance(testBase, expected), reqs, batch.Outcomes, e.res); err != nil {
 		t.Fatalf("seeded EUR 5, expected 5.00: %v", err)
 	}
 }
 
 func TestShortProceedsSeedOutcome(t *testing.T) {
 	e, _ := proceedsEngine(t, domain.SpotFundsLimitModeTrackOnly)
-	reqs := balanceSeedRequests(domain.Balance{Asset: testBase, Available: "-1", ShortProceeds: []domain.ShortProceeds{{Currency: "EUR", Amount: "5"}, {Currency: "USD", Amount: "5"}}})
+	reqs := balanceSeedRequests(domain.Balance{AccountCurrency: testQuote, Asset: testBase, Available: "-1", ShortProceeds: []domain.ShortProceeds{{Currency: "EUR", Amount: "5"}, {Currency: "USD", Amount: "5"}}})
 	batch := rawRequestBatch(t, e, testAccount, reqs...)
 	five, err := param.NewPositionSizeFromString("5")
 	if err != nil {
 		t.Fatal(err)
 	}
 	expected := map[string]param.PositionSize{"EUR": five, "USD": five}
-	if err := verifySeedOutcomes(testBase, reqs[:1], expected, batch.Outcomes[:1], e.res); err == nil ||
+	if err := verifySeedOutcomes(expectedSeedBalance(testBase, expected), reqs[:1], batch.Outcomes[:1], e.res); err == nil ||
 		!strings.Contains(err.Error(), "missing seeded short proceeds in \"USD\"") {
 		t.Errorf("omitted USD operation and outcome: %v", err)
 	}
-	if err := verifySeedOutcomes(testBase, reqs, map[string]param.PositionSize{"EUR": five}, batch.Outcomes, e.res); err == nil ||
+	if err := verifySeedOutcomes(expectedSeedBalance(testBase, map[string]param.PositionSize{"EUR": five}), reqs, batch.Outcomes, e.res); err == nil ||
 		!strings.Contains(err.Error(), "unexpected short proceeds in \"USD\"") {
 		t.Errorf("unexpected USD operation and outcome: %v", err)
 	}
@@ -266,7 +266,7 @@ func TestShortProceedsSeedOutcome(t *testing.T) {
 		outcomes := slices.Clone(batch.Outcomes)
 		damage(outcomes)
 		expected := map[string]param.PositionSize{"EUR": five, "USD": five}
-		if err := verifySeedOutcomes(testBase, reqs, expected, outcomes, e.res); err == nil {
+		if err := verifySeedOutcomes(expectedSeedBalance(testBase, expected), reqs, outcomes, e.res); err == nil {
 			t.Errorf("accepted seed with %s", name)
 		}
 	}
@@ -279,15 +279,16 @@ func TestShortProceedsSeedOutcome(t *testing.T) {
 	p.Amount.Absolute = six
 	corrupt.Outcomes[1].Entry.ShortProceeds.Set(p)
 	expected = map[string]param.PositionSize{"EUR": five, "USD": five}
-	err = verifySeedOutcomes(testBase, reqs, expected, corrupt.Outcomes, e.res)
+	err = verifySeedOutcomes(expectedSeedBalance(testBase, expected), reqs, corrupt.Outcomes, e.res)
 	if err == nil || err.Error() != `unexpected short proceeds in "USD": 6` {
 		t.Errorf("USD absolute 6 instead of 5: %v", err)
 	}
 
 	// A missing map key also reads as zero.
 	p.Amount.Absolute = param.NewPositionSizeZero()
+	p.CostBasis.Unset()
 	corrupt.Outcomes[1].Entry.ShortProceeds.Set(p)
-	err = verifySeedOutcomes(testBase, reqs, map[string]param.PositionSize{"EUR": five}, corrupt.Outcomes, e.res)
+	err = verifySeedOutcomes(expectedSeedBalance(testBase, map[string]param.PositionSize{"EUR": five}), reqs, corrupt.Outcomes, e.res)
 	if err == nil || err.Error() != `unexpected short proceeds in "USD": 0` {
 		t.Errorf("unrequested zero USD: %v", err)
 	}
@@ -298,7 +299,7 @@ func TestShortProceedsSeedVerifiesSDKAnswer(t *testing.T) {
 	e.res.shared.mu.Lock()
 	e.res.shared.assetAliases["2"] = "GBP"
 	e.res.shared.mu.Unlock()
-	err := seedBalance(eng, domain.Balance{Account: testAccount, Asset: testBase, Available: "-1", ShortProceeds: []domain.ShortProceeds{{Currency: "USD", Amount: "5"}}}, e.res)
+	err := seedBalance(eng, domain.Balance{AccountCurrency: testQuote, Account: testAccount, Asset: testBase, Available: "-1", ShortProceeds: []domain.ShortProceeds{{Currency: "USD", Amount: "5"}}}, e.res)
 	if err == nil || errors.Is(classifySeedError(err), domain.ErrInvalid) || !strings.Contains(err.Error(), `short proceeds currency "GBP", want "USD"`) {
 		t.Fatalf("seed with inconsistent reverse mapping: %v", err)
 	}
@@ -306,10 +307,10 @@ func TestShortProceedsSeedVerifiesSDKAnswer(t *testing.T) {
 
 func TestShortProceedsSeedWrongAsset(t *testing.T) {
 	e, eng := proceedsEngine(t, domain.SpotFundsLimitModeTrackOnly)
-	if err := seedBalance(eng, domain.Balance{Account: testAccount, Asset: "GBP", Available: "-2"}, e.res); err != nil {
+	if err := seedBalance(eng, domain.Balance{AccountCurrency: testQuote, Account: testAccount, Asset: "GBP", Available: "-2"}, e.res); err != nil {
 		t.Fatal(err)
 	}
-	balance := domain.Balance{Asset: testBase, Available: "-1"}
+	balance := domain.Balance{AccountCurrency: testQuote, Asset: testBase, Available: "-1"}
 	balance.ShortProceeds = []domain.ShortProceeds{{Currency: "EUR", Amount: "5"}, {Currency: "USD", Amount: "5"}}
 	reqs := balanceSeedRequests(balance)
 	reqs[1].Asset = "GBP"
@@ -318,7 +319,7 @@ func TestShortProceedsSeedWrongAsset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = verifySeedOutcomes(balance.Asset, reqs, map[string]param.PositionSize{"EUR": five, "USD": five}, batch.Outcomes, e.res)
+	err = verifySeedOutcomes(expectedSeedBalance(balance.Asset, map[string]param.PositionSize{"EUR": five, "USD": five}), reqs, batch.Outcomes, e.res)
 	if err == nil || !strings.Contains(err.Error(), `seed returned asset "GBP", want "AAPL"`) {
 		t.Fatalf("second currency routed to another short: %v", err)
 	}
@@ -342,7 +343,7 @@ func TestShortProceedsInputErrors(t *testing.T) {
 		{testAccount, "", "1", `empty or duplicate proceeds currency "": invalid`},
 		{testAccount, "USD", "bad", `short proceeds amount for "USD": "bad" is not a valid decimal: ` + pnlErr.Error() + ": invalid"},
 	} {
-		err := seedBalance(eng, domain.Balance{Account: tc.account, Asset: testBase, Available: "-1", ShortProceeds: []domain.ShortProceeds{{Currency: tc.currency, Amount: tc.amount}}}, e.res)
+		err := seedBalance(eng, domain.Balance{AccountCurrency: testQuote, Account: tc.account, Asset: testBase, Available: "-1", ShortProceeds: []domain.ShortProceeds{{Currency: tc.currency, Amount: tc.amount}}}, e.res)
 		if err == nil || err.Error() != tc.want {
 			t.Errorf("seed error %v, want %q", err, tc.want)
 		}
@@ -352,7 +353,7 @@ func TestShortProceedsInputErrors(t *testing.T) {
 	if err == nil || err.Error() != want {
 		t.Errorf("proceeds amount error %v, want %q", err, want)
 	}
-	err = seedBalance(&openpit.Engine{}, domain.Balance{Account: testAccount, Asset: testBase, Available: "-1"}, e.res)
+	err = seedBalance(&openpit.Engine{}, domain.Balance{AccountCurrency: testQuote, Account: testAccount, Asset: testBase, Available: "-1"}, e.res)
 	if err == nil || err.Error() != "engine is null" {
 		t.Errorf("seed SDK error: %v", err)
 	}
@@ -375,7 +376,7 @@ func TestShortProceedsInvalidSeed(t *testing.T) {
 		{"USD", "", "short proceeds amount for"},
 		{"USD", "bad", "short proceeds amount for"},
 	} {
-		err := seedBalance(eng, domain.Balance{Account: testAccount, Asset: testBase, Available: "-1", ShortProceeds: []domain.ShortProceeds{{Currency: "EUR", Amount: "5"}, {Currency: tc.currency, Amount: tc.amount}}}, e.res)
+		err := seedBalance(eng, domain.Balance{AccountCurrency: testQuote, Account: testAccount, Asset: testBase, Available: "-1", ShortProceeds: []domain.ShortProceeds{{Currency: "EUR", Amount: "5"}, {Currency: tc.currency, Amount: tc.amount}}}, e.res)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("invalid second seed %+v: %v", tc, err)
 		}
@@ -395,6 +396,14 @@ func requireChange(t *testing.T, asset string, entry accountadjustment.AccountOu
 	}
 	requireSize(t, p.Amount.Delta, got.Delta)
 	requireSize(t, p.Amount.Absolute, got.Absolute)
+	if cost, known := p.CostBasis.Get(); known {
+		actual, err := param.NewCashFlowFromString(got.CostBasis)
+		if err != nil || !actual.Equal(cost) {
+			t.Fatalf("mapped cost %q, want %s", got.CostBasis, cost)
+		}
+	} else if got.CostBasis != "" {
+		t.Fatalf("invented cost %q", got.CostBasis)
+	}
 }
 
 func TestShortProceedsBatch(t *testing.T) {
@@ -521,8 +530,8 @@ func TestShortProceedsUnchangedAdjustment(t *testing.T) {
 	}
 	entry.Entry.ShortProceeds.Unset()
 	results, err = adjustmentOutcomes([]domain.AdjustmentRequest{proceedsRequest("USD", "0")}, []accountadjustment.Outcome{entry}, nil, res)
-	if err != nil || len(results) != 1 || results[0].Accepted == nil || len(results[0].Accepted.ShortProceeds) != 0 {
-		t.Fatalf("absent unchanged proceeds: %+v, %v", results, err)
+	if err == nil || !strings.Contains(err.Error(), "missing short proceeds outcome") {
+		t.Fatalf("accepted absent proceeds movement: %+v, %v", results, err)
 	}
 }
 
@@ -929,7 +938,7 @@ func proceedsMark(t *testing.T, e *openPitEngine, base domain.EngineAssetID, mar
 
 func seedProceedsAsset(t *testing.T, e *openPitEngine, eng *openpit.Engine, asset, quantity, average string, proceeds ...domain.ShortProceeds) {
 	t.Helper()
-	if err := seedBalance(eng, domain.Balance{
+	if err := seedBalance(eng, domain.Balance{AccountCurrency: testQuote,
 		Account: testAccount, Asset: asset, Available: quantity,
 		AverageEntryPrice: average, ShortProceeds: proceeds,
 	}, e.res); err != nil {
@@ -957,17 +966,18 @@ func requireProceedsLeg(t *testing.T, outcomes []fwengine.BalanceOutcome, asset,
 func TestShortProceedsSettlementAssetCover(t *testing.T) {
 	e, eng := proceedsEngine(t, domain.SpotFundsLimitModeTrackOnly)
 	seedProceedsAsset(t, e, eng, testBase, "-3", "100",
-		domain.ShortProceeds{Currency: "USD", Amount: "60"}, domain.ShortProceeds{Currency: "GBP", Amount: "30"})
+		domain.ShortProceeds{Currency: "USD", Amount: "60"}, domain.ShortProceeds{Currency: "GBP", Amount: "30", CostBasis: "30"})
 	seedProceedsAsset(t, e, eng, "EUR", "3", "90")
 	proceedsMark(t, e, 1, "90")
 	proceedsMark(t, e, 7, "1")
 	o := testOrder()
 	o.BaseAsset, o.QuoteAsset, o.Side, o.AmountValue, o.Price = "EUR", testBase, domain.OrderSideSell, "1", "1"
 	partial, _ := proceedsFillAtPrice(t, e, o, "1", "1", nil, nil)
-	// Cover 1/3: 60/3 = 20 USD, 30/3 = 10 GBP; (100-90)*1 = 10.
+	// Cover 1/3: 60/3 = 20 USD, 30/3 = 10 GBP; GBP cost 30-10 = 20.
+	// Realized: (100-90)*1 + (10*1-10) = 10.
 	requireProceedsLeg(t, partial.result.Outcomes, testBase, "-2", "100", "10",
-		domain.ShortProceedsOutcome{Currency: "USD", Delta: "-20", Absolute: "40"},
-		domain.ShortProceedsOutcome{Currency: "GBP", Delta: "-10", Absolute: "20"})
+		domain.ShortProceedsOutcome{Currency: "USD", Delta: "-20", Absolute: "40", CostBasis: "40"},
+		domain.ShortProceedsOutcome{Currency: "GBP", Delta: "-10", Absolute: "20", CostBasis: "20"})
 	o.AmountValue = "2"
 	full, _ := proceedsFillAtPrice(t, e, o, "2", "1", nil, nil)
 	// The last 2 units release both remainders; 10+(100-90)*2 = 30.
@@ -1050,8 +1060,9 @@ func TestShortProceedsSaleAndSettlementRelease(t *testing.T) {
 	o := testOrder()
 	o.BaseAsset, o.QuoteAsset, o.Side, o.AmountValue, o.Price = "EUR", testBase, domain.OrderSideSell, "2", "1"
 	report, moves := proceedsFillAtPrice(t, e, o, "2", "1", nil, nil)
-	// 2*1 AAPL: 1 goes to EUR proceeds, 1 covers AAPL and releases 100 USD.
-	if len(moves) != 2 || moves[0] != (domain.ShortProceedsOutcome{Currency: testBase, Delta: "1", Absolute: "1"}) {
+	// 2*1 AAPL: 1 goes to EUR proceeds, costing 1*90 = 90 USD;
+	// 1 covers AAPL and releases 100 USD.
+	if len(moves) != 2 || moves[0] != (domain.ShortProceedsOutcome{Currency: testBase, Delta: "1", Absolute: "1", CostBasis: "90"}) {
 		t.Fatalf("sale and release: %+v", moves)
 	}
 	requireProceedsLeg(t, report.result.Outcomes, "EUR", "", "90", "0", moves[0])
@@ -1074,7 +1085,7 @@ func TestShortProceedsImmediateSettlementCover(t *testing.T) {
 	requireMovements(t, raw, result.Outcomes, result.Persistence, nil)
 	// Cover 1/2 releases 200/2 = 100 USD; (100-90)*1 = 10.
 	requireProceedsLeg(t, result.Outcomes, testBase, "-1", "100", "10",
-		domain.ShortProceedsOutcome{Currency: "USD", Delta: "-100", Absolute: "100"})
+		domain.ShortProceedsOutcome{Currency: "USD", Delta: "-100", Absolute: "100", CostBasis: "100"})
 }
 
 func TestShortProceedsRounding(t *testing.T) {
@@ -1373,7 +1384,7 @@ func TestShortProceedsMissingAssetCodes(t *testing.T) {
 		}
 		req.Asset = tc.code
 		want = fmt.Sprintf("seed returned asset %q, want %q", tc.code, tc.other)
-		err := verifySeedOutcomes(tc.other, []domain.AdjustmentRequest{req}, nil, slices.Clone(ordinary.Outcomes), res)
+		err := verifySeedOutcomes(expectedSeedBalance(tc.other, nil), []domain.AdjustmentRequest{req}, slices.Clone(ordinary.Outcomes), res)
 		if err == nil || err.Error() != want {
 			t.Errorf("seed asset: %v, want %q", err, want)
 		}
@@ -1556,9 +1567,11 @@ func requireImmediateCover(
 		requireLegAmount(t, source, testBase, "balance result", got.BalanceResult, balanceResult)
 		requireLegAmount(t, source, testBase, "incoming delta", got.IncomingDelta, incomingDelta)
 		requireLegAmount(t, source, testBase, "incoming result", got.IncomingResult, "0")
-		requireLegAmount(t, source, testBase, "realized P&L delta", got.RealizedPnlDelta, "0")
-		requireLegAmount(t, source, testBase, "realized P&L result", got.RealizedPnlResult, "0")
-		if got.RealizedPnlHaltReason != "" {
+		// Releasing EUR needs EUR/USD before its unknown cost can be checked.
+		// No EUR/USD quote is installed, so the cover halts instead of booking zero.
+		requireLegAmount(t, source, testBase, "realized P&L delta", got.RealizedPnlDelta, "")
+		requireLegAmount(t, source, testBase, "realized P&L result", got.RealizedPnlResult, "")
+		if got.RealizedPnlHaltReason != domain.PnlHaltReasonMissingFx {
 			t.Errorf("%s unexpected P&L halt %q", source, got.RealizedPnlHaltReason)
 		}
 		if average != "" {
@@ -1655,7 +1668,7 @@ func TestShortProceedsReservation(t *testing.T) {
 			ctx := t.Context()
 			e, eng := proceedsEngine(t, mode)
 			seedShort(t, e, eng, "-5", "100", "100")
-			if err := seedBalance(eng, domain.Balance{Account: testAccount, Asset: testQuote, Available: "1000"}, e.res); err != nil {
+			if err := seedBalance(eng, domain.Balance{AccountCurrency: testQuote, Account: testAccount, Asset: testQuote, Available: "1000"}, e.res); err != nil {
 				t.Fatal(err)
 			}
 			o := testOrder()
@@ -1748,20 +1761,25 @@ func TestShortProceedsExecutionBlock(t *testing.T) {
 			pnlModeLimit(domain.RuleModeReject, domain.ScopeGlobal, "-1"),
 		},
 	})
-	seedShort(t, e, eng, "-5", "100", "100")
+	proceedsMark(t, e, 10, "1")
+	seedProceedsAsset(t, e, eng, testBase, "-5", "100",
+		domain.ShortProceeds{Currency: "EUR", Amount: "100", CostBasis: "100"},
+		domain.ShortProceeds{Currency: "USD", Amount: "100"})
 	o := testOrder()
 	o.Price = "110"
+	// -5 * (110 - 100) + (100 * 1 - 100) = -50 USD, below -1 USD.
 	raw, moves := proceedsFillAtPrice(t, e, o, "5", o.Price, nil, nil)
 	result := raw.result
 	if len(result.Blocks) != len(raw.AccountBlocks) || len(result.Persistence.Blocks) != len(raw.AccountBlocks) {
 		t.Fatalf("blocks raw=%d result=%d persistence=%d", len(raw.AccountBlocks), len(result.Blocks), len(result.Persistence.Blocks))
 	}
 	for i, block := range raw.AccountBlocks {
-		if !strings.Contains(block.Details, `currency 2`) {
+		if block.Reason != "pnl kill switch triggered" ||
+			block.Details != "lower bound breached: realized pnl -50, lower bound -1, currency 2" {
 			t.Fatalf("raw details %q", block.Details)
 		}
 		want := domain.AccountBlock{Account: "1", Policy: "SpotFundsPolicy", Code: "pnl_kill_switch_triggered", Reason: block.Reason,
-			Details: strings.ReplaceAll(block.Details, `currency 2`, `currency "USD"`)}
+			Details: `lower bound breached: realized pnl -50, lower bound -1, currency "USD"`}
 		if result.Blocks[i] != want || result.Persistence.Blocks[i] != want {
 			t.Fatalf("block %d result=%+v persistence=%+v want=%+v", i, result.Blocks[i], result.Persistence.Blocks[i], want)
 		}
@@ -1809,7 +1827,7 @@ func TestShortProceedsHeldReview(t *testing.T) {
 			})
 			seedShort(t, e, eng, "-5", "100", "100")
 			if tc.funding != "0" {
-				if err := seedBalance(eng, domain.Balance{Account: testAccount, Asset: testQuote, Available: tc.funding}, e.res); err != nil {
+				if err := seedBalance(eng, domain.Balance{AccountCurrency: testQuote, Account: testAccount, Asset: testQuote, Available: tc.funding}, e.res); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -1937,11 +1955,11 @@ func TestCheckBalanceSeed(t *testing.T) {
 		assets  []domain.Asset
 		refused bool
 	}{
-		{"fully held", domain.Balance{Available: "-5", Held: "5", Incoming: "0", ShortProceeds: pair}, assets, true},
-		{"incoming", domain.Balance{Available: "-5", Held: "2", Incoming: "3", ShortProceeds: pair}, assets, false},
-		{"zero position as stored", domain.Balance{Available: "0", Held: "0", Incoming: "0", ShortProceeds: pair}, assets, true},
-		{"halted", domain.Balance{Available: "-5", Held: "0", Incoming: "0", ShortProceeds: pair, RealizedPnlHaltReason: domain.PnlHaltReasonMissingFx}, assets, false},
-		{"short and cash", domain.Balance{Available: "-5", Held: "0", Incoming: "0", ShortProceeds: pair[1:]}, assets[:2], false},
+		{"fully held", domain.Balance{AccountCurrency: testQuote, Available: "-5", Held: "5", Incoming: "0", ShortProceeds: pair}, assets, true},
+		{"incoming", domain.Balance{AccountCurrency: testQuote, Available: "-5", Held: "2", Incoming: "3", ShortProceeds: pair}, assets, false},
+		{"zero position as stored", domain.Balance{AccountCurrency: testQuote, Available: "0", Held: "0", Incoming: "0", ShortProceeds: pair}, assets, true},
+		{"halted", domain.Balance{AccountCurrency: testQuote, Available: "-5", Held: "0", Incoming: "0", ShortProceeds: pair, RealizedPnlHaltReason: domain.PnlHaltReasonMissingFx}, assets, false},
+		{"short and cash", domain.Balance{AccountCurrency: testQuote, Available: "-5", Held: "0", Incoming: "0", ShortProceeds: pair[1:]}, assets[:2], false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := tc.row
@@ -1982,7 +2000,7 @@ func TestCheckBalanceSeed(t *testing.T) {
 			}
 		})
 	}
-	b := domain.Balance{Account: testAccount, Asset: testBase, Available: "-1", ShortProceeds: pair}
+	b := domain.Balance{AccountCurrency: testQuote, Account: testAccount, Asset: testBase, Available: "-1", ShortProceeds: pair}
 	for _, dict := range [][]domain.Asset{assets[:2], append(assets, assets[0]),
 		append(assets, domain.Asset{Code: "CAD", EngineAssetID: 10})} {
 		if err := CheckBalanceSeed([]domain.Balance{b}, accounts, dict); err == nil || errors.Is(err, domain.ErrInvalid) {
@@ -1993,4 +2011,12 @@ func TestCheckBalanceSeed(t *testing.T) {
 	if err := CheckBalanceSeed([]domain.Balance{b}, accounts, assets); err == nil || errors.Is(err, domain.ErrInvalid) {
 		t.Errorf("pre-SDK amount failure: %v", err)
 	}
+}
+
+func expectedSeedBalance(asset string, amounts map[string]param.PositionSize) domain.Balance {
+	row := domain.Balance{Asset: asset, AccountCurrency: testQuote}
+	for currency, amount := range amounts {
+		row.ShortProceeds = append(row.ShortProceeds, domain.ShortProceeds{Currency: currency, Amount: amount.String()})
+	}
+	return row
 }

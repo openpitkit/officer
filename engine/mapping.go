@@ -1238,9 +1238,18 @@ func accountAdjustmentFromRequest(
 		if err != nil {
 			return model.AccountAdjustment{}, err
 		}
-		balanceOp.ShortProceeds = optional.Some(model.AccountAdjustmentShortProceeds{
-			Currency: currency, Amount: value,
-		})
+		mapped := model.AccountAdjustmentShortProceeds{Currency: currency, Amount: value}
+		if proceeds.CostBasis != "" {
+			if err := domain.ValidateDecimalText(proceeds.CostBasis); err != nil {
+				return model.AccountAdjustment{}, err
+			}
+			cost, err := param.NewCashFlowFromString(proceeds.CostBasis)
+			if err != nil {
+				return model.AccountAdjustment{}, fmt.Errorf("engine: short proceeds cost: %w: %w", err, domain.ErrInvalid)
+			}
+			mapped.CostBasis = optional.Some(cost)
+		}
+		balanceOp.ShortProceeds = optional.Some(mapped)
 	}
 
 	amount, err := adjustmentAmountValues(req)
@@ -1630,6 +1639,12 @@ func outcomeAcceptedFromEntry(
 			Delta:    proceeds.Amount.Delta.String(),
 			Absolute: proceeds.Amount.Absolute.String(),
 		}}
+		if cost, ok := proceeds.CostBasis.Get(); ok {
+			if proceeds.Amount.Absolute.IsZero() {
+				return result, fmt.Errorf("engine: cost on empty short proceeds in %q", currency)
+			}
+			result.ShortProceeds[0].CostBasis = cost.String()
+		}
 	}
 	if amt, ok := entry.Balance.Get(); ok {
 		result.BalanceDelta = amt.Delta.String()

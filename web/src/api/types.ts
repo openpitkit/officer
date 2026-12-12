@@ -413,8 +413,10 @@ export interface BoundsPair {
  *  `incoming` are quantities of `asset`; `averageEntryPrice` and `realizedPnl`
  *  are denominated in `accountCurrency` instead. */
 export interface Balance {
-  /** Short-sale proceeds received in the named currency, kept apart from free money. */
-  shortProceeds: { currency: string; amount: string }[];
+  /** Short-sale proceeds received in the named currency, kept apart from free
+   *  money. `costBasis` is their signed cost in `accountCurrency`; empty means
+   *  unknown, and "0" is a known zero. */
+  shortProceeds: { currency: string; amount: string; costBasis: string }[];
   account: string;
   asset: string;
   available: string;
@@ -430,6 +432,9 @@ export interface Balance {
   unrealizedPnl: string;
   /** Why the server could not calculate `unrealizedPnl`. */
   unrealizedPnlHaltReason: string;
+  /** The assets without a quote to `accountCurrency`: the row's own asset, then
+   *  the currencies of its proceeds. Filled only by the `missing_fx` halt. */
+  unrealizedPnlMissingQuotes: string[];
   /** Asset code denominating `averageEntryPrice` and `realizedPnl`: the
    *  account's effective currency. One (account, asset) slot merges fills
    *  against every quote asset the asset trades against, so a single fill's
@@ -437,13 +442,21 @@ export interface Balance {
    *  currency cascade sets no tier, leaving both values without a unit - which
    *  is also what the engine reports as the `missing_account_currency` halt. */
   accountCurrency: string;
+  /** An archived account refuses adjustments. */
+  accountArchived: boolean;
   updatedAt: string;
 }
 
 /** The accepted side of a settled adjustment (mirrors adjustmentAcceptedDTO). */
 export interface AdjustmentAccepted {
-  /** Engine movements in the requested currency, empty when none were reported. */
-  shortProceeds: { currency: string; delta: string; result: string }[];
+  /** The movement of the requested currency, empty when none was requested.
+   *  `costBasis` is empty when it is unknown or no proceeds remain. */
+  shortProceeds: {
+    currency: string;
+    delta: string;
+    result: string;
+    costBasis: string;
+  }[];
   balanceDelta: string;
   balanceResult: string;
   heldDelta: string;
@@ -475,8 +488,13 @@ export type { RuleMode };
 
 /** The request body captured on an adjustment record. */
 export interface AdjustmentRequest {
-  /** One registered currency and its exact adjustment. */
-  shortProceeds?: { currency: string; amount: AdjustmentAmount };
+  /** One registered currency and its exact adjustment. `costBasis` states the
+   *  cost of the whole resulting amount in the account currency. */
+  shortProceeds?: {
+    currency: string;
+    amount: AdjustmentAmount;
+    costBasis?: string;
+  };
   id?: string;
   type: AdjustmentType;
   asset: string;

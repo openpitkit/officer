@@ -63,7 +63,7 @@ func CheckProceedsValidation(t *testing.T, r store.RealmStore, account domain.Ac
 	ctx := t.Context()
 	PutProceeds(t, r, account, domain.Balance{Available: "-2"})
 	old := CheckProceeds(t, r, account, ProceedsPair())
-	for _, c := range []domain.ShortProceeds{{Currency: "USD", Amount: "3"}, {Amount: "1"}, {Currency: "GBP", Amount: "1"}, {Currency: "EUR"}, {Currency: "EUR", Amount: "-1"}, {Currency: "EUR", Amount: "0.0"}, {Currency: "EUR", Amount: "3e2"}} {
+	for _, c := range []domain.ShortProceeds{{Currency: "USD", Amount: "3"}, {Amount: "1"}, {Currency: "GBP", Amount: "1"}, {Currency: "EUR"}, {Currency: "EUR", Amount: "-1"}, {Currency: "EUR", Amount: "0.0"}, {Currency: "EUR", Amount: "3e2"}, {Currency: "EUR", Amount: "1", CostBasis: "bad"}, {Currency: "EUR", Amount: "1", CostBasis: "1e2"}} {
 		b := old
 		b.ShortProceeds = []domain.ShortProceeds{{Currency: "USD", Amount: "1"}, c}
 		if err := r.UpsertBalance(ctx, b); !errors.Is(err, domain.ErrInvalid) {
@@ -72,7 +72,7 @@ func CheckProceedsValidation(t *testing.T, r store.RealmStore, account domain.Ac
 	}
 	for _, c := range []domain.ShortProceedsOutcome{
 		{Currency: "EUR", Absolute: "1"}, {Currency: "EUR", Delta: "1"}, {Currency: "EUR", Absolute: "-1", Delta: "-1"},
-		{Currency: "EUR", Absolute: "2", Delta: "1e2"}, {Delta: "1", Absolute: "2"}, {Currency: "USD", Delta: "1", Absolute: "2"},
+		{Currency: "EUR", Absolute: "2", Delta: "1e2"}, {Delta: "1", Absolute: "2"}, {Currency: "USD", Delta: "1", Absolute: "2"}, {Currency: "EUR", Delta: "0", Absolute: "2", CostBasis: "bad"}, {Currency: "EUR", Delta: "-1", Absolute: "0", CostBasis: "0"},
 	} {
 		cmd := SyntheticMultiCurrency(t, account, domain.AdjustmentOutcomeAccepted{BalanceDelta: "7", BalanceResult: "5", ShortProceeds: []domain.ShortProceedsOutcome{{Currency: "USD", Delta: "1", Absolute: "8"}, c}})
 		if _, err := r.RecordAccountAdjustment(ctx, cmd); !errors.Is(err, domain.ErrInvalid) {
@@ -475,4 +475,28 @@ func CheckProceedsRename(t *testing.T, r store.RealmStore) {
 		t.Fatal(err)
 	}
 	check("9")
+}
+
+// CheckProceedsCosts checks unknown, known-zero and negative costs on both stores.
+func CheckProceedsCosts(t *testing.T, r store.RealmStore, account domain.AccountID) {
+	t.Helper()
+	ctx := t.Context()
+	row := domain.Balance{Account: account, Asset: "AAPL", Available: "-2", ShortProceeds: []domain.ShortProceeds{{Currency: "EUR", Amount: "2", CostBasis: "-3"}, {Currency: "USD", Amount: "7"}}}
+	if err := r.UpsertBalance(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	CheckProceeds(t, r, account, row.ShortProceeds)
+	for _, cost := range []string{"0", "", "-4"} {
+		out := domain.AdjustmentOutcomeAccepted{ShortProceeds: []domain.ShortProceedsOutcome{{Currency: "EUR", Delta: "0", Absolute: "2", CostBasis: cost}}}
+		if _, err := r.RecordAccountAdjustment(ctx, ProceedsCommand(t, account, out)); err != nil {
+			t.Fatal(err)
+		}
+		row.ShortProceeds[0].CostBasis = cost
+		CheckProceeds(t, r, account, row.ShortProceeds)
+	}
+	out := domain.AdjustmentOutcomeAccepted{BalanceDelta: "0", BalanceResult: "-2"}
+	if _, err := r.RecordAccountAdjustment(ctx, ProceedsCommand(t, account, out)); err != nil {
+		t.Fatal(err)
+	}
+	CheckProceeds(t, r, account, row.ShortProceeds)
 }

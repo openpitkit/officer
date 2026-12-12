@@ -265,8 +265,12 @@ func TestProceedsRestart(t *testing.T) {
 
 			check := func(stage string, account domain.AccountID, quantity, amount string, archived bool) {
 				t.Helper()
+				cost := ""
+				if currency == "USD" {
+					cost = amount
+				}
 				b, ok, err := r.GetBalance(ctx, account, "AAPL")
-				if err != nil || !ok || b.Available != quantity || !reflect.DeepEqual(b.ShortProceeds, []domain.ShortProceeds{{Currency: "USD", Amount: amount}}) {
+				if err != nil || !ok || b.Available != quantity || !reflect.DeepEqual(b.ShortProceeds, []domain.ShortProceeds{{Currency: "USD", Amount: amount, CostBasis: cost}}) {
 					t.Fatalf("%s stored %s: %+v %v", stage, account, b, err)
 				}
 				id, err := live.AccountID(account)
@@ -291,7 +295,7 @@ func TestProceedsRestart(t *testing.T) {
 					t.Fatal(err)
 				}
 				results, rejected, err := live.AppliedAccountAdjustmentBatch(account, req, batch)
-				want := []domain.ShortProceedsOutcome{{Currency: "USD", Delta: "0", Absolute: amount}}
+				want := []domain.ShortProceedsOutcome{{Currency: "USD", Delta: "0", Absolute: amount, CostBasis: cost}}
 				if err != nil || rejected != nil || len(results) != 1 || results[0].Accepted == nil {
 					t.Fatalf("%s live %s: results=%v rejected=%v err=%v", stage, account, results, rejected, err)
 				}

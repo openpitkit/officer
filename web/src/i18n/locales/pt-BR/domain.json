@@ -75,7 +75,7 @@
     },
     "spot_funds_pnl_bounds_kill_switch": {
       "label": "Interruptor de emergência por lucros e prejuízos realizados",
-      "description": "Usa o P&L realizado na moeda da conta, com dedução da comissão quando informada no negócio. O motor bloqueia a conta se não puder calcular o P&L realizado por falta de um dado necessário (uma cotação FX, a moeda da conta, o custo de aquisição da posição ou o P&L inicial) ou se o cálculo exceder o intervalo numérico suportado. As taxas da plataforma não vinculadas a ordens, como as da Alpaca, alteram o saldo, mas não são contadas como custo no P&L. O OpenAlgo não informa comissões e a eToro não as informa nas vendas, portanto o P&L delas não as inclui. As execuções do OpenAlgo entram no P&L somente quando a ordem termina."
+      "description": "Usa o P&L realizado na moeda da conta, com dedução da comissão quando informada no negócio. O motor bloqueia a conta se não puder calcular o P&L realizado por falta de um dado necessário (uma cotação FX, a moeda da conta, o custo de aquisição da posição, o custo da sua receita de vendas a descoberto ou o P&L inicial) ou se o cálculo exceder o intervalo numérico suportado. As taxas da plataforma não vinculadas a ordens, como as da Alpaca, alteram o saldo, mas não são contadas como custo no P&L. O OpenAlgo não informa comissões e a eToro não as informa nas vendas, portanto o P&L delas não as inclui. As execuções do OpenAlgo entram no P&L somente quando a ordem termina."
     },
     "spot_funds_unrealized_pnl_bounds_kill_switch": {
       "label": "Interruptor de emergência por lucros e prejuízos não realizados",

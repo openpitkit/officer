@@ -52,13 +52,13 @@ var (
 			"Read-only - no secrets, no order-flow control. Filters: account and asset "+
 			"(text matcher objects), group, available, held, incoming, averageEntryPrice, realizedPnl, includeUnsetRealizedPnl, includeHaltedRealizedPnl and updatedAt. Sort by account, asset, available, held, incoming, realizedPnl or updatedAt. Paging: limit rows per page (default %d, capped at %d) "+
 			"and a 1-based page; total counts matching rows before paging. "+
-			"A position (averageEntryPrice set or realizedPnlHaltReason set) carries "+
+			"A position (averageEntryPrice set, realizedPnlHaltReason set, or a short in the account-currency asset with foreign proceeds) carries "+
 			"exactly one of unrealizedPnl or unrealizedPnlHaltReason. Unrealized P&L "+
 			"is in accountCurrency, computed by the engine's rule from owned holdings "+
-			"and its resolved mark at request time. A halt means the value cannot be "+
+			"and resolved marks, including counted proceeds currencies, at request time. A halt means the value cannot be "+
 			"computed, never zero: missing_account_currency requires an account currency; "+
-			"missing_fx requires a direct or reverse mark; missing_cost_basis requires "+
-			"an average entry price; arithmetic_overflow means a value is "+
+			"missing_fx requires direct or reverse marks for unrealizedPnlMissingQuotes, which appears only for that halt; missing_cost_basis requires "+
+			"an average entry price or proceeds cost; arithmetic_overflow means a value is "+
 			"outside SDK decimal range. Cash rows carry neither field. This is a "+
 			"snapshot; a later order may see a newer quote. updatedAt remains the "+
 			"holdings timestamp. Neither unrealized P&L nor shortProceeds can be sorted or filtered. "+

@@ -207,7 +207,9 @@ const balance: Balance = {
   realizedPnlHaltReason: "",
   unrealizedPnl: "",
   unrealizedPnlHaltReason: "",
+  unrealizedPnlMissingQuotes: [],
   accountCurrency: "USD",
+  accountArchived: false,
   updatedAt: "2026-06-24T16:41:52Z",
 };
 
@@ -1967,7 +1969,7 @@ describe("Positions value denomination", () => {
     const scope = within(balanceRow());
     expect(
       scope.getByRole("note", {
-        name: /was missing\. Add the pair to a source .* set the realized P&L of the position and, if it is empty, its average entry price\.$/i,
+        name: /was missing\. Add the pair to a source .* set the realized P&L of the position and, if they are unknown, its average entry price and short proceeds cost\.$/i,
       }),
     ).toBeInTheDocument();
     // The halted figure is withheld, so it carries no unit to misread.
@@ -2003,30 +2005,129 @@ describe("Positions unrealized P&L", () => {
     expect(within(cell).getByText("EUR")).toBeVisible();
   });
 
-  it("shows an unrealized P&L halt reason without a number", () => {
+  const quoteHalt = (...assets: string[]) => ({
+    unrealizedPnlHaltReason: "missing_fx",
+    unrealizedPnlMissingQuotes: assets,
+  });
+  it.each([
+    [
+      "its own quote",
+      quoteHalt("AAPL"),
+      "No quote for AAPL in USD, so the unrealized P&L is not calculated. " +
+        "Add the pair AAPL/USD to a source under Market data and restart the " +
+        "feeds.",
+    ],
+    [
+      "a quote of its proceeds",
+      quoteHalt("EUR"),
+      "No quote for EUR in USD, so the unrealized P&L is not calculated. " +
+        "Add the pair EUR/USD to a source under Market data and restart the " +
+        "feeds.",
+    ],
+    [
+      "both quotes",
+      quoteHalt("AAPL", "EUR"),
+      "No quotes for AAPL, EUR in USD, so the unrealized P&L is not " +
+        "calculated. Add the pairs AAPL/USD, EUR/USD to a source under " +
+        "Market data and restart the feeds.",
+    ],
+    [
+      "a cost",
+      { unrealizedPnlHaltReason: "missing_cost_basis" },
+      "The average entry price or the short proceeds cost is unknown, so the " +
+        "unrealized P&L is not calculated. Set it with an adjustment.",
+    ],
+  ])(
+    "shows an unrealized P&L halted without %s and no number",
+    (_, halt, name) => {
+      useBalancesMock.mockReturnValue(
+        readyPage<Balance>([
+          { ...balance, averageEntryPrice: "185.25", ...halt },
+        ]),
+      );
+      renderPositions();
+
+      const cell = balanceCell();
+      expect(within(cell).getByRole("note", { name })).toBeVisible();
+      expect(cell.textContent).toBe("");
+    },
+  );
+
+  it("says in which order to restart a P&L halted by an unknown cost", () => {
     useBalancesMock.mockReturnValue(
       readyPage<Balance>([
         {
           ...balance,
-          averageEntryPrice: "185.25",
-          unrealizedPnlHaltReason: "missing_fx",
+          realizedPnl: "",
+          realizedPnlHaltReason: "missing_cost_basis",
         },
       ]),
     );
     renderPositions();
 
-    const cell = balanceCell();
     expect(
-      within(cell).queryByRole("note", {
-        name:
-          `No quote for ${balance.asset} in ${balance.accountCurrency}, so the ` +
-          "unrealized P&L is not calculated. Add the pair " +
-          `${balance.asset}/${balance.accountCurrency} to a source under ` +
-          "Market data and restart the feeds.",
+      within(balanceCell("Realized P&L")).getByRole("note", {
+        name: /short proceeds cost if they are unknown, then the realized P&L of the position\. Then, if the realized P&L of the account has stopped too, reset it\. The cost alone does not restart the calculation\.$/,
       }),
     ).toBeVisible();
-    expect(cell.textContent).toBe("");
   });
+
+  const lostCost = {
+    realizedPnlHaltReason: "missing_cost_basis",
+    unrealizedPnlHaltReason: "missing_cost_basis",
+  };
+  const missingQuote = {
+    realizedPnlHaltReason: "missing_fx",
+    ...quoteHalt("AAPL"),
+  };
+  const costReason =
+    "P&L calculation stopped: the position cost basis or the cost of its " +
+    "short proceeds is unavailable.";
+  const quoteReason =
+    "P&L calculation stopped: a trade or a commission needed a quote to the " +
+    "account currency that was missing.";
+  const addPair = /Add the pair AAPL\/USD to a source under Market data/;
+  it.each([
+    ["an archived", "a lost cost", lostCost, costReason, costReason],
+    [
+      "an active",
+      "a lost cost",
+      lostCost,
+      /With adjustments, set/,
+      /Set it with an adjustment\.$/,
+    ],
+    ["an archived", "a missing quote", missingQuote, quoteReason, addPair],
+    [
+      "an active",
+      "a missing quote",
+      missingQuote,
+      /then set the realized P&L of the position/,
+      addPair,
+    ],
+  ])(
+    "advises on %s account only what it accepts after %s",
+    (account, _, halts, realized, unrealized) => {
+      useBalancesMock.mockReturnValue(
+        readyPage<Balance>([
+          {
+            ...balance,
+            ...halts,
+            accountArchived: account === "an archived",
+          },
+        ]),
+      );
+      renderPositions();
+
+      expect(
+        within(balanceCell("Realized P&L")).getByRole("note", {
+          name: realized,
+        }),
+      ).toBeVisible();
+      expect(
+        within(balanceCell()).getByRole("note", { name: unrealized }),
+      ).toBeVisible();
+    },
+  );
 
   it("shows a dash on a row without an unrealized P&L or halt", () => {
     renderPositions();
@@ -3840,6 +3941,8 @@ describe("short proceeds", () => {
     ui.getByLabelText("Short proceeds currency");
   const amount = (ui: ReturnType<typeof within>) =>
     ui.getByLabelText("Short proceeds adjustment amount");
+  const costName = "Short proceeds cost";
+  const cost = (ui: ReturnType<typeof within>) => ui.getByLabelText(costName);
   const submit = (ui: ReturnType<typeof within>) =>
     ui.getByRole("button", { name: submitName });
   const expected = (body: unknown, code = account.code) =>
@@ -3898,14 +4001,16 @@ describe("short proceeds", () => {
         404,
       ),
     ).createAdjustment;
+  // The account is in USD, and proceeds in the account currency cost themselves.
   function response(
     delta: string,
     result: string,
     body: Adjustment["request"] = request,
+    costBasis = result === "0" ? "" : result,
   ) {
     const row = acceptedAdjustment(body);
     row.accepted!.shortProceeds = [
-      { currency: body.shortProceeds!.currency, delta, result },
+      { currency: body.shortProceeds!.currency, delta, result, costBasis },
     ];
     return row;
   }
@@ -3915,8 +4020,8 @@ describe("short proceeds", () => {
     body: Adjustment["request"] = request,
     denied?: string,
     shortProceeds = [
-      { currency: "USD", amount: "100" },
-      { currency: "usd", amount: "15" },
+      { currency: "USD", amount: "100", costBasis: "100" },
+      { currency: "usd", amount: "15", costBasis: "16" },
     ],
   ) {
     const balances = readyPage([
@@ -4218,7 +4323,7 @@ describe("short proceeds", () => {
         },
       } as const;
       const { ui } = await editor(kind, user, body, undefined, [
-        { currency: "USD", amount: "500" },
+        { currency: "USD", amount: "500", costBasis: "500" },
       ]);
       if (kind === "inline") {
         await user.click(ui.getByLabelText("Short proceeds adjustment mode"));
@@ -4252,9 +4357,26 @@ describe("short proceeds", () => {
       createAdjustmentMock.mockResolvedValueOnce(response("-120", "0", clear));
       await user.click(submit(ui));
       expect(ui.getByText("Δ-120 → 0")).toBeVisible();
-      createAdjustmentMock.mockResolvedValueOnce(acceptedAdjustment(clear));
+      createAdjustmentMock.mockImplementationOnce(
+        makeApi(async () => {
+          const { accepted, ...record } = acceptedAdjustment(clear);
+          const realizedPnlResult = { delta: "", result: "" };
+          return jsonResponse(
+            {
+              adjustment: {
+                ...record,
+                outcome: { accepted: { ...accepted, realizedPnlResult } },
+              },
+            },
+            201,
+          );
+        }).createAdjustment,
+      );
       await user.click(submit(ui));
-      expect(ui.getByText("Accepted")).toBeVisible();
+      expect(
+        ui.getByText(/Outcome unknown.*Inconsistent shortProceeds outcome/),
+      ).toBeVisible();
+      expect(ui.queryByText("Accepted")).toBeNull();
       expect(ui.queryByText("Short proceeds USD")).toBeNull();
       for (const field of ["balance", "held", "incoming"])
         expect(ui.queryByText(field, { selector: "span" })).toBeNull();
@@ -4341,6 +4463,7 @@ describe("short proceeds", () => {
     "currency",
     "mode",
     "value",
+    "cost",
     "absence",
     "addition",
   ])("reports unknown on substituted %s", async (field) => {
@@ -4367,6 +4490,9 @@ describe("short proceeds", () => {
         break;
       case "value":
         p.amount.value = "120.0";
+        break;
+      case "cost":
+        p.costBasis = "120";
         break;
       case "absence":
         delete record.request.shortProceeds;
@@ -4691,7 +4817,7 @@ describe("short proceeds", () => {
         user,
         request,
         history ? undefined : "adjustments.list.get",
-        [{ currency: "USD", amount: "100" }],
+        [{ currency: "USD", amount: "100", costBasis: "100" }],
       );
       vi.mocked(balances.reload).mockImplementation(() =>
         useBalancesMock.mockReturnValue(readyPage<Balance>([])),
@@ -4800,7 +4926,7 @@ describe("short proceeds", () => {
     },
   );
   it.each([
-    ["120", "20", "120", "USD Δ20 → 120"],
+    ["120", "20", "120", "USD Δ20 → 120 · Short proceeds cost 120"],
     ["0", "-120", "0", "USD Δ-120 → 0"],
   ])(
     "shows absolute proceeds %s in history",
@@ -4817,14 +4943,8 @@ describe("short proceeds", () => {
       expect(screen.getByRole("cell", { name: outcome })).toBeVisible();
     },
   );
-  it("shows a dash for no proceeds movements in history", () => {
-    const row = acceptedAdjustment({
-      ...base,
-      shortProceeds: {
-        currency: "USD",
-        amount: { mode: "absolute", value: "0" },
-      },
-    });
+  it("shows a dash for no movements in history", () => {
+    const row = acceptedAdjustment({ ...base, averageEntryPrice: "5" });
     useAdjustmentsMock.mockReturnValue(readyPage([row]));
     renderPositions("/positions?tab=history");
     const headers = screen.getAllByRole("columnheader");
@@ -4914,14 +5034,16 @@ describe("short proceeds", () => {
         expect(mock).toHaveBeenCalledTimes(2);
     },
   );
-  it("shows all bucket currencies in a nonsortable column", () => {
+  it("shows all bucket currencies and foreign costs in a nonsortable column", () => {
     useBalancesMock.mockReturnValue(
       readyPage([
         {
           ...balance,
           shortProceeds: [
-            { currency: "EUR", amount: "80" },
-            { currency: "USD", amount: "100" },
+            { currency: "CHF", amount: "10", costBasis: "0" },
+            { currency: "EUR", amount: "80", costBasis: "-250.50" },
+            { currency: "GBP", amount: "5", costBasis: "" },
+            { currency: "USD", amount: "100", costBasis: "100" },
           ],
         },
       ]),
@@ -4932,19 +5054,226 @@ describe("short proceeds", () => {
     expect(within(header).queryByRole("button")).toBeNull();
     expect(
       within(balanceRow()).getAllByRole("cell")[headers.indexOf(header)],
-    ).toHaveTextContent("80EUR100USD");
+    ).toHaveTextContent(
+      /^10CHFCost 0USD80EURCost -250\.50USD5GBPCost Unknown100USD$/,
+    );
   });
+  const foreign = (
+    mode: "absolute" | "delta",
+    value: string,
+    costBasis?: string,
+  ): Adjustment["request"] => ({
+    ...base,
+    shortProceeds: {
+      currency: "EUR",
+      amount: { mode, value },
+      ...(costBasis === undefined ? {} : { costBasis }),
+    },
+  });
+  it.each(["inline", "clone"])(
+    "sends only the cost with a delta of 0 in %s",
+    async (kind) => {
+      const user = userEvent.setup();
+      const body = foreign("delta", "0", "-2500.50");
+      const { ui } = await editor(kind, user, body);
+      if (kind === "inline") {
+        userField(currency(ui), "EUR");
+        await user.click(ui.getByLabelText("Short proceeds adjustment mode"));
+        await user.click(screen.getByRole("option", { name: "delta" }));
+        userField(amount(ui), "0");
+        userField(cost(ui), "-2500.50");
+      }
+      expect(cost(ui)).toHaveValue("-2500.50");
+      expect(
+        ui.getByText(
+          "For the whole resulting amount, in the account currency. To state only the cost, choose delta and enter 0.",
+        ),
+      ).toBeVisible();
+      createAdjustmentMock.mockResolvedValueOnce(
+        response("0", "0.05", body, "-2500.50"),
+      );
+      await user.click(submit(ui));
+      expected(body);
+      expect(ui.getByText("Δ0 → 0.05")).toBeVisible();
+      expect(ui.getByText("-2500.50")).toBeVisible();
+    },
+  );
+  it.each(["inline", "clone"])(
+    "refuses a cost that has nothing to apply to next to the field in %s",
+    async (kind) => {
+      const user = userEvent.setup();
+      const { ui } = await editor(kind, user, foreign("absolute", "3"));
+      userField(currency(ui), "EUR");
+      userField(cost(ui), "5");
+      const zero =
+        "An absolute amount of 0 has no cost. Clear the cost, or choose delta to keep the amount.";
+      for (const [value, stated, error] of [
+        ["", "5", "Enter the short proceeds amount too."],
+        ["0", "5", zero],
+        ["-0.00", "5", zero],
+        ["3", ".5", "Invalid decimal"],
+      ]) {
+        userField(amount(ui), value);
+        userField(cost(ui), stated);
+        const message = ui.getByText(error);
+        expect(message).toBeVisible();
+        expect(message.parentElement).toContainElement(cost(ui));
+        expect(submit(ui)).toBeDisabled();
+        fireEvent.keyDown(amount(ui), { key: "Enter" });
+        fireEvent.keyDown(cost(ui), { key: "Enter" });
+        // Only a cost that is no number stops the arrows.
+        fireEvent.keyDown(cost(ui), { key: "ArrowUp" });
+        expect(cost(ui)).toHaveValue(stated === "5" ? "6" : stated);
+      }
+      expect(createAdjustmentMock).not.toHaveBeenCalled();
+      userField(cost(ui), "0");
+      await user.click(submit(ui));
+      expected(foreign("absolute", "3", "0"));
+    },
+  );
+  it.each(
+    ["inline", "clone"].flatMap((kind) => [
+      [kind, "typed", "1e3"],
+      [kind, "typed", ".5"],
+      [kind, "pasted", "1,234.50"],
+      [kind, "pasted", " 20"],
+      [kind, "pasted", " "],
+    ]),
+  )(
+    "keeps in %s a %s cost of %j and sends nothing until it is corrected",
+    async (kind, how, text) => {
+      const user = userEvent.setup();
+      const { ui } = await editor(kind, user, foreign("absolute", "3", "5"));
+      userField(currency(ui), "EUR");
+      userField(amount(ui), "3");
+      userField(cost(ui), "5");
+      if (how === "typed") {
+        await user.clear(cost(ui));
+        await user.type(cost(ui), text);
+      } else {
+        await user.tripleClick(cost(ui));
+        await user.paste(text);
+      }
+      await user.keyboard("{ArrowUp}");
+      expect(cost(ui)).toHaveValue(text);
+      expect(cost(ui)).toHaveAttribute("aria-invalid", "true");
+      for (const value of ["", "3"]) {
+        userField(amount(ui), value);
+        const message = ui.getByText("Invalid decimal");
+        expect(message).toBeVisible();
+        expect(message.parentElement).toContainElement(cost(ui));
+      }
+      expect(submit(ui)).toBeDisabled();
+      await user.click(submit(ui));
+      await user.type(cost(ui), "{Enter}");
+      expect(createAdjustmentMock).not.toHaveBeenCalled();
+      await user.clear(cost(ui));
+      await user.type(cost(ui), "1234.50");
+      expect(ui.queryByText("Invalid decimal")).toBeNull();
+      await user.click(submit(ui));
+      expected(foreign("absolute", "3", "1234.50"));
+    },
+  );
+  it("hides and does not send a cost of proceeds in the account currency", async () => {
+    const user = userEvent.setup();
+    const { ui } = await editor("inline", user);
+    expect(ui.queryByLabelText(costName)).toBeNull();
+    userField(currency(ui), "EUR");
+    userField(cost(ui), "5");
+    userField(currency(ui), "USD");
+    expect(ui.queryByLabelText(costName)).toBeNull();
+    await user.click(submit(ui));
+    expected(request);
+  });
+  it("offers the cost where the account currency is not known", async () => {
+    const user = userEvent.setup();
+    const { ui } = await editor("clone", user);
+    expect(cost(ui)).toHaveValue("");
+    await user.click(ui.getByRole("checkbox", { name: "Short proceeds" }));
+    expect(ui.queryByLabelText(costName)).toBeNull();
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Positions" }));
+    const draft = within(await openDraftPanel(user));
+    userField(currency(draft), "USD");
+    userField(cost(draft), "7");
+    await user.click(draft.getByRole("button", { name: "Reset all" }));
+    expect(cost(draft)).toHaveValue("");
+    for (const kept of ["7", " "]) {
+      userField(cost(draft), kept);
+      expect(draft.getByRole("button", { name: "Reset all" })).toBeEnabled();
+    }
+  });
+  it.each([
+    ["a known cost", foreign("delta", "1"), "4", "12.50", "12.50"],
+    ["a known zero cost", foreign("delta", "1"), "4", "0", "0"],
+    ["an unknown cost", foreign("delta", "1"), "4", "", "Unknown"],
+    [
+      "a stated cost with no proceeds left",
+      foreign("delta", "-1", "7"),
+      "0",
+      "",
+      "not applied: no short proceeds in EUR remain",
+    ],
+    ["no proceeds left", foreign("delta", "-1"), "0", "", null],
+  ])(
+    "reports %s after an adjustment and in history",
+    async (_, body, result, costBasis, text) => {
+      const user = userEvent.setup();
+      const delta = body.shortProceeds!.amount.value;
+      const { ui, history } = await editor("clone", user, body);
+      const record = response(delta, result, body, costBasis);
+      createAdjustmentMock.mockResolvedValueOnce(record);
+      await user.click(submit(ui));
+      const movement = `Δ${delta} → ${result}`;
+      const outcome = ui.getByText(movement).closest(".rounded-card")!;
+      expect(outcome).toHaveTextContent(
+        `AcceptedShort proceeds EUR${movement}` +
+          (text === null ? "" : costName + text),
+      );
+      if (text === null) expect(outcome).not.toHaveTextContent(costName);
+
+      expect(history.reload).toHaveBeenCalledTimes(1);
+      useAdjustmentsMock.mockReturnValue(readyPage([record]));
+      await user.keyboard("{Escape}");
+      const stated = body.shortProceeds!.costBasis;
+      expect(
+        screen.getByRole("cell", {
+          name:
+            `Short proceeds EUR delta ${delta}` +
+            (stated === undefined ? "" : ` · ${costName} ${stated}`),
+        }),
+      ).toBeVisible();
+      expect(
+        screen.getByRole("cell", {
+          name:
+            `EUR ${movement}` + (text === null ? "" : ` · ${costName} ${text}`),
+        }),
+      ).toBeVisible();
+    },
+  );
   it("appends history CSV columns and shows the echoed pair and reported result", async () => {
     const user = userEvent.setup();
-    const row = response("-100", "400", {
-      ...base,
-      shortProceeds: {
-        currency: "USD",
-        amount: { mode: "delta", value: "-100.00" },
+    const row = response(
+      "-100",
+      "400",
+      {
+        ...base,
+        shortProceeds: {
+          currency: "USD",
+          amount: { mode: "delta", value: "-100.00" },
+          costBasis: "-5.00",
+        },
       },
-    });
+      "-5",
+    );
+    const items = [
+      row,
+      response("1", "4", foreign("delta", "1"), ""),
+      response("-4", "0", foreign("absolute", "0")),
+      acceptedAdjustment({ ...base, averageEntryPrice: "5" }),
+    ];
     useAdjustmentsMock.mockReturnValue(readyPage([row]));
-    fetchAdjustmentsMock.mockResolvedValue({ items: [row], total: 1 });
+    fetchAdjustmentsMock.mockResolvedValue({ items, total: items.length });
     renderPositions("/positions?tab=history");
     expect(screen.getByText(/Short proceeds USD delta -100.00/)).toBeVisible();
     expect(screen.getByText(/USD Δ-100 → 400/)).toBeVisible();
@@ -4959,21 +5288,22 @@ describe("short proceeds", () => {
       reader.onerror = () => reject(reader.error);
       reader.readAsText(blob);
     });
-    const [header, data] = csv.trim().split("\n");
-    expect(header.split(",").slice(-6)).toEqual([
+    const [header, ...data] = csv.trim().split("\n");
+    expect(header.split(",").slice(-8)).toEqual([
       "rejected_details",
       "short_proceeds_currency",
       "short_proceeds_mode",
       "short_proceeds_value",
       "short_proceeds_delta",
       "short_proceeds_result",
+      "short_proceeds_cost",
+      "short_proceeds_cost_result",
     ]);
-    expect(data.split(",").slice(-5)).toEqual([
-      "USD",
-      "delta",
-      "-100.00",
-      "-100",
-      "400",
+    expect(data.map((line) => line.split(",").slice(-7))).toEqual([
+      ["USD", "delta", "-100.00", "-100", "400", "-5.00", "-5"],
+      ["EUR", "delta", "1", "1", "4", "", "unknown"],
+      ["EUR", "absolute", "0", "-4", "0", "", ""],
+      ["", "", "", "", "", "", ""],
     ]);
   });
 });

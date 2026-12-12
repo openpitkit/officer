@@ -4,7 +4,7 @@
     "halt_missing_fx": "所需的汇率报价不可用",
     "halt_missing_account_currency": "未设置账户货币",
     "halt_missing_initial_pnl": "权威的初始 P&L 值不可用",
-    "halt_missing_cost_basis": "持仓成本基础不可用",
+    "halt_missing_cost_basis": "持仓成本基础或其卖空所得成本不可用",
     "halt_arithmetic_overflow": "精确计算超出了支持的数值范围",
     "available": "账户 {{account}}：{{asset}} 可用余额 = {{value}}。",
     "held": "账户 {{account}}：{{asset}} 冻结余额 = {{value}}。",

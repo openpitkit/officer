@@ -46,9 +46,11 @@ func Validate(req domain.AdjustmentRequest, got domain.AdjustmentOutcomeAccepted
 }
 
 // ValidateProceeds checks the reported currencies against the request.
-// The SDK may omit unchanged proceeds or report a zero delta.
+// A request naming proceeds always reports its currency, even at zero delta.
 func ValidateProceeds(req domain.AdjustmentRequest, got domain.AdjustmentOutcomeAccepted) error {
 	switch {
+	case req.ShortProceeds != nil && len(got.ShortProceeds) == 0:
+		return fmt.Errorf("missing short proceeds outcome")
 	case len(got.ShortProceeds) > 1:
 		return fmt.Errorf("multiple short proceeds outcomes")
 	case len(got.ShortProceeds) != 0 && req.ShortProceeds == nil:

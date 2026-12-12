@@ -19,6 +19,7 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -121,7 +122,7 @@ func TestProceedsReads(t *testing.T) {
 	}
 	if _, err := db.ExecContext(ctx, `INSERT INTO balance(account_id,asset_id,available,updated_at)
 	SELECT a.id,b.asset_id,'-1',b.updated_at FROM account a CROSS JOIN balance b WHERE a.code LIKE 'desk-%';
-	INSERT INTO balance_short_proceeds SELECT a.id, b.asset_id, c.id, substr(a.code,6)
+	INSERT INTO balance_short_proceeds (account_id, asset_id, currency_asset_id, amount) SELECT a.id, b.asset_id, c.id, substr(a.code,6)
 	FROM account a JOIN balance b ON b.account_id=a.id JOIN asset c ON c.code='USD' WHERE a.code LIKE 'desk-%'`); err != nil {
 		t.Fatal(err)
 	}
@@ -553,8 +554,6 @@ func TestProceedsHistoryValidation(t *testing.T) {
 				res[0].Absolute = "-1"
 			case "no movement":
 				rec.Accepted.ShortProceeds = nil
-				wantRequest = proceeds("USD", domain.AdjustmentModeAbsolute, "9")
-				wantAccepted = &domain.AdjustmentOutcomeAccepted{}
 			case "deleted currency":
 				p.Currency = "GONE"
 				res[0].Currency = p.Currency
@@ -629,5 +628,29 @@ func TestProceedsHistoryValidation(t *testing.T) {
 			}
 			storetest.CheckProceeds(t, r, "acc-1", storetest.ProceedsPair())
 		})
+	}
+}
+
+func TestProceedsCostSharedStore(t *testing.T) {
+	t.Parallel()
+	ctx, r := seedOrderFixtures(t)
+	if _, err := r.CreateAsset(ctx, domain.Asset{Code: "EUR"}); err != nil {
+		t.Fatal(err)
+	}
+	storetest.CheckProceedsCosts(t, r, "acc-1")
+	for _, cost := range []string{"", "0"} {
+		out := domain.AdjustmentOutcomeAccepted{ShortProceeds: []domain.ShortProceedsOutcome{{
+			Currency: "EUR", Delta: "0", Absolute: "2", CostBasis: cost,
+		}}}
+		if _, err := r.RecordAccountAdjustment(ctx, storetest.ProceedsCommand(t, "acc-1", out)); err != nil {
+			t.Fatal(err)
+		}
+		var stored sql.NullString
+		err := r.(*realmStore).rawDB().QueryRowContext(ctx, `
+			SELECT p.cost_basis FROM balance_short_proceeds p
+			JOIN asset a ON a.id=p.currency_asset_id WHERE a.code='EUR'`).Scan(&stored)
+		if err != nil || stored.Valid != (cost != "") || stored.String != cost {
+			t.Fatalf("nullable cost %+v: %v, want %q", stored, err, cost)
+		}
 	}
 }

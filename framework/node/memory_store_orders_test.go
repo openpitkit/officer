@@ -931,9 +931,10 @@ func (r *memoryRealm) settleBalances(account domain.AccountID, balances []domain
 				}
 			} else if found {
 				current.ShortProceeds[i].Amount = change.Absolute
+				current.ShortProceeds[i].CostBasis = change.CostBasis
 			} else {
 				current.ShortProceeds = slices.Insert(current.ShortProceeds, i,
-					domain.ShortProceeds{Currency: change.Currency, Amount: change.Absolute})
+					domain.ShortProceeds{Currency: change.Currency, Amount: change.Absolute, CostBasis: change.CostBasis})
 			}
 		}
 		current.UpdatedAt = time.Now().UTC()

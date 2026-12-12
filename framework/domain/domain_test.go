@@ -2732,3 +2732,35 @@ func TestAverageDropped(t *testing.T) {
 		}
 	}
 }
+
+func TestProceedsCostValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode, amount, cost string
+		valid                    bool
+	}{
+		{"absolute zero", "absolute", "0", "1", false},
+		{"absolute scaled zero", "absolute", "0.00", "0", false},
+		{"absolute signed zero", "absolute", "-0", "-1", false},
+		{"malformed", "delta", "0", "oops", false},
+		{"exponent", "delta", "0", "1e2", false},
+		{"overflow", "delta", "0", "79228162514264337593543950336", false},
+		{"delta zero", "delta", "0", "0", true},
+		{"negative cost", "absolute", "2", "-1", true},
+		{"unknown", "absolute", "0", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var req domain.AdjustmentRequest
+			wire := `{"asset":"AAPL","short_proceeds":{"currency":"EUR","amount":{"mode":"` + tc.mode + `","value":"` + tc.amount + `"},"cost_basis":"` + tc.cost + `"}}`
+			if err := json.Unmarshal([]byte(wire), &req); err != nil {
+				t.Fatal(err)
+			}
+			err := req.ValidateProceeds()
+			if (err == nil) != tc.valid {
+				t.Fatalf("valid=%v error=%v", tc.valid, err)
+			}
+			if !tc.valid && domain.ValidationPointer(err) != "/shortProceeds/costBasis" {
+				t.Fatalf("pointer=%q", domain.ValidationPointer(err))
+			}
+		})
+	}
+}

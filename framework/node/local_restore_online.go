@@ -971,7 +971,7 @@ func (n *localNode) applyRestoredBalances(
 				// hold a P&L or a halt for a position storage no longer lists.
 				balance.RealizedPnl = "0"
 			}
-			reqs = append(reqs, snapshotAdjustmentRequest(balance))
+			reqs = append(reqs, domain.RestoreHaltedAverages([]domain.AdjustmentRequest{snapshotAdjustmentRequest(balance)})...)
 		}
 		storedAccount, found, err := n.realm.GetAccount(ctx, account)
 		if err != nil {

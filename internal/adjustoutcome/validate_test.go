@@ -50,3 +50,10 @@ func TestValidate(t *testing.T) {
 		}
 	}
 }
+
+func TestProceedsCostRequiresMovement(t *testing.T) {
+	req := domain.AdjustmentRequest{ShortProceeds: &domain.ShortProceedsAdjustment{Currency: "EUR", Amount: domain.AdjustmentAmount{Mode: domain.AdjustmentModeDelta, Value: "0"}}}
+	if err := ValidateProceeds(req, domain.AdjustmentOutcomeAccepted{}); err == nil {
+		t.Fatal("accepted missing proceeds movement")
+	}
+}

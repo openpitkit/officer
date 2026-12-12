@@ -43,8 +43,14 @@ type key struct {
 	asset, currency string
 }
 
-func amounts(entries []Entry) (map[key]decimal.Decimal, error) {
-	out := make(map[key]decimal.Decimal)
+type proceedsValue struct {
+	amount decimal.Decimal
+	cost   decimal.Decimal
+	known  bool
+}
+
+func amounts(entries []Entry) (map[key]proceedsValue, error) {
+	out := make(map[key]proceedsValue)
 	seen := make(map[[2]string]bool)
 	for _, e := range entries {
 		if err := domain.ValidateAccountID(e.Account); err != nil {
@@ -69,7 +75,14 @@ func amounts(entries []Entry) (map[key]decimal.Decimal, error) {
 			if err != nil {
 				return nil, err
 			}
-			out[key{e.Account, e.Asset, p.Currency}] = value
+			entry := proceedsValue{amount: value, known: p.CostBasis != ""}
+			if entry.known {
+				entry.cost, err = domain.ParseEngineDecimal(p.CostBasis)
+				if err != nil {
+					return nil, err
+				}
+			}
+			out[key{e.Account, e.Asset, p.Currency}] = entry
 		}
 	}
 	return out, nil
@@ -129,7 +142,7 @@ func isOpen(e Entry) (bool, error) {
 	return owned != "0", nil
 }
 
-// proceedsChanged compares amounts numerically, independent of row and
+// proceedsChanged compares amounts and known costs numerically, independent of row and
 // currency order.
 func proceedsChanged(before, after []Entry) (bool, error) {
 	left, err := amounts(before)
@@ -144,7 +157,7 @@ func proceedsChanged(before, after []Entry) (bool, error) {
 		return true, nil
 	}
 	for k, value := range left {
-		if other, ok := right[k]; !ok || !value.Equal(other) {
+		if other, ok := right[k]; !ok || !value.amount.Equal(other.amount) || value.known != other.known || value.known && !value.cost.Equal(other.cost) {
 			return true, nil
 		}
 	}

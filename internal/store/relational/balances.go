@@ -100,7 +100,7 @@ func ReadShortProceeds(ctx context.Context, tx Tx, page []fwstore.BalanceListRow
 		b := &page[i].Balance
 		parents[[2]string{b.Account.String(), b.Asset}] = b
 	}
-	query := `SELECT a.code, ast.code, c.code, p.amount FROM balance_short_proceeds p`
+	query := `SELECT a.code, ast.code, c.code, p.amount, p.cost_basis FROM balance_short_proceeds p`
 	if suffix != "" {
 		query += ` JOIN (SELECT b.account_id, b.asset_id` + BalanceFrom + suffix + `) page
 		 ON page.account_id = p.account_id AND page.asset_id = p.asset_id`
@@ -117,9 +117,9 @@ func ReadShortProceeds(ctx context.Context, tx Tx, page []fwstore.BalanceListRow
 	defer func() { err = errors.Join(err, rows.Close()) }()
 	for rows.Next() {
 		var account, asset string
-		var code sql.NullString
+		var code, cost sql.NullString
 		var entry domain.ShortProceeds
-		if err := rows.Scan(&account, &asset, &code, &entry.Amount); err != nil {
+		if err := rows.Scan(&account, &asset, &code, &entry.Amount, &cost); err != nil {
 			return fmt.Errorf("store: scan short proceeds: %w", err)
 		}
 		b := parents[[2]string{account, asset}]
@@ -130,6 +130,10 @@ func ReadShortProceeds(ctx context.Context, tx Tx, page []fwstore.BalanceListRow
 			return fmt.Errorf("store: missing short proceeds currency for %q/%q", account, asset)
 		}
 		entry.Currency = code.String
+		if cost.Valid && cost.String == "" {
+			return fmt.Errorf("store: empty short proceeds cost for %q/%q/%q", account, asset, code.String)
+		}
+		entry.CostBasis = cost.String
 		b.ShortProceeds = append(b.ShortProceeds, entry)
 	}
 	if err := rows.Err(); err != nil {

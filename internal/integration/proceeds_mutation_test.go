@@ -201,6 +201,7 @@ func TestProceedsEngineMutations(t *testing.T) {
 				}
 				expected["A/X/available"] = discrepancy{"-1", "-2"}
 				expected["A/X/USD"] = discrepancy{"100", "200"}
+				expected["A/X/USD/cost"] = discrepancy{"100", "200"}
 			}
 			if mutation == "seed" {
 				dropped := ""
@@ -213,6 +214,7 @@ func TestProceedsEngineMutations(t *testing.T) {
 					t.Fatalf("no second seed currency %v", h.snapshot)
 				}
 				expected[dropped] = discrepancy{w[dropped], "0"}
+				expected[dropped+"/cost"] = discrepancy{w[dropped+"/cost"], ""}
 			}
 			if g := differences(w, h.read(h.live, h.ids)); !maps.Equal(g, expected) {
 				t.Fatalf("engine after %s differences %+v want only %+v", mutation, g, expected)

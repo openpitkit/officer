@@ -682,6 +682,8 @@ type ShortProceeds struct {
 	Currency string `json:"currency"`
 	// Amount is the stored absolute amount, strictly greater than zero.
 	Amount string `json:"amount"`
+	// CostBasis is the signed cost in account currency; empty means unknown.
+	CostBasis string `json:"costBasis,omitempty"`
 }
 
 // ShortProceedsAdjustment sets or changes one currency of an open short.
@@ -690,6 +692,8 @@ type ShortProceedsAdjustment struct {
 	Currency string `json:"currency"`
 	// Amount carries the signed input, including a rejected absolute.
 	Amount AdjustmentAmount `json:"amount"`
+	// CostBasis replaces the cost of the whole resulting amount when stated.
+	CostBasis string `json:"cost_basis,omitempty"`
 }
 
 // AdjustmentRequest is the payload of one spot-funds adjustment operation.
@@ -750,6 +754,18 @@ func (r AdjustmentRequest) ValidateProceeds() error {
 	if err := ValidateDecimal(p.Amount.Value); err != nil {
 		return invalidField("/shortProceeds/amount/value", "decimal", err)
 	}
+	if p.CostBasis != "" {
+		if err := ValidateDecimal(p.CostBasis); err != nil {
+			return invalidField("/shortProceeds/costBasis", "decimal", err)
+		}
+		amount, err := ParseEngineDecimal(p.Amount.Value)
+		if err != nil {
+			return err
+		}
+		if p.Amount.Mode == AdjustmentModeAbsolute && amount.IsZero() {
+			return NewValidationError("/shortProceeds/costBasis", "unsupported_value", "cost requires nonzero absolute proceeds")
+		}
+	}
 	return nil
 }
 
@@ -783,6 +799,8 @@ type ShortProceedsOutcome struct {
 	Delta string `json:"delta"`
 	// Absolute is the nonnegative amount after the change.
 	Absolute string `json:"result"`
+	// CostBasis is the published cost in account currency; empty means unknown.
+	CostBasis string `json:"cost_basis,omitempty"`
 }
 
 // AdjustmentOutcomeAccepted carries the per-asset result of a successful
@@ -1953,6 +1971,11 @@ func (r AdjustmentRequest) ValidateDecimals(check func(string) error) error {
 		if err := check(r.ShortProceeds.Amount.Value); err != nil {
 			return fmt.Errorf("short proceeds: %w", err)
 		}
+		if r.ShortProceeds.CostBasis != "" {
+			if err := check(r.ShortProceeds.CostBasis); err != nil {
+				return fmt.Errorf("short proceeds cost: %w", err)
+			}
+		}
 	}
 	if r.AverageEntryPrice != "" {
 		if err := check(r.AverageEntryPrice); err != nil {
@@ -2005,6 +2028,11 @@ func ValidateShortProceeds(entries []ShortProceeds) error {
 		if err := validatePositiveDecimal(entry.Amount); err != nil {
 			return fmt.Errorf("short proceeds amount for %q: %w", entry.Currency, err)
 		}
+		if entry.CostBasis != "" {
+			if err := ValidateDecimal(entry.CostBasis); err != nil {
+				return fmt.Errorf("short proceeds cost for %q: %w", entry.Currency, err)
+			}
+		}
 	}
 	return nil
 }
@@ -2030,6 +2058,14 @@ func ValidateProceedsChanges(balances []BalanceSettlement) error {
 			if amount.IsNegative() {
 				return fmt.Errorf("negative short proceeds absolute for %q: %w", key, ErrInvalid)
 			}
+			if change.CostBasis != "" {
+				if err := ValidateDecimal(change.CostBasis); err != nil {
+					return fmt.Errorf("short proceeds cost for %q: %w", key, err)
+				}
+				if amount.IsZero() {
+					return fmt.Errorf("cost on empty short proceeds for %q: %w", key, ErrInvalid)
+				}
+			}
 		}
 	}
 	return nil
@@ -2047,4 +2083,20 @@ func (a AccountAdjustmentRecord) BalanceChanges() ([]BalanceSettlement, error) {
 	return []BalanceSettlement{{
 		Asset: a.Asset, Outcome: *a.Accepted, AverageReported: a.Request.ReportsAverage(),
 	}}, nil
+}
+
+// RestoreHaltedAverages replays each halted snapshot's average after its halt.
+// A halt clears the average in its own request. Follow-up requests come last
+// so proceeds request indexes stay unchanged.
+func RestoreHaltedAverages(requests []AdjustmentRequest) []AdjustmentRequest {
+	for i := range len(requests) {
+		req := &requests[i]
+		if req.RealizedPnlHaltReason == "" || req.AverageEntryPrice == "" {
+			continue
+		}
+		average := AdjustmentRequest{Asset: req.Asset, AverageEntryPrice: req.AverageEntryPrice}
+		req.AverageEntryPrice = ""
+		requests = append(requests, average)
+	}
+	return requests
 }

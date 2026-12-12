@@ -29,23 +29,35 @@ import {
 /** Page size of the checked balances: the most the server returns at once. */
 const CHECKED_BALANCES = 1000;
 
-/** Whether the account owns or owes the asset. An open sell order only moves a
- *  quantity from available to held. */
-function hasPosition({ available, held }: Balance): boolean {
+/** The assets a balance row needs a quote for: its own while the account owns
+ *  or owes it, and the currencies of the proceeds while it owes it. An open
+ *  sell order only moves a quantity from available to held. */
+function quotedAssets(
+  { asset, available, held, shortProceeds }: Balance,
+  currency: string,
+): string[] {
   const offset = subtractDecimalStrings("0", held);
-  return offset === null || compareDecimalStrings(available, offset) !== 0;
+  const side =
+    offset === null ? null : compareDecimalStrings(available, offset);
+  if (side === 0) return [];
+  // A side that cannot be read proves no short.
+  const proceeds = side === -1 ? shortProceeds.map((p) => p.currency) : [];
+  return [asset, ...proceeds].filter((code) => code !== currency);
 }
 
-/** Pairs "asset/currency" that convert a held asset into the account currency
- *  and have no price in either direction, sorted without repeats. The engine
- *  converts by the mark alone and inverts a pair by itself. It keeps only the
- *  last quote of a pair, so a source that sends no mark takes away the mark of
- *  another one. */
-function heldPairsWithoutQuote(
-  balances: Balance[],
-  currency: string,
+/** Whether the server named the missing quotes of the row itself. */
+function isAnswered(row: Balance): boolean {
+  return row.unrealizedPnlHaltReason === "missing_fx";
+}
+
+/** A check that an asset has no price against `currency` in either direction.
+ *  The engine converts by the mark alone and inverts a pair by itself. It keeps
+ *  only the last quote of a pair, so a source that sends no mark takes away the
+ *  mark of another one. */
+function withoutQuote(
   { instances }: MarketDataStatus,
-): string[] {
+  currency: string,
+): (asset: string) => boolean {
   const quotes = instances.flatMap(({ instruments }) =>
     instruments.filter(({ quote }) => quote !== undefined),
   );
@@ -55,27 +67,13 @@ function heldPairsWithoutQuote(
     );
     return found.length > 0 && found.every((i) => i.quote?.mark);
   };
-  const withoutQuote = (row: Balance) => {
-    // The engine's own answer, given for a balance with an average price.
-    if (row.unrealizedPnl !== "") return false;
-    if (row.unrealizedPnlHaltReason === "missing_fx") return true;
-    return !hasMark(row.asset, currency) && !hasMark(currency, row.asset);
-  };
-  const pairs = balances
-    .filter(
-      (row) =>
-        row.accountCurrency === currency &&
-        row.asset !== currency &&
-        hasPosition(row) &&
-        withoutQuote(row),
-    )
-    .map((row) => `${row.asset}/${currency}`);
-  return [...new Set(pairs)].sort();
+  return (asset) => !hasMark(asset, currency) && !hasMark(currency, asset);
 }
 
-/** Names the assets held now that have no quote to `currency`, on accounts in
- *  that currency. `account` or `groupCode` narrows the accounts; without
- *  either, all of them are checked. `describe` words the found pairs. */
+/** Names the assets and the currencies of short proceeds held now that have no
+ *  quote to `currency`, on accounts in that currency. `account` or `groupCode`
+ *  narrows the accounts; without either, all of them are checked. `describe`
+ *  words the found pairs. */
 export function HeldQuoteWarning({
   currency,
   account,
@@ -95,27 +93,47 @@ export function HeldQuoteWarning({
   const { load: balances } = useBalancesPage(filters);
   const { load: marketData } = useMarketData();
 
-  const error = balances.error ?? marketData.error;
-  if (error !== null) {
+  if (balances.error !== null) {
     return (
       <p role="status" className="text-xs text-[var(--danger)]">
-        {t("dialog.heldQuotesNotChecked", { error })}
+        {t("dialog.heldQuotesNotChecked", { error: balances.error })}
       </p>
     );
   }
-  if (balances.state !== "ready" || marketData.state !== "ready") {
+  if (balances.state !== "ready") {
     return null;
   }
 
   const { items, total } = balances.data;
-  const pairs = heldPairsWithoutQuote(items, currency, marketData.data);
+  const unvalued = items.filter(
+    (row) => row.accountCurrency === currency && row.unrealizedPnl === "",
+  );
+  const named = unvalued
+    .filter(isAnswered)
+    .flatMap((row) => row.unrealizedPnlMissingQuotes);
+  const unanswered = unvalued
+    .filter((row) => !isAnswered(row))
+    .flatMap((row) => quotedAssets(row, currency));
+  const found =
+    marketData.state === "ready" && marketData.error === null
+      ? unanswered.filter(withoutQuote(marketData.data, currency))
+      : [];
+  const pairs = [...new Set([...named, ...found])]
+    .map((asset) => `${asset}/${currency}`)
+    .sort();
+  const error = unanswered.length > 0 ? marketData.error : null;
   const partly = items.length < total;
-  if (pairs.length === 0 && !partly) {
+  if (pairs.length === 0 && error === null && !partly) {
     return null;
   }
   return (
     <div role="status" className="text-xs text-[var(--warn)]">
       {pairs.length > 0 && <p>{describe(pairs.join(", "))}</p>}
+      {error !== null && (
+        <p className="text-[var(--danger)]">
+          {t("dialog.heldQuotesNotChecked", { error })}
+        </p>
+      )}
       {partly && (
         <p>
           {t("dialog.heldQuotesPartlyChecked", {

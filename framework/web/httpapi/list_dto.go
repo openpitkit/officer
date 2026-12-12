@@ -23,27 +23,12 @@ import (
 	"go.openpit.dev/officer/framework/backend"
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/store"
+	"go.openpit.dev/officer/framework/web/httpapi/dto"
 )
 
 // The DTOs below are the JSON wire shapes of account, group, order and trade
 // rows. The REST surface and the MCP tools share them so both return the same
 // row.
-
-// ShortProceedsDTO records positive short-sale proceeds received in the named
-// currency, kept apart from free money.
-type ShortProceedsDTO struct {
-	Currency string `json:"currency"`
-	Amount   string `json:"amount"`
-}
-
-// ToShortProceedsDTOs preserves stored amounts and currency order.
-func ToShortProceedsDTOs(in []domain.ShortProceeds) []ShortProceedsDTO {
-	out := make([]ShortProceedsDTO, len(in))
-	for i, entry := range in {
-		out[i] = ShortProceedsDTO{Currency: entry.Currency, Amount: entry.Amount}
-	}
-	return out
-}
 
 // BalanceDTO is the wire shape of one per-(account, asset) holdings snapshot.
 // All amounts are exact decimal strings passed through verbatim. Available,
@@ -53,33 +38,37 @@ func ToShortProceedsDTOs(in []domain.ShortProceeds) []ShortProceedsDTO {
 // ShortProceeds lists short-sale proceeds received in each currency, kept
 // apart from free money.
 type BalanceDTO struct {
-	ShortProceeds           []ShortProceedsDTO `json:"shortProceeds"`
-	UpdatedAt               time.Time          `json:"updatedAt"`
-	Account                 string             `json:"account"`
-	Asset                   string             `json:"asset"`
-	Available               string             `json:"available"`
-	Held                    string             `json:"held"`
-	Incoming                string             `json:"incoming"`
-	RealizedPnl             string             `json:"realizedPnl"`
-	RealizedPnlHaltReason   string             `json:"realizedPnlHaltReason"`
-	AverageEntryPrice       string             `json:"averageEntryPrice"`
-	AccountCurrency         string             `json:"accountCurrency"`
-	UnrealizedPnl           string             `json:"unrealizedPnl,omitempty"`
-	UnrealizedPnlHaltReason string             `json:"unrealizedPnlHaltReason,omitempty"`
+	ShortProceeds              []dto.ShortProceedsDTO `json:"shortProceeds"`
+	UpdatedAt                  time.Time              `json:"updatedAt"`
+	Account                    string                 `json:"account"`
+	AccountArchived            bool                   `json:"accountArchived"`
+	Asset                      string                 `json:"asset"`
+	Available                  string                 `json:"available"`
+	Held                       string                 `json:"held"`
+	Incoming                   string                 `json:"incoming"`
+	RealizedPnl                string                 `json:"realizedPnl"`
+	RealizedPnlHaltReason      string                 `json:"realizedPnlHaltReason"`
+	AverageEntryPrice          string                 `json:"averageEntryPrice"`
+	AccountCurrency            string                 `json:"accountCurrency"`
+	UnrealizedPnl              string                 `json:"unrealizedPnl,omitempty"`
+	UnrealizedPnlHaltReason    string                 `json:"unrealizedPnlHaltReason,omitempty"`
+	UnrealizedPnlMissingQuotes []string               `json:"unrealizedPnlMissingQuotes,omitempty"`
 }
 
-// ToBalanceRowDTO adds the read-time valuation to the shared holdings DTO.
+// ToBalanceRowDTO adds account status and read-time valuation to the holdings DTO.
 func ToBalanceRowDTO(row store.BalanceListRow) BalanceDTO {
 	dto := ToBalanceDTO(row.Balance)
+	dto.AccountArchived = row.AccountArchived
 	dto.UnrealizedPnl = row.UnrealizedPnl
 	dto.UnrealizedPnlHaltReason = string(row.UnrealizedPnlHaltReason)
+	dto.UnrealizedPnlMissingQuotes = row.UnrealizedPnlMissingQuotes
 	return dto
 }
 
 // ToBalanceDTO maps a domain.Balance onto the wire DTO.
 func ToBalanceDTO(b domain.Balance) BalanceDTO {
 	return BalanceDTO{
-		ShortProceeds:         ToShortProceedsDTOs(b.ShortProceeds),
+		ShortProceeds:         dto.ToShortProceedsDTOs(b.ShortProceeds),
 		UpdatedAt:             b.UpdatedAt,
 		Account:               string(b.Account),
 		Asset:                 b.Asset,

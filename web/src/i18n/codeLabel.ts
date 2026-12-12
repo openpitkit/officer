@@ -47,9 +47,15 @@ export function currentPnlHaltText(
   t: TFunction,
   { status, pnlHaltReason }: Pick<Account, "status" | "pnlHaltReason">,
 ): string | null {
-  return pnlHaltReason === "missing_fx" && status !== "archived"
-    ? t("accounts:accounts.pnlHalt.missingFxNow")
-    : pnlHaltText(t, pnlHaltReason);
+  if (status !== "archived") {
+    if (pnlHaltReason === "missing_fx") {
+      return t("accounts:accounts.pnlHalt.missingFxNow");
+    }
+    if (pnlHaltReason === "missing_cost_basis") {
+      return t("accounts:accounts.pnlHalt.missingCostBasisNow");
+    }
+  }
+  return pnlHaltText(t, pnlHaltReason);
 }
 
 /** Report a catalog entry the panel lacks with `console.warn`, once per `key`

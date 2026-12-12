@@ -570,8 +570,8 @@ func effectiveRestoreScope(
 // A change to active short-sale proceeds, or an open position losing its
 // average price or P&L halt and keeping neither, rebuilds the engine.
 // Tighten-only callers cannot do this if any rate limit existed before restore.
-// Rebuilding resets all windows, replaces live averages with stored values,
-// loses halted averages, can latch a cleared P&L breach again and can resume
+// Rebuilding resets all windows, seeds stored averages including halted open
+// positions, can latch a cleared P&L breach again and can resume
 // halted P&L on a closed position in another account.
 func (n *localNode) RestoreBackup(
 	ctx context.Context, _ MutationKey,

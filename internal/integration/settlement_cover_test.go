@@ -100,7 +100,7 @@ func TestSettlementAssetCoverPersists(t *testing.T) {
 		}
 		b, ok, err := r.GetBalance(ctx, "desk", "AAPL")
 		// 1/2 of 200 = 100 USD; (100-90)*1 = 10 USD P&L.
-		want := []domain.ShortProceeds{{Currency: "USD", Amount: "100"}}
+		want := []domain.ShortProceeds{{Currency: "USD", Amount: "100", CostBasis: "100"}}
 		if err != nil || !ok || b.Available != "-1" || b.Held != "0" || b.Incoming != "0" ||
 			b.AverageEntryPrice != "100" || b.RealizedPnl != "10" || b.RealizedPnlHaltReason != "" || !reflect.DeepEqual(b.ShortProceeds, want) {
 			t.Fatalf("%s stored AAPL: %+v %v", stage, b, err)

@@ -1228,7 +1228,15 @@ func (e *fakeEngine) fakeAccountAdjustmentModel(
 		if err != nil {
 			return model.AccountAdjustment{}, err
 		}
-		operation.ShortProceeds = optional.Some(model.AccountAdjustmentShortProceeds{Currency: currency, Amount: amount})
+		mapped := model.AccountAdjustmentShortProceeds{Currency: currency, Amount: amount}
+		if p.CostBasis != "" {
+			cost, err := param.NewCashFlowFromString(p.CostBasis)
+			if err != nil {
+				return model.AccountAdjustment{}, err
+			}
+			mapped.CostBasis = optional.Some(cost)
+		}
+		operation.ShortProceeds = optional.Some(mapped)
 	}
 	amounts, err := fakeAdjustmentAmounts(req)
 	if err != nil {

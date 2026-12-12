@@ -167,12 +167,14 @@ func adjustmentFields(req domain.AdjustmentRequest) []adjustmentField {
 	bounds("heldBounds", req.HeldBounds)
 	add("incoming", "", req.Incoming)
 	bounds("incomingBounds", req.IncomingBounds)
+	cost := adjustmentField{name: "shortProceeds.costBasis"}
 	if req.ShortProceeds == nil {
 		add("shortProceeds", "", nil)
 	} else {
 		add("shortProceeds", req.ShortProceeds.Currency, &req.ShortProceeds.Amount)
+		cost.decimal = req.ShortProceeds.CostBasis
 	}
-	return fields
+	return append(fields, cost)
 }
 
 func snapshotAdjustmentRequest(snapshot domain.Balance) domain.AdjustmentRequest {
@@ -837,7 +839,7 @@ func (n *localNode) ListBalanceRows(
 			if row.AccountArchived {
 				account = ""
 			}
-			row.UnrealizedPnl, row.UnrealizedPnlHaltReason, err = pnl.Unrealized(
+			row.UnrealizedPnl, row.UnrealizedPnlHaltReason, row.UnrealizedPnlMissingQuotes, err = pnl.Unrealized(
 				row.Balance, func(base, quote string) (param.Price, bool, error) {
 					return eng.AccountingMark(ctx, account, base, quote)
 				},

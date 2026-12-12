@@ -23,6 +23,7 @@ CREATE TABLE balance_short_proceeds (
     asset_id          INTEGER NOT NULL,
     currency_asset_id INTEGER NOT NULL REFERENCES asset(id) ON DELETE RESTRICT,
     amount            {{DECIMAL}} NOT NULL,
+    cost_basis        {{DECIMAL}},
     PRIMARY KEY (account_id, asset_id, currency_asset_id),
     FOREIGN KEY (account_id, asset_id)
         REFERENCES balance(account_id, asset_id) ON DELETE CASCADE

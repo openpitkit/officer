@@ -162,14 +162,6 @@ rules:
       - patterns: &unvalidated-decimal
           - patterns: *decimal-constructor
           - pattern-not-inside: |
-              if $ERR := domain.ValidateShortProceeds($BAL.ShortProceeds); $ERR != nil { return $ERR }
-              $EXPECTED := make(map[string]param.PositionSize, len($BAL.ShortProceeds))
-              for _, $ITEM := range $BAL.ShortProceeds {
-                $SIZE, $PARSEERR := param.NewPositionSizeFromString($ITEM.Amount)
-                if $PARSEERR != nil { return ... }
-                $EXPECTED[$ITEM.Currency] = $SIZE
-              }
-          - pattern-not-inside: |
               if $ERR := domain.ValidateDecimalText($TEXT); $ERR != nil { return ... }
               $VALUE, $PARSEERR := param.$NEW($TEXT, ...)
           - pattern-not-inside: |
@@ -219,9 +211,14 @@ rules:
           - patterns:
               - pattern: param.$NEW($TEXT, ...)
               - pattern-not-inside: func Unrealized(...) (...) { ... }
+              - pattern-not-inside: func ownedUnrealized(...) (...) { ... }
+              - pattern-not-inside: func proceedsUnrealized(...) (...) { ... }
+              - pattern-not-inside: func conversionFactor(...) (...) { ... }
           - patterns:
               - pattern: param.$NEW($TEXT, ...)
               - pattern-not-inside: available, err := param.NewPositionSizeFromString(row.Available)
               - pattern-not-inside: held, err := param.NewPositionSizeFromString(row.Held)
               - pattern-not-inside: factor, err = param.NewPriceFromString(digits)
-              - pattern-not-inside: average, err := param.NewPriceFromString(row.AverageEntryPrice)
+              - pattern-not-inside: average, err = param.NewPriceFromString(row.AverageEntryPrice)
+              - pattern-not-inside: amount, err := param.NewQuantityFromString(proceeds.Amount)
+              - pattern-not-inside: cost, err := param.NewPositionSizeFromString(proceeds.CostBasis)

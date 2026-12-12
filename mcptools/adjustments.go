@@ -45,7 +45,7 @@ const applyAdjustmentToolDescription = "Apply an adjustment to an account's " +
 	"whole adjustment with loosening_refused and changes nothing, and so does " +
 	"an averageEntryPrice or a realizedPnl other than the current one, or any " +
 	"realizedPnl while the position's P&L calculation is halted, as it would " +
-	"restart it. A structurally valid shortProceeds object is refused with loosening_refused, even for zero. Null counts as absent. A bound constrains the value the adjustment results in, not the change: a " +
+	"restart it. A structurally valid shortProceeds object is refused with loosening_refused, even for zero or a stated costBasis. costBasis is the signed cost of the whole resulting amount in account currency. Null counts as absent. A bound constrains the value the adjustment results in, not the change: a " +
 	"result outside it records the adjustment as rejected with a structured " +
 	"reason and changes no balance, a policy outcome rather than an error. An " +
 	"adjustment that changes nothing, such as one naming no field, is not " +

@@ -158,13 +158,13 @@ func TestLocalNode_ApplyAdjustmentHonorsSuppliedExternalID(t *testing.T) {
 			r.AverageEntryPrice, r.RealizedPnl, r.RealizedPnlHaltReason = "3", "4", domain.PnlHaltReasonMissingFx
 			r.BalanceBounds, r.HeldBounds, r.IncomingBounds = bounds, bounds, bounds
 			r.Incoming = delta("5")
-			r.ShortProceeds = &domain.ShortProceedsAdjustment{Currency: "USD", Amount: *delta("6")}
+			r.ShortProceeds = &domain.ShortProceedsAdjustment{Currency: "USD", Amount: *delta("6"), CostBasis: "7"}
 		}, `adjustment "supplied-adj-id" is recorded with type deposit, not correction; asset USD, not EUR; ` +
 			`averageEntryPrice none, not 3; realizedPnl none, not 4; realizedPnlHaltReason none, not missing_fx; ` +
 			`balanceBounds.lower none, not 1; balanceBounds.upper none, not 2; ` +
 			`heldBounds.lower none, not 1; heldBounds.upper none, not 2; incoming none, not delta 5; ` +
 			`incomingBounds.lower none, not 1; incomingBounds.upper none, not 2; ` +
-			`shortProceeds none, not USD delta 6: already exists`},
+			`shortProceeds none, not USD delta 6; shortProceeds.costBasis none, not 7: already exists`},
 		{"another account", "acc-2", func(r *domain.AdjustmentRequest) { r.Balance = delta("60") },
 			`adjustment "supplied-adj-id" is recorded for another account: already exists`},
 	} {
@@ -177,6 +177,64 @@ func TestLocalNode_ApplyAdjustmentHonorsSuppliedExternalID(t *testing.T) {
 	}
 	if len(eng.adjustmentCalls) != 1 {
 		t.Fatalf("engine adjustment calls = %+v, want one", eng.adjustmentCalls)
+	}
+}
+
+func TestLocalNode_ApplyAdjustmentExternalIDProceedsCost(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, recorded, sent, difference string
+	}{
+		{name: "unknown"},
+		{name: "unknown to zero", sent: "0", difference: "none, not 0"},
+		{name: "zero to unknown", recorded: "0", difference: "0, not none"},
+		{name: "another cost", recorded: "3", sent: "4", difference: "3, not 4"},
+		{name: "equal signed costs", recorded: "-3", sent: "-3.00"},
+		{name: "equal zeros", recorded: "0", sent: "-0.00"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			eng := newFakeEngine()
+			eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{
+				ShortProceeds: []domain.ShortProceedsOutcome{{
+					Currency: "EUR", Delta: "2", Absolute: "2", CostBasis: tc.recorded,
+				}},
+			}
+			n, st := newTestNode(t, eng)
+			seedTestAccount(t, st, "acc-1")
+			req := domain.AdjustmentRequest{
+				Type: domain.AdjustmentTypeCorrection, Asset: "AAPL",
+				ShortProceeds: &domain.ShortProceedsAdjustment{
+					Currency: "EUR",
+					Amount: domain.AdjustmentAmount{
+						Mode: domain.AdjustmentModeAbsolute, Value: "2",
+					},
+					CostBasis: tc.recorded,
+				},
+			}
+			id := externalID(t, "proceeds-cost")
+			if _, err := n.ApplyAdjustment(ctx, NewMutationKey(), "acc-1", id, req,
+				domain.MissingAccountReject, testCaller, domain.MissingAssetCreate); err != nil {
+				t.Fatalf("record adjustment: %v", err)
+			}
+			sent := req
+			proceeds := *req.ShortProceeds
+			proceeds.CostBasis = tc.sent
+			sent.ShortProceeds = &proceeds
+			_, err := n.ApplyAdjustment(ctx, NewMutationKey(), "acc-1", id, sent,
+				domain.MissingAccountReject, testCaller, domain.MissingAssetReject)
+			want := `adjustment "proceeds-cost": already exists`
+			if tc.difference != "" {
+				want = `adjustment "proceeds-cost" is recorded with shortProceeds.costBasis ` +
+					tc.difference + ": already exists"
+			}
+			if !errors.Is(err, domain.ErrAlreadyExists) || err.Error() != want {
+				t.Fatalf("repeat adjustment: %v, want %s", err, want)
+			}
+			if len(eng.adjustmentCalls) != 1 {
+				t.Fatalf("engine adjustment calls = %d, want 1", len(eng.adjustmentCalls))
+			}
+		})
 	}
 }
 
@@ -1076,6 +1134,10 @@ func TestAdjustmentProceedsLane(t *testing.T) {
 				}
 				if rows, e := n.realm.ListAudit(ctx, 20); e != nil || !reflect.DeepEqual(before, rows) {
 					t.Fatalf("audit changed %v %v", rows, e)
+				}
+			case "omitted", "mixed":
+				if err == nil || !strings.Contains(err.Error(), "missing short proceeds outcome") {
+					t.Fatalf("accepted missing proceeds movement: %+v %v", rec, err)
 				}
 			case "no entry":
 				if err == nil || fatal == nil || !strings.Contains(err.Error(), "adjustment result count 0") {

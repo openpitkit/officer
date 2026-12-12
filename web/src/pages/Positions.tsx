@@ -78,6 +78,7 @@ import { codeLabel, sourceLabel } from "@/i18n/codeLabel";
 import { formatDate, formatDecimal, formatTime } from "@/i18n/format";
 import type {
   Adjustment,
+  AdjustmentAccepted,
   AdjustmentAmount,
   AdjustmentMode,
   AdjustmentType,
@@ -161,7 +162,7 @@ import {
   operatorOptions,
 } from "@/lib/dataControlLabels";
 import { downloadBlob } from "@/lib/download";
-import { isDecimalRangeValid } from "@/lib/numberStep";
+import { isDecimalRangeValid, isUnpaddedDecimalString } from "@/lib/numberStep";
 import { cn } from "@/lib/utils";
 
 // ---------------------------------------------------------------------------
@@ -336,6 +337,7 @@ function downloadCsv(filename: string, rows: string[][]): void {
 }
 
 function adjustmentCsvRow(adj: Adjustment): string[] {
+  const movement = adj.accepted?.shortProceeds[0];
   return [
     adj.id,
     adj.at,
@@ -360,8 +362,12 @@ function adjustmentCsvRow(adj: Adjustment): string[] {
     adj.request.shortProceeds?.currency ?? "",
     adj.request.shortProceeds?.amount.mode ?? "",
     adj.request.shortProceeds?.amount.value ?? "",
-    adj.accepted?.shortProceeds[0]?.delta ?? "",
-    adj.accepted?.shortProceeds[0]?.result ?? "",
+    movement?.delta ?? "",
+    movement?.result ?? "",
+    adj.request.shortProceeds?.costBasis ?? "",
+    movement && isCostUnknown(movement)
+      ? "unknown"
+      : (movement?.costBasis ?? ""),
   ];
 }
 
@@ -514,6 +520,27 @@ function outcomeAmountText(
   return `Δ${delta} → ${result}`;
 }
 
+type ProceedsMovement = AdjustmentAccepted["shortProceeds"][number];
+
+/** The engine also leaves the cost empty when no proceeds remain. */
+function isCostUnknown({ result, costBasis }: ProceedsMovement): boolean {
+  return costBasis === "" && isNonZeroAmount(result);
+}
+
+/** The cost an accepted movement left. With no proceeds left there is none,
+ *  which is worth a word only when the operator stated one. */
+function proceedsCostText(
+  t: TFunction,
+  movement: ProceedsMovement,
+  { shortProceeds }: Adjustment["request"],
+): string | null {
+  if (isCostUnknown(movement)) return t("panel.unknown");
+  if (movement.costBasis !== "") return movement.costBasis;
+  return shortProceeds?.costBasis === undefined
+    ? null
+    : t("panel.proceedsCostNotApplied", { currency: movement.currency });
+}
+
 function pnlHaltText(t: TFunction, reason: string): string | null {
   if (!reason) return null;
   switch (reason) {
@@ -529,6 +556,46 @@ function pnlHaltText(t: TFunction, reason: string): string | null {
       return t("balances.pnlHalt.arithmeticOverflow");
     default:
       return t("balances.pnlHalt.unknown");
+  }
+}
+
+/** pnlHaltText for a stop still in force: also says what to do about it. An
+ *  archived account refuses adjustments, so its row gets the reason alone. */
+function currentPnlHaltText(
+  t: TFunction,
+  { accountArchived, realizedPnlHaltReason }: Balance,
+): string | null {
+  if (!accountArchived) {
+    if (realizedPnlHaltReason === "missing_fx") {
+      return t("balances.pnlHalt.missingFxNow");
+    }
+    if (realizedPnlHaltReason === "missing_cost_basis") {
+      return t("balances.pnlHalt.missingCostBasisNow");
+    }
+  }
+  return pnlHaltText(t, realizedPnlHaltReason);
+}
+
+/** Why the row has no unrealized P&L and what brings it back. It is calculated
+ *  anew on every read, so nothing has to be restarted. */
+function unrealizedPnlHaltText(t: TFunction, row: Balance): string | null {
+  const missing = row.unrealizedPnlMissingQuotes;
+  switch (row.unrealizedPnlHaltReason) {
+    case "missing_fx":
+      return t("balances.pnlHalt.missingQuote", {
+        count: missing.length,
+        assets: missing.join(", "),
+        currency: row.accountCurrency,
+        pairs: missing
+          .map((asset) => `${asset}/${row.accountCurrency}`)
+          .join(", "),
+      });
+    case "missing_cost_basis":
+      return row.accountArchived
+        ? t("balances.pnlHalt.missingCostBasis")
+        : t("balances.pnlHalt.missingCost");
+    default:
+      return pnlHaltText(t, row.unrealizedPnlHaltReason);
   }
 }
 
@@ -1198,28 +1265,117 @@ function RealizedPnlIntentRow({
   );
 }
 
-type ProceedsDraft = AmountFieldState & { currency: string };
+type ProceedsDraft = AmountFieldState & { currency: string; cost: string };
 
 function proceedsDraft(
   seed?: Adjustment["request"]["shortProceeds"],
 ): ProceedsDraft {
   return seed
-    ? { ...seed.amount, enabled: true, currency: seed.currency }
-    : { ...emptyAmount(), currency: "" };
+    ? {
+        ...seed.amount,
+        enabled: true,
+        currency: seed.currency,
+        cost: seed.costBasis ?? "",
+      }
+    : { ...emptyAmount(), currency: "", cost: "" };
 }
 
-function proceedsIntent(field: ProceedsDraft) {
-  if (!field.enabled || !hasValue(field.value)) return {};
+/** Whether a cost can be stated for the chosen currency. Proceeds in the
+ *  account currency cost themselves; an empty `accountCurrency` is one the
+ *  editor does not know. */
+function takesProceedsCost(
+  { currency }: ProceedsDraft,
+  accountCurrency: string,
+): boolean {
+  return accountCurrency === "" || currency !== accountCurrency;
+}
+
+/** The adjustment the draft asks for, or the first error in it. `atCost` marks
+ *  an error of the cost field. */
+function proceedsIntent(field: ProceedsDraft, accountCurrency = "") {
+  if (!field.enabled) return {};
+  const cost =
+    field.cost !== "" && takesProceedsCost(field, accountCurrency)
+      ? { costBasis: field.cost }
+      : null;
+  // The field keeps the text as typed, and it is sent so: padding is an error.
+  if (cost && !(isUnpaddedDecimalString(field.cost) && isDecimal(field.cost)))
+    return { error: "panel.invalidDecimal" as const, atCost: true };
+  if (!hasValue(field.value))
+    return cost
+      ? { error: "panel.proceedsAmountRequired" as const, atCost: true }
+      : {};
   if (!hasValue(field.currency))
     return { error: "panel.currencyRequired" as const };
   if (!isDecimal(field.value))
     return { error: "panel.invalidDecimal" as const };
+  if (cost && field.mode === "absolute" && !isNonZeroAmount(field.value))
+    return { error: "panel.proceedsCostWithoutAmount" as const, atCost: true };
   return {
     pair: {
       currency: field.currency,
       amount: { mode: field.mode, value: field.value },
+      ...cost,
     },
   };
+}
+
+/** The cost of the proceeds in the account currency, for both editors. */
+function ProceedsCostField({
+  id,
+  className,
+  field,
+  accountCurrency = "",
+  intent,
+  disabled,
+  onChange,
+  onSubmit,
+}: {
+  id: string;
+  className: string;
+  field: ProceedsDraft;
+  accountCurrency?: string;
+  intent: ReturnType<typeof proceedsIntent>;
+  disabled: boolean;
+  onChange: (value: ProceedsDraft) => void;
+  onSubmit?: () => void;
+}) {
+  const { t } = useTranslation("positions");
+  if (!takesProceedsCost(field, accountCurrency)) return null;
+  return (
+    <div className={cn("flex flex-col gap-y-1.5", className)}>
+      <Label htmlFor={id}>{t("panel.proceedsCost")}</Label>
+      <NumberStepper
+        id={id}
+        value={field.cost}
+        min={null}
+        keepInvalidText
+        // The other errors of the cost leave a number the arrows can step.
+        customValidity={
+          intent.atCost && intent.error === "panel.invalidDecimal"
+            ? t(intent.error)
+            : undefined
+        }
+        spellCheck={false}
+        inputClassName="text-xs"
+        disabled={disabled}
+        clearLabel={t("common:filters.clearField")}
+        onClear={() => onChange({ ...field, cost: "" })}
+        onChange={(cost) => onChange({ ...field, cost })}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            onSubmit?.();
+          }
+        }}
+      />
+      {intent.atCost && (
+        <p className="text-xs text-[var(--danger)]">{t(intent.error)}</p>
+      )}
+      <p className="text-[0.6875rem] text-muted">
+        {t("panel.proceedsCostHint")}
+      </p>
+    </div>
+  );
 }
 
 function ShortProceedsIntentRow({
@@ -1257,33 +1413,45 @@ function ShortProceedsIntentRow({
     t("panel.unknown")
   );
   return (
-    <AmountIntentRow
-      id="proceeds"
-      label={t("balances.columns.shortProceeds")}
-      current={undefined}
-      field={field}
-      disabled={disabled}
-      onChange={(next) => onChange({ ...field, ...next })}
-      onSubmit={onSubmit}
-      proceeds={{
-        current,
-        currency: (
-          <AssetCodeField
-            id="adjust-proceeds-currency"
-            trim
-            explicitSelection
-            placeholderLabel
-            label={t("panel.proceedsCurrency")}
-            exclude={asset}
-            disabled={disabled}
-            value={field.currency}
-            onChange={(currency) => onChange({ ...field, currency })}
-          />
-        ),
-        error: intent.error && t(intent.error),
-        active: !!intent.pair,
-      }}
-    />
+    <>
+      <AmountIntentRow
+        id="proceeds"
+        label={t("balances.columns.shortProceeds")}
+        current={undefined}
+        field={field}
+        disabled={disabled}
+        onChange={(next) => onChange({ ...field, ...next })}
+        onSubmit={onSubmit}
+        proceeds={{
+          current,
+          currency: (
+            <AssetCodeField
+              id="adjust-proceeds-currency"
+              trim
+              explicitSelection
+              placeholderLabel
+              label={t("panel.proceedsCurrency")}
+              exclude={asset}
+              disabled={disabled}
+              value={field.currency}
+              onChange={(currency) => onChange({ ...field, currency })}
+            />
+          ),
+          error: intent.error && !intent.atCost ? t(intent.error) : undefined,
+          active: hasValue(field.value),
+        }}
+      />
+      <ProceedsCostField
+        id="adjust-proceeds-cost"
+        className="px-3 pb-3"
+        field={field}
+        accountCurrency={balance?.accountCurrency}
+        intent={intent}
+        disabled={disabled}
+        onChange={onChange}
+        onSubmit={onSubmit}
+      />
+    </>
   );
 }
 
@@ -1554,6 +1722,7 @@ function useAdjustmentSubmission(
           expected?.currency !== returned?.currency ||
           expected?.amount.mode !== returned?.amount.mode ||
           expected?.amount.value !== returned?.amount.value ||
+          expected?.costBasis !== returned?.costBasis ||
           (expected &&
             (account !== result.account || body.asset !== result.request.asset))
         ) {
@@ -1651,7 +1820,7 @@ function AdjustmentPanel({
     ...proceedsDraft(),
     enabled: true,
   }));
-  const intent = proceedsIntent(proceeds);
+  const intent = proceedsIntent(proceeds, balance?.accountCurrency);
   const [balanceBounds, setBalanceBounds] =
     useState<BoundsDraftState>(emptyBoundsDraft);
   const [heldBounds, setHeldBounds] =
@@ -1733,6 +1902,7 @@ function AdjustmentPanel({
     type !== "" ||
     hasValue(proceeds.currency) ||
     hasValue(proceeds.value) ||
+    proceeds.cost !== "" ||
     proceeds.mode !== "absolute" ||
     hasChanges;
   const canSubmit =
@@ -2163,17 +2333,8 @@ function BalanceEditRow({
   const canShowHistory = can("adjustments.list.get");
   const { showsAccounts } = accountScope();
   const b = balance;
-  const haltText =
-    b.realizedPnlHaltReason === "missing_fx"
-      ? t("balances.pnlHalt.missingFxNow")
-      : pnlHaltText(t, b.realizedPnlHaltReason);
-  const unrealizedHaltText =
-    b.unrealizedPnlHaltReason === "missing_fx"
-      ? t("balances.pnlHalt.missingQuote", {
-          asset: b.asset,
-          currency: b.accountCurrency,
-        })
-      : pnlHaltText(t, b.unrealizedPnlHaltReason);
+  const haltText = currentPnlHaltText(t, b);
+  const unrealizedHaltText = unrealizedPnlHaltText(t, b);
   const openOrders = () =>
     navigate(`/orders?account=${encodeURIComponent(b.account)}`);
   const activeOrders = activeOrdersPath(b.account);
@@ -2271,6 +2432,20 @@ function BalanceEditRow({
             : b.shortProceeds.map((p) => (
                 <div key={p.currency}>
                   <DenominatedAmount currency={p.currency} value={p.amount} />
+                  {/* Proceeds in the account currency cost themselves. */}
+                  {p.currency !== b.accountCurrency && (
+                    <div className="text-muted-lt">
+                      {t("balances.proceedsCost")}{" "}
+                      {p.costBasis === "" ? (
+                        t("panel.unknown")
+                      ) : (
+                        <DenominatedAmount
+                          currency={b.accountCurrency}
+                          value={p.costBasis}
+                        />
+                      )}
+                    </div>
+                  )}
                 </div>
               ))}
         </TableCell>
@@ -2690,6 +2865,15 @@ function AdjustOutcomeView({ adjustment }: AdjustOutcome) {
         delta: movement.delta,
         result: movement.result,
       });
+      const cost = proceedsCostText(t, movement, adjustment.request);
+      if (cost !== null) {
+        rows.push({
+          label: t("panel.proceedsCost"),
+          request: { mode: "absolute", value: "" },
+          delta: "",
+          result: cost,
+        });
+      }
     }
     if (accepted.balanceDelta || accepted.balanceResult) {
       rows.push({
@@ -3400,10 +3584,20 @@ function AdjustDialog({
                   }
                 />
               </AmountField>
-              {intent.error && (
+              {intent.error && !intent.atCost && (
                 <p className="text-xs text-[var(--danger)]">
                   {t(intent.error)}
                 </p>
+              )}
+              {proceeds.enabled && (
+                <ProceedsCostField
+                  id="dialog-proceeds-cost"
+                  className="ml-5"
+                  field={proceeds}
+                  intent={intent}
+                  disabled={busy}
+                  onChange={setProceeds}
+                />
               )}
             </fieldset>
 
@@ -3494,9 +3688,13 @@ function HistoryRowOutcome({ adj }: { adj: Adjustment }) {
   }
   if (accepted) {
     const haltText = pnlHaltText(t, accepted.realizedPnlHaltReason ?? "");
-    const parts: string[] = accepted.shortProceeds.map(
-      (p) => p.currency + " " + outcomeAmountText(undefined, p.delta, p.result),
-    );
+    const parts: string[] = accepted.shortProceeds.flatMap((p) => {
+      const cost = proceedsCostText(t, p, adj.request);
+      return [
+        p.currency + " " + outcomeAmountText(undefined, p.delta, p.result),
+        ...(cost === null ? [] : [t("panel.proceedsCost") + " " + cost]),
+      ];
+    });
     if (accepted.balanceDelta || accepted.balanceResult) {
       parts.push(
         `${t("dialog.outcome.fieldBalance")} ${outcomeAmountText(
@@ -3594,7 +3792,7 @@ function HistoryRow({
     );
   }
   if (req.shortProceeds) {
-    const { currency, amount } = req.shortProceeds;
+    const { currency, amount, costBasis } = req.shortProceeds;
     reqParts.push(
       [
         t("balances.columns.shortProceeds"),
@@ -3603,6 +3801,9 @@ function HistoryRow({
         amount.value,
       ].join(" "),
     );
+    if (costBasis !== undefined) {
+      reqParts.push(t("panel.proceedsCost") + " " + costBasis);
+    }
   }
   if (req.realizedPnl) {
     reqParts.push(t("history.request.realizedPnl", { value: req.realizedPnl }));
@@ -4307,6 +4508,8 @@ function PositionsPage() {
           "short_proceeds_value",
           "short_proceeds_delta",
           "short_proceeds_result",
+          "short_proceeds_cost",
+          "short_proceeds_cost_result",
         ],
         ...page.items.map(adjustmentCsvRow),
       ]);

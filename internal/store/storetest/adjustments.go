@@ -54,7 +54,7 @@ func buildAdjustment(account domain.AccountID, asset string, out domain.Adjustme
 	if len(out.ShortProceeds) > 0 {
 		change := out.ShortProceeds[0]
 		req.ShortProceeds = &domain.ShortProceedsAdjustment{Currency: change.Currency,
-			Amount: domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: change.Absolute}}
+			Amount: domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: change.Absolute}, CostBasis: change.CostBasis}
 	}
 	return adjustmentPair(account, req, out)
 }

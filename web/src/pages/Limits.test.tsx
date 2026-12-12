@@ -1639,7 +1639,8 @@ describe("LimitDialog framework controls", () => {
     expect(
       await within(dialog).findByText(
         "Held assets without a quote now: BNB/USD. Settling a trade or a " +
-          "commission in one of them can stop the P&L calculation of the " +
+          "commission in one of them, or covering a short position whose " +
+          "proceeds are in one of them, can stop the P&L calculation of the " +
           "account, and this bound then blocks it. First add the pairs to a " +
           "source under Market data and restart the feeds.",
       ),

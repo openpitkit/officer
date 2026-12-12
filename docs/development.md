@@ -224,6 +224,18 @@ option, a restore is refused when it writes balances or changes an account
 status, and a direct online restore also when it rebuilds the engine because of
 its balances, even by only deleting them, while any active balance remains.
 
+Short-sale proceeds store the engine-published amount and signed cost together.
+An absent published cost overwrites the stored cost with NULL; no movement
+leaves the currency untouched. Never reconstruct a cost from a mark. Seeds
+return stored costs and verify both presence and numeric equality, except
+account-currency proceeds whose cost the running engine supplies itself.
+Halted open positions replay their average after the halt in the same batch.
+Flat rows do not require an average back. The unreleased archive format 7 uses
+`costBasis` on `domain.ShortProceeds`; format 6 still has no proceeds.
+A cost-only restore has the same rebuild and tighten-only rules as an amount
+change. Read-time P&L alone evaluates foreign proceeds, returning missing
+quote assets with `missing_fx` and choosing the engine's halt priority.
+
 A tighten-only online restore that needs this rebuild is refused if any rate
 limit was stored before it, as the rebuild resets every rate-limit window. A
 restore does not reconstruct the proceeds of a short opened by a version that

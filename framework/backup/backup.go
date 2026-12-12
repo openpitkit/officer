@@ -198,8 +198,9 @@ type RestoreOptions struct {
 // A change to active short-sale proceeds, or an open position losing its
 // average price or P&L halt and keeping neither, causes replacement unless
 // refused under tighten-only rights with pre-existing rate limits. It resets
-// all windows, seeds stored averages, loses halted averages, can relatch a
-// cleared P&L breach and resume halted P&L on another account's closed position.
+// all windows, seeds stored averages including halted open positions, can
+// relatch a cleared P&L breach and resume halted P&L on another account's
+// closed position.
 // Restarting the market-data manager is a separate control-plane concern and
 // does not set this field.
 type RestoreSummary struct {
@@ -403,7 +404,7 @@ type Asset struct {
 // target derives AccountCurrency from its own account-group currency cascade on
 // read, so the archive carries only persisted balance state.
 type Balance struct {
-	// ShortProceeds carries the positive amounts by currency code.
+	// ShortProceeds carries the amounts and optional costs by currency code.
 	ShortProceeds []domain.ShortProceeds `json:"shortProceeds,omitempty"`
 	// UpdatedAt is the wall-clock time this snapshot was last written.
 	UpdatedAt time.Time `json:"updatedAt"`

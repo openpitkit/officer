@@ -390,10 +390,11 @@ func TestListBalancesIncludesClosedAndHeldOnlyRows(t *testing.T) {
 			for i, b := range want {
 				bucket := []any{}
 				if b.Asset == "SHORT" {
-					bucket = []any{map[string]any{"currency": "CASH", "amount": "2"}, map[string]any{"currency": "HELD", "amount": "5.00"}}
+					bucket = []any{map[string]any{"currency": "CASH", "amount": "2", "costBasis": ""}, map[string]any{"currency": "HELD", "amount": "5.00", "costBasis": ""}}
 				}
 				assertUnvaluedBalance(t, raw.Balances[i], map[string]any{
-					"account": b.Account.String(), "asset": b.Asset, "available": b.Available, "held": b.Held, "incoming": b.Incoming,
+					"accountArchived": false,
+					"account":         b.Account.String(), "asset": b.Asset, "available": b.Available, "held": b.Held, "incoming": b.Incoming,
 					"averageEntryPrice": "", "realizedPnl": b.RealizedPnl, "realizedPnlHaltReason": "",
 					"accountCurrency": "", "updatedAt": "2026-01-02T03:04:05Z", "shortProceeds": bucket,
 				})

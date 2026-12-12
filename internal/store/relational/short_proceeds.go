@@ -49,10 +49,10 @@ func SetShortProceeds(ctx context.Context, tx Tx, accountID, assetID int64, entr
 		return err
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO balance_short_proceeds (account_id, asset_id, currency_asset_id, amount)
-		 VALUES (?, ?, ?, ?)
-		 ON CONFLICT(account_id, asset_id, currency_asset_id) DO UPDATE SET amount = excluded.amount`,
-		accountID, assetID, id, entry.Amount); err != nil {
+		`INSERT INTO balance_short_proceeds (account_id, asset_id, currency_asset_id, amount, cost_basis)
+		 VALUES (?, ?, ?, ?, ?)
+		 ON CONFLICT(account_id, asset_id, currency_asset_id) DO UPDATE SET amount = excluded.amount, cost_basis = excluded.cost_basis`,
+		accountID, assetID, id, entry.Amount, NullableString(entry.CostBasis)); err != nil {
 		return fmt.Errorf("store: write short proceeds %q: %w", entry.Currency, err)
 	}
 	return nil

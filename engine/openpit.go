@@ -1435,8 +1435,9 @@ func policyName(policy string) string {
 // across engine rebuilds.
 //
 // The spot-funds policy is always registered and wired to the market-data
-// service via WithMarketOrders(service, defaultMarketOrderSlippageBps): market
-// orders are priced off the mark quote rather than rejected. Instruments
+// service via WithMarketOrders(service, defaultMarketOrderSlippageBps):
+// quantity-sized market buys reserve at the higher of the slipped mark and
+// the ask of the same quote; other market orders use the mark. Instruments
 // without a live quote reject with MarkPriceUnavailable instead of
 // UnsupportedOrderType.
 // Persisted account blocks are applied immediately after Build, before a P&L
@@ -1478,7 +1479,9 @@ func buildEngine(
 	// OrderValidation first, then SpotFunds, then the conditional risk policies.
 	// SpotFunds must be registered for balance seeding and spot holdings to take
 	// effect. WithMarketOrders wires the already-built service so market orders
-	// are priced off the mark quote; runtime slippage config remains future work.
+	// reserve quantity-sized buys at the higher of the slipped mark and the same
+	// quote's ask; other market orders use the mark. Runtime slippage
+	// configuration remains future work.
 	builder := eb.
 		Builtin(policies.BuildOrderValidation()).
 		Builtin(policies.BuildSpotFunds().
@@ -1786,14 +1789,6 @@ func seedBalance(eng *openpit.Engine, balance domain.Balance, res idResolver) er
 	if err := domain.ValidateShortProceeds(balance.ShortProceeds); err != nil {
 		return err
 	}
-	expected := make(map[string]param.PositionSize, len(balance.ShortProceeds))
-	for _, item := range balance.ShortProceeds {
-		size, err := param.NewPositionSizeFromString(item.Amount)
-		if err != nil {
-			return fmt.Errorf("short proceeds in %q: %w", item.Currency, err)
-		}
-		expected[item.Currency] = size
-	}
 	reqs := balanceSeedRequests(balance)
 	adjustments, err := accountAdjustmentModels(reqs, res)
 	if err != nil {
@@ -1806,43 +1801,87 @@ func seedBalance(eng *openpit.Engine, balance domain.Balance, res idResolver) er
 	if rej, ok := batch.BatchError.Get(); ok {
 		return seedRejectReason(rej, reqs, res)
 	}
-	return verifySeedOutcomes(balance.Asset, reqs, expected, batch.Outcomes, res)
+	return verifySeedOutcomes(balance, reqs, batch.Outcomes, res)
 }
 
 func verifySeedOutcomes(
-	asset string,
+	balance domain.Balance,
 	reqs []domain.AdjustmentRequest,
-	expected map[string]param.PositionSize,
 	outcomes []accountadjustment.Outcome,
 	res idResolver,
 ) error {
-	if _, err := adjustmentOutcomes(reqs, outcomes, nil, res); err != nil {
+	results, err := adjustmentOutcomes(reqs, outcomes, nil, res)
+	if err != nil {
 		return err
 	}
-	for _, outcome := range outcomes {
-		code, err := res.assetAlias(outcome.Entry.Asset)
+	expected := make(map[string]domain.ShortProceeds, len(balance.ShortProceeds))
+	for _, item := range balance.ShortProceeds {
+		expected[item.Currency] = item
+	}
+	equal := func(left, right string) (bool, error) {
+		if left == "" || right == "" {
+			return left == right, nil
+		}
+		a, err := domain.ParseEngineDecimal(left)
 		if err != nil {
-			return err
+			return false, err
 		}
-		if code != asset {
-			return fmt.Errorf("seed returned asset %q, want %q", code, asset)
+		b, err := domain.ParseEngineDecimal(right)
+		if err != nil {
+			return false, err
 		}
-		proceeds, ok := outcome.Entry.ShortProceeds.Get()
-		if !ok {
+		return a.Equal(b), nil
+	}
+	var average string
+	for i, result := range results {
+		if reqs[i].Asset != balance.Asset {
+			return fmt.Errorf("seed returned asset %q, want %q", reqs[i].Asset, balance.Asset)
+		}
+		accepted := result.Accepted
+		if accepted == nil {
 			continue
 		}
-		currency, err := res.assetAlias(proceeds.Currency)
-		if err != nil {
-			return err
+		if reqs[i].ReportsAverage() {
+			average = accepted.AverageEntryPrice
 		}
-		want, exists := expected[currency]
-		if !exists || !want.Equal(proceeds.Amount.Absolute) {
-			return fmt.Errorf("unexpected short proceeds in %q: %s", currency, proceeds.Amount.Absolute)
+		for _, proceeds := range accepted.ShortProceeds {
+			want, exists := expected[proceeds.Currency]
+			same, err := equal(want.Amount, proceeds.Absolute)
+			if err != nil {
+				return err
+			}
+			if !exists || !same {
+				return fmt.Errorf("unexpected short proceeds in %q: %s", proceeds.Currency, proceeds.Absolute)
+			}
+			if proceeds.Currency != balance.AccountCurrency {
+				same, err = equal(want.CostBasis, proceeds.CostBasis)
+				if err != nil {
+					return err
+				}
+				if !same {
+					return fmt.Errorf("unexpected short proceeds cost in %q: %q, want %q", proceeds.Currency, proceeds.CostBasis, want.CostBasis)
+				}
+			}
+			delete(expected, proceeds.Currency)
 		}
-		delete(expected, currency)
 	}
 	for currency := range expected {
 		return fmt.Errorf("missing seeded short proceeds in %q", currency)
+	}
+	if balance.AverageEntryPrice != "" {
+		owned, err := domain.AddDecimals(balance.Available, balance.Held)
+		if err != nil {
+			return err
+		}
+		if owned != "0" {
+			same, err := equal(balance.AverageEntryPrice, average)
+			if err != nil {
+				return err
+			}
+			if !same {
+				return fmt.Errorf("unexpected seeded average %q, want %q", average, balance.AverageEntryPrice)
+			}
+		}
 	}
 	return nil
 }
@@ -1946,11 +1985,12 @@ func balanceSeedRequests(balance domain.Balance) []domain.AdjustmentRequest {
 			reqs = append(reqs, domain.AdjustmentRequest{Asset: balance.Asset})
 		}
 		reqs[i].ShortProceeds = &domain.ShortProceedsAdjustment{
-			Currency: item.Currency,
-			Amount:   domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: item.Amount},
+			Currency:  item.Currency,
+			CostBasis: item.CostBasis,
+			Amount:    domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: item.Amount},
 		}
 	}
-	return reqs
+	return domain.RestoreHaltedAverages(reqs)
 }
 
 // CheckBalanceSeed synchronously seeds an isolated OpenPit instance inside

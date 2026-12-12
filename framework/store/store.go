@@ -938,9 +938,10 @@ func BalanceSortKeys() map[string]struct{} {
 type BalanceListRow struct {
 	Balance domain.Balance
 	// AccountArchived reports an account the engine does not hold.
-	AccountArchived         bool
-	UnrealizedPnl           string
-	UnrealizedPnlHaltReason domain.PnlHaltReason
+	AccountArchived            bool
+	UnrealizedPnl              string
+	UnrealizedPnlHaltReason    domain.PnlHaltReason
+	UnrealizedPnlMissingQuotes []string
 }
 
 // BalanceListPage is a paged balance-list result.

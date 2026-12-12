@@ -118,7 +118,8 @@ type Source interface {
 	// realized P&L while the position's P&L calculation is halted, and the
 	// registration of an account or an asset that does not exist yet.
 	// A tighten-only caller sending a structurally valid shortProceeds object
-	// gets domain.ErrLoosening. A null field counts as absent.
+	// gets domain.ErrLoosening, including a zero delta with costBasis.
+	// A null field counts as absent.
 	ApplyAdjustment(
 		ctx context.Context,
 		account domain.AccountID,

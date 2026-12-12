@@ -2433,7 +2433,7 @@ func settleBalanceTx(
 				return fmt.Errorf("store: release short proceeds %q: %w", change.Currency, err)
 			}
 		} else if err := relational.SetShortProceeds(ctx, tx, accountID, assetID,
-			domain.ShortProceeds{Currency: change.Currency, Amount: change.Absolute}); err != nil {
+			domain.ShortProceeds{Currency: change.Currency, Amount: change.Absolute, CostBasis: change.CostBasis}); err != nil {
 			return err
 		}
 	}

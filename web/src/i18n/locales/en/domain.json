@@ -75,7 +75,7 @@
     },
     "spot_funds_pnl_bounds_kill_switch": {
       "label": "Realized profit and loss kill switch",
-      "description": "Uses realized P&L in the account currency, net of any commission supplied with the trade. The engine blocks the account if it cannot calculate realized P&L because a required input is missing (an FX quote, the account currency, the position cost basis, or the initial P&L) or the calculation overflows. Venue fees that are not tied to orders, such as those of Alpaca, change the balance, and P&L does not count them as a cost. OpenAlgo reports no commission, and eToro reports none on sells, so their P&L does not include it. OpenAlgo fills enter P&L only when the order ends."
+      "description": "Uses realized P&L in the account currency, net of any commission supplied with the trade. The engine blocks the account if it cannot calculate realized P&L because a required input is missing (an FX quote, the account currency, the position cost basis, the cost of its short proceeds, or the initial P&L) or the calculation overflows. Venue fees that are not tied to orders, such as those of Alpaca, change the balance, and P&L does not count them as a cost. OpenAlgo reports no commission, and eToro reports none on sells, so their P&L does not include it. OpenAlgo fills enter P&L only when the order ends."
     },
     "spot_funds_unrealized_pnl_bounds_kill_switch": {
       "label": "Unrealized profit and loss kill switch",

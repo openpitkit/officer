@@ -108,12 +108,13 @@ func TestServerToolSnapshot(t *testing.T) {
 		{
 			name: "get_account_state",
 			description: "Return the account row and its account-scoped risk barriers alongside the realm-wide duplicate order limit. " +
-				"list_accounts carries the account P&L and its pnlHaltReason; missing_fx means a trade or a " +
-				"commission needed a quote to the account currency that was missing: list_balances shows " +
-				"missing_fx in unrealizedPnlHaltReason of positions that still have no quote, but nothing on a " +
-				"balance with neither an average entry price nor a halted P&L. An operator adds the pair under Market data, restarts " +
-				"the feeds, waits for its quote, resets the realized P&L and sets the average entry price of a " +
-				"position that lost it, then unblocks the account if this stop blocked it. " +
+				"list_accounts carries the account P&L and its pnlHaltReason; missing_fx means a trade, " +
+				"commission or proceeds release needed a quote to the account currency that was missing. " +
+				"See list_balances and its unrealizedPnlMissingQuotes for currently missing quotes. " +
+				"For balances with neither an average entry price nor halted P&L, ask an operator to inspect Market data. " +
+				"An operator adds the pair under Market data, restarts the feeds, waits for its quote and " +
+				"restores any lost average entry price or short proceeds cost with an adjustment before " +
+				"resetting realized P&L, then unblocks the account if this stop blocked it. " +
 				"Each barrier has the fields add_limit and update_limit take, the rate window as windowMs " +
 				"in milliseconds. Rate, order-size, position and P&L-bound barriers carry " +
 				"read-only mode: reject, review_without_hold or review_with_hold. " +
@@ -188,13 +189,13 @@ func TestServerToolSnapshot(t *testing.T) {
 				"Read-only - no secrets, no order-flow control. Filters: account and asset " +
 				"(text matcher objects), group, available, held, incoming, averageEntryPrice, realizedPnl, includeUnsetRealizedPnl, includeHaltedRealizedPnl and updatedAt. Sort by account, asset, available, held, incoming, realizedPnl or updatedAt. Paging: limit rows per page (default 50, capped at 500) " +
 				"and a 1-based page; total counts matching rows before paging. " +
-				"A position (averageEntryPrice set or realizedPnlHaltReason set) carries " +
+				"A position (averageEntryPrice set, realizedPnlHaltReason set, or a short in the account-currency asset with foreign proceeds) carries " +
 				"exactly one of unrealizedPnl or unrealizedPnlHaltReason. Unrealized P&L " +
 				"is in accountCurrency, computed by the engine's rule from owned holdings " +
-				"and its resolved mark at request time. A halt means the value cannot be " +
+				"and resolved marks, including counted proceeds currencies, at request time. A halt means the value cannot be " +
 				"computed, never zero: missing_account_currency requires an account currency; " +
-				"missing_fx requires a direct or reverse mark; missing_cost_basis requires " +
-				"an average entry price; arithmetic_overflow means a value is " +
+				"missing_fx requires direct or reverse marks for unrealizedPnlMissingQuotes, which appears only for that halt; missing_cost_basis requires " +
+				"an average entry price or proceeds cost; arithmetic_overflow means a value is " +
 				"outside SDK decimal range. Cash rows carry neither field. This is a " +
 				"snapshot; a later order may see a newer quote. updatedAt remains the " +
 				"holdings timestamp. Neither unrealized P&L nor shortProceeds can be sorted or filtered. " +
@@ -355,7 +356,7 @@ func TestServerToolSnapshot(t *testing.T) {
 				"refuses the whole adjustment with loosening_refused and changes " +
 				"nothing, and so does an averageEntryPrice or a realizedPnl other " +
 				"than the current one, or any realizedPnl while the position's P&L " +
-				"calculation is halted, as it would restart it. A structurally valid shortProceeds object is refused with loosening_refused, even for zero. Null counts as absent. A bound " +
+				"calculation is halted, as it would restart it. A structurally valid shortProceeds object is refused with loosening_refused, even for zero or a stated costBasis. costBasis is the signed cost of the whole resulting amount in account currency. Null counts as absent. A bound " +
 				"constrains the value the adjustment results in, not the change: a " +
 				"result outside it records the adjustment as rejected with a " +
 				"structured reason and changes no balance, a policy outcome rather " +
@@ -598,6 +599,7 @@ func TestServerToolSnapshot(t *testing.T) {
 		p := input.Properties["adjustment"].Properties["shortProceeds"]
 		if p == nil || !slices.Contains(p.Required, "currency") || !slices.Contains(p.Required, "amount") ||
 			p.Properties["amount"].Properties["value"].Type != "string" ||
+			p.Properties["costBasis"] == nil || p.Properties["costBasis"].Type != "string" || slices.Contains(p.Required, "costBasis") ||
 			!strings.Contains(input.Properties["missingAsset"].Description, "must already exist") {
 			t.Fatalf("shortProceeds input schema: %+v", p)
 		}
@@ -609,7 +611,7 @@ func TestServerToolSnapshot(t *testing.T) {
 		if p == nil || p.Items == nil || !slices.Contains(accepted.Required, "shortProceeds") {
 			t.Fatalf("shortProceeds output schema: %+v", p)
 		}
-		for _, k := range []string{"currency", "delta", "result"} {
+		for _, k := range []string{"currency", "delta", "result", "costBasis"} {
 			if !slices.Contains(p.Items.Required, k) || p.Items.Properties[k].Type != "string" {
 				t.Fatalf("shortProceeds output missing %s", k)
 			}
@@ -637,10 +639,14 @@ func TestServerToolSnapshot(t *testing.T) {
 			(bucket.Type != "array" && !slices.Contains(bucket.Types, "array")) {
 			t.Fatalf("required shortProceeds array missing: %+v", bucket)
 		}
-		for _, key := range []string{"currency", "amount"} {
+		for _, key := range []string{"currency", "amount", "costBasis"} {
 			if field := bucket.Items.Properties[key]; field == nil || field.Type != "string" || !slices.Contains(bucket.Items.Required, key) {
 				t.Fatalf("shortProceeds lacks required %s string", key)
 			}
+		}
+		missing := rows.Items.Properties["unrealizedPnlMissingQuotes"]
+		if missing == nil || missing.Items == nil || missing.Items.Type != "string" || slices.Contains(rows.Items.Required, "unrealizedPnlMissingQuotes") {
+			t.Fatalf("missing quote assets schema: %+v", missing)
 		}
 		for _, key := range []string{"unrealizedPnl", "unrealizedPnlHaltReason"} {
 			if field := rows.Items.Properties[key]; field == nil || field.Type != "string" {

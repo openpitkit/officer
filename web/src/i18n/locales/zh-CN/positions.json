@@ -57,7 +57,7 @@
       "adjust": "调整"
     },
     "columnDescriptions": {
-      "shortProceeds": "各货币的卖空所得与可用资金分开记录。",
+      "shortProceeds": "各货币的卖空所得与可用资金分开记录。其成本以账户货币计。",
       "account": "可用、冻结和待入账余额所属的账户。",
       "asset": "三项余额均以此资产为单位。",
       "available": "当前可用的资产数量。",
@@ -69,14 +69,18 @@
       "updated": "余额上次变动的时间。",
       "adjust": "打开持仓调整的操作。"
     },
+    "proceedsCost": "成本",
     "noAccountCurrencyHint": "该账户未设置货币，因此此数值没有计价单位。",
     "pnlHalt": {
       "missingFx": "P&L 计算已停止：某笔成交或佣金需要兑账户货币的报价，但当时缺少该报价。",
-      "missingFxNow": "P&L 计算已停止：某笔成交或佣金需要兑账户货币的报价，但当时缺少该报价。请在“行情数据”中将该交易对添加到来源，重启数据源，等待报价到达，然后设置该持仓的已实现 P&L；如果平均建仓价为空，也请设置。",
-      "missingQuote": "缺少 {{asset}} 兑 {{currency}} 的报价，因此不计算未实现 P&L。请在“行情数据”中将 {{asset}}/{{currency}} 添加到来源，并重启数据源。",
+      "missingFxNow": "P&L 计算已停止：某笔成交或佣金需要兑账户货币的报价，但当时缺少该报价。请在“行情数据”中将该交易对添加到来源，重启数据源，等待报价到达，然后设置该持仓的已实现 P&L；如果平均建仓价或卖空所得成本未知，也请设置。",
+      "missingQuote_one": "缺少 {{assets}} 兑 {{currency}} 的报价，因此不计算未实现 P&L。请在“行情数据”中将 {{pairs}} 添加到来源，并重启数据源。",
+      "missingQuote_other": "缺少 {{assets}} 兑 {{currency}} 的报价，因此不计算未实现 P&L。请在“行情数据”中将 {{pairs}} 添加到来源，并重启数据源。",
+      "missingCost": "平均建仓价或卖空所得成本未知，因此不计算未实现 P&L。请通过调整设置该值。",
       "missingAccountCurrency": "P&L 计算已停止：账户货币不可用。",
       "missingInitialPnl": "P&L 计算已停止：缺少权威初始 P&L 值。",
-      "missingCostBasis": "P&L 计算已停止：缺少持仓成本基础。",
+      "missingCostBasis": "P&L 计算已停止：缺少持仓成本基础或其卖空所得成本。",
+      "missingCostBasisNow": "P&L 计算已停止：缺少持仓成本基础或其卖空所得成本。请通过调整设置未知的平均建仓价和卖空所得成本，然后设置该持仓的已实现 P&L；如果账户的已实现 P&L 也已停止，再将其重置。仅设置成本不会恢复计算。",
       "arithmeticOverflow": "P&L 计算已停止：精确运算超出支持的数值范围。",
       "unknown": "引擎已停止 P&L 计算。"
     },
@@ -105,6 +109,11 @@
   "panel": {
     "proceedsCurrency": "卖空所得货币",
     "currencyRequired": "请输入卖空所得货币。",
+    "proceedsCost": "卖空所得成本",
+    "proceedsCostHint": "对应调整后的全部金额，以账户货币计。如仅需设置成本，请选择“增量”并输入 0。",
+    "proceedsAmountRequired": "请同时输入卖空所得金额。",
+    "proceedsCostWithoutAmount": "绝对值金额为 0 时没有成本。请清空成本，或选择“增量”以保留金额。",
+    "proceedsCostNotApplied": "未应用：已无 {{currency}} 卖空所得",
     "unknown": "未知",
     "mismatch": "返回的调整与请求不符",
     "uncertain": "{{time}} 提交的 {{account}} / {{asset}} 调整结果未知（{{message}}）。请在重新提交前查看历史记录。",

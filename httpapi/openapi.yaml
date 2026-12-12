@@ -223,15 +223,15 @@ paths:
         The trading runtime stops before restore and restarts afterwards,
         after both success and failure.
         Trading scope restrictions are described by BackupScope.
-        Changing active short-sale proceeds, or clearing the average entry price
+        Changing the amount or cost of active short-sale proceeds, or clearing the average entry price
         or P&L halt of an open position and leaving neither, checks all resulting
         active balances before commit, including untouched rows, then rebuilds
         the engine.
         Tighten-only callers cannot do this if any rate limit existed before
         restore, including on archived accounts. They also cannot raise or
         remove a stored maxPosition, nor add, raise or remove maxShort.
-        Rebuilds seed stored averages, lose halted averages, may relatch a
-        cleared P&L breach and may resume halted P&L on another account's
+        Rebuilds seed stored averages, including halted open positions, may
+        relatch a cleared P&L breach and may resume halted P&L on another account's
         closed position.
         A rebuild resets rate-limit windows for all accounts. An operator can
         restore account status with rate limits. A tighten-only caller cannot
@@ -2402,8 +2402,9 @@ paths:
       summary: List spot-funds balance snapshots
       tags: [balances]
       description: >-
-        Each served position row (averageEntryPrice is nonempty or realized
-        P&L is halted) carries exactly one of unrealizedPnl and
+        Each served position row (averageEntryPrice set,
+        realizedPnlHaltReason nonempty, or a short in the account-currency
+        asset holding foreign proceeds) carries exactly one of unrealizedPnl and
         unrealizedPnlHaltReason. Other balances carry neither. Valuation uses
         the engine's resolved quotes and SDK rule at request time, including
         expired quotes. It is a snapshot: a later order may see a newer quote.
@@ -8853,17 +8854,18 @@ components:
           enum: ["", missing_fx, missing_account_currency, missing_initial_pnl, missing_cost_basis, arithmetic_overflow]
           description: >-
             Engine-reported reason account P&L calculation is halted; empty
-            when the P&L value is current. missing_fx: a trade or a commission
+            when the P&L value is current. missing_fx: a trade, commission or proceeds release
             needed a quote to the account currency that was missing. A Spot
             Funds bound on realized or total P&L then blocks the account. The
-            engine does not name the pair. GET /balances shows missing_fx in
-            unrealizedPnlHaltReason of a position whose asset still has no quote
-            to accountCurrency; a balance with neither averageEntryPrice nor
-            realizedPnlHaltReason reports nothing there, so look its asset up in
-            GET /market-data. To resume, add the pair to a market-data source,
+            engine does not name the pair. GET /balances reports
+            unrealizedPnlMissingQuotes for missing marks of a served position's
+            asset or counted proceeds currencies against accountCurrency.
+            Served rows have an average, a realized halt, or a short in the
+            account-currency asset holding foreign proceeds. Other rows need
+            inspection through GET /market-data. To resume, add the pair to a market-data source,
             apply it with POST /market-data/restart, wait for its quote and
-            reset the realized P&L. Give a position that lost its
-            averageEntryPrice a new one with an adjustment. Unblock the account
+            restore any lost average entry price or short proceeds cost with
+            an adjustment before resetting realized P&L. Unblock the account
             only if this stop blocked it.
         group:
           type: string
@@ -8983,7 +8985,7 @@ components:
 
     ShortProceeds:
       type: object
-      required: [currency, amount]
+      required: [currency, amount, costBasis]
       properties:
         currency:
           type: string
@@ -8992,10 +8994,13 @@ components:
         amount:
           type: string
           description: Strictly positive decimal string in units of this currency, as stored.
+        costBasis:
+          type: string
+          description: Signed cost of the whole amount in account currency. Empty when unknown; "0" is a known zero.
 
     Balance:
       type: object
-      required: [account, asset, available, held, incoming, realizedPnl, realizedPnlHaltReason, averageEntryPrice, accountCurrency, updatedAt, shortProceeds]
+      required: [account, accountArchived, asset, available, held, incoming, realizedPnl, realizedPnlHaltReason, averageEntryPrice, accountCurrency, updatedAt, shortProceeds]
       properties:
         shortProceeds:
           type: array
@@ -9007,6 +9012,9 @@ components:
             $ref: "#/components/schemas/ShortProceeds"
         account:
           type: string
+        accountArchived:
+          type: boolean
+          description: An archived account takes no adjustments.
         asset:
           type: string
           description: Balance asset symbol.
@@ -9034,12 +9042,18 @@ components:
           description: >-
             GET /balances only. Position unrealized P&L in accountCurrency,
             computed at request time by the engine's rule from available +
-            held, averageEntryPrice and the engine-resolved mark. Exactly one
+            held, averageEntryPrice and engine-resolved marks, including marks of
+            foreign proceeds. Short rows add amount times rate minus cost for
+            counted foreign proceeds. A short counts its foreign proceeds when
+            it has an average, is in the account-currency asset, or its realized
+            halt is not missing_cost_basis. Exactly one
             of this value and unrealizedPnlHaltReason is present on a position
-            row (averageEntryPrice set or realizedPnlHaltReason nonempty);
+            row (averageEntryPrice set, realizedPnlHaltReason nonempty, or a short
+            in the account-currency asset holding foreign proceeds);
             both are absent on other rows. A flat position has value "0" even
             without currency, quote or cost basis. The account-currency asset
-            prices at one without a quote. Otherwise valuation uses a direct
+            prices at one without a quote; its missing average reads as one.
+            Otherwise valuation uses a direct
             mark, then a reciprocal reverse mark, with no third-currency chain.
             This snapshot may differ from a later order's quote; updatedAt
             stays the holdings timestamp. Not sortable or filterable.
@@ -9051,13 +9065,24 @@ components:
             computed; this is never a zero value. missing_account_currency:
             configure the account's effective currency. missing_fx: supply a
             direct or reverse mark against that currency. missing_cost_basis:
-            correct the position's missing average entry price.
+            correct the position's missing average entry price or the cost of its
+            proceeds.
             arithmetic_overflow: correct values exceeding the SDK decimal
             range. Priority is arithmetic_overflow, missing_account_currency,
-            missing_fx, missing_cost_basis. A realized halt only identifies a
-            position and its reason is not carried into this calculation.
+            missing_fx, missing_cost_basis. A realized halt's reason is not
+            copied into the unrealized halt; see unrealizedPnl for which
+            proceeds count.
             Absent when a value is present, and on every non-position row.
             Not sortable or filterable.
+        unrealizedPnlMissingQuotes:
+          type: array
+          items:
+            type: string
+          description: >-
+            GET /balances only, present only with missing_fx. Assets with no
+            direct or reverse mark to accountCurrency, in row order: the row
+            asset followed by counted proceeds currencies. Never guess a pair
+            from the row asset alone.
         accountCurrency:
           type: string
           description: >-
@@ -9129,10 +9154,18 @@ components:
           description: Registered currency distinct from the adjusted asset.
         amount:
           $ref: "#/components/schemas/AdjustmentAmount"
+        costBasis:
+          type: string
+          description: >-
+            Optional signed cost of the whole resulting amount in account currency.
+            Empty or omitted preserves the engine's cost per unit, unknown when
+            the currency had no proceeds. Ignored for proceeds in account currency.
+            A cost with an absolute zero is refused with validation at
+            /shortProceeds/costBasis. To set only cost, use delta with value "0".
 
     ShortProceedsResult:
       type: object
-      required: [currency, delta, result]
+      required: [currency, delta, result, costBasis]
       properties:
         currency:
           type: string
@@ -9142,6 +9175,9 @@ components:
         result:
           type: string
           description: Exact nonnegative decimal amount after the operation.
+        costBasis:
+          type: string
+          description: Published signed cost in account currency. Empty when unknown or result is zero; "0" is a known zero.
 
     AdjustmentRequest:
       description: Repeated member names are refused at every level, ignoring case.
@@ -9253,7 +9289,7 @@ components:
       properties:
         asset:
           type: string
-          description: Asset this balance effect applies to (base or quote leg).
+          description: Asset this balance effect applies to, including a commission or released-proceeds currency.
         balanceDelta:
           type: string
           description: Exact decimal string.
@@ -9828,9 +9864,8 @@ components:
           items:
             $ref: "#/components/schemas/ExecutionOutcome"
           description: >
-            Per-asset balance effects of the fill. A spot fill settles both
-            legs, so each outcome is tagged with its own asset (the base asset
-            bought and the quote asset spent).
+            Per-asset balance effects of the fill. Each outcome names its asset,
+            including base, quote, commission and released-proceeds currencies.
 
     ExecutionReportResponse:
       type: object

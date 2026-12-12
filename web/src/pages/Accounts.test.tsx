@@ -2690,7 +2690,7 @@ describe("Accounts business CSV", () => {
     ).not.toBeInTheDocument();
 
     const knownWarning = within(row("Known halt")).getByRole("note", {
-      name: /position cost basis is unavailable/i,
+      name: /cost of its short proceeds is unavailable\. .* then the realized P&L of the position\. Then reset the realized P&L of the account\. If this stop blocked the account, unblock it last\.$/,
     });
     expect(knownWarning).toHaveAttribute("tabindex", "0");
     expect(
@@ -2775,6 +2775,7 @@ describe("Accounts business CSV", () => {
       items: [
         {
           asset: "BNB",
+          shortProceeds: [],
           available: "-0.01",
           held: "0",
           accountCurrency: "USD",
@@ -2799,8 +2800,8 @@ describe("Accounts business CSV", () => {
           "the account currency that was missing. Add the pair to a source " +
           "under Market data, restart the feeds, wait for its quote, then " +
           "reset the realized P&L. If a position lost its average entry " +
-          "price, set it with an adjustment. If this stop blocked the " +
-          "account, unblock it last.",
+          "price or its short proceeds cost, set it with an adjustment. If " +
+          "this stop blocked the account, unblock it last.",
       ),
     ).toHaveLength(pnlHaltReason === "" ? 0 : 1);
     expect(
@@ -2835,6 +2836,7 @@ describe("Accounts business CSV", () => {
       items: [
         {
           asset: "BNB",
+          shortProceeds: [],
           available: "1",
           held: "0",
           accountCurrency: "EUR",

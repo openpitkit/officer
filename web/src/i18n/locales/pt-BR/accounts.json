@@ -148,10 +148,11 @@
     "clearFilter": "(limpar filtro)",
     "pnlHalt": {
       "missingFx": "Cálculo de P&L interrompido: faltava a cotação para a moeda da conta exigida por um negócio ou comissão.",
-      "missingFxNow": "Cálculo de P&L interrompido: faltava a cotação para a moeda da conta exigida por um negócio ou comissão. Adicione o par a uma fonte em Dados de mercado, reinicie os fluxos de dados, aguarde a cotação e depois reponha o P&L realizado. Se uma posição perdeu o preço médio de entrada, defina-o com um ajuste. Se esta interrupção bloqueou a conta, desbloqueie-a por último.",
+      "missingFxNow": "Cálculo de P&L interrompido: faltava a cotação para a moeda da conta exigida por um negócio ou comissão. Adicione o par a uma fonte em Dados de mercado, reinicie os fluxos de dados, aguarde a cotação e depois reponha o P&L realizado. Se uma posição perdeu o preço médio de entrada ou o custo da receita de vendas a descoberto, defina-o com um ajuste. Se esta interrupção bloqueou a conta, desbloqueie-a por último.",
       "missingAccountCurrency": "Cálculo de P&L interrompido: a moeda da conta não está disponível.",
       "missingInitialPnl": "Cálculo de P&L interrompido: um valor inicial de P&L de referência não está disponível.",
-      "missingCostBasis": "Cálculo de P&L interrompido: o custo de aquisição da posição não está disponível.",
+      "missingCostBasis": "Cálculo de P&L interrompido: o custo de aquisição da posição ou o custo da sua receita de vendas a descoberto não está disponível.",
+      "missingCostBasisNow": "Cálculo de P&L interrompido: o custo de aquisição da posição ou o custo da sua receita de vendas a descoberto não está disponível. Com ajustes, defina o preço médio de entrada e o custo da receita de vendas a descoberto, se forem desconhecidos, e depois o P&L realizado da posição. Em seguida, reponha o P&L realizado da conta. Se esta interrupção bloqueou a conta, desbloqueie-a por último.",
       "arithmeticOverflow": "Cálculo de P&L interrompido: a aritmética exata excedeu o intervalo numérico suportado.",
       "unknown": "O motor interrompeu o cálculo de P&L."
     },

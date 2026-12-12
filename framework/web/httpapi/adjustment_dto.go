@@ -41,15 +41,17 @@ type AdjustmentBoundsDTO struct {
 
 // ShortProceedsAdjustmentDTO addresses one registered currency.
 type ShortProceedsAdjustmentDTO struct {
-	Currency string              `json:"currency" jsonschema:"Registered currency code distinct from the adjusted asset"`
-	Amount   AdjustmentAmountDTO `json:"amount" jsonschema:"Exact absolute amount or signed change in this currency"`
+	CostBasis string              `json:"costBasis,omitempty" jsonschema:"Optional signed cost of the whole resulting amount in account currency. Empty means unspecified. An absolute zero with a cost is refused; use delta zero to set only the cost"`
+	Currency  string              `json:"currency" jsonschema:"Registered currency code distinct from the adjusted asset"`
+	Amount    AdjustmentAmountDTO `json:"amount" jsonschema:"Exact absolute amount or signed change in this currency"`
 }
 
 // ShortProceedsResultDTO reports one engine movement.
 type ShortProceedsResultDTO struct {
-	Currency string `json:"currency" jsonschema:"Currency code of the reported movement"`
-	Delta    string `json:"delta" jsonschema:"Signed change as an exact decimal string"`
-	Result   string `json:"result" jsonschema:"Resulting proceeds as an exact decimal string"`
+	CostBasis string `json:"costBasis" jsonschema:"Published cost in account currency, empty when unknown or no proceeds remain. Zero is a known cost"`
+	Currency  string `json:"currency" jsonschema:"Currency code of the reported movement"`
+	Delta     string `json:"delta" jsonschema:"Signed change as an exact decimal string"`
+	Result    string `json:"result" jsonschema:"Resulting proceeds as an exact decimal string"`
 }
 
 // AdjustmentRequestDTO is the wire body of POST .../adjustments. All values are
@@ -144,7 +146,7 @@ func FromAdjustmentRequestDTO(dto AdjustmentRequestDTO) domain.AdjustmentRequest
 	}
 	if p := dto.ShortProceeds; p != nil {
 		req.ShortProceeds = &domain.ShortProceedsAdjustment{
-			Currency: p.Currency, Amount: *fromAdjustmentAmountDTO(&p.Amount),
+			Currency: p.Currency, Amount: *fromAdjustmentAmountDTO(&p.Amount), CostBasis: p.CostBasis,
 		}
 	}
 	return req
@@ -182,7 +184,7 @@ func toAdjustmentRequestDTO(req domain.AdjustmentRequest) AdjustmentRequestDTO {
 	}
 	if p := req.ShortProceeds; p != nil {
 		dto.ShortProceeds = &ShortProceedsAdjustmentDTO{
-			Currency: p.Currency, Amount: *toAdjustmentAmountDTO(&p.Amount),
+			Currency: p.Currency, Amount: *toAdjustmentAmountDTO(&p.Amount), CostBasis: p.CostBasis,
 		}
 	}
 	return dto
@@ -211,7 +213,7 @@ func ToAdjustmentDTO(r domain.AccountAdjustmentRecord) AdjustmentDTO {
 	if r.Accepted != nil {
 		changes := make([]ShortProceedsResultDTO, len(r.Accepted.ShortProceeds))
 		for i, item := range r.Accepted.ShortProceeds {
-			changes[i] = ShortProceedsResultDTO{Currency: item.Currency, Delta: item.Delta, Result: item.Absolute}
+			changes[i] = ShortProceedsResultDTO{Currency: item.Currency, Delta: item.Delta, Result: item.Absolute, CostBasis: item.CostBasis}
 		}
 		outcome.Accepted = &AdjustmentAcceptedDTO{
 			ShortProceeds:         changes,

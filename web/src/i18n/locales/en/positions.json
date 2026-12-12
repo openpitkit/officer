@@ -57,7 +57,7 @@
       "adjust": "Adjustment"
     },
     "columnDescriptions": {
-      "shortProceeds": "Short-sale proceeds received in each currency, kept apart from free money.",
+      "shortProceeds": "Short-sale proceeds received in each currency, kept apart from free money. Their cost is in the account currency.",
       "account": "Account these available, held, and incoming balances belong to.",
       "asset": "All three balance amounts are in units of this asset.",
       "available": "Amount of the asset available to use now.",
@@ -69,14 +69,18 @@
       "updated": "Time the balance was last changed.",
       "adjust": "Action for opening a position adjustment."
     },
+    "proceedsCost": "Cost",
     "noAccountCurrencyHint": "The account sets no currency, so this value has no unit.",
     "pnlHalt": {
       "missingFx": "P&L calculation stopped: a trade or a commission needed a quote to the account currency that was missing.",
-      "missingFxNow": "P&L calculation stopped: a trade or a commission needed a quote to the account currency that was missing. Add the pair to a source under Market data, restart the feeds, wait for its quote, then set the realized P&L of the position and, if it is empty, its average entry price.",
-      "missingQuote": "No quote for {{asset}} in {{currency}}, so the unrealized P&L is not calculated. Add the pair {{asset}}/{{currency}} to a source under Market data and restart the feeds.",
+      "missingFxNow": "P&L calculation stopped: a trade or a commission needed a quote to the account currency that was missing. Add the pair to a source under Market data, restart the feeds, wait for its quote, then set the realized P&L of the position and, if they are unknown, its average entry price and short proceeds cost.",
+      "missingQuote_one": "No quote for {{assets}} in {{currency}}, so the unrealized P&L is not calculated. Add the pair {{pairs}} to a source under Market data and restart the feeds.",
+      "missingQuote_other": "No quotes for {{assets}} in {{currency}}, so the unrealized P&L is not calculated. Add the pairs {{pairs}} to a source under Market data and restart the feeds.",
+      "missingCost": "The average entry price or the short proceeds cost is unknown, so the unrealized P&L is not calculated. Set it with an adjustment.",
       "missingAccountCurrency": "P&L calculation stopped: the account currency is unavailable.",
       "missingInitialPnl": "P&L calculation stopped: an authoritative initial P&L value is unavailable.",
-      "missingCostBasis": "P&L calculation stopped: the position cost basis is unavailable.",
+      "missingCostBasis": "P&L calculation stopped: the position cost basis or the cost of its short proceeds is unavailable.",
+      "missingCostBasisNow": "P&L calculation stopped: the position cost basis or the cost of its short proceeds is unavailable. With adjustments, set the average entry price and the short proceeds cost if they are unknown, then the realized P&L of the position. Then, if the realized P&L of the account has stopped too, reset it. The cost alone does not restart the calculation.",
       "arithmeticOverflow": "P&L calculation stopped: exact arithmetic exceeded the supported numeric range.",
       "unknown": "P&L calculation stopped by the engine."
     },
@@ -105,6 +109,11 @@
   "panel": {
     "proceedsCurrency": "Short proceeds currency",
     "currencyRequired": "Enter the short proceeds currency.",
+    "proceedsCost": "Short proceeds cost",
+    "proceedsCostHint": "For the whole resulting amount, in the account currency. To state only the cost, choose delta and enter 0.",
+    "proceedsAmountRequired": "Enter the short proceeds amount too.",
+    "proceedsCostWithoutAmount": "An absolute amount of 0 has no cost. Clear the cost, or choose delta to keep the amount.",
+    "proceedsCostNotApplied": "not applied: no short proceeds in {{currency}} remain",
     "unknown": "Unknown",
     "mismatch": "The returned adjustment does not match the request",
     "uncertain": "Outcome unknown for {{account}} / {{asset}} at {{time}} ({{message}}). Check history before submitting again.",

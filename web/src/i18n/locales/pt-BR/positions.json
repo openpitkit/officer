@@ -57,7 +57,7 @@
       "adjust": "Ajuste"
     },
     "columnDescriptions": {
-      "shortProceeds": "A receita de vendas a descoberto em cada moeda fica separada dos recursos disponíveis.",
+      "shortProceeds": "A receita de vendas a descoberto em cada moeda fica separada dos recursos disponíveis. O custo da receita é expresso na moeda da conta.",
       "account": "Conta à qual pertencem os saldos disponível, retido e a receber.",
       "asset": "Os três saldos são expressos em unidades deste ativo.",
       "available": "Quantidade do ativo disponível para uso imediato.",
@@ -69,14 +69,19 @@
       "updated": "Horário da última alteração no saldo.",
       "adjust": "Ação para abrir um ajuste de posição."
     },
+    "proceedsCost": "Custo",
     "noAccountCurrencyHint": "A conta não define uma moeda, portanto este valor não tem unidade.",
     "pnlHalt": {
       "missingFx": "Cálculo de P&L interrompido: faltava a cotação para a moeda da conta exigida por um negócio ou comissão.",
-      "missingFxNow": "Cálculo de P&L interrompido: faltava a cotação para a moeda da conta exigida por um negócio ou comissão. Adicione o par a uma fonte em Dados de mercado, reinicie os fluxos de dados, aguarde a cotação e depois defina o P&L realizado da posição e, se estiver vazio, o preço médio de entrada.",
-      "missingQuote": "Não há cotação de {{asset}} em {{currency}}, portanto o P&L não realizado não é calculado. Adicione o par {{asset}}/{{currency}} a uma fonte em Dados de mercado e reinicie os fluxos de dados.",
+      "missingFxNow": "Cálculo de P&L interrompido: faltava a cotação para a moeda da conta exigida por um negócio ou comissão. Adicione o par a uma fonte em Dados de mercado, reinicie os fluxos de dados, aguarde a cotação e depois defina o P&L realizado da posição e, se forem desconhecidos, o preço médio de entrada e o custo da receita de vendas a descoberto.",
+      "missingQuote_one": "Não há cotação de {{assets}} em {{currency}}, portanto o P&L não realizado não é calculado. Adicione o par {{pairs}} a uma fonte em Dados de mercado e reinicie os fluxos de dados.",
+      "missingQuote_many": "Não há cotações de {{assets}} em {{currency}}, portanto o P&L não realizado não é calculado. Adicione os pares {{pairs}} a uma fonte em Dados de mercado e reinicie os fluxos de dados.",
+      "missingQuote_other": "Não há cotações de {{assets}} em {{currency}}, portanto o P&L não realizado não é calculado. Adicione os pares {{pairs}} a uma fonte em Dados de mercado e reinicie os fluxos de dados.",
+      "missingCost": "O preço médio de entrada ou o custo da receita de vendas a descoberto é desconhecido, portanto o P&L não realizado não é calculado. Defina-o com um ajuste.",
       "missingAccountCurrency": "Cálculo de P&L interrompido: a moeda da conta não está disponível.",
       "missingInitialPnl": "Cálculo de P&L interrompido: um valor inicial de P&L de referência não está disponível.",
-      "missingCostBasis": "Cálculo de P&L interrompido: o custo de aquisição da posição não está disponível.",
+      "missingCostBasis": "Cálculo de P&L interrompido: o custo de aquisição da posição ou o custo da sua receita de vendas a descoberto não está disponível.",
+      "missingCostBasisNow": "Cálculo de P&L interrompido: o custo de aquisição da posição ou o custo da sua receita de vendas a descoberto não está disponível. Com ajustes, defina o preço médio de entrada e o custo da receita de vendas a descoberto, se forem desconhecidos, e depois o P&L realizado da posição. Em seguida, se o P&L realizado da conta também estiver interrompido, reponha-o. O custo sozinho não retoma o cálculo.",
       "arithmeticOverflow": "Cálculo de P&L interrompido: a aritmética exata excedeu o intervalo numérico suportado.",
       "unknown": "O motor interrompeu o cálculo de P&L."
     },
@@ -105,6 +110,11 @@
   "panel": {
     "proceedsCurrency": "Moeda da receita de vendas a descoberto",
     "currencyRequired": "Informe a moeda da receita de vendas a descoberto.",
+    "proceedsCost": "Custo da receita de vendas a descoberto",
+    "proceedsCostHint": "Do montante resultante total, na moeda da conta. Para informar apenas o custo, escolha “delta” e informe 0.",
+    "proceedsAmountRequired": "Informe também o montante da receita de vendas a descoberto.",
+    "proceedsCostWithoutAmount": "Um montante absoluto de 0 não tem custo. Limpe o custo ou escolha “delta” para manter o montante.",
+    "proceedsCostNotApplied": "não aplicado: não resta receita de vendas a descoberto em {{currency}}",
     "unknown": "Desconhecido",
     "mismatch": "O ajuste recebido não corresponde à solicitação",
     "uncertain": "O resultado do ajuste de {{account}} / {{asset}} de {{time}} é desconhecido ({{message}}). Consulte o histórico antes de reenviar.",
