@@ -25,6 +25,7 @@ import { Notice } from "@/components/Notice";
 import { ErrorState, StaleState } from "@/components/PageStates";
 import { useCan } from "@/framework";
 import { accountScope } from "@/lib/accountScope";
+import { useGlobalAccountFilter } from "@/lib/globalAccountFilter";
 import { useReferencePageFeatures } from "@/lib/referencePageFeatures";
 
 /**
@@ -40,9 +41,10 @@ export function SpotFundsCurrencyWarning({
 }) {
   const { t } = useTranslation("policies");
   const { showsAccounts } = accountScope();
+  const { account: pinnedCode } = useGlobalAccountFilter();
   const can = useCan();
   const hasAccountsPage = useReferencePageFeatures().hasPage("accounts");
-  const canLinkAccounts = hasAccountsPage && can("accounts.list.get");
+  const canLink = hasAccountsPage && can("accounts.list.get");
 
   if (load.state === "loading") {
     return null;
@@ -70,7 +72,7 @@ export function SpotFundsCurrencyWarning({
           <ul className="list-disc pl-4">
             {accountsWithoutCurrency.map((code) => (
               <li key={code}>
-                {canLinkAccounts ? (
+                {canLink && (pinnedCode === "" || pinnedCode === code) ? (
                   <Link
                     to={
                       showsAccounts

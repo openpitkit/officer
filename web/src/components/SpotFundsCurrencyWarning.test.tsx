@@ -66,7 +66,10 @@ function renderWarning(
     <MemoryRouter>
       <SpotFundsCurrencyWarning poll={poll} />
     </MemoryRouter>,
-    { auth: { can: (id) => id !== "accounts.list.get" || canListAccounts } },
+    {
+      auth: { can: (id) => id !== "accounts.list.get" || canListAccounts },
+      persistGlobalAccount: true,
+    },
   );
   return { reload };
 }
@@ -107,6 +110,20 @@ describe("SpotFundsCurrencyWarning", () => {
     },
   );
 
+  it("links only the pinned account and shows the other code as text", () => {
+    localStorage.setItem("pit-officer-global-account-filter", "desk-a");
+    renderWarning("track_only", ["desk-a", "desk-b"]);
+
+    expect(screen.getByRole("link", { name: "desk-a" })).toHaveAttribute(
+      "href",
+      "/accounts?code=desk-a&codeMatch=exact",
+    );
+    expect(screen.getByText("desk-b")).toBeVisible();
+    expect(
+      screen.queryByRole("link", { name: "desk-b" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("shows plain codes when the accounts page is absent", () => {
     unregisterRoute("accounts");
     renderWarning("track_only", ["desk-a"]);
@@ -122,7 +139,8 @@ describe("SpotFundsCurrencyWarning", () => {
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
 
-  it("links to the account page while accounts are hidden", () => {
+  it("ignores a stored pin while accounts are hidden", () => {
+    localStorage.setItem("pit-officer-global-account-filter", "desk-a");
     setAccountScope({
       accounts: false,
       account: "main",
