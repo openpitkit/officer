@@ -184,6 +184,19 @@ stays, the field says what to type, and the form is not sent until you correct
 it. A decimal comma is refused, not converted to a point. Only the thin group
 spaces of a number copied from the panel are removed.
 
+## MCP access page
+
+Every command on the MCP access page now has a plain-language name and a
+description in every panel language, where most used to show the server's
+English. The descriptions say what an agent is always refused, such as creating
+an account or giving access to a trading connection.
+
+## Links and video guides
+
+The About dialog and the welcome screen no longer link to the issue tracker and
+discussions. The "Order review" video now stands beside the choice of the funds
+limit mode, in the first setup and in the limit dialog.
+
 ## Custom hosts and web clients
 
 - `trading.NewRuntime` takes one more required argument, a `BlockSink`, which
@@ -238,6 +251,12 @@ spaces of a number copied from the panel are removed.
 - Panel library: replace `createOrder` with `submitOrder`, pass the submission
   mode explicitly and load details by ID. Key generation and import return key
   metadata only; `exportPublicKey` exports the active key.
+- A host that replaces a built-in MCP command under the same name now sees the
+  panel's name and description for it on the MCP access page instead of its own.
+  The panel also keeps the built-in command's group and "operator only" mark.
+  Override `command.<name>.title` and `command.<name>.description` of the `mcp`
+  namespace in each language, after i18next is initialized:
+  `registerLocaleResources("en", "mcp", { command: { health: { title, description } } })`.
 - The panel library now rejects incomplete execution receipts, inconsistent
   account blocks and adjustment outcomes, and unknown record sources. Supply
   required flags as JSON booleans: a missing flag no longer reads as false for

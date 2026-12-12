@@ -39,71 +39,251 @@
   },
   "command": {
     "health": {
+      "title": "Whether Officer is working",
       "description": "Report Pit Officer deployment health (engine version/profile/liveness, store reachability)."
     },
     "get_account_state": {
+      "title": "An account and its limits",
       "description": "Read an account, its risk barriers and the realm-wide duplicate order limit."
     },
     "get_limits": {
+      "title": "List of limits",
       "description": "List risk barriers by account or for all accounts. Always include the realm-wide duplicate order limit."
     },
     "get_spot_funds_limit_mode": {
+      "title": "Funds limit mode",
       "description": "Read the global Spot Funds limit mode and the accounts a P&L bound blocks for want of a currency."
     },
     "get_audit": {
+      "title": "Audit log",
       "description": "Read recent control-plane audit-log entries."
     },
     "list_orders": {
+      "title": "List of orders",
       "description": "List orders with filters, including the trading-connection filter, sorting and paging."
     },
     "list_trades": {
+      "title": "List of trades",
       "description": "List trades with filters, including the trading-connection filter, sorting and paging."
     },
     "list_balances": {
-      "description": "Filter Positions by account, group, asset, amounts or update time. Sort and page through matching rows, including those with only held funds or only realized P&L. Positions show unrealized P&L when available.",
-      "title": "List balances"
+      "title": "Balances and positions",
+      "description": "Filter Positions by account, group, asset, amounts or update time. Sort and page through matching rows, including those with only held funds or only realized P&L. Positions show unrealized P&L when available."
     },
     "list_accounts": {
+      "title": "List of accounts",
       "description": "List accounts with filters, including the trading-connection filter, sorting and paging."
     },
     "list_groups": {
+      "title": "List of account groups",
       "description": "List account groups with filters, including the trading-connection filter, sorting and paging."
     },
     "check_order": {
+      "title": "Whether an order would pass the checks",
       "description": "Preview the current pre-trade verdict (accept, review or reject) without creating an order or reserving funds."
     },
     "add_limit": {
+      "title": "Add a limit",
       "description": "Add a risk barrier at a new address. A duplicate returns limit_exists. update_limit changes an existing barrier."
     },
     "update_limit": {
+      "title": "Tighten a limit",
       "description": "Tighten an existing risk barrier or switch Spot Funds back to Check funds. For keyed policies, a missing barrier returns not_found. add_limit creates a new barrier."
     },
     "submit_order": {
+      "title": "Check an order and apply it to balances without sending it",
       "description": "Submit an order locally for a pre-trade decision without sending it to a venue."
     },
     "submit_drop_copy_order": {
+      "title": "Record an order placed outside Officer",
       "description": "Submit an unsigned drop-copy order. Policies retain their normal state changes, but policy rejects and account or group kill-switch blocks do not stop the order."
     },
     "confirm_execution": {
+      "title": "Add a confirmation to an order's history",
       "description": "Record confirmation history for a workflow order with no execution-report activity."
     },
     "cancel": {
+      "title": "Cancel an order in Officer and free its funds, without telling the venue",
       "description": "Cancel a workflow order with no execution-report activity. For quantity orders, the SDK receives the stored base reserve. For volume orders, it receives the quote budget left after recorded trades, capped by the stored base reserve at the lock price. Call only after the venue has confirmed the cancellation: Officer sends nothing to the venue and releases the reserve at once."
     },
     "report_fill": {
+      "title": "Record a fill, commission or status of an order",
       "description": "Apply an execution report - a fill, a commission or a lifecycle status - to an order. For quantity orders, the SDK receives the stored base reserve. For volume orders, it receives the quote budget left after recorded trades, capped by the stored base reserve at the lock price. Attested on an ordinary order, signed unless eSign is off, and unattested on a drop-copy order."
     },
     "get_credential_storage": {
+      "title": "Whether stored keys are encrypted",
       "description": "Read whether stored credentials are sealed and which hold plaintext keys."
     },
     "list_market_data_quotes": {
-      "title": "List market data quotes",
+      "title": "Market quotes",
       "description": "Quotes are listed by connection and instrument. Stale quotes retain their source and receipt timestamps. The engine excludes them from order pricing. The order preview reports the settlement price the engine would lock, if any."
     },
     "notify_operator": {
-      "title": "Notify operator",
+      "title": "Send a message to the operator",
       "description": "Send a labelled AI agent message to the operator."
+    },
+    "get_account_pnl_reset_schedule": {
+      "title": "Daily P&L reset schedule",
+      "description": "Read the daily schedule for resetting the realized P&L of all accounts, if one is set, and the result of its last run, if there was one. An agent cannot change the schedule or reset P&L."
+    },
+    "create_account": {
+      "title": "Create an account",
+      "description": "Create an account with a code, a title and a currency. An agent is always refused: a new account starts unblocked, with no limits of its own and no balance or P&L history."
+    },
+    "update_account": {
+      "title": "Change an account's code and title",
+      "description": "Change the code and title of an account that is not archived. An agent is refused a new code while the account or its group is blocked, while the group has a P&L bound, or while the account has a limit of its own."
+    },
+    "set_account_status": {
+      "title": "Archive an account",
+      "description": "Archive an account that has no active orders, no held or incoming funds and does not pay a connection's venue fees. The account chosen for single-account mode cannot be archived. A block on the account stays. An agent cannot archive an account while any rate limit is set, and can never return an account from the archive."
+    },
+    "set_account_currency": {
+      "title": "Set or clear an account's currency",
+      "description": "Set or clear the currency in which an account's realized P&L is counted. Without a currency of its own, the account takes its group's, then the default group's. Officer usually refuses to change the currency that applies while the account has balances, positions, P&L, active orders or a P&L bound, and always refuses for an archived account."
+    },
+    "delete_account": {
+      "title": "Delete an account",
+      "description": "Delete an account. If it has balances, orders, trades, adjustments or its own access to trading connections, only a forced deletion works, and it deletes them too, booked venue fees included; after a restart those fees may be booked again to the connection's current fee account. The audit log stays. Orders already sent are not cancelled at the venue: they can still fill, and Officer will not record it. An agent is refused if the account is archived or blocked, has a limit of its own, or is in a group that is blocked or has a P&L bound, and is refused for every account while any rate limit is set. The account set as a connection's fee account cannot be deleted."
+    },
+    "arm_killswitch": {
+      "title": "Block an account",
+      "description": "Block an account at once: every new order is refused, including one that closes a position, unless it only records an order placed outside Officer. Blocking does not cancel orders already sent: those open at the venue can still fill. An agent cannot unblock the account."
+    },
+    "create_group": {
+      "title": "Create an account group",
+      "description": "Create an account group with a code, a title, a currency and notes. An agent cannot put accounts into the group."
+    },
+    "update_group": {
+      "title": "Change a group's code and title",
+      "description": "Change the code and title of an account group. The default group cannot be changed."
+    },
+    "delete_group": {
+      "title": "Delete an account group",
+      "description": "Delete an account group. Its accounts stay but lose the access to trading connections that the group gave them. An agent is refused if the group is blocked or has a P&L bound, for every group while any rate limit is set, and if the deletion would change the currency of an account while a P&L bound applies to it or it has balances, positions, P&L or active orders."
+    },
+    "apply_adjustment": {
+      "title": "Lower an account's balance in its own currency",
+      "description": "Lower the available, held or incoming amount of an account that is not archived, in the account's own currency, for example after a withdrawal or a venue fee. An agent is refused any increase, any other asset, and any change of the average entry price, realized P&L or short proceeds."
+    },
+    "create_asset": {
+      "title": "Create an asset",
+      "description": "Create an asset with a code, a title and one of the existing asset classes."
+    },
+    "update_asset": {
+      "title": "Change an asset",
+      "description": "Change an asset's code, title and asset class. An agent is refused a new code while a limit names the asset or a P&L bound is set in it."
+    },
+    "delete_asset": {
+      "title": "Delete an asset",
+      "description": "Delete an asset that nothing uses. An agent is refused while a limit, a balance, an order, an instrument, or the currency of an account or group refers to the asset, and can never force the deletion."
+    },
+    "get_order": {
+      "title": "An order and its fills",
+      "description": "Read one order as Officer recorded it: its status, Officer's approval if given, its fills with prices, and whether Officer tried to send it to the venue and through which connection. For an order awaiting review, also the reasons for the review."
+    },
+    "send_paper_order": {
+      "title": "Place an order on a paper account",
+      "description": "Check an order and, if it passes, send it to the venue through a paper connection. Officer counts it in the account's balances and limits like any other order. An order the checks refuse is not sent. An order that needs review is sent only after the operator approves it."
+    },
+    "send_live_order": {
+      "title": "Place an order with real money",
+      "description": "Check an order and, if it passes, send it to the venue through a live connection. This can put real money at risk. An order the checks refuse is not sent. An order that needs review is sent only after the operator approves it."
+    },
+    "get_trading": {
+      "title": "List of trading connections",
+      "description": "Read the trading connections with their state, and the venues Officer can connect to. Keys are never shown to an agent."
+    },
+    "list_trading_destinations": {
+      "title": "An account's trading connections",
+      "description": "Read the trading connections an account has access to, paper and live, with the state of each."
+    },
+    "check_trading_connection": {
+      "title": "Trading connection check",
+      "description": "Ask the venue what it reports about the account behind a trading connection, such as its identity and status. Some venues report less. Keys are never shown to an agent."
+    },
+    "search_trading_symbols": {
+      "title": "Search for a venue's symbols",
+      "description": "Find symbols at the venue of a trading connection. Some venues do not offer the search."
+    },
+    "verify_trading_symbol": {
+      "title": "Whether a symbol can be traded",
+      "description": "Ask the venue of a trading connection whether a symbol exists and can be traded. Some venues do not offer the check."
+    },
+    "get_test_execution_policy": {
+      "title": "Rules of a test connection",
+      "description": "Read the rules by which a test connection executes orders."
+    },
+    "create_trading_connection": {
+      "title": "Create a trading connection",
+      "description": "Create a trading connection to a venue. An agent is always refused, because a new connection can widen where orders are sent."
+    },
+    "update_trading_connection": {
+      "title": "Rename a trading connection",
+      "description": "Change the name of a trading connection. An agent is refused a change of its keys, because that restarts trading and can bring an unavailable connection back."
+    },
+    "set_trading_connection_enabled": {
+      "title": "Turn off a trading connection",
+      "description": "Turn off a trading connection, so that no new orders are sent through it. An agent cannot turn it back on."
+    },
+    "set_trading_instrument": {
+      "title": "Link an instrument to a venue's symbol",
+      "description": "Link an instrument to its symbol at the venue. An agent is always refused, because the link can decide what may be sent and in which asset a venue fee is booked."
+    },
+    "delete_trading_instrument": {
+      "title": "Remove an instrument's link to a symbol",
+      "description": "Remove the link between an instrument and its symbol at the venue. An agent is always refused, because the link can decide what may be sent and in which asset a venue fee is booked."
+    },
+    "grant_trading_access": {
+      "title": "Give an account or group access to a connection",
+      "description": "Give an account or an account group access to a trading connection. An agent is always refused, because access can widen what may be sent."
+    },
+    "revoke_trading_access": {
+      "title": "Revoke an account's or group's access to a connection",
+      "description": "Revoke the access of an account or an account group to a trading connection. An account's own access and the access its group has are separate: revoking one leaves the other, and an account that keeps trading through its group may do so in another venue account. An agent is refused if this leaves the connection's venue fees with no account to be booked on."
+    },
+    "set_trading_fee_account": {
+      "title": "Set the account that pays venue fees",
+      "description": "Set the account on which a connection books the venue fees that are not tied to orders. An agent is always refused, because this decides which account pays future fees."
+    },
+    "clear_trading_fee_account": {
+      "title": "Clear the account that pays venue fees",
+      "description": "Clear the account on which a connection books the venue fees that are not tied to orders. An agent is always refused, because this decides which account pays future fees."
+    },
+    "set_test_execution_policy": {
+      "title": "Change the rules of a test connection",
+      "description": "Replace all the rules by which a test connection executes orders. An order that matches no rule is refused. Only connections whose orders Officer executes itself, paper or live, have such rules; the command refuses any other."
+    },
+    "set_market_data_instrument": {
+      "title": "Turn off an instrument in a data source",
+      "description": "Turn off an instrument in a market data source. As with the switch in the panel, the change applies after the feeds are restarted. An agent cannot turn an instrument on."
+    },
+    "list_alerts": {
+      "title": "Open alerts",
+      "description": "Read the open alerts and see which are unread. Reading the list does not mark them as read."
+    },
+    "get_alert": {
+      "title": "An alert in detail",
+      "description": "Read one open alert in full: the decisions it offers and what is recorded about its delivery. This does not mark it as read."
+    },
+    "set_alert_read": {
+      "title": "Mark an alert as read or unread",
+      "description": "Mark an alert as read or unread. The mark is personal to the user the agent works for and is shared by all of that user's sessions, so they see it in the panel too. The alert stays open."
+    },
+    "resolve_alert": {
+      "title": "Close an alert",
+      "description": "Close an alert with one of the decisions it offers. An alert that an account is blocked cannot be closed while that block is in place, unless the account is archived, nor one that an order awaits review while it still does. Closing an alert does not unblock an account or approve an order."
     }
+  },
+  "group": {
+    "accounts": "Accounts and groups",
+    "balances": "Balances and assets",
+    "limits": "Limits",
+    "orders": "Orders and trades",
+    "connections": "Trading connections",
+    "market_data": "Market data",
+    "alerts": "Alerts",
+    "service": "Audit and service"
   },
   "connect": {
     "title": "Connect your agent",

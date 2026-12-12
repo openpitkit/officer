@@ -39,71 +39,251 @@
   },
   "command": {
     "health": {
+      "title": "Se o Officer está funcionando",
       "description": "Informar a saúde da implantação do Pit Officer (versão/perfil/atividade do motor, acessibilidade do armazenamento)."
     },
     "get_account_state": {
+      "title": "Uma conta e seus limites",
       "description": "Ler uma conta, suas barreiras de risco e o limite de ordens repetidas para todas as contas."
     },
     "get_limits": {
+      "title": "Lista de limites",
       "description": "Listar as barreiras de risco de uma conta ou de todas. Incluir sempre o limite de ordens repetidas para todas as contas."
     },
     "get_spot_funds_limit_mode": {
+      "title": "Modo de limite de fundos",
       "description": "Ler o modo global de limites de Spot Funds e as contas que um piso ou teto de P&L bloqueia por falta de moeda."
     },
     "get_audit": {
+      "title": "Registro de auditoria",
       "description": "Ler as entradas recentes do registro de auditoria do plano de controle."
     },
     "list_orders": {
+      "title": "Lista de ordens",
       "description": "Listar ordens com filtros, incluindo o filtro por conexão de negociação, ordenação e paginação."
     },
     "list_trades": {
+      "title": "Lista de negócios",
       "description": "Listar negócios com filtros, incluindo o filtro por conexão de negociação, ordenação e paginação."
     },
     "list_balances": {
-      "description": "Filtrar posições por conta, grupo, ativo, valores ou data de atualização. Os resultados podem ser ordenados e paginados e incluem linhas apenas com saldo retido ou apenas com P&L realizado. As posições mostram o P&L não realizado quando disponível.",
-      "title": "Listar saldos"
+      "title": "Saldos e posições",
+      "description": "Filtrar posições por conta, grupo, ativo, valores ou data de atualização. Os resultados podem ser ordenados e paginados e incluem linhas apenas com saldo retido ou apenas com P&L realizado. As posições mostram o P&L não realizado quando disponível."
     },
     "list_accounts": {
+      "title": "Lista de contas",
       "description": "Listar contas com filtros, incluindo o filtro por conexão de negociação, ordenação e paginação."
     },
     "list_groups": {
+      "title": "Lista de grupos de contas",
       "description": "Listar grupos de contas com filtros, incluindo o filtro por conexão de negociação, ordenação e paginação."
     },
     "check_order": {
+      "title": "Se uma ordem passaria nas verificações",
       "description": "A verificação pré-negociação informa a decisão de risco atual: aceitação, revisão pelo operador ou rejeição. A verificação não cria uma ordem nem reserva fundos."
     },
     "add_limit": {
+      "title": "Adicionar um limite",
       "description": "Adicionar uma barreira de risco em um novo endereço. Se já houver uma barreira nesse endereço, a operação retorna limit_exists. update_limit altera uma barreira existente."
     },
     "update_limit": {
+      "title": "Tornar um limite mais rígido",
       "description": "Tornar uma barreira de risco existente mais rígida ou voltar o Spot Funds ao modo Verificar fundos. Nas políticas com chave, se a barreira não existir, a operação retorna not_found. add_limit cria uma nova barreira."
     },
     "submit_order": {
+      "title": "Verificar uma ordem e contabilizá-la nos saldos sem enviá-la",
       "description": "A ordem é submetida localmente à verificação pré-negociação sem envio ao ambiente de negociação."
     },
     "submit_drop_copy_order": {
+      "title": "Registrar uma ordem enviada fora do Officer",
       "description": "Enviar uma ordem drop-copy sem assinatura. As políticas mantêm suas alterações de estado normais, mas as rejeições de políticas e os bloqueios por interruptor de emergência de conta ou de grupo não impedem a ordem."
     },
     "confirm_execution": {
+      "title": "Adicionar uma confirmação ao histórico de uma ordem",
       "description": "Registrar o histórico de confirmação de uma ordem do fluxo sem atividade de relatórios de execução."
     },
     "cancel": {
+      "title": "Cancelar uma ordem no Officer e liberar seus fundos, sem avisar a plataforma",
       "description": "Cancelar uma ordem do fluxo sem atividade de relatórios de execução. Para ordens por quantidade, o SDK recebe a reserva registrada no ativo base. Para ordens por volume, recebe o orçamento no ativo de cotação que resta após as negociações registradas, limitado pelo valor da reserva base registrada ao preço travado. Chame somente depois que a plataforma confirmar o cancelamento: o Officer não envia nada à plataforma e libera a reserva imediatamente."
     },
     "report_fill": {
+      "title": "Registrar uma execução, uma comissão ou uma situação de uma ordem",
       "description": "Aplicar um relatório de execução - uma execução, uma comissão ou uma situação do ciclo de vida - a uma ordem. Para ordens por quantidade, o SDK recebe a reserva registrada no ativo base. Para ordens por volume, recebe o orçamento no ativo de cotação que resta após as negociações registradas, limitado pelo valor da reserva base registrada ao preço travado. É atestado em uma ordem comum, assinado a menos que o eSign esteja desativado, e não atestado em uma ordem drop-copy."
     },
     "get_credential_storage": {
+      "title": "Se as chaves armazenadas estão criptografadas",
       "description": "Ler se as credenciais armazenadas estão criptografadas e quais contêm chaves em texto claro."
     },
     "list_market_data_quotes": {
-      "title": "Listar cotações",
+      "title": "Cotações de mercado",
       "description": "As cotações são listadas por conexão e instrumento. Cotações vencidas mantêm os horários de origem e de recebimento. O motor as exclui do cálculo do preço das ordens. A verificação prévia de uma ordem informa o preço de liquidação que o motor fixaria, se houver."
     },
     "notify_operator": {
-      "title": "Notificar o operador",
+      "title": "Enviar uma mensagem ao operador",
       "description": "Enviar ao operador uma mensagem identificada como escrita por um agente de IA."
+    },
+    "get_account_pnl_reset_schedule": {
+      "title": "Programação da reposição diária do P&L",
+      "description": "Ler a programação diária para repor a zero o P&L realizado de todas as contas, se estiver definida, e o resultado da última execução, se houver. Um agente não pode alterar a programação nem repor o P&L."
+    },
+    "create_account": {
+      "title": "Criar uma conta",
+      "description": "Criar uma conta com código, título e moeda. O pedido de um agente é sempre recusado: uma conta nova começa sem bloqueio, sem limites próprios e sem histórico de saldos ou de P&L."
+    },
+    "update_account": {
+      "title": "Alterar o código e o título de uma conta",
+      "description": "Alterar o código e o título de uma conta que não esteja arquivada. A troca do código por um agente é recusada se a conta ou seu grupo estiver bloqueado, se o grupo tiver um piso ou teto de P&L ou se a conta tiver um limite próprio."
+    },
+    "set_account_status": {
+      "title": "Arquivar uma conta",
+      "description": "Arquivar uma conta sem ordens ativas nem fundos retidos ou a receber, e que não pague as taxas da plataforma de uma conexão. A conta escolhida para o modo de conta única não pode ser arquivada. O bloqueio da conta é mantido. Um agente não pode arquivar uma conta enquanto houver algum limite de frequência, e nunca pode tirar uma conta do arquivo."
+    },
+    "set_account_currency": {
+      "title": "Definir ou remover a moeda de uma conta",
+      "description": "Definir ou remover a moeda em que o P&L realizado de uma conta é calculado. Sem moeda própria, a conta usa a do seu grupo e, se ele não tiver, a do grupo padrão. O Officer normalmente recusa a mudança da moeda efetiva enquanto a conta tiver saldos, posições, P&L, ordens ativas ou um piso ou teto de P&L, e sempre a recusa para uma conta arquivada."
+    },
+    "delete_account": {
+      "title": "Excluir uma conta",
+      "description": "Excluir uma conta. Se ela tiver saldos, ordens, negócios, ajustes ou acesso próprio a conexões de negociação, só é possível a exclusão forçada, que também os apaga, incluindo as taxas da plataforma lançadas; após uma reinicialização, essas taxas podem ser lançadas novamente na conta de taxas atual da conexão. O registro de auditoria é mantido. As ordens já enviadas não são canceladas na plataforma: ainda podem ser executadas, e o Officer não registrará isso. O pedido de um agente é recusado se a conta estiver arquivada ou bloqueada, tiver um limite próprio ou pertencer a um grupo bloqueado ou com piso ou teto de P&L, e para qualquer conta enquanto houver algum limite de frequência. A conta definida como conta de taxas de uma conexão não pode ser excluída."
+    },
+    "arm_killswitch": {
+      "title": "Bloquear uma conta",
+      "description": "Bloquear uma conta imediatamente: toda ordem nova é recusada, inclusive a que fecha uma posição, exceto a que apenas registra uma ordem enviada fora do Officer. O bloqueio não cancela as ordens já enviadas: as que estão abertas na plataforma ainda podem ser executadas. Um agente não pode desbloquear a conta."
+    },
+    "create_group": {
+      "title": "Criar um grupo de contas",
+      "description": "Criar um grupo de contas com código, título, moeda e notas. Um agente não pode adicionar contas ao grupo."
+    },
+    "update_group": {
+      "title": "Alterar o código e o título de um grupo",
+      "description": "Alterar o código e o título de um grupo de contas. O grupo padrão não pode ser alterado."
+    },
+    "delete_group": {
+      "title": "Excluir um grupo de contas",
+      "description": "Excluir um grupo de contas. Suas contas permanecem, mas perdem o acesso às conexões de negociação que o grupo lhes dava. O pedido de um agente é recusado se o grupo estiver bloqueado ou tiver um piso ou teto de P&L, para qualquer grupo enquanto houver algum limite de frequência, e se a exclusão mudasse a moeda de uma conta à qual se aplica um piso ou teto de P&L ou que tem saldos, posições, P&L ou ordens ativas."
+    },
+    "apply_adjustment": {
+      "title": "Reduzir o saldo de uma conta em sua própria moeda",
+      "description": "Reduzir o valor disponível, retido ou a receber de uma conta que não esteja arquivada, na moeda própria da conta, por exemplo após uma retirada ou uma taxa da plataforma. Para um agente, são recusados qualquer aumento, qualquer outro ativo e qualquer alteração do preço médio de entrada, do P&L realizado ou da receita de vendas a descoberto."
+    },
+    "create_asset": {
+      "title": "Criar um ativo",
+      "description": "Criar um ativo com código, título e uma das classes de ativos existentes."
+    },
+    "update_asset": {
+      "title": "Alterar um ativo",
+      "description": "Alterar o código, o título e a classe de um ativo. A troca do código por um agente é recusada se um limite fizer referência ao ativo ou se um piso ou teto de P&L estiver expresso nele."
+    },
+    "delete_asset": {
+      "title": "Excluir um ativo",
+      "description": "Excluir um ativo que não é usado em lugar nenhum. O pedido de um agente é recusado se um limite, um saldo, uma ordem, um instrumento ou a moeda de uma conta ou de um grupo fizer referência ao ativo, e um agente nunca pode forçar a exclusão."
+    },
+    "get_order": {
+      "title": "Uma ordem e suas execuções",
+      "description": "Ler uma ordem como o Officer a registrou: sua situação, a aprovação do Officer, se houver, suas execuções com preços, e se o Officer tentou enviá-la à plataforma e por qual conexão. Se a ordem estiver aguardando revisão, também os motivos da revisão."
+    },
+    "send_paper_order": {
+      "title": "Enviar uma ordem a uma conta simulada",
+      "description": "Verificar uma ordem e, se ela passar nas verificações, enviá-la à plataforma por uma conexão simulada. O Officer a contabiliza nos saldos e limites da conta como qualquer outra ordem. Uma ordem recusada pelas verificações não é enviada. Uma ordem que precisa de revisão só é enviada depois que o operador a aprova."
+    },
+    "send_live_order": {
+      "title": "Enviar uma ordem com dinheiro real",
+      "description": "Verificar uma ordem e, se ela passar nas verificações, enviá-la à plataforma por uma conexão real. Isso pode colocar dinheiro real em risco. Uma ordem recusada pelas verificações não é enviada. Uma ordem que precisa de revisão só é enviada depois que o operador a aprova."
+    },
+    "get_trading": {
+      "title": "Lista de conexões de negociação",
+      "description": "Ler as conexões de negociação com sua situação e as plataformas às quais o Officer pode se conectar. As chaves nunca são mostradas a um agente."
+    },
+    "list_trading_destinations": {
+      "title": "Conexões de negociação de uma conta",
+      "description": "Ler as conexões de negociação às quais uma conta tem acesso, simuladas e reais, com a situação de cada uma."
+    },
+    "check_trading_connection": {
+      "title": "Verificação de uma conexão de negociação",
+      "description": "Consultar a plataforma para saber o que ela informa sobre a conta por trás de uma conexão de negociação, como seu identificador e sua situação. Algumas plataformas informam menos dados. As chaves nunca são mostradas a um agente."
+    },
+    "search_trading_symbols": {
+      "title": "Busca de símbolos de uma plataforma",
+      "description": "Buscar símbolos na plataforma de uma conexão de negociação. Algumas plataformas não oferecem a busca."
+    },
+    "verify_trading_symbol": {
+      "title": "Se um símbolo pode ser negociado",
+      "description": "Consultar a plataforma de uma conexão de negociação para saber se um símbolo existe e pode ser negociado. Algumas plataformas não oferecem essa verificação."
+    },
+    "get_test_execution_policy": {
+      "title": "Regras de uma conexão de teste",
+      "description": "Ler as regras pelas quais uma conexão de teste executa ordens."
+    },
+    "create_trading_connection": {
+      "title": "Criar uma conexão de negociação",
+      "description": "Criar uma conexão de negociação com uma plataforma. O pedido de um agente é sempre recusado, porque uma conexão nova pode ampliar para onde as ordens são enviadas."
+    },
+    "update_trading_connection": {
+      "title": "Renomear uma conexão de negociação",
+      "description": "Alterar o nome de uma conexão de negociação. A troca das chaves por um agente é recusada, porque reinicia a negociação e pode trazer de volta uma conexão indisponível."
+    },
+    "set_trading_connection_enabled": {
+      "title": "Desativar uma conexão de negociação",
+      "description": "Desativar uma conexão de negociação para que nenhuma ordem nova seja enviada por ela. Um agente não pode reativá-la."
+    },
+    "set_trading_instrument": {
+      "title": "Vincular um instrumento a um símbolo da plataforma",
+      "description": "Vincular um instrumento ao seu símbolo na plataforma. O pedido de um agente é sempre recusado, porque o vínculo pode determinar o que pode ser enviado e em qual ativo uma taxa da plataforma é lançada."
+    },
+    "delete_trading_instrument": {
+      "title": "Remover o vínculo de um instrumento com um símbolo",
+      "description": "Remover o vínculo de um instrumento com seu símbolo na plataforma. O pedido de um agente é sempre recusado, porque o vínculo pode determinar o que pode ser enviado e em qual ativo uma taxa da plataforma é lançada."
+    },
+    "grant_trading_access": {
+      "title": "Conceder a uma conta ou grupo acesso a uma conexão",
+      "description": "Conceder a uma conta ou a um grupo de contas acesso a uma conexão de negociação. O pedido de um agente é sempre recusado, porque o acesso pode ampliar o que pode ser enviado."
+    },
+    "revoke_trading_access": {
+      "title": "Revogar o acesso de uma conta ou grupo a uma conexão",
+      "description": "Revogar o acesso de uma conta ou de um grupo de contas a uma conexão de negociação. O acesso próprio de uma conta e o do seu grupo são independentes: ao revogar um, o outro permanece, e uma conta que continue negociando por meio do grupo pode fazê-lo em outra conta na plataforma. O pedido de um agente é recusado se as taxas da plataforma dessa conexão ficarem sem uma conta em que ser lançadas."
+    },
+    "set_trading_fee_account": {
+      "title": "Definir a conta que paga as taxas da plataforma",
+      "description": "Definir a conta em que uma conexão lança as taxas da plataforma não vinculadas a ordens. O pedido de um agente é sempre recusado, porque isso determina qual conta paga as taxas futuras."
+    },
+    "clear_trading_fee_account": {
+      "title": "Remover a conta que paga as taxas da plataforma",
+      "description": "Remover a conta em que uma conexão lança as taxas da plataforma não vinculadas a ordens. O pedido de um agente é sempre recusado, porque isso determina qual conta paga as taxas futuras."
+    },
+    "set_test_execution_policy": {
+      "title": "Alterar as regras de uma conexão de teste",
+      "description": "Substituir todas as regras pelas quais uma conexão de teste executa ordens. Uma ordem que não corresponde a nenhuma regra é recusada. Só têm essas regras as conexões, simuladas ou reais, cujas ordens o próprio Officer executa; o comando recusa qualquer outra."
+    },
+    "set_market_data_instrument": {
+      "title": "Desativar um instrumento em uma fonte de dados",
+      "description": "Desativar um instrumento em uma fonte de dados de mercado. Como ao fazer isso no painel, a alteração é aplicada depois que os fluxos de dados são reiniciados. Um agente não pode ativar um instrumento."
+    },
+    "list_alerts": {
+      "title": "Alertas pendentes",
+      "description": "Ler os alertas pendentes e ver quais não foram lidos. Ler a lista não os marca como lidos."
+    },
+    "get_alert": {
+      "title": "Detalhes de um alerta",
+      "description": "Ler um alerta pendente por completo: as decisões que ele oferece e o que está registrado sobre sua entrega. Isso não o marca como lido."
+    },
+    "set_alert_read": {
+      "title": "Marcar um alerta como lido ou não lido",
+      "description": "Marcar um alerta como lido ou não lido. A marca é pessoal do usuário para quem o agente trabalha e é compartilhada entre todas as sessões desse usuário, que também a vê no painel. O alerta continua pendente."
+    },
+    "resolve_alert": {
+      "title": "Fechar um alerta",
+      "description": "Fechar um alerta com uma das decisões que ele oferece. Um alerta de que uma conta está bloqueada não pode ser fechado enquanto esse bloqueio estiver em vigor, salvo se a conta estiver arquivada, nem um de que uma ordem aguarda revisão enquanto ela ainda a aguardar. Fechar um alerta não desbloqueia uma conta nem aprova uma ordem."
     }
+  },
+  "group": {
+    "accounts": "Contas e grupos",
+    "balances": "Saldos e ativos",
+    "limits": "Limites",
+    "orders": "Ordens e negócios",
+    "connections": "Conexões de negociação",
+    "market_data": "Dados de mercado",
+    "alerts": "Alertas",
+    "service": "Auditoria e serviço"
   },
   "connect": {
     "title": "Conectar seu agente",

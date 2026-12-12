@@ -127,6 +127,36 @@ describe("McpAccess protective command confirmation", () => {
     expect(screen.queryByText("unblock_account")).not.toBeInTheDocument();
   });
 
+  it("shows the panel's phrase and description instead of the server's", async () => {
+    await i18n.changeLanguage("ru");
+    useMcpAccessMock.mockReturnValue({
+      load: {
+        state: "ready",
+        data: [
+          {
+            ...unblock,
+            name: "arm_killswitch",
+            title: "Arm kill switch",
+            agentDescription: "Block an existing account immediately.",
+          },
+        ],
+        error: null,
+      },
+      reload: vi.fn(),
+    });
+    renderPage();
+
+    const row = screen.getByText("arm_killswitch").closest("tr")!;
+    expect(within(row).getByText("Заблокировать счёт")).toBeInTheDocument();
+    expect(
+      within(row).getByText(/Агент не может разблокировать счёт\.$/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Arm kill switch")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Block an existing account immediately."),
+    ).not.toBeInTheDocument();
+  });
+
   it("puts no guide on the page itself", () => {
     renderPage();
 

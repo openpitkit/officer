@@ -18,7 +18,10 @@
 package integration_test
 
 import (
+	"encoding/json"
 	"maps"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -41,6 +44,9 @@ type tightenOnlyEntry struct {
 	// where (file and function), or, for an execution the agent reports, the
 	// owner's decision that leaves its defence to signed trusted ingress.
 	reason string
+	// alwaysRefused says that the core refuses an agent whatever the arguments:
+	// the panel shows such a command as operator only.
+	alwaysRefused bool
 	// proof drives a call the core refuses for an agent through the real MCP
 	// server into a real local service and requires loosening_refused with the
 	// risk state, read back through the service, unchanged. Every command the
@@ -91,7 +97,8 @@ var tightenOnlyClassification = map[string]tightenOnlyEntry{
 			"P&L history (framework/node/local_autocreate.go: " +
 			"guardTightenOnlyAccountCreation, from framework/node/local_accounts.go: " +
 			"CreateAccount).",
-		proof: agentAccountCreationRefused,
+		alwaysRefused: true,
+		proof:         agentAccountCreationRefused,
 	},
 	"update_account": {
 		reason: "The core refuses an agent's code change of an account that is " +
@@ -262,6 +269,7 @@ var tightenOnlyClassification = map[string]tightenOnlyEntry{
 			"venue is called, as a new connection widens what can be sent " +
 			"(framework/backend/backend_trading.go: " +
 			"Service.CreateTradingConnection).",
+		alwaysRefused: true,
 		proof: agentTradingChangeRefused("create_trading_connection",
 			func(string) map[string]any {
 				return map[string]any{
@@ -306,6 +314,7 @@ var tightenOnlyClassification = map[string]tightenOnlyEntry{
 		reason: "The core refuses every mapping upsert by an agent, as a mapping " +
 			"decides what can be sent and which asset a venue fee is booked in " +
 			"(framework/node/local_trading.go: UpsertTradingInstrument).",
+		alwaysRefused: true,
 		proof: agentTradingChangeRefused("set_trading_instrument",
 			func(connection string) map[string]any {
 				return map[string]any{
@@ -318,6 +327,7 @@ var tightenOnlyClassification = map[string]tightenOnlyEntry{
 		reason: "The core refuses every mapping delete by an agent, as a removed " +
 			"mapping can leave a venue fee's asset unresolved and the fee skipped " +
 			"(framework/node/local_trading.go: DeleteTradingInstrument).",
+		alwaysRefused: true,
 		proof: agentTradingChangeRefused("delete_trading_instrument",
 			func(connection string) map[string]any {
 				return map[string]any{"connection": connection, "externalSymbol": "AAPL"}
@@ -327,6 +337,7 @@ var tightenOnlyClassification = map[string]tightenOnlyEntry{
 		reason: "The core refuses every grant by an agent, as a grant widens what " +
 			"its account or group may send to (framework/node/local_trading.go: " +
 			"PutTradingAccess).",
+		alwaysRefused: true,
 		proof: agentTradingChangeRefused("grant_trading_access",
 			func(connection string) map[string]any {
 				return map[string]any{"connection": connection, "account": "other"}
@@ -348,6 +359,7 @@ var tightenOnlyClassification = map[string]tightenOnlyEntry{
 			"where future venue fees are debited and lets the connection take a " +
 			"group grant or a grant to a second account " +
 			"(framework/node/local_trading.go: SetTradingConnectionFeeAccount).",
+		alwaysRefused: true,
 		proof: agentTradingChangeRefused("set_trading_fee_account",
 			func(connection string) map[string]any {
 				return map[string]any{"connection": connection, "account": "fees"}
@@ -357,6 +369,7 @@ var tightenOnlyClassification = map[string]tightenOnlyEntry{
 		reason: "The core refuses every fee-account clear by an agent, as it moves " +
 			"where future venue fees are debited (framework/node/local_trading.go: " +
 			"SetTradingConnectionFeeAccount).",
+		alwaysRefused: true,
 		proof: agentTradingChangeRefused("clear_trading_fee_account",
 			func(connection string) map[string]any {
 				return map[string]any{"connection": connection}
@@ -415,12 +428,30 @@ func operatorSetsFeeAccount(t *testing.T, service *backend.Service, connection d
 // leaves its defence to signed trusted ingress. Whenever the core refuses the
 // command for an agent in some case, its proof drives one such case through
 // the real MCP server into a real local service and requires loosening_refused
-// with the risk state unchanged. The test fails naming every mutating command
-// without an entry, every entry naming a command that is not in the catalogue
-// or does not mutate, and every entry without a reason; it runs every proof as
-// a subtest named after its command.
+// with the risk state unchanged. The commands the core always refuses are
+// exactly those the panel marks operator only, operatorOnly in
+// web/src/lib/mcpCommands.json, and each has a proof. A refusal that becomes
+// partial while the proof's own call stays refused goes unnoticed. The test
+// fails naming every mutating command without an entry, every entry naming a
+// command that is not in the catalogue or does not mutate, every entry without
+// a reason, every entry always refused without a proof, and both lists when
+// the panel's differs; it runs every proof as a subtest named after its
+// command.
 func TestEveryMutatingMCPCommandIsTightenOnlyClassified(t *testing.T) {
 	t.Parallel()
+	panelPath := filepath.Join("..", "..", "web", "src", "lib", "mcpCommands.json")
+	body, err := os.ReadFile(panelPath)
+	if err != nil {
+		t.Fatalf("read panel commands: %v", err)
+	}
+	var panel struct {
+		OperatorOnly []string `json:"operatorOnly"`
+	}
+	if err := json.Unmarshal(body, &panel); err != nil {
+		t.Fatalf("decode panel commands: %v", err)
+	}
+	slices.Sort(panel.OperatorOnly)
+
 	mutating := make(map[string]bool)
 	for _, d := range officerToolRegistry().Descriptors() {
 		mutating[d.Name] = d.Mutating
@@ -431,6 +462,7 @@ func TestEveryMutatingMCPCommandIsTightenOnlyClassified(t *testing.T) {
 				"add its entry to tightenOnlyClassification", name)
 		}
 	}
+	var alwaysRefused []string
 	for _, name := range slices.Sorted(maps.Keys(tightenOnlyClassification)) {
 		entry := tightenOnlyClassification[name]
 		if isMutating, listed := mutating[name]; !listed {
@@ -441,9 +473,19 @@ func TestEveryMutatingMCPCommandIsTightenOnlyClassified(t *testing.T) {
 		if strings.TrimSpace(entry.reason) == "" {
 			t.Errorf("tightenOnlyClassification entry %s has no reason", name)
 		}
+		if entry.alwaysRefused {
+			alwaysRefused = append(alwaysRefused, name)
+			if entry.proof == nil {
+				t.Errorf("tightenOnlyClassification entry %s is always refused but has no proof", name)
+			}
+		}
 		if entry.proof != nil {
 			t.Run(name, entry.proof)
 		}
+	}
+	if !slices.Equal(alwaysRefused, panel.OperatorOnly) {
+		t.Errorf("commands always refused to an agent = %v, but operatorOnly in %s = %v: make them the same",
+			alwaysRefused, panelPath, panel.OperatorOnly)
 	}
 }
 

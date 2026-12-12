@@ -348,6 +348,54 @@ func TestRegisterBuildUsesPopulatedMCPCatalog(t *testing.T) {
 	}
 }
 
+// TestPanelGroupsEveryRegisteredMCPCommand holds the panel's command groups to
+// the composed catalogue. The panel's own test then holds the texts of every
+// language to the same groups file.
+func TestPanelGroupsEveryRegisteredMCPCommand(t *testing.T) {
+	app, _, _ := buildTestApp(t, nil, nil)
+	ctx := auth.ContextWithCaller(context.Background(), auth.SystemCaller())
+	commands, err := app.Service().ListMcpAccess(ctx)
+	if err != nil {
+		t.Fatalf("ListMcpAccess: %v", err)
+	}
+
+	const texts = "web/src/i18n/locales/*/mcp.json"
+	path := filepath.Join("web", "src", "lib", "mcpCommands.json")
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read panel command groups: %v", err)
+	}
+	var panel struct {
+		Groups map[string][]string `json:"groups"`
+	}
+	if err := json.Unmarshal(body, &panel); err != nil {
+		t.Fatalf("decode panel command groups: %v", err)
+	}
+	listed := make(map[string]int)
+	for _, names := range panel.Groups {
+		for _, name := range names {
+			listed[name]++
+		}
+	}
+
+	for _, command := range commands {
+		name := command.Command.Name
+		if listed[name] != 1 {
+			t.Errorf(
+				"MCP command %s is listed %d times in %s, want once: add it to one group there and its title and description to command.%s in every %s",
+				name, listed[name], path, name, texts,
+			)
+		}
+		delete(listed, name)
+	}
+	for name := range listed {
+		t.Errorf(
+			"%s lists %s, which is not a registered MCP command: remove it there and command.%s from every %s",
+			path, name, name, texts,
+		)
+	}
+}
+
 func TestRegisterPassesMasterKeyToSQLite(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "officer.db")

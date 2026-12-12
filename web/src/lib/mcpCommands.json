@@ -1,0 +1,88 @@
+{
+  "groups": {
+    "accounts": [
+      "list_accounts",
+      "get_account_state",
+      "list_groups",
+      "get_account_pnl_reset_schedule",
+      "create_account",
+      "update_account",
+      "set_account_status",
+      "set_account_currency",
+      "delete_account",
+      "arm_killswitch",
+      "create_group",
+      "update_group",
+      "delete_group"
+    ],
+    "balances": [
+      "list_balances",
+      "apply_adjustment",
+      "create_asset",
+      "update_asset",
+      "delete_asset"
+    ],
+    "limits": [
+      "get_limits",
+      "get_spot_funds_limit_mode",
+      "add_limit",
+      "update_limit"
+    ],
+    "orders": [
+      "list_orders",
+      "get_order",
+      "list_trades",
+      "check_order",
+      "submit_order",
+      "submit_drop_copy_order",
+      "confirm_execution",
+      "cancel",
+      "report_fill",
+      "send_paper_order",
+      "send_live_order"
+    ],
+    "connections": [
+      "get_trading",
+      "list_trading_destinations",
+      "check_trading_connection",
+      "search_trading_symbols",
+      "verify_trading_symbol",
+      "get_test_execution_policy",
+      "create_trading_connection",
+      "update_trading_connection",
+      "set_trading_connection_enabled",
+      "set_trading_instrument",
+      "delete_trading_instrument",
+      "grant_trading_access",
+      "revoke_trading_access",
+      "set_trading_fee_account",
+      "clear_trading_fee_account",
+      "set_test_execution_policy"
+    ],
+    "market_data": [
+      "list_market_data_quotes",
+      "set_market_data_instrument"
+    ],
+    "alerts": [
+      "list_alerts",
+      "get_alert",
+      "set_alert_read",
+      "resolve_alert",
+      "notify_operator"
+    ],
+    "service": [
+      "get_audit",
+      "health",
+      "get_credential_storage"
+    ]
+  },
+  "operatorOnly": [
+    "create_account",
+    "create_trading_connection",
+    "set_trading_instrument",
+    "delete_trading_instrument",
+    "grant_trading_access",
+    "set_trading_fee_account",
+    "clear_trading_fee_account"
+  ]
+}
