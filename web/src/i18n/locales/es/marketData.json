@@ -87,7 +87,7 @@
     },
     "byo": {
       "title": "BYO",
-      "description": "Precios de valoración manuales mantenidos por el operador. Úsela para FX estático, precios de prueba o flujos que inyecta otro sistema.",
+      "description": "Precios de valoración manuales mantenidos por el operador. Úsela para FX estático, precios de prueba o flujos que inyecta otro sistema. El precio manual establece solo el precio de valoración, sin precio comprador ni vendedor, por lo que una orden de prueba en ese par necesita un precio límite para ejecutarse.",
       "createHint": "Cree una fuente manual. Tras crearla, añada instrumentos y envíe precios mantenidos por el operador."
     },
     "mock": {
