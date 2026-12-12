@@ -4450,6 +4450,8 @@ describe("append-only list clients", () => {
           adjustments: [
             {
               id: "adj-1",
+              principal: "p1",
+              principalTitle: "Robin",
               account: "desk-alpha",
               at: "2026-06-24T00:00:00Z",
               source: "panel",
@@ -4483,6 +4485,8 @@ describe("append-only list clients", () => {
           trades: [
             {
               id: "trd-1",
+              principal: "p2",
+              principalTitle: "Alex",
               order: "ord-1",
               account: "desk-alpha",
               at: "2026-06-24T00:00:00Z",
@@ -4586,6 +4590,8 @@ describe("append-only list clients", () => {
       items: [
         {
           id: "adj-1",
+          principal: "p1",
+          principalTitle: "Robin",
           request: { type: "correction", asset: "USD" },
           accepted: {
             realizedPnlResult: { delta: "-12.50", result: "-12.50" },
@@ -4597,7 +4603,7 @@ describe("append-only list clients", () => {
     expect(trades).toMatchObject({
       total: 4,
       items: [
-        { id: "trd-1" },
+        { id: "trd-1", principal: "p2", principalTitle: "Alex" },
         { source: "api", id: "trd-legacy-order-alias", order: "" },
       ],
     });
@@ -6747,12 +6753,14 @@ describe("Orders submit lifecycle", () => {
     },
   );
 
-  it("keeps the display price returned by order detail", async () => {
+  it("keeps the display price and each current author in order detail", async () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       jsonResponse({
         order: {
           id: request.id,
           source: "api",
+          principal: "p1",
+          principalTitle: "Alex",
           signed: false,
           dropCopy: false,
           status: "committed",
@@ -6760,13 +6768,26 @@ describe("Orders submit lifecycle", () => {
           leavesQuantity: "1",
           amountKind: "quantity",
         },
-        events: [],
-        trades: [],
+        events: [
+          {
+            source: "api",
+            signed: false,
+            principal: "p2",
+            principalTitle: "Sam",
+          },
+        ],
+        trades: [{ source: "api", principal: "p3", principalTitle: "Lee" }],
       }),
     );
-    expect((await api().fetchOrderDetail(request.id)).order.displayPrice).toBe(
-      "101.20",
-    );
+    expect(await api().fetchOrderDetail(request.id)).toMatchObject({
+      order: {
+        displayPrice: "101.20",
+        principal: "p1",
+        principalTitle: "Alex",
+      },
+      events: [{ principal: "p2", principalTitle: "Sam" }],
+      trades: [{ principal: "p3", principalTitle: "Lee" }],
+    });
   });
 
   it("treats a fetched order without leavesQuantity as invalid", async () => {

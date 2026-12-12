@@ -716,6 +716,7 @@ function normalizeAdjustment(v: unknown): Adjustment {
     account: requireStringField(v, "account", "account"),
     at: requireStringField(v, "at", "at"),
     principal: asString(v.principal) || undefined,
+    principalTitle: asString(v.principalTitle) || undefined,
     source: asSource(v.source),
     asset: request.asset,
     status,
@@ -756,6 +757,7 @@ function normalizeOrder(v: unknown): Order {
     account: asString(pick(o, "account", "Account")),
     at: asString(pick(o, "at", "At")),
     principal: asString(pick(o, "principal", "Principal")) || undefined,
+    principalTitle: asString(o.principalTitle) || undefined,
     ...(venueConnection ? { venueConnection } : {}),
     source: asSource(pick(o, "source", "Source")),
     baseAsset: asString(pick(o, "baseAsset", "BaseAsset", "base_asset")),
@@ -790,6 +792,7 @@ function normalizeOrderEvent(v: unknown): OrderEvent {
     type: asString(pick(o, "type", "Type")),
     source: asSource(pick(o, "source", "Source")),
     principal: asString(pick(o, "principal", "Principal")) || undefined,
+    principalTitle: asString(o.principalTitle) || undefined,
     signed: requireBooleanField(o, "signed"),
   };
   const alg = pick(o, "alg", "Alg");
@@ -902,6 +905,7 @@ function normalizeTrade(v: unknown): Trade {
     account: asString(pick(o, "account", "Account")),
     at: asString(pick(o, "at", "At")),
     principal: asString(pick(o, "principal", "Principal")) || undefined,
+    principalTitle: asString(o.principalTitle) || undefined,
     ...(venueConnection ? { venueConnection } : {}),
     source: asSource(pick(o, "source", "Source")),
     baseAsset: asString(pick(o, "baseAsset", "BaseAsset", "base_asset")),
