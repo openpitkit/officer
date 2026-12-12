@@ -22,6 +22,7 @@
     "noDescription": "-"
   },
   "flags": {
+    "operatorOnly": "仅限操作员",
     "protected": "受保护",
     "mutating": "写入操作",
     "notImplemented": "未实现"
@@ -283,7 +284,8 @@
     "connections": "交易连接",
     "market_data": "行情数据",
     "alerts": "提醒",
-    "service": "审计与服务"
+    "service": "审计与服务",
+    "other": "其他命令"
   },
   "connect": {
     "title": "连接您的智能体",

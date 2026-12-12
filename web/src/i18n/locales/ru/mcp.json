@@ -22,6 +22,7 @@
     "noDescription": "-"
   },
   "flags": {
+    "operatorOnly": "только для оператора",
     "protected": "защищённая",
     "mutating": "изменяющая",
     "notImplemented": "не реализована"
@@ -283,7 +284,8 @@
     "connections": "Торговые подключения",
     "market_data": "Рыночные данные",
     "alerts": "Оповещения",
-    "service": "Аудит и сервис"
+    "service": "Аудит и сервис",
+    "other": "Другие команды"
   },
   "connect": {
     "title": "Подключить агента",

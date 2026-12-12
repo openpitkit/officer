@@ -15,10 +15,10 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-import type { ReactNode } from "react";
-import { Activity, Inbox, Loader2 } from "lucide-react";
-import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
+import { useId, useState, type ReactNode } from "react";
+import { Activity, ChevronDown, ChevronUp, Inbox, Loader2 } from "lucide-react";
+import { Trans, useTranslation } from "react-i18next";
+import { Link, useNavigate } from "react-router-dom";
 
 import type {
   ActivityEntry,
@@ -39,14 +39,30 @@ import {
   DashboardStatusCard,
   type DashboardItem,
 } from "@/components/dashboard";
+import { DashboardStatusContent } from "@/components/dashboard/DashboardStatusContent";
 import { CompactStaleState } from "@/components/PageStates";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { useCan } from "@/framework";
 import { auditDetailText } from "@/i18n/auditDetail";
 import { codeLabel, sourceLabel } from "@/i18n/codeLabel";
 import { formatDateTime } from "@/i18n/format";
 import { accountScope } from "@/lib/accountScope";
+import {
+  agentRealTrading,
+  groupMcpCommands,
+  isOperatorOnly,
+  mcpCommandText,
+  mcpCommandTone,
+} from "@/lib/mcpCommands";
 import {
   auditActionLabel,
   auditActionMeta,
@@ -160,41 +176,186 @@ function SlashCount({
   );
 }
 
-// A protective command is red, a mutating one that is not protective takes the
-// main text colour so it reads apart from the muted read-only chips.
-function mcpChipProps(cmd: McpCommand): {
-  variant: "danger" | "neutral";
-  className?: string;
-} {
-  if (cmd.protective) return { variant: "danger" };
-  if (cmd.mutating) return { variant: "neutral", className: "text-text" };
-  return { variant: "neutral" };
+/**
+ * Ends a piece of the summary, inside the piece and glued to its last word:
+ * the pieces wrap whole, so no line starts with a separator or is one.
+ */
+const SEPARATOR = "\u00a0·";
+
+/** What an agent may do, at a glance. */
+function McpAccessSummary({ enabled }: { enabled: McpCommand[] }) {
+  const { t } = useTranslation("dashboard");
+  const changing = enabled.filter(
+    (cmd) => cmd.mutating && !isOperatorOnly(cmd),
+  ).length;
+  const realTrading = agentRealTrading(enabled);
+  return (
+    <span className="text-xs text-text">
+      <span className="inline-block">
+        {t("mcp.enabled", { count: enabled.length })}
+        {SEPARATOR}
+      </span>{" "}
+      <span className="inline-block">
+        <span
+          className={
+            changing > 0 ? "font-semibold text-[var(--warn)]" : undefined
+          }
+        >
+          {t("mcp.changing", { count: changing })}
+        </span>
+        {realTrading !== "unknown" && SEPARATOR}
+      </span>
+      {realTrading !== "unknown" && (
+        <>
+          {" "}
+          <span className="inline-block">
+            <Trans
+              t={t}
+              i18nKey={
+                realTrading === "allowed"
+                  ? "mcp.realTradingAllowed"
+                  : "mcp.realTradingOff"
+              }
+              components={{
+                state: (
+                  <span
+                    className={
+                      realTrading === "allowed"
+                        ? "font-semibold text-[var(--danger)]"
+                        : "text-muted-lt"
+                    }
+                  />
+                ),
+              }}
+            />
+          </span>
+        </>
+      )}
+    </span>
+  );
+}
+
+/** The phrases of one group's commands, one per line. */
+function McpPhrases({ commands }: { commands: McpCommand[] }) {
+  const { t } = useTranslation("mcp");
+  const { t: tc } = useTranslation();
+  if (commands.length === 0) {
+    return <span className="text-muted-lt">{tc("value.none")}</span>;
+  }
+  return (
+    <ul className="flex flex-col gap-y-1">
+      {commands.map((cmd) => (
+        <li key={cmd.name} className="flex flex-wrap items-center gap-x-2">
+          <span className={mcpCommandTone(cmd)}>
+            {mcpCommandText(t, cmd).title}
+          </span>
+          {isOperatorOnly(cmd) && <Badge>{t("flags.operatorOnly")}</Badge>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function McpAccessTable({
+  id,
+  enabled,
+}: {
+  id: string;
+  enabled: McpCommand[];
+}) {
+  const { t } = useTranslation("dashboard");
+  return (
+    <Table id={id} aria-label={t("mcp.title")}>
+      <TableHeader>
+        <TableRow className="hover:bg-transparent">
+          <TableHead>{t("mcp.table.area")}</TableHead>
+          <TableHead>{t("mcp.table.canSee")}</TableHead>
+          <TableHead>{t("mcp.table.canChange")}</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {groupMcpCommands(enabled).map((group) => (
+          <TableRow key={group.id}>
+            <TableCell className="align-top font-medium">
+              {t(`mcp:group.${group.id}`)}
+            </TableCell>
+            <TableCell className="align-top">
+              <McpPhrases
+                commands={group.commands.filter((cmd) => !cmd.mutating)}
+              />
+            </TableCell>
+            <TableCell className="align-top">
+              <McpPhrases
+                commands={group.commands.filter((cmd) => cmd.mutating)}
+              />
+            </TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
+  );
 }
 
 export function McpAccessCard() {
   const { t } = useTranslation("dashboard");
   const canList = useCan()("mcp-access.list.get");
   const { load } = useMcpAccess(canList);
+  const [expanded, setExpanded] = useState(false);
+  const tableId = useId();
 
   if (!canList) {
     return null;
   }
 
-  return (
-    <DashboardStatusCard title={t("mcp.title")} to="/mcp-access" load={load}>
-      {(commands) => {
-        const enabled = commands.filter((c) => c.enabled);
-        return enabled.length === 0 ? (
-          <DashboardNote>{t("mcp.none")}</DashboardNote>
+  const enabled =
+    load.state === "ready" ? load.data.filter((cmd) => cmd.enabled) : [];
+  // Nothing to open while loading, on an error and with nothing enabled.
+  const canOpen = enabled.length > 0;
+  const line = (
+    <DashboardStatusContent title={t("mcp.title")} load={load}>
+      {() =>
+        canOpen ? (
+          <McpAccessSummary enabled={enabled} />
         ) : (
-          enabled.map((cmd) => (
-            <Badge key={cmd.name} {...mcpChipProps(cmd)}>
-              {cmd.name}
-            </Badge>
-          ))
-        );
-      }}
-    </DashboardStatusCard>
+          <DashboardNote>{t("mcp.none")}</DashboardNote>
+        )
+      }
+    </DashboardStatusContent>
+  );
+  const Chevron = expanded ? ChevronUp : ChevronDown;
+
+  return (
+    <div className="flex flex-col gap-y-2">
+      <Card>
+        {/* The line holds the card's padding on its sides, so that the button
+            and its hover shade reach the card's edges. */}
+        <CardContent className="flex items-center gap-3 py-0 pl-0">
+          {canOpen ? (
+            <button
+              type="button"
+              aria-expanded={expanded}
+              aria-controls={expanded ? tableId : undefined}
+              onClick={() => setExpanded(!expanded)}
+              className="flex min-w-0 flex-1 cursor-pointer flex-wrap items-center gap-2 rounded-card py-3 pl-[var(--dens-card-pad)] text-left hover:bg-accent-dim focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <Chevron className="h-3.5 w-3.5 shrink-0 text-muted" />
+              {line}
+            </button>
+          ) : (
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 py-3 pl-[var(--dens-card-pad)]">
+              {line}
+            </div>
+          )}
+          <Link
+            to="/mcp-access"
+            className="shrink-0 text-xs font-medium text-accent underline-offset-2 hover:underline"
+          >
+            {t("mcp.allCommands")}
+          </Link>
+        </CardContent>
+      </Card>
+      {canOpen && expanded && <McpAccessTable id={tableId} enabled={enabled} />}
+    </div>
   );
 }
 

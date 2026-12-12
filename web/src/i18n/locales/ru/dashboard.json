@@ -23,7 +23,23 @@
   },
   "mcp": {
     "title": "Доступ MCP",
-    "none": "Команды не разрешены",
+    "none": "Команды не включены",
+    "enabled_one": "{{count}} включена",
+    "enabled_few": "{{count}} включены",
+    "enabled_many": "{{count}} включено",
+    "enabled_other": "{{count}} включены",
+    "changing_one": "{{count}} меняет данные",
+    "changing_few": "{{count}} меняют данные",
+    "changing_many": "{{count}} меняют данные",
+    "changing_other": "{{count}} меняют данные",
+    "realTradingAllowed": "Реальная торговля: <state>разрешена</state>",
+    "realTradingOff": "Реальная торговля: <state>отключена</state>",
+    "allCommands": "Все команды",
+    "table": {
+      "area": "Раздел",
+      "canSee": "Агент может видеть",
+      "canChange": "Агент может менять"
+    },
     "loading": "Загрузка…",
     "error": "Ошибка загрузки"
   },

@@ -24,6 +24,20 @@
   "mcp": {
     "title": "Acceso MCP",
     "none": "No hay comandos habilitados",
+    "enabled_one": "{{count}} habilitado",
+    "enabled_many": "{{count}} habilitados",
+    "enabled_other": "{{count}} habilitados",
+    "changing_one": "{{count}} modifica datos",
+    "changing_many": "{{count}} modifican datos",
+    "changing_other": "{{count}} modifican datos",
+    "realTradingAllowed": "Negociación real: <state>permitida</state>",
+    "realTradingOff": "Negociación real: <state>desactivada</state>",
+    "allCommands": "Todos los comandos",
+    "table": {
+      "area": "Área",
+      "canSee": "El agente puede ver",
+      "canChange": "El agente puede modificar"
+    },
     "loading": "Cargando…",
     "error": "Error al cargar"
   },

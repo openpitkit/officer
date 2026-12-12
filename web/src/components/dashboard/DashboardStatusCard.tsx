@@ -15,16 +15,14 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-import { Loader2 } from "lucide-react";
 import type { ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 
-import { CompactStaleState } from "@/components/PageStates";
-import { Card, CardContent, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 // Relative, so the published declaration of the props resolves outside this
 // repository, where the "@/" alias does not exist.
 import type { LoadState } from "../../api/usePolling";
-import { DashboardNote } from "./DashboardNote";
+import { DashboardStatusContent } from "./DashboardStatusContent";
 
 export interface DashboardStatusCardProps<T> {
   title: string;
@@ -52,15 +50,9 @@ export function DashboardStatusCard<T>({
     >
       <Card className="pointer-events-none">
         <CardContent className="flex flex-wrap items-center gap-2 py-3">
-          <CardTitle className="shrink-0">{title}</CardTitle>
-          {load.state === "loading" && (
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-muted" />
-          )}
-          <CompactStaleState load={load} />
-          {load.state === "error" && (
-            <DashboardNote>{load.error}</DashboardNote>
-          )}
-          {load.state === "ready" && children(load.data)}
+          <DashboardStatusContent title={title} load={load}>
+            {children}
+          </DashboardStatusContent>
         </CardContent>
       </Card>
     </button>

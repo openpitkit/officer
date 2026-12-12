@@ -22,6 +22,7 @@
     "noDescription": "-"
   },
   "flags": {
+    "operatorOnly": "somente operador",
     "protected": "protegido",
     "mutating": "modificador",
     "notImplemented": "não implementado"
@@ -283,7 +284,8 @@
     "connections": "Conexões de negociação",
     "market_data": "Dados de mercado",
     "alerts": "Alertas",
-    "service": "Auditoria e serviço"
+    "service": "Auditoria e serviço",
+    "other": "Outros comandos"
   },
   "connect": {
     "title": "Conectar seu agente",

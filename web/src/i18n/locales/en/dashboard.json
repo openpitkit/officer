@@ -24,6 +24,18 @@
   "mcp": {
     "title": "MCP access",
     "none": "No commands enabled",
+    "enabled_one": "{{count}} enabled",
+    "enabled_other": "{{count}} enabled",
+    "changing_one": "{{count}} changes data",
+    "changing_other": "{{count}} change data",
+    "realTradingAllowed": "Real trading: <state>allowed</state>",
+    "realTradingOff": "Real trading: <state>off</state>",
+    "allCommands": "All commands",
+    "table": {
+      "area": "Area",
+      "canSee": "Agent can see",
+      "canChange": "Agent can change"
+    },
     "loading": "Loading…",
     "error": "Failed to load"
   },

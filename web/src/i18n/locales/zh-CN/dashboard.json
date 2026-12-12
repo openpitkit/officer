@@ -24,6 +24,16 @@
   "mcp": {
     "title": "MCP 访问",
     "none": "无已启用命令",
+    "enabled_other": "{{count}} 项已启用",
+    "changing_other": "{{count}} 项会更改数据",
+    "realTradingAllowed": "实盘交易：<state>已允许</state>",
+    "realTradingOff": "实盘交易：<state>已关闭</state>",
+    "allCommands": "全部命令",
+    "table": {
+      "area": "领域",
+      "canSee": "智能体可查看",
+      "canChange": "智能体可更改"
+    },
     "loading": "加载中…",
     "error": "加载失败"
   },

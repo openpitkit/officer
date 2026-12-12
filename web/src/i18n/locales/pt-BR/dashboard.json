@@ -23,7 +23,21 @@
   },
   "mcp": {
     "title": "Acesso MCP",
-    "none": "Nenhum comando habilitado",
+    "none": "Nenhum comando ativado",
+    "enabled_one": "{{count}} ativado",
+    "enabled_many": "{{count}} ativados",
+    "enabled_other": "{{count}} ativados",
+    "changing_one": "{{count}} altera dados",
+    "changing_many": "{{count}} alteram dados",
+    "changing_other": "{{count}} alteram dados",
+    "realTradingAllowed": "Negociação real: <state>permitida</state>",
+    "realTradingOff": "Negociação real: <state>desativada</state>",
+    "allCommands": "Todos os comandos",
+    "table": {
+      "area": "Área",
+      "canSee": "O agente pode ver",
+      "canChange": "O agente pode alterar"
+    },
     "loading": "Carregando…",
     "error": "Falha ao carregar"
   },

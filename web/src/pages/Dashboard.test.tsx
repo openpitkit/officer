@@ -202,62 +202,8 @@ describe("Dashboard first load", () => {
 
     renderDashboard();
 
-    expect(await screen.findByText("list_orders")).toBeInTheDocument();
+    expect(await screen.findByText(/^1 enabled/)).toBeInTheDocument();
     expect(screen.getByText("Stale data")).toBeInTheDocument();
-  });
-
-  it("tells read-only, mutating and protective MCP chips apart", async () => {
-    const command = (name: string, mutating: boolean, protective: boolean) => ({
-      name,
-      title: name,
-      agentDescription: name,
-      mutating,
-      protective,
-      implemented: true,
-      enabled: true,
-    });
-    useMcpAccessMock.mockReturnValue({
-      ...mcpResult,
-      load: {
-        ...mcpResult.load,
-        data: [
-          command("list_orders", false, false),
-          command("send_paper_order", true, false),
-          command("send_live_order", true, true),
-          command("set_alert_read", true, false),
-        ],
-      },
-    });
-
-    renderDashboard();
-
-    const readOnly = await screen.findByText("list_orders");
-    const paper = screen.getByText("send_paper_order");
-    const protective = screen.getByText("send_live_order");
-    const alert = screen.getByText("set_alert_read");
-    const noneOf = (chip: HTMLElement, classes: string[]) => {
-      for (const name of classes) expect(chip).not.toHaveClass(name);
-    };
-    const accent = [
-      "border-[var(--danger)]",
-      "bg-[var(--danger-dim)]",
-      "text-[var(--danger)]",
-      "border-[var(--warn)]",
-      "bg-[var(--warn-dim)]",
-      "text-[var(--warn)]",
-    ];
-
-    expect(readOnly).toHaveClass("text-muted-lt", "border-[var(--tag-border)]");
-    noneOf(readOnly, ["text-text", ...accent]);
-    for (const chip of [paper, alert]) {
-      expect(chip).toHaveClass("text-text", "border-[var(--tag-border)]");
-      noneOf(chip, ["text-muted-lt", ...accent]);
-    }
-    expect(protective).toHaveClass(
-      "border-[var(--danger)]",
-      "text-[var(--danger)]",
-    );
-    expect(protective).not.toHaveClass("text-text");
   });
 });
 
