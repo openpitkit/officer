@@ -26,6 +26,25 @@ not know or check what is listed here.
   the order is given as a quantity, or a max quantity applies and it is given as
   a volume. Send a limit order instead.
 
+## Late fills and fills above the order
+
+- Officer refuses a fill on an order that has ended unless you force the report.
+  A forced fill, and a fill larger than what is left of an open order, uses up
+  what is reserved for the account's other open orders before it touches free
+  cash or free units. Until those orders end, Officer shows more as free than
+  there is. It can then accept an order the account cannot pay for, a sale of
+  units already offered in another order, or an order above a position limit.
+- For example, an account holds 1,000 USD and has one open order for 500 USD.
+  You record a late fill of 500 USD on a cancelled order. Nothing is free any
+  more, but Officer shows 500 USD free and accepts one more order for 500 USD.
+- Block the account before you record such a fill. Unblock it when the orders
+  that were open at that moment have ended: free cash is right again then.
+- A connected venue can report a fill for an order that has already ended in
+  Officer. Officer does not record that fill, it writes an error to its log. It
+  also blocks the account if it had cancelled the order because the venue did
+  not know it. Compare the balances with the venue and correct both assets of
+  the trade with an adjustment. Then unblock the account if it was blocked.
+
 ## Limits
 
 - **Order size.** The order price is not compared with the market: a sale of 0.1
