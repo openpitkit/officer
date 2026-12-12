@@ -52,7 +52,6 @@ describe("videoUrl", () => {
   it.each<[VideoKey, string]>([
     ["whyPrices", "tsv2ABKFdSk"],
     ["orderReview", "qE-WXp3Sz78"],
-    ["testConnection", "2ke1H6TuN0E"],
     ["newTradingConnections", "d4NQ3fGXyww"],
     ["alpacaMcp", "y6_4DJy2tUo"],
     ["codexTrading", "pEUH5cbitBo"],

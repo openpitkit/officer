@@ -7,7 +7,6 @@ mode. It needs no keys and sends nothing to an external venue. Orders take the
 ordinary send path and fill according to the connection's execution policy,
 using current quotes. Use it to check hypotheses, a strategy's algorithm or an
 AI agent without a venue account.
-[Watch an agent place orders on such a connection](https://youtu.be/2ke1H6TuN0E).
 
 A live Execution connection asks for the same confirmations and permissions as
 any live connection, while nothing leaves Officer. The examples below use

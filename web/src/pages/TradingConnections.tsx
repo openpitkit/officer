@@ -308,7 +308,6 @@ const OPENALGO_ANALYZER_LINK = {
  * type comes from the server as a string.
  */
 const VENUE_VIDEOS = new Map<string, VideoKey>([
-  ["execution", "testConnection"],
   ["alpaca", "alpacaMcp"],
   ["bybit", "newTradingConnections"],
   ["okx", "newTradingConnections"],
@@ -3708,11 +3707,7 @@ export function TradingConnections() {
           )}
           {load.error === null && load.data.connections.length === 0 && (
             <VideoGuideNotice
-              videos={[
-                "testConnection",
-                "paperTradingFirst",
-                "newTradingConnections",
-              ]}
+              videos={["paperTradingFirst", "newTradingConnections"]}
             />
           )}
           {load.data.connections.length === 0 && (

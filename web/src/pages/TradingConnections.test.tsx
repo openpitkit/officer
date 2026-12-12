@@ -1011,10 +1011,6 @@ describe("Trading connections", () => {
         .map((link) => [link.textContent, link.getAttribute("href")]),
     ).toEqual([
       [
-        "Video: the Execution connection",
-        "https://www.youtube.com/watch?v=2ke1H6TuN0E",
-      ],
-      [
         "Video: a paper account first",
         "https://www.youtube.com/watch?v=LgDSHpEeHpo",
       ],
@@ -5620,7 +5616,6 @@ describe("Add trading connection dialog", () => {
   });
 
   it.each([
-    ["execution", "Execution", "the Execution connection", "2ke1H6TuN0E"],
     ["bybit", "Bybit", "Bybit, OKX and Coinbase connections", "d4NQ3fGXyww"],
     ["okx", "OKX", "Bybit, OKX and Coinbase connections", "d4NQ3fGXyww"],
     [
@@ -5647,7 +5642,7 @@ describe("Add trading connection dialog", () => {
     ).toHaveAttribute("href", `https://www.youtube.com/watch?v=${id}`);
   });
 
-  it.each(["ib", "binance", "etoro"])(
+  it.each(["execution", "ib", "binance", "etoro"])(
     "shows no guide on the %s venue tile",
     async (type) => {
       const user = userEvent.setup();

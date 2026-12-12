@@ -129,11 +129,6 @@ export const VIDEOS = {
     cuts: { en: { id: "qE-WXp3Sz78", start: 50 } },
     captions: ["ru", "zh-CN", "es", "pt-BR"],
   },
-  /** "Test connection" (`test-connection`). */
-  testConnection: {
-    cuts: { en: { id: "2ke1H6TuN0E" } },
-    captions: ["ru", "zh-CN", "es", "pt-BR"],
-  },
   /** "New trading connections" (`new-trading-connections`). */
   newTradingConnections: {
     cuts: { en: { id: "d4NQ3fGXyww" } },
