@@ -444,11 +444,11 @@ func capturePreTradeOutput(
 	// lock price to distinguish rounding from an incomplete engine result.
 	// Drop copy records an execution that has already happened.
 	if !o.DropCopy && o.AmountKind == domain.OrderAmountKindVolume {
-		volume, err := param.NewVolumeFromString(o.AmountValue)
+		amount, err := tradeAmountFrom(o.AmountKind, o.AmountValue)
 		if err != nil {
 			return nil, "", fmt.Errorf("engine: reserved volume: %w", err)
 		}
-		quantity, err := volume.CalculateQuantity(price)
+		quantity, err := amount.MustVolume().CalculateQuantity(price)
 		if err != nil {
 			return nil, "", fmt.Errorf("engine: reserved volume quantity: %w", err)
 		}
