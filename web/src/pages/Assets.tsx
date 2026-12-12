@@ -1587,6 +1587,7 @@ function AssetsPage() {
 
   return (
     <Page
+      wide
       title={t("page.title")}
       actions={
         tab === null ? undefined : (

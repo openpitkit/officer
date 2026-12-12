@@ -214,6 +214,11 @@ what the agent can see and change. The page shows the same groups, which fold,
 and has a search and filters. Commands that an agent is always refused are
 marked "operator only".
 
+## Page width
+
+Accounts, Assets, Policies and Audit now use the full width of the window, like
+Orders and Positions.
+
 ## Links and video guides
 
 The About dialog and the welcome screen no longer link to the issue tracker and

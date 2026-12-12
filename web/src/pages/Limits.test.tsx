@@ -3678,3 +3678,10 @@ it("keeps the trimmed asset when All policies clears a refused policy", async ()
     true,
   ]);
 });
+
+it("gives the policies table the whole width", () => {
+  renderLimits();
+  expect(screen.getByRole("main").firstElementChild).not.toHaveClass(
+    "max-w-[var(--content-max)]",
+  );
+});

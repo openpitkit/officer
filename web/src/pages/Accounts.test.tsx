@@ -4510,3 +4510,10 @@ it.each(["accounts", "groups"])(
     expect(screen.getByRole("button", { name: "Refresh" })).toBeEnabled();
   },
 );
+
+it("gives the accounts table the whole width", () => {
+  renderAccounts();
+  expect(screen.getByRole("main").firstElementChild).not.toHaveClass(
+    "max-w-[var(--content-max)]",
+  );
+});

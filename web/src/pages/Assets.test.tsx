@@ -832,3 +832,10 @@ it.each(["assets", "classes"])(
     expect(screen.getByRole("button", { name: "Refresh" })).toBeEnabled();
   },
 );
+
+it("gives the assets table the whole width", () => {
+  renderAssets();
+  expect(screen.getByRole("main").firstElementChild).not.toHaveClass(
+    "max-w-[var(--content-max)]",
+  );
+});

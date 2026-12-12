@@ -720,3 +720,10 @@ it("clears text before the first enabled audit request", () => {
   });
   page.unmount();
 });
+
+it("gives the audit table the whole width", () => {
+  renderAudit();
+  expect(screen.getByRole("main").firstElementChild).not.toHaveClass(
+    "max-w-[var(--content-max)]",
+  );
+});

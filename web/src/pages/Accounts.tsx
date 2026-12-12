@@ -4439,6 +4439,7 @@ function AccountsPage() {
 
   return (
     <Page
+      wide
       title={t("page.title")}
       actions={
         tab === null || tab === "settings" ? undefined : (

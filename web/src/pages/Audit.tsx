@@ -684,6 +684,7 @@ function AuditPage() {
 
   return (
     <Page
+      wide
       title={t("title")}
       actions={
         canList && (

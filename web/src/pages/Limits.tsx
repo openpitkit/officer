@@ -946,6 +946,7 @@ function LimitsPage() {
   ]);
   return (
     <Page
+      wide
       title={t("title")}
       actions={
         <>
