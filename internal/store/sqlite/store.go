@@ -379,8 +379,8 @@ func (s *sqliteStore) Migrate(ctx context.Context) error {
 }
 
 // appSchemaSQL creates the tables Pit Officer keeps apart from the shared
-// framework schema. It is the single migration of the application's own set,
-// edited in place.
+// framework schema. It is released: a database that applied it never runs it
+// again, so a change to these tables is a further migration of the set.
 //
 //go:embed app_schema.sql
 var appSchemaSQL string
