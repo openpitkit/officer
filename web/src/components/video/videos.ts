@@ -124,6 +124,11 @@ export const VIDEOS = {
     cuts: { en: { id: "qE-WXp3Sz78" } },
     captions: ["ru", "zh-CN", "es", "pt-BR"],
   },
+  /** "Order review" (`order-review`), from its chapter "The order waits". */
+  orderReviewWaits: {
+    cuts: { en: { id: "qE-WXp3Sz78", start: 50 } },
+    captions: ["ru", "zh-CN", "es", "pt-BR"],
+  },
   /** "Test connection" (`test-connection`). */
   testConnection: {
     cuts: { en: { id: "2ke1H6TuN0E" } },

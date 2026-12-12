@@ -541,12 +541,15 @@ function Wizard({ pass }: { pass: WizardPass }) {
             <div className="flex flex-col gap-y-4">
               <VideoLink video="whyBalances" />
               {funds !== null && (
-                <SpotFundsModeCards
-                  label={t("funds.title")}
-                  value={fundsChoice}
-                  onChange={setFundsPick}
-                  disabled={moving || review}
-                />
+                <>
+                  <VideoLink video="orderReviewWaits" />
+                  <SpotFundsModeCards
+                    label={t("funds.title")}
+                    value={fundsChoice}
+                    onChange={setFundsPick}
+                    disabled={moving || review}
+                  />
+                </>
               )}
               {fundsPoll.load.state === "loading" && <LoadingStatus />}
               {fundsPoll.load.state === "error" && (

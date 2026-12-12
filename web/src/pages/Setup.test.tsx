@@ -667,15 +667,26 @@ describe("Setup", () => {
       await heading(TITLES.funds);
     }
 
-    it("opens the funds check with the why-balances guide card", async () => {
+    it("opens the funds check with the balances guide, then the waiting order guide", async () => {
       const user = userEvent.setup();
       mockFundsMode("enforce", false);
       renderSetup({ step: "accounts" });
 
       await openFunds(user);
       expect(
-        screen.getByRole("link", { name: "Video: why Officer needs balances" }),
-      ).toHaveAttribute("href", "https://www.youtube.com/watch?v=na6qjWOZodc");
+        screen
+          .getAllByRole("link", { name: /^Video:/ })
+          .map((link) => [link.textContent, link.getAttribute("href")]),
+      ).toEqual([
+        [
+          "Video: why Officer needs balances",
+          "https://www.youtube.com/watch?v=na6qjWOZodc",
+        ],
+        [
+          "Video: an order waiting for review",
+          "https://www.youtube.com/watch?v=qE-WXp3Sz78&t=50s",
+        ],
+      ]);
     });
 
     it("preselects no mode and keeps Continue disabled until one is picked", async () => {
@@ -817,6 +828,11 @@ describe("Setup", () => {
       await openFunds(user);
       expect(screen.getByText("database is locked")).toBeInTheDocument();
       expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("link", {
+          name: "Video: an order waiting for review",
+        }),
+      ).not.toBeInTheDocument();
       expect(next()).toBeDisabled();
     });
   });
@@ -1529,6 +1545,9 @@ describe("SetupReview", () => {
     expect(
       screen.getByRole("radio", { name: /^Accounting without blocking/ }),
     ).toBeDisabled();
+    expect(
+      screen.getByRole("link", { name: "Video: an order waiting for review" }),
+    ).toBeInTheDocument();
     expect(screen.getByText("Change later: Policies")).toBeInTheDocument();
     await user.click(next());
 

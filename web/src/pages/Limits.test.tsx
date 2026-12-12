@@ -785,12 +785,21 @@ describe("LimitDialog video guides", () => {
     ).toHaveAttribute("href", "https://www.youtube.com/watch?v=qE-WXp3Sz78");
   });
 
-  it("shows the balances guide for the funds limit mode, which has no rule mode", () => {
+  it("ends the policy row of the funds limit mode with the balances guide and its mode row with the waiting order guide", () => {
     renderLimitDialog(modeLimit("enforce"));
 
     expect(guides()).toEqual([
       "Video guide on YouTube: why Officer needs balances",
+      "Video guide on YouTube: an order waiting for review",
     ]);
+    const guide = within(screen.getByRole("dialog")).getByRole("link", {
+      name: "Video guide on YouTube: an order waiting for review",
+    });
+    expect(guide).toHaveAttribute(
+      "href",
+      "https://www.youtube.com/watch?v=qE-WXp3Sz78&t=50s",
+    );
+    expect(guide.previousElementSibling).toHaveTextContent(/^Mode$/);
   });
 });
 

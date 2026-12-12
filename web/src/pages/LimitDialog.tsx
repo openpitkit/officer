@@ -811,9 +811,14 @@ export function LimitDialog({
                         validation?.key.startsWith("asset."));
                     return (
                       <div key={kind} className="flex flex-col gap-y-1.5">
-                        <Label htmlFor={isMode ? undefined : `kind-${kind}`}>
-                          {fieldLabel}
-                        </Label>
+                        {isMode ? (
+                          <div className="flex items-center justify-between gap-2">
+                            <Label>{fieldLabel}</Label>
+                            <VideoGuideButton video="orderReviewWaits" />
+                          </div>
+                        ) : (
+                          <Label htmlFor={`kind-${kind}`}>{fieldLabel}</Label>
+                        )}
                         {isMode ? (
                           <>
                             <SpotFundsModeCards

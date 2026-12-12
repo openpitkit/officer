@@ -116,6 +116,18 @@ describe("videoUrl", () => {
     ]);
   });
 
+  it("opens the waiting order chapter of the order review with captions", () => {
+    expect(
+      LOCALE_CODES.map((code) => videoUrl("orderReviewWaits", code)),
+    ).toEqual([
+      `${WATCH}qE-WXp3Sz78&t=50s`,
+      `${WATCH}qE-WXp3Sz78&t=50s&cc_load_policy=1&cc_lang_pref=ru`,
+      `${WATCH}qE-WXp3Sz78&t=50s&cc_load_policy=1&cc_lang_pref=zh-CN`,
+      `${WATCH}qE-WXp3Sz78&t=50s&cc_load_policy=1&cc_lang_pref=es`,
+      `${WATCH}qE-WXp3Sz78&t=50s&cc_load_policy=1&cc_lang_pref=pt-BR`,
+    ]);
+  });
+
   it("opens the English cut as it is for a language with neither", () => {
     expect(videoUrl("intro", "de")).toBe(`${WATCH}AILRFZbGxJs`);
     expect(videoUrl("mcp", "de")).toBe(`${WATCH}zq7a9xc0GD0&t=121s`);
