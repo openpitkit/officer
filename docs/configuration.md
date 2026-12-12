@@ -410,6 +410,15 @@ Non-release builds and new databases take no copy. Officer never deletes a
 copy; the panel lists copies for download and deletion. The volume must
 support hard links.
 
+There is no migration back. An earlier release does not refuse a database that a
+newer one has used: it may fail to start, or it ignores what only the newer one
+stores, such as archived accounts and short-sale proceeds. To go back, start the
+earlier release on a new, empty database and restore there the backup made
+before the upgrade. If Officer exits during that restore, start it again and
+check that the accounts are there. Leave the newer database as it is: it is the
+way forward again. For Docker, see
+[Upgrade Officer](quickstart.md#upgrade-officer).
+
 Startup refuses a database whose shared and application migration records
 disagree, either because it was
 created before the application tables existed or because its first start was
