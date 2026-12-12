@@ -16,9 +16,11 @@
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
 import { useState, type ComponentProps } from "react";
+import { useTranslation } from "react-i18next";
 
 import { RevealButton } from "@/components/RevealButton";
 import { TextField } from "@/components/TextField";
+import { passwordHasWhitespace } from "@/framework/password";
 
 /**
  * A labelled, masked field for a secret the operator types in, with a
@@ -28,10 +30,21 @@ import { TextField } from "@/components/TextField";
 export function SecretInput(
   props: Omit<ComponentProps<typeof TextField>, "type" | "verbatim" | "action">,
 ) {
+  const { t } = useTranslation("validation");
   const [shown, setShown] = useState(false);
+  const [refused, setRefused] = useState(false);
+  const password = props.autoComplete === "current-password";
+  function edit(value: string) {
+    const invalid = password && passwordHasWhitespace(value);
+    setRefused(invalid);
+    props.onChange(invalid ? "" : value);
+  }
   return (
     <TextField
       {...props}
+      trim={password ? false : props.trim}
+      onChange={edit}
+      error={refused ? t("password.whitespace") : props.error}
       type={shown ? "text" : "password"}
       verbatim
       action={

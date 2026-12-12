@@ -22,6 +22,7 @@ import { RevealButton } from "@/components/RevealButton";
 import {
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
+  passwordHasWhitespace,
   passwordIssues,
 } from "@/framework/password";
 
@@ -76,7 +77,7 @@ export function PasswordPairFields({
     )
     .join(" ");
   function edit(field: PasswordField, value: string) {
-    const refused = /\p{White_Space}/u.test(value);
+    const refused = passwordHasWhitespace(value);
     if (field === password) setPasswordRefused(refused);
     else setRepeatRefused(refused);
     field.onChange(refused ? "" : value);

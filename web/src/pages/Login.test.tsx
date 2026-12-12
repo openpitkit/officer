@@ -92,21 +92,23 @@ describe("Login", () => {
     expect(passwordField()).toHaveAttribute("autocomplete", "current-password");
   });
 
-  it("authenticates an existing password with its original whitespace", async () => {
-    const user = userEvent.setup();
-    const { fetchMock, onLoggedIn } = renderLogin(
-      () => new Response(null, { status: 204 }),
-    );
-    const password = " old password ";
-    await user.click(passwordField());
-    await user.paste(password);
-    await user.click(submitButton());
-
-    expect(onLoggedIn).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toEqual({
-      password,
-    });
-  });
+  it.each([" pass", "p ass", "pass ", "p\tass", "p\u00a0ass", "p\nass"])(
+    "refuses whitespace before login, then accepts a correction (%j)",
+    async (password) => {
+      const user = userEvent.setup();
+      const { fetchMock, onLoggedIn } = renderLogin(
+        () => new Response(null, { status: 204 }),
+      );
+      await user.click(passwordField());
+      await user.paste(password);
+      await user.click(submitButton());
+      expect(passwordField()).toHaveValue("");
+      expect(passwordField()).toHaveAttribute("aria-invalid", "true");
+      expect(fetchMock).not.toHaveBeenCalled();
+      await attempt(user);
+      expect(onLoggedIn).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it("sends no empty password", async () => {
     const user = userEvent.setup();

@@ -18,6 +18,10 @@
 export const PASSWORD_MIN_LENGTH = 12;
 export const PASSWORD_MAX_LENGTH = 256;
 
+export function passwordHasWhitespace(value: string): boolean {
+  return /\p{White_Space}/u.test(value);
+}
+
 function passwordLength(password: string): number {
   return Array.from(password).length;
 }
@@ -54,7 +58,7 @@ export function passwordIssues(
   if (length < PASSWORD_MIN_LENGTH) return ["min_length"];
   if (length > PASSWORD_MAX_LENGTH) return ["max_length"];
   const issues: PasswordIssue[] = [];
-  if (/\p{White_Space}/u.test(value)) issues.push("whitespace");
+  if (passwordHasWhitespace(value)) issues.push("whitespace");
   const lower = simpleLower(value);
   const chars = Array.from(lower);
   if (

@@ -84,6 +84,19 @@ export function TextField({
       )}
       trim={trim}
       onValueChange={onChange}
+      onPaste={(event) => {
+        // A single-line input strips line breaks before the change event.
+        if (
+          autoComplete !== "current-password" &&
+          autoComplete !== "new-password"
+        )
+          return;
+        const pasted = event.clipboardData.getData("text");
+        if (/[\r\n]/u.test(pasted)) {
+          event.preventDefault();
+          onChange(pasted);
+        }
+      }}
       disabled={disabled}
       required={required}
     />

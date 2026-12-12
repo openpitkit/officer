@@ -268,6 +268,23 @@ func TestPasswordHashIsArgon2idPHC(t *testing.T) {
 	}
 }
 
+func TestSignInRefusesWhitespaceEvenWhenTheHashMatches(t *testing.T) {
+	t.Parallel()
+	password := firstPassword + "\u00a0"
+	hash, err := hashPassword(password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newHarness(t)
+	h.store.seedTokenMode(hash)
+	if _, err := h.service.SignIn(t.Context(), password); !errors.Is(err, domain.ErrInvalidPassword) {
+		t.Fatalf("sign-in with whitespace: %v", err)
+	}
+	if err := h.service.checkCurrentPassword(t.Context(), password); !errors.Is(err, domain.ErrCurrentPasswordInvalid) {
+		t.Fatalf("confirm with whitespace: %v", err)
+	}
+}
+
 func TestMalformedStoredHashIsRefused(t *testing.T) {
 	t.Parallel()
 	salt := base64.RawStdEncoding.EncodeToString(make([]byte, 16))

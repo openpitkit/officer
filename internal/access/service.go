@@ -390,7 +390,7 @@ func (s *Service) SignIn(ctx context.Context, password string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !matches {
+	if !matches || domain.PasswordHasWhitespace(password) {
 		s.signInFailures++
 		delay := backoff.Delay(s.signInFailures, signInMinDelay, signInMaxDelay)
 		s.nextSignIn = now.Add(delay)
@@ -841,7 +841,7 @@ func (s *Service) checkCurrentPassword(ctx context.Context, password string) err
 	if err != nil {
 		return err
 	}
-	if !matches {
+	if !matches || domain.PasswordHasWhitespace(password) {
 		return domain.ErrCurrentPasswordInvalid
 	}
 	return nil

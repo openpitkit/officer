@@ -30,6 +30,12 @@ const (
 	MaxPasswordRunes = 256
 )
 
+// PasswordHasWhitespace is the character restriction shared by sign-in,
+// current-password checks and the new-password policy.
+func PasswordHasWhitespace(password string) bool {
+	return strings.IndexFunc(password, unicode.IsSpace) >= 0
+}
+
 // ValidateNewPassword applies to creation and replacement only. Hosts with
 // named users supply the login and email as identities. The standalone
 // panel has a single password and no username.
@@ -43,11 +49,11 @@ func ValidateNewPassword(password string, identities ...string) error {
 		return NewValidationError("/password", "max_length",
 			fmt.Sprintf("password must be at most %d characters", MaxPasswordRunes))
 	}
+	if PasswordHasWhitespace(password) {
+		return NewValidationError("/password", "whitespace", "password must not contain whitespace")
+	}
 	var letter, digit bool
 	for _, r := range password {
-		if unicode.IsSpace(r) {
-			return NewValidationError("/password", "whitespace", "password must not contain whitespace")
-		}
 		letter = letter || unicode.IsLetter(r)
 		digit = digit || unicode.IsDigit(r)
 	}
