@@ -157,6 +157,17 @@ jobs:
         with:
           python-version: '3.14'
 
+      - name: Load CI versions
+        run: python scripts/just_helpers.py export-ci-env
+
+      # The Semgrep package scan lists packages with Go, which the macOS image
+      # lacks. No cache: the Go job owns that key.
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.CI_GO }}
+          cache: false
+
       - name: Setup just
         uses: extractions/setup-just@v4
 
