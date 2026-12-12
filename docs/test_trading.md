@@ -216,8 +216,8 @@ No match refuses the order as an unknown symbol with
   `wait: {"kind":"finite","seconds":10}`; `seconds` must be an integer from
   `1` to `9223372036` inclusive. It fills no earlier than acceptance plus the
   delay, selecting the quote at that later time. An infinite wait uses
-  `wait: {"kind":"infinite"}` with neither `seconds` nor `priceVariant`.
-  It never executes automatically.
+  `wait: {"kind":"infinite"}` without `seconds`, `priceVariant` or
+  `commissionPercent`. It never executes automatically.
 
 Finite waits register an ordinary `Once` job of application kind
 `test_execution` on Officer's shared scheduler, with a deadline of acceptance
@@ -246,8 +246,8 @@ wait for the market to cross a limit price. Immediate modes select the price
 once before the first fill; finite `rest` selects it at the deadline.
 
 Orders use the ordinary check, hold and send path. Set
-`destination.route: {}`. Fills carry no commission. Check the
-destination's `volumeOrders` flag before choosing the amount kind.
+`destination.route: {}`. Check the destination's `volumeOrders` flag before
+choosing the amount kind.
 
 - Use `amountKind: "quantity"` for units of the base asset.
 - Use `amountKind: "volume"` for an amount in the quote asset. Execution
@@ -269,6 +269,37 @@ or advances the `reject_even` sequence. Execution reads the price
 again when it fills. A resting order uses the price at its execution deadline.
 A limit order by volume with a zero limit price is rejected by the pre-trade
 check and reserves nothing.
+
+### Commission
+
+A rule can carry `commissionPercent`, a decimal string: the percent of a
+trade's value charged on every fill, in the quote asset. `"0.1"` means 0.1%.
+Without it, or with `"0"`, fills carry no commission.
+
+```json
+{
+  "mask": {"baseAsset": "AAPL", "quoteAsset": "USD"},
+  "mode": "execute",
+  "priceVariant": "normal",
+  "commissionPercent": "0.1"
+}
+```
+
+Under this rule, a buy of 1,000 USD at a limit of 200 USD fills 5 AAPL. The
+trade is worth 5 x 200 = 1,000 USD, and its commission is 1 USD.
+
+The commission is not reserved and comes on top of the order's amount. An
+order that spends all free money leaves the quote balance below zero by the
+commission: with 1,000 USD free, the buy above ends at 5 AAPL and -1 USD.
+
+A `split` charges each fill on its own value. A buy of `1.00` AAPL at 101 in
+three fills of 0.34, 0.33 and 0.33 pays 0.03434, 0.03333 and 0.03333 USD.
+
+The value must be a plain decimal from 0 to 100 with at most 26 decimal
+places. A value with a minus sign, a value above 100, an exponent such as
+`1e-1`, an empty string, a JSON number and `null` are refused at
+`/rules/N/commissionPercent`. An infinite `rest` never fills, so it refuses
+the member with any value.
 
 ### Revisions and errors
 
@@ -539,7 +570,11 @@ or P&L itself. Read `GET /balances?account=ACCOUNT_CODE&limit=1000` for
 `available`, `held`, `incoming`, `averageEntryPrice`, `realizedPnl` and
 `accountCurrency`. `GET /accounts/ACCOUNT_CODE` and MCP `list_accounts` expose
 the ordinary account `pnl`. An opening buy changes the position and its entry
-price while preserving realized P&L.
+price while preserving realized P&L, unless its fill carries a commission.
+The commission enters realized P&L at once: the buy in
+[Commission](#commission) leaves AAPL with a realized P&L of -1 USD. For the
+same reason account P&L stops at the first buy, not only at the first sale,
+when the account has no currency or the quote currency has no rate to it.
 
 The price variant changes the fill price and therefore the engine's cost
 basis and later realized result. With bid `99`, ask `101` and unchanged

@@ -47,7 +47,7 @@ import (
 
 const testPolicyConnection = "00000000-0000-4000-8000-000000000001"
 const testPolicyPath = "/trading/connections/" + testPolicyConnection + "/test-policy"
-const testPolicyExample = `{"rules":[{"mask":{"baseAsset":"A*","quoteAsset":"USD"},"mode":"split","priceVariant":"normal","fills":3},{"mask":{"baseAsset":"MSFT","quoteAsset":"USD"},"mode":"rest","priceVariant":"best","wait":{"kind":"finite","seconds":10}}]}`
+const testPolicyExample = `{"rules":[{"mask":{"baseAsset":"A*","quoteAsset":"USD"},"mode":"split","priceVariant":"normal","fills":3,"commissionPercent":"0.1"},{"mask":{"baseAsset":"MSFT","quoteAsset":"USD"},"mode":"rest","priceVariant":"best","wait":{"kind":"finite","seconds":10}}]}`
 
 type testPolicyRuntime struct {
 	backend.TradingRuntime

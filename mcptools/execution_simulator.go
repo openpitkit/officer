@@ -90,6 +90,9 @@ func testExecutionPolicySchema() (*jsonschema.Schema, error) {
 	variant.Description = "Market orders: normal and worst buy at ask and sell at bid; best buys at bid and sells at ask. Limit orders always use their own limit price. Infinite rest forbids this member."
 	variant.Type, variant.Types = "string", nil
 	variant.Enum = []any{"normal", "best", "worst"}
+	commission := rule.Properties["commissionPercent"]
+	commission.Type, commission.Types = "string", nil
+	commission.Description = "Commission as a percent of each fill's trade value, in the quote asset: '0.1' means 0.1%; absent or '0' means none; use a plain decimal string from 0 to 100, no exponent or minus sign, at most 26 decimal places. Charged on every fill without advance reservation; forbidden for infinite rest."
 	fills := rule.Properties["fills"]
 	fills.Description = "Required only for split: two or three positive fills at the submitted quantity's decimal precision, or at the derived quantity's for an order by volume. Unrepresentable splits are refused with execution_split_unrepresentable."
 	fills.Type, fills.Types = "integer", nil
@@ -118,7 +121,8 @@ func testExecutionPolicySchema() (*jsonschema.Schema, error) {
 		}, Required: []string{"priceVariant", "wait"}},
 		{Properties: map[string]*jsonschema.Schema{
 			"mode": {Enum: []any{"rest"}}, "fills": {Not: &jsonschema.Schema{}}, "priceVariant": {Not: &jsonschema.Schema{}},
-			"wait": {Properties: map[string]*jsonschema.Schema{"kind": {Enum: []any{"infinite"}}}},
+			"commissionPercent": {Not: &jsonschema.Schema{}},
+			"wait":              {Properties: map[string]*jsonschema.Schema{"kind": {Enum: []any{"infinite"}}}},
 		}, Required: []string{"wait"}},
 	}
 	return policy, nil

@@ -169,6 +169,9 @@ The API no longer takes provider `test`; such a connection now reads as
 now begin with `execution_`. The names of the policy tools and addresses do not
 change. See [Execution](docs/test_trading.md).
 
+An Execution rule can carry a commission: a percent of each trade's value, in
+the quote currency. By default there is none.
+
 ## Adjustments under a used id
 
 A repeat and a corrected amount under the same `id` used to get the same answer.

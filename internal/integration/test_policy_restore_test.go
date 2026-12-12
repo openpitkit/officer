@@ -92,9 +92,9 @@ func TestNodeFailedRestoreKeepsTestPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fills := 2
+	fills, percent := 2, "0.1"
 	_, want, err := realm.ReplaceTestExecutionPolicy(ctx, connection.ExternalID, domain.TestExecutionPolicy{
-		Rules: []domain.TestExecutionRule{{Mask: mask, Mode: "split", PriceVariant: "best", Fills: &fills}},
+		Rules: []domain.TestExecutionRule{{Mask: mask, Mode: "split", PriceVariant: "best", Fills: &fills, CommissionPercent: &percent}},
 	})
 	if err != nil {
 		t.Fatal(err)

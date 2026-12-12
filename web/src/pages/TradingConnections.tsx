@@ -146,6 +146,7 @@ import {
   useOfficerApi,
 } from "@/framework";
 import { accountScope } from "@/lib/accountScope";
+import { compareDecimalStrings, numberTextRefusal } from "@/lib/numberStep";
 import { useAccountCodeSuggestions } from "@/lib/useAccountCodeSuggestions";
 import { useAssetCodeSuggestions } from "@/lib/useAssetCodeSuggestions";
 import { useGroupCodeSuggestions } from "@/lib/useGroupCodeSuggestions";
@@ -2212,6 +2213,8 @@ type TestRuleDraft = {
   mask: TestExecutionRule["mask"];
   mode: TestExecutionMode;
   priceVariant?: TestPriceVariant;
+  /** Empty means no commission. */
+  commissionPercent: string;
   fills?: number;
   waitKind: "finite" | "infinite" | null;
   seconds: string;
@@ -2225,6 +2228,7 @@ function testRuleDraft(rule: TestExecutionRule, key: string): TestRuleDraft {
     mask: { ...rule.mask },
     mode: rule.mode,
     priceVariant: rule.priceVariant,
+    commissionPercent: rule.commissionPercent ?? "",
     fills: rule.fills,
     waitKind: rule.wait === undefined ? null : rule.wait.kind,
     seconds:
@@ -2239,6 +2243,8 @@ function testRuleFromDraft(draft: TestRuleDraft): TestExecutionRule {
   if (!(draft.mode === "rest" && draft.waitKind === "infinite")) {
     if (draft.priceVariant !== undefined)
       rule.priceVariant = draft.priceVariant;
+    if (draft.commissionPercent !== "")
+      rule.commissionPercent = draft.commissionPercent;
   }
   if (draft.mode === "split" && draft.fills !== undefined)
     rule.fills = draft.fills;
@@ -2256,6 +2262,16 @@ function testRuleFromDraft(draft: TestRuleDraft): TestExecutionRule {
 
 function validExecutionDelay(seconds: string): boolean {
   return /^[1-9][0-9]*$/.test(seconds) && Number(seconds) <= 9223372036;
+}
+
+/** Why a commission is refused, or null for an empty one and a plain decimal
+ *  from 0 to 100. The number field itself shows the refusal of a text. */
+function commissionRefusal(percent: string): "text" | "range" | null {
+  if (
+    numberTextRefusal(percent, { integerOnly: false, signed: false }) !== null
+  )
+    return "text";
+  return compareDecimalStrings(percent, "100") === 1 ? "range" : null;
 }
 
 /** One saved rule as plain text, for a host that may read the policy but not
@@ -2277,13 +2293,16 @@ function TestRuleSummary({
     );
   if (rule.mode === "rest" && rule.waitKind === "finite")
     details.push(`${t("testPolicy.seconds")}: ${rule.seconds}`);
-  if (
-    !(rule.mode === "rest" && rule.waitKind === "infinite") &&
-    rule.priceVariant !== undefined
-  )
-    details.push(
-      `${t("testPolicy.priceVariant")}: ${t(`testPolicy.prices.${rule.priceVariant}`)}`,
-    );
+  if (!(rule.mode === "rest" && rule.waitKind === "infinite")) {
+    if (rule.priceVariant !== undefined)
+      details.push(
+        `${t("testPolicy.priceVariant")}: ${t(`testPolicy.prices.${rule.priceVariant}`)}`,
+      );
+    if (rule.commissionPercent !== "")
+      details.push(
+        `${t("testPolicy.commissionPercent")}: ${rule.commissionPercent}`,
+      );
+  }
   return (
     <div
       role="group"
@@ -2440,14 +2459,19 @@ function ConnectionTestPolicySection({
                 : !(rule.mode === "rest" && rule.waitKind === "infinite") &&
                     rule.priceVariant === undefined
                   ? "priceVariant"
-                  : null;
+                  : !(rule.mode === "rest" && rule.waitKind === "infinite") &&
+                      commissionRefusal(rule.commissionPercent) !== null
+                    ? "commissionPercent"
+                    : null;
       if (field !== null) {
         editRule(index, { expanded: true });
         setError(
-          t("testPolicy.completeField", {
-            number: index + 1,
-            field: t(`testPolicy.${field}`),
-          }),
+          t(
+            field === "commissionPercent"
+              ? "testPolicy.commissionRange"
+              : "testPolicy.completeField",
+            { number: index + 1, field: t(`testPolicy.${field}`) },
+          ),
         );
         setErrorDetails(undefined);
         setInvalidRule(index);
@@ -2633,6 +2657,7 @@ function ConnectionTestPolicySection({
                             "mask/quoteAsset": "quoteAsset",
                             mode: "mode",
                             priceVariant: "priceVariant",
+                            commissionPercent: "commissionPercent",
                             fills: "fills",
                             wait: "wait",
                             "wait/kind": "wait",
@@ -2824,30 +2849,77 @@ function ConnectionTestPolicySection({
                         {!(
                           rule.mode === "rest" && rule.waitKind === "infinite"
                         ) && (
-                          <div className="flex flex-col gap-2">
-                            <p className="text-xs font-medium">
-                              {t("testPolicy.priceVariant")}
-                            </p>
-                            <Segmented
-                              ariaLabel={t("testPolicy.priceVariant")}
-                              value={rule.priceVariant}
-                              disabled={busy}
-                              options={(
-                                ["normal", "best", "worst"] as const
-                              ).map((value) => ({
-                                value,
-                                label: t(`testPolicy.prices.${value}`),
-                              }))}
-                              onChange={(value) =>
-                                editRule(index, {
-                                  priceVariant: value as TestPriceVariant,
-                                })
-                              }
-                            />
-                            <p className="text-xs text-muted">
-                              {t("testPolicy.priceExplanation")}
-                            </p>
-                          </div>
+                          <>
+                            <div className="flex flex-col gap-2">
+                              <p className="text-xs font-medium">
+                                {t("testPolicy.priceVariant")}
+                              </p>
+                              <Segmented
+                                ariaLabel={t("testPolicy.priceVariant")}
+                                value={rule.priceVariant}
+                                disabled={busy}
+                                options={(
+                                  ["normal", "best", "worst"] as const
+                                ).map((value) => ({
+                                  value,
+                                  label: t(`testPolicy.prices.${value}`),
+                                }))}
+                                onChange={(value) =>
+                                  editRule(index, {
+                                    priceVariant: value as TestPriceVariant,
+                                  })
+                                }
+                              />
+                              <p className="text-xs text-muted">
+                                {t("testPolicy.priceExplanation")}
+                              </p>
+                            </div>
+                            <div className="flex flex-col gap-y-2">
+                              <Label htmlFor={`${id}-${index}-commission`}>
+                                {t("testPolicy.commissionPercent")}
+                              </Label>
+                              <NumberStepper
+                                id={`${id}-${index}-commission`}
+                                disabled={busy}
+                                value={rule.commissionPercent}
+                                onChange={(commissionPercent) =>
+                                  editRule(index, { commissionPercent })
+                                }
+                                onClear={() =>
+                                  editRule(index, { commissionPercent: "" })
+                                }
+                                clearLabel={t("common:filters.clearField")}
+                                inputClassName="aria-invalid:border-danger"
+                                aria-invalid={
+                                  commissionRefusal(rule.commissionPercent) ===
+                                  "range"
+                                    ? true
+                                    : undefined
+                                }
+                                aria-describedby={
+                                  commissionRefusal(rule.commissionPercent) ===
+                                  "range"
+                                    ? `${id}-${index}-commission-error`
+                                    : undefined
+                                }
+                              />
+                              {commissionRefusal(rule.commissionPercent) ===
+                                "range" && (
+                                <p
+                                  id={`${id}-${index}-commission-error`}
+                                  className="text-[0.6875rem] text-[var(--danger)]"
+                                >
+                                  {t("testPolicy.commissionRange", {
+                                    number: index + 1,
+                                    field: t("testPolicy.commissionPercent"),
+                                  })}
+                                </p>
+                              )}
+                              <p className="text-xs text-muted">
+                                {t("testPolicy.commissionExplanation")}
+                              </p>
+                            </div>
+                          </>
                         )}
                         <Button
                           type="button"
@@ -2933,6 +3005,7 @@ function ConnectionTestPolicySection({
                         expanded: true,
                         mask: { baseAsset: "", quoteAsset: "" },
                         mode: "execute",
+                        commissionPercent: "",
                         waitKind: null,
                         seconds: "",
                       },

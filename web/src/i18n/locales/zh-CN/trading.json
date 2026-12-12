@@ -46,6 +46,9 @@
       "worst": "最差"
     },
     "priceExplanation": "普通和最差方案按卖价买入、买价卖出。最优方案按买价买入、卖价卖出。限价订单始终使用自身的限价。",
+    "commissionPercent": "佣金（%）",
+    "commissionExplanation": "按每笔成交金额的百分比计算。每笔成交均以报价资产收取，在订单金额之外另计。留空表示无佣金。",
+    "commissionRange": "规则 {{number}}：请在“{{field}}”字段中输入 0 到 100 的数字。",
     "addRule": "添加规则",
     "removeRule": "删除规则 {{number}}"
   },

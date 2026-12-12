@@ -46,6 +46,9 @@
       "worst": "Peor"
     },
     "priceExplanation": "Normal y peor compran al precio vendedor y venden al comprador. Mejor compra al precio comprador y vende al vendedor. Las órdenes limitadas siempre usan su propio precio límite.",
+    "commissionPercent": "Comisión, %",
+    "commissionExplanation": "Porcentaje del valor de cada operación. Se cobra en cada operación en el activo cotizado, además del importe de la orden. Vacío significa sin comisión.",
+    "commissionRange": "Regla {{number}}: introduzca en el campo «{{field}}» un número de 0 a 100.",
     "addRule": "Añadir regla",
     "removeRule": "Eliminar regla {{number}}"
   },

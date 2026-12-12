@@ -11040,6 +11040,13 @@ components:
         priceVariant:
           type: string
           enum: [normal, best, worst]
+        commissionPercent:
+          type: string
+          description: >-
+            Commission as a percent of each fill's trade value, in the quote
+            asset: "0.1" means 0.1%; absent or "0" means none; use a plain decimal
+            string from 0 to 100, no exponent or minus sign, at most 26 decimal places.
+            Charged on every fill without advance reservation; forbidden for infinite rest.
         fills:
           type: integer
           enum: [2, 3]
@@ -11082,6 +11089,7 @@ components:
             anyOf:
               - required: [fills]
               - required: [priceVariant]
+              - required: [commissionPercent]
 
     TestExecutionPolicy:
       type: object

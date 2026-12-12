@@ -20,6 +20,10 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"strings"
+
+	"github.com/shopspring/decimal"
+	"go.openpit.dev/openpit/param"
 )
 
 // ExecutionPolicyProviderLookup resolves the capability declared by a registered provider.
@@ -65,11 +69,12 @@ type TestExecutionWait struct {
 
 // TestExecutionRule assigns execution behavior to an instrument mask.
 type TestExecutionRule struct {
-	Mask         InstrumentMask
-	Mode         TestExecutionMode
-	PriceVariant TestPriceVariant
-	Fills        *int
-	Wait         *TestExecutionWait
+	Mask              InstrumentMask
+	Mode              TestExecutionMode
+	PriceVariant      TestPriceVariant
+	Fills             *int
+	Wait              *TestExecutionWait
+	CommissionPercent *string
 }
 
 // TestExecutionPolicy holds the rules for an Execution connection.
@@ -136,6 +141,9 @@ func ValidateTestExecutionPolicy(policy TestExecutionPolicy) error {
 				if rule.PriceVariant != "" {
 					return invalid("priceVariant", "forbidden")
 				}
+				if rule.CommissionPercent != nil {
+					return invalid("commissionPercent", "forbidden")
+				}
 				continue
 			case "":
 				return invalid("wait/kind", "required")
@@ -153,6 +161,18 @@ func ValidateTestExecutionPolicy(policy TestExecutionPolicy) error {
 			return invalid("priceVariant", "required")
 		default:
 			return invalid("priceVariant", "enum")
+		}
+		if rule.CommissionPercent != nil {
+			percent, err := ParseEngineDecimal(*rule.CommissionPercent)
+			if err != nil {
+				return invalid("commissionPercent", "format")
+			}
+			if percent.IsNegative() || percent.GreaterThan(decimal.NewFromInt(100)) {
+				return invalid("commissionPercent", "range")
+			}
+			if _, err := param.NewPriceFromDecimal(percent.Shift(-2)); err != nil || strings.ContainsAny(*rule.CommissionPercent, "-_") {
+				return invalid("commissionPercent", "format")
+			}
 		}
 	}
 	return nil

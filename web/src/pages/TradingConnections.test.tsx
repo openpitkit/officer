@@ -4651,6 +4651,185 @@ describe("Execution rules", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("shows a saved commission and sends an edited one as typed", async () => {
+    state.rules[0].commissionPercent = "0.10";
+    const original = structuredClone(state.rules);
+    const user = userEvent.setup();
+    const section = await loadedPolicy();
+    const first = within(section.getByRole("group", { name: "Rule 1" }));
+    const commission = first.getByRole("textbox", { name: "Commission, %" });
+    expect(commission).toHaveValue("0.10");
+    await user.click(section.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(putRequests()).toHaveLength(1));
+    expect(JSON.parse(putRequests()[0][1]!.body as string)).toEqual({
+      rules: original,
+    });
+    await user.clear(commission);
+    await user.type(commission, "0.2500");
+    await user.click(section.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(putRequests()).toHaveLength(2));
+    expect(JSON.parse(putRequests()[1][1]!.body as string)).toEqual({
+      rules: [{ ...original[0], commissionPercent: "0.2500" }, original[1]],
+    });
+  });
+
+  it("omits a cleared commission", async () => {
+    const original = structuredClone(state.rules);
+    state.rules[0].commissionPercent = "0.1";
+    const user = userEvent.setup();
+    const section = await loadedPolicy();
+    const first = within(section.getByRole("group", { name: "Rule 1" }));
+    const commission = first.getByRole("textbox", { name: "Commission, %" });
+    await user.click(
+      within(commission.parentElement!).getByRole("button", {
+        name: "Clear field",
+      }),
+    );
+    expect(commission).toHaveValue("");
+    expect(commission).toBeValid();
+    await user.click(section.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(putRequests()).toHaveLength(1));
+    expect(JSON.parse(putRequests()[0][1]!.body as string)).toEqual({
+      rules: original,
+    });
+  });
+
+  it.each([
+    [
+      "abc",
+      "Enter a number such as 1234.5: a point for decimals, no commas or spaces.",
+    ],
+    ["-1", "Enter the number without a plus or minus sign."],
+    [
+      "100.1",
+      "Rule 1: enter a number from 0 to 100 in the field “Commission, %”.",
+    ],
+  ])(
+    "refuses commission %s under the field and sends nothing",
+    async (value, refusal) => {
+      const user = userEvent.setup();
+      const section = await loadedPolicy();
+      const first = within(section.getByRole("group", { name: "Rule 1" }));
+      const commission = first.getByRole("textbox", { name: "Commission, %" });
+      await user.type(commission, value);
+      expect(commission).toBeInvalid();
+      expect(commission).toHaveAccessibleDescription(refusal);
+      await user.click(section.getByRole("button", { name: "Save" }));
+      expect(section.getByRole("alert")).toHaveTextContent(
+        "Rule 1: enter a number from 0 to 100 in the field “Commission, %”.",
+      );
+      expect(
+        section.getByRole("button", { name: "Go to rule 1" }),
+      ).toBeVisible();
+      expect(commission).toHaveValue(value);
+      expect(putRequests()).toHaveLength(0);
+    },
+  );
+
+  it("lets the operator step a commission out of its range and back", async () => {
+    const refusal =
+      "Rule 1: enter a number from 0 to 100 in the field “Commission, %”.";
+    const user = userEvent.setup();
+    const section = await loadedPolicy();
+    const first = within(section.getByRole("group", { name: "Rule 1" }));
+    const commission = first.getByRole("textbox", { name: "Commission, %" });
+    await user.type(commission, "96");
+    expect(commission).toBeValid();
+    await user.keyboard("{ArrowUp}");
+    expect(commission).toHaveValue("101");
+    expect(commission).toBeInvalid();
+    expect(commission).toHaveAccessibleDescription(refusal);
+    expect(first.getByText(refusal)).toBeVisible();
+    await user.click(section.getByRole("button", { name: "Save" }));
+    expect(section.getByRole("alert")).toHaveTextContent(refusal);
+    expect(putRequests()).toHaveLength(0);
+    await user.click(commission);
+    await user.keyboard("{ArrowDown}");
+    expect(commission).toHaveValue("91");
+    expect(commission).toBeValid();
+    expect(commission).not.toHaveAccessibleDescription();
+    expect(first.queryByText(refusal)).not.toBeInTheDocument();
+    await user.click(section.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(putRequests()).toHaveLength(1));
+    expect(
+      JSON.parse(putRequests()[0][1]!.body as string).rules[0]
+        .commissionPercent,
+    ).toBe("91");
+  });
+
+  it.each(["0", "100", "100.00"])(
+    "accepts commission %s at the edge of its range",
+    async (value) => {
+      const user = userEvent.setup();
+      const section = await loadedPolicy();
+      const first = within(section.getByRole("group", { name: "Rule 1" }));
+      const commission = first.getByRole("textbox", { name: "Commission, %" });
+      await user.type(commission, value);
+      expect(commission).toBeValid();
+      await user.click(section.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(putRequests()).toHaveLength(1));
+      expect(
+        JSON.parse(putRequests()[0][1]!.body as string).rules[0]
+          .commissionPercent,
+      ).toBe(value);
+    },
+  );
+
+  it.each(["0.1", "abc"])(
+    "infinite rest neither shows, checks nor sends commission %s",
+    async (value) => {
+      state.rules = [state.rules[1]];
+      const user = userEvent.setup();
+      const section = await loadedPolicy();
+      await user.type(
+        section.getByRole("textbox", { name: "Commission, %" }),
+        value,
+      );
+      await user.click(
+        section.getByRole("radio", { name: "Without automatic execution" }),
+      );
+      expect(section.queryByLabelText("Commission, %")).not.toBeInTheDocument();
+      await user.click(section.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(putRequests()).toHaveLength(1));
+      expect(JSON.parse(putRequests()[0][1]!.body as string)).toEqual({
+        rules: [
+          {
+            mask: { baseAsset: "MSFT", quoteAsset: "EUR" },
+            mode: "rest",
+            wait: { kind: "infinite" },
+          },
+        ],
+      });
+    },
+  );
+
+  it("shows a server refusal of the commission under the field's name", async () => {
+    putProblem = {
+      detail: "commissionPercent has too many decimal places",
+      errors: [
+        {
+          code: "validation",
+          constraint: "format",
+          pointer: "/rules/0/commissionPercent",
+        },
+      ],
+    };
+    const user = userEvent.setup();
+    const section = await loadedPolicy();
+    const first = within(section.getByRole("group", { name: "Rule 1" }));
+    await user.type(
+      first.getByRole("textbox", { name: "Commission, %" }),
+      "0.000000000000000000000000001",
+    );
+    await user.click(section.getByRole("button", { name: "Save" }));
+    expect(
+      await first.findByText(
+        "Commission, %: commissionPercent has too many decimal places",
+      ),
+    ).toBeVisible();
+    expect(putRequests()).toHaveLength(1);
+  });
+
   it("blocks an incomplete mask before PUT, scrolls to the error and keeps the operator input", async () => {
     putProblem = {
       type: "about:blank",
@@ -7518,6 +7697,7 @@ describe("Execution rules under a host that denies trading.test-policy.put", () 
           mask: { baseAsset: "MSFT", quoteAsset: "EUR" },
           mode: "rest",
           priceVariant: "best",
+          commissionPercent: "0.10",
           wait: { kind: "finite", seconds: 10 },
         },
       ],
@@ -7538,6 +7718,8 @@ describe("Execution rules under a host that denies trading.test-policy.put", () 
     const second = section.getByRole("group", { name: "Rule 2" });
     expect(within(second).getByText("MSFT/EUR - Rest the order")).toBeVisible();
     expect(within(second).getByText("Wait in seconds: 10")).toBeVisible();
+    expect(within(second).getByText("Commission, %: 0.10")).toBeVisible();
+    expect(within(first).queryByText(/Commission/)).not.toBeInTheDocument();
     expect(section.getByText("Saved revision 7")).toBeVisible();
     expect(section.queryByRole("button")).not.toBeInTheDocument();
     expect(section.queryByRole("textbox")).not.toBeInTheDocument();

@@ -36,11 +36,12 @@ type TestExecutionWaitDTO struct {
 
 // TestExecutionRuleDTO describes execution behavior for an instrument mask on the wire.
 type TestExecutionRuleDTO struct {
-	Mask         InstrumentMaskDTO     `json:"mask"`
-	Mode         string                `json:"mode"`
-	PriceVariant *string               `json:"priceVariant,omitempty"`
-	Fills        *int                  `json:"fills,omitempty"`
-	Wait         *TestExecutionWaitDTO `json:"wait,omitempty"`
+	Mask              InstrumentMaskDTO     `json:"mask"`
+	Mode              string                `json:"mode"`
+	PriceVariant      *string               `json:"priceVariant,omitempty"`
+	Fills             *int                  `json:"fills,omitempty"`
+	Wait              *TestExecutionWaitDTO `json:"wait,omitempty"`
+	CommissionPercent *string               `json:"commissionPercent,omitempty"`
 }
 
 // TestExecutionPolicyDTO is the shared REST/MCP execution policy payload.
@@ -66,9 +67,10 @@ func (dto *TestExecutionPolicyDTO) UnmarshalJSON(data []byte) error {
 	}
 	var presence struct {
 		Rules []struct {
-			PriceVariant json.RawMessage `json:"priceVariant"`
-			Fills        json.RawMessage `json:"fills"`
-			Wait         json.RawMessage `json:"wait"`
+			PriceVariant      json.RawMessage `json:"priceVariant"`
+			Fills             json.RawMessage `json:"fills"`
+			Wait              json.RawMessage `json:"wait"`
+			CommissionPercent json.RawMessage `json:"commissionPercent"`
 		} `json:"rules"`
 	}
 	if err := json.Unmarshal(data, &presence); err != nil {
@@ -81,6 +83,7 @@ func (dto *TestExecutionPolicyDTO) UnmarshalJSON(data []byte) error {
 			value json.RawMessage
 		}{
 			{"priceVariant", rule.PriceVariant}, {"fills", rule.Fills}, {"wait", rule.Wait},
+			{"commissionPercent", rule.CommissionPercent},
 		} {
 			if bytes.Equal(bytes.TrimSpace(field.value), []byte("null")) {
 				return domain.NewValidationError(pointer+field.name, "type", field.name+" must not be null")
@@ -141,6 +144,10 @@ func FromTestExecutionPolicyDTO(dto TestExecutionPolicyDTO) (domain.TestExecutio
 			return domain.TestExecutionPolicy{}, domain.NewValidationError(fmt.Sprintf("/rules/%d/priceVariant", i), "forbidden", "infinite rest forbids priceVariant")
 		}
 		converted := domain.TestExecutionRule{Mask: mask, Mode: domain.TestExecutionMode(rule.Mode)}
+		if rule.CommissionPercent != nil {
+			percent := *rule.CommissionPercent
+			converted.CommissionPercent = &percent
+		}
 		if rule.Fills != nil {
 			fills := *rule.Fills
 			converted.Fills = &fills
@@ -168,6 +175,10 @@ func ToTestExecutionPolicyStateDTO(connection domain.ExternalID, state domain.Te
 	out := TestExecutionPolicyStateDTO{Connection: connection.String(), Revision: strconv.FormatUint(state.Revision, 10), TestExecutionPolicyDTO: TestExecutionPolicyDTO{Rules: make([]TestExecutionRuleDTO, 0, len(state.Policy.Rules))}}
 	for _, rule := range state.Policy.Rules {
 		converted := TestExecutionRuleDTO{Mask: ToInstrumentMaskDTO(rule.Mask), Mode: string(rule.Mode)}
+		if rule.CommissionPercent != nil {
+			percent := *rule.CommissionPercent
+			converted.CommissionPercent = &percent
+		}
 		if rule.Fills != nil {
 			fills := *rule.Fills
 			converted.Fills = &fills

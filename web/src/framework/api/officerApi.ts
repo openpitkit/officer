@@ -1878,7 +1878,11 @@ function normalizeTestExecutionRule(v: unknown): TestExecutionRule {
   if (v.mode === "rest") {
     if (!isObject(v.wait)) throw invalid();
     if (v.wait.kind === "infinite") {
-      if (v.priceVariant !== undefined || v.wait.seconds !== undefined) {
+      if (
+        v.priceVariant !== undefined ||
+        v.commissionPercent !== undefined ||
+        v.wait.seconds !== undefined
+      ) {
         throw invalid();
       }
       rule.wait = { kind: "infinite" };
@@ -1903,6 +1907,12 @@ function normalizeTestExecutionRule(v: unknown): TestExecutionRule {
       throw invalid();
     }
     rule.priceVariant = v.priceVariant;
+  }
+  if (v.commissionPercent !== undefined) {
+    if (typeof v.commissionPercent !== "string" || v.commissionPercent === "") {
+      throw invalid();
+    }
+    rule.commissionPercent = v.commissionPercent;
   }
   if (v.mode === "split") {
     if (v.fills !== 2 && v.fills !== 3) throw invalid();

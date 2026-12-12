@@ -388,6 +388,7 @@ func TestPolicyRegistrationInputSchema(t *testing.T) {
 				{"mask", rule.Properties["mask"].Description, "'*' for both"},
 				{"mode", rule.Properties["mode"].Description, "connection and revision"},
 				{"priceVariant", rule.Properties["priceVariant"].Description, "best buys at bid and sells at ask"},
+				{"commissionPercent", rule.Properties["commissionPercent"].Description, "0.1%"},
 				{"fills", rule.Properties["fills"].Description, "submitted quantity's decimal precision, or at the derived quantity's for an order by volume"},
 				{"wait", rule.Properties["wait"].Description, "runtime restart"},
 			} {
@@ -437,6 +438,10 @@ func TestPolicyRegistrationInputSchema(t *testing.T) {
 				valid        bool
 			}{
 				{"execute", `"mode":"execute","priceVariant":"normal"`, true},
+				{"commission", `"mode":"execute","priceVariant":"normal","commissionPercent":"0.1"`, true},
+				{"commission null", `"mode":"execute","priceVariant":"normal","commissionPercent":null`, false},
+				{"commission number", `"mode":"execute","priceVariant":"normal","commissionPercent":0.1`, false},
+				{"infinite commission", `"mode":"rest","wait":{"kind":"infinite"},"commissionPercent":"0"`, false},
 				{"reject even", `"mode":"reject_even","priceVariant":"best"`, true},
 				{"split two", `"mode":"split","priceVariant":"worst","fills":2`, true},
 				{"split three", `"mode":"split","priceVariant":"normal","fills":3`, true},

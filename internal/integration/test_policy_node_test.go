@@ -118,7 +118,8 @@ func testPolicy(t *testing.T, mode domain.TestExecutionMode) domain.TestExecutio
 	if err != nil {
 		t.Fatal(err)
 	}
-	rule := domain.TestExecutionRule{Mask: mask, Mode: mode, PriceVariant: "best"}
+	percent := "0.1"
+	rule := domain.TestExecutionRule{Mask: mask, Mode: mode, PriceVariant: "best", CommissionPercent: &percent}
 	if mode == "split" {
 		fills := 3
 		rule.Fills = &fills

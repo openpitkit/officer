@@ -46,6 +46,9 @@
       "worst": "Worst"
     },
     "priceExplanation": "Normal and worst buy at the ask and sell at the bid. Best buys at the bid and sells at the ask. Limit orders always use their own limit price.",
+    "commissionPercent": "Commission, %",
+    "commissionExplanation": "Percent of each trade's value, charged on every fill in the quote asset, on top of the order's amount. Empty means no commission.",
+    "commissionRange": "Rule {{number}}: enter a number from 0 to 100 in the field “{{field}}”.",
     "addRule": "Add rule",
     "removeRule": "Delete rule {{number}}"
   },

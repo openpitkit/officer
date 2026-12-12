@@ -412,6 +412,10 @@ describe("test execution policy client", () => {
     { ...state, rules: [{ ...policy.rules[0], fills: 4 }] },
     { ...state, rules: [{ ...policy.rules[1], priceVariant: "normal" }] },
     { ...state, rules: [{ ...policy.rules[1], wait: { kind: "finite" } }] },
+    { ...state, rules: [{ ...policy.rules[0], commissionPercent: 0.1 }] },
+    { ...state, rules: [{ ...policy.rules[0], commissionPercent: null }] },
+    { ...state, rules: [{ ...policy.rules[0], commissionPercent: "" }] },
+    { ...state, rules: [{ ...policy.rules[1], commissionPercent: "0.1" }] },
   ])(
     "rejects malformed policy state instead of supplying defaults: %j",
     async (body) => {
@@ -421,6 +425,15 @@ describe("test execution policy client", () => {
       );
     },
   );
+
+  it("keeps a rule's commission as the text the server sent", async () => {
+    const charged = {
+      ...state,
+      rules: [{ ...policy.rules[0], commissionPercent: "0.10" }],
+    };
+    vi.mocked(fetch).mockResolvedValue(jsonResponse(charged));
+    expect(await api().fetchTestExecutionPolicy(id)).toEqual(charged);
+  });
 
   it("decodes an explicitly empty rule list", async () => {
     const empty = { connection: id, revision: "1", rules: [] };

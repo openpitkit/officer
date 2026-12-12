@@ -1773,7 +1773,10 @@ func newTestExecutionScenario(t *testing.T) (*tradingE2E, string, *testQuotes, *
 
 type testExecutionE2EOrder struct {
 	Order  struct{ Status, Source string }
-	Trades []struct{ ID, Quantity, Price string }
+	Trades []struct {
+		ID, Quantity, Price string
+		Commission          *domain.Commission
+	}
 }
 
 func (f *tradingE2E) testExecutionOrder(id string) testExecutionE2EOrder {
@@ -1789,7 +1792,10 @@ func (f *tradingE2E) assertTestExecutionFill(id, price string, quantities map[st
 	detail := f.testExecutionOrder(id)
 	got := make(map[string]int)
 	listed := tradingE2EDecode[struct {
-		Trades []struct{ ID, Quantity, Price string }
+		Trades []struct {
+			ID, Quantity, Price string
+			Commission          *domain.Commission
+		}
 	}](f.t,
 		f.rest(http.MethodGet, "/trades?account=desk", nil, http.StatusOK))
 	for _, trade := range detail.Trades {
@@ -1801,7 +1807,7 @@ func (f *tradingE2E) assertTestExecutionFill(id, price string, quantities map[st
 		for _, row := range listed.Trades {
 			if row.ID == trade.ID {
 				found = true
-				if row.Quantity != trade.Quantity || row.Price != trade.Price {
+				if row.Quantity != trade.Quantity || row.Price != trade.Price || !reflect.DeepEqual(row.Commission, trade.Commission) {
 					f.t.Fatalf("GET trades row = %+v, order trade = %+v", row, trade)
 				}
 			}
@@ -1812,6 +1818,193 @@ func (f *tradingE2E) assertTestExecutionFill(id, price string, quantities map[st
 	}
 	if !reflect.DeepEqual(got, quantities) {
 		f.t.Fatalf("GET order fill quantities = %v, want %v", got, quantities)
+	}
+}
+
+func (f *tradingE2E) assertTestCommissionBalance(asset, available, pnl string) {
+	f.t.Helper()
+	f.assertTestBalance(asset, available)
+	balance, found, err := f.realm.GetBalance(f.ctx, "desk", asset)
+	tradingE2EMust(f.t, err)
+	equalPnl := func(text string) bool {
+		if pnl == "" {
+			return text == ""
+		}
+		value, err := decimal.NewFromString(text)
+		return err == nil && value.Equal(decimal.RequireFromString(pnl))
+	}
+	if !found || balance.RealizedPnlHaltReason != "" || !equalPnl(balance.RealizedPnl) {
+		f.t.Fatalf("stored %s P&L = %+v, want %s", asset, balance, pnl)
+	}
+	public := tradingE2EDecode[struct {
+		Balances []struct{ Asset, Available, Held, RealizedPnl string }
+	}](f.t,
+		f.rest(http.MethodGet, "/balances?account=desk", nil, http.StatusOK))
+	for _, row := range public.Balances {
+		if row.Asset == asset {
+			if !decimal.RequireFromString(row.Available).Equal(decimal.RequireFromString(available)) || !decimal.RequireFromString(row.Held).IsZero() || !equalPnl(row.RealizedPnl) {
+				f.t.Fatalf("public balance = %+v, want %s P&L %s", row, available, pnl)
+			}
+			return
+		}
+	}
+	if available != "0" || pnl != "0" {
+		f.t.Fatalf("public balances omitted %s: %+v", asset, public)
+	}
+}
+
+func (f *tradingE2E) assertTestCommission(id, currency string, amounts map[string]string) {
+	f.t.Helper()
+	public := f.testExecutionOrder(id)
+	stored, err := f.realm.GetOrder(f.ctx, domain.ExternalID(id))
+	tradingE2EMust(f.t, err)
+	if len(public.Trades) != len(stored.Trades) {
+		f.t.Fatalf("stored trades = %+v", stored.Trades)
+	}
+	for _, trade := range public.Trades {
+		amount, found := amounts[trade.Quantity]
+		if !found {
+			f.t.Fatalf("unexpected fill: %+v", trade)
+		}
+		if amount == "" {
+			if trade.Commission != nil {
+				f.t.Fatalf("unexpected commission: %+v", trade)
+			}
+		} else if trade.Commission == nil || trade.Commission.Currency != currency || !decimal.RequireFromString(trade.Commission.Amount).Equal(decimal.RequireFromString(amount)) {
+			f.t.Fatalf("trade = %+v, want commission %s %s", trade, amount, currency)
+		}
+		matched := false
+		for _, row := range stored.Trades {
+			if row.ExternalID.String() == trade.ID {
+				matched = true
+				if !reflect.DeepEqual(row.Commission, trade.Commission) {
+					f.t.Fatalf("stored commission = %+v, public = %+v", row, trade)
+				}
+			}
+		}
+		if !matched {
+			f.t.Fatalf("store omitted trade %s", trade.ID)
+		}
+	}
+}
+
+func TestTestExecutionCommissionSettlementEndToEnd(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode, quantity, percent, buyCash, buyPnl, sellCash, sellPnl string
+		buyFees, sellFees                                                 map[string]string
+		quantities                                                        map[string]int
+	}{
+		{"absent", "execute", "1", "", "899", "", "998", "-2", map[string]string{"1": ""}, map[string]string{"1": ""}, map[string]int{"1": 1}},
+		{"zero", "execute", "1", "0", "899", "", "998", "-2", map[string]string{"1": ""}, map[string]string{"1": ""}, map[string]int{"1": 1}},
+		{"full", "execute", "2", "0.1", "797.798", "-0.202", "995.6", "-4.4", map[string]string{"2": "0.202"}, map[string]string{"2": "0.198"}, map[string]int{"2": 1}},
+		// 0.34 + 0.33 + 0.33 shares: buy costs 101, fee 0.101;
+		// sell credits 99, fee 0.099. P&L = -2 - 0.101 - 0.099.
+		{"split", "split", "1.00", "0.1", "898.899", "-0.101", "997.8", "-2.2", map[string]string{"0.34": "0.03434", "0.33": "0.03333"}, map[string]string{"0.34": "0.03366", "0.33": "0.03267"}, map[string]int{"0.34": 1, "0.33": 2}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, id, _, _ := newTestExecutionScenario(t)
+			rule := map[string]any{"mask": map[string]any{"baseAsset": "AAPL", "quoteAsset": "USD"}, "mode": tc.mode, "priceVariant": "normal"}
+			if tc.percent != "" {
+				rule["commissionPercent"] = tc.percent
+			}
+			if tc.mode == "split" {
+				rule["fills"] = 3
+			}
+			rules := []any{rule}
+			f.rest(http.MethodPut, "/trading/connections/"+id+"/test-policy", map[string]any{"rules": rules}, http.StatusOK)
+			f.assertTestExecutionPolicy(id, "2", rules)
+			for _, side := range []string{"buy", "sell"} {
+				f.sendTestExecution("REST", id, side, "", side, tc.quantity)
+				price, cash, pnl, quantity, fees := "101", tc.buyCash, tc.buyPnl, tc.quantity, tc.buyFees
+				if side == "sell" {
+					price, cash, pnl, quantity, fees = "99", tc.sellCash, tc.sellPnl, "0", tc.sellFees
+				}
+				f.assertTestExecutionFill(side, price, tc.quantities)
+				f.assertTestCommission(side, "USD", fees)
+				f.assertTestCommissionBalance("USD", cash, "0")
+				f.assertTestCommissionBalance("AAPL", quantity, pnl)
+			}
+		})
+	}
+}
+
+func TestTestExecutionCommissionVolumeEndToEnd(t *testing.T) {
+	f, id, quotes, _ := newTestExecutionScenario(t)
+	quotes.snapshots[0].Ask = "100"
+	quote := quotes.snapshots[0]
+	tradingE2EMust(t, f.core.MarketDataSink().Push(marketdata.QuoteUpdate{Base: quote.BaseAssetID, Quote: quote.QuoteAssetID, AsOf: quote.AsOf, Mark: "100", Bid: "99", Ask: "100"}))
+	rule := map[string]any{"mask": map[string]any{"baseAsset": "AAPL", "quoteAsset": "USD"}, "mode": "execute", "priceVariant": "normal", "commissionPercent": "0.1"}
+	f.rest(http.MethodPut, "/trading/connections/"+id+"/test-policy", map[string]any{"rules": []any{rule}}, http.StatusOK)
+	// An exact quote makes the trade spend all 1000: 10*100, plus 1 fee.
+	const quantity = "10"
+	f.sendPaper("REST", testVolumeInput(id, "buy", "buy", "1000", ""), http.StatusCreated, "")
+	f.assertTestExecutionFill("buy", "100", map[string]int{quantity: 1})
+	f.assertTestCommission("buy", "USD", map[string]string{quantity: "1"})
+	f.assertTestCommissionBalance("USD", "-1", "0")
+	f.assertTestCommissionBalance("AAPL", quantity, "-1")
+	f.sendTestExecution("REST", id, "sell", "", "sell", quantity)
+	// Sell 10*99 = 990, fee 0.99: cash = -1 + 990 - 0.99;
+	// realized P&L = -10 spread - 1 buy fee - 0.99 sell fee.
+	f.assertTestExecutionFill("sell", "99", map[string]int{quantity: 1})
+	f.assertTestCommission("sell", "USD", map[string]string{quantity: "0.99"})
+	f.assertTestCommissionBalance("USD", "988.01", "0")
+	f.assertTestCommissionBalance("AAPL", "0", "-11.99")
+}
+
+func TestTestExecutionCommissionValidationEndToEnd(t *testing.T) {
+	f, id, _, _ := newTestExecutionScenario(t)
+	path := "/trading/connections/" + id + "/test-policy"
+	for _, value := range []any{"", "wrong", "1e-1", "-0.1", "100.0001", "0.000000000000000000000000001", "0.00000000000000000000000000001", nil, 1} {
+		rule := map[string]any{"mask": map[string]any{"baseAsset": "AAPL", "quoteAsset": "USD"}, "mode": "execute", "priceVariant": "normal", "commissionPercent": value}
+		for _, infinite := range []bool{false, true} {
+			if infinite {
+				rule["mode"], rule["wait"] = "rest", map[string]any{"kind": "infinite"}
+				delete(rule, "priceVariant")
+			}
+			raw := f.rest(http.MethodPut, path, map[string]any{"rules": []any{rule}}, http.StatusUnprocessableEntity)
+			problem := tradingE2EDecode[struct {
+				Errors []struct{ Pointer, Constraint string }
+			}](t, raw)
+			if len(problem.Errors) != 1 || problem.Errors[0].Pointer != "/rules/0/commissionPercent" {
+				t.Fatalf("commission %v: %s", value, raw)
+			}
+			if infinite && value != nil && value != 1 && problem.Errors[0].Constraint != "forbidden" {
+				t.Fatalf("infinite commission %v: %s", value, raw)
+			}
+			f.assertTestExecutionPolicy(id, "1", []any{})
+			stored, err := f.realm.GetTestExecutionPolicy(f.ctx, domain.ExternalID(id))
+			tradingE2EMust(t, err)
+			if stored.Revision != 1 || len(stored.Policy.Rules) != 0 {
+				t.Fatalf("refusal wrote policy: %+v", stored)
+			}
+		}
+	}
+}
+
+func TestTestExecutionRestCommissionEndToEnd(t *testing.T) {
+	f, id, quotes, clock := newTestExecutionScenario(t)
+	rule := map[string]any{"mask": map[string]any{"baseAsset": "AAPL", "quoteAsset": "USD"}, "mode": "rest", "priceVariant": "normal", "wait": map[string]any{"kind": "finite", "seconds": 10}, "commissionPercent": "0.1"}
+	path := "/trading/connections/" + id + "/test-policy"
+	f.rest(http.MethodPut, path, map[string]any{"rules": []any{rule}}, http.StatusOK)
+	f.sendTestExecution("REST", id, "rest", "", "buy", "1")
+	timer := clock.next(t)
+	f.rest(http.MethodPut, path, map[string]any{"rules": []any{map[string]any{"mask": rule["mask"], "mode": "execute", "priceVariant": "best", "commissionPercent": "2"}}}, http.StatusOK)
+	f.rest(http.MethodPut, "/assets/USD", map[string]any{"code": "USDX"}, http.StatusOK)
+	clock.set(clock.now().Add(10 * time.Second))
+	quotes.snapshots[0].AsOf = clock.now()
+	timer.ticks <- clock.now()
+	f.assertTestExecutionFill("rest", "101", map[string]int{"1": 1})
+	f.assertTestCommission("rest", "USDX", map[string]string{"1": "0.101"})
+	f.assertTestCommissionBalance("USDX", "898.899", "0")
+	f.assertTestCommissionBalance("AAPL", "1", "-0.101")
+	if asset, found, err := f.realm.GetAsset(f.ctx, "USD"); err != nil || found {
+		t.Fatalf("old quote asset recreated: %+v, %t, %v", asset, found, err)
+	}
+	public := tradingE2EDecode[struct{ Assets []struct{ Code string } }](t, f.rest(http.MethodGet, "/assets", nil, http.StatusOK))
+	for _, asset := range public.Assets {
+		if asset.Code == "USD" {
+			t.Fatalf("public old asset recreated: %+v", public)
+		}
 	}
 }
 

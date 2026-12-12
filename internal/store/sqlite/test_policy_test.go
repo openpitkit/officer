@@ -151,6 +151,9 @@ func TestDecodeTestExecutionPolicy(t *testing.T) {
 		{"empty", "[]", "", 0},
 		{"invalid rule", `[{"mask":{"baseAsset":"*","quoteAsset":"USD"},"mode":"split","priceVariant":"normal","fills":1}]`, "invalid execution rule fills", 0},
 		{"valid rule", valid, "", 1},
+		{"commission", strings.Replace(valid, `"priceVariant":"normal"`, `"priceVariant":"normal","commissionPercent":"0.1"`, 1), "", 1},
+		{"null commission", strings.Replace(valid, `"priceVariant":"normal"`, `"priceVariant":"normal","commissionPercent":null`, 1), "commissionPercent must not be null", 0},
+		{"empty commission", strings.Replace(valid, `"priceVariant":"normal"`, `"priceVariant":"normal","commissionPercent":""`, 1), "invalid execution rule commissionPercent", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

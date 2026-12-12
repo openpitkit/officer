@@ -229,6 +229,10 @@ func (c *testConnector) Send(ctx context.Context, order fwtrading.Order) (fwtrad
 	policy.Policy.Rules = slices.Clone(policy.Policy.Rules)
 	indexes := []int{}
 	for i, rule := range policy.Policy.Rules {
+		if rule.CommissionPercent != nil {
+			value := *rule.CommissionPercent
+			policy.Policy.Rules[i].CommissionPercent = &value
+		}
 		if rule.Fills != nil {
 			value := *rule.Fills
 			policy.Policy.Rules[i].Fills = &value
@@ -356,7 +360,13 @@ func (c *testConnector) Send(ctx context.Context, order fwtrading.Order) (fwtrad
 				at := c.now()
 				for i := range fills {
 					fills[i].Price, fills[i].At = price, at
+					if err := entry.setCommission(&fills[i]); err != nil {
+						refuse(name+"_quantity_invalid", title+" commission cannot be calculated: "+err.Error())
+						break
+					}
 				}
+			}
+			if entry.refusal == nil {
 				entry.snapshot.Status = fwtrading.VenueStatusFilled
 				entry.snapshot.FilledQuantity = raw
 				entry.snapshot.Fills = fills
@@ -370,6 +380,48 @@ func (c *testConnector) Send(ctx context.Context, order fwtrading.Order) (fwtrad
 		c.notify()
 	}
 	return testEntryResult(entry)
+}
+
+func (entry *testEntry) setCommission(fill *fwtrading.Fill) error {
+	percent := entry.policy.Policy.Rules[entry.ruleIndex].CommissionPercent
+	if percent == nil {
+		return nil
+	}
+	value, err := domain.ParseEngineDecimal(*percent)
+	if err != nil {
+		return err
+	}
+	if value.IsZero() {
+		return nil
+	}
+	rate, err := param.NewPriceFromDecimal(value.Shift(-2))
+	if err != nil {
+		return err
+	}
+	if err := domain.ValidateDecimalText(fill.Quantity); err != nil {
+		return err
+	}
+	quantity, err := param.NewQuantityFromString(fill.Quantity)
+	if err != nil {
+		return err
+	}
+	cost, err := entry.price.CalculateVolume(quantity)
+	if err != nil {
+		return err
+	}
+	volume, err := param.NewQuantityFromDecimal(cost.Decimal())
+	if err != nil {
+		return err
+	}
+	amount, err := rate.CalculateVolume(volume)
+	if err != nil {
+		return err
+	}
+	if !amount.Decimal().IsZero() {
+		fill.Commission = &domain.Commission{Amount: amount.String(), Currency: entry.order.QuoteAsset}
+		fill.CommissionLeg = fwtrading.CommissionLegQuote
+	}
+	return nil
 }
 
 // Quantity orders retain their submitted scale for split granularity.
@@ -564,6 +616,15 @@ func (c *testConnector) armRest(entry *testEntry) error {
 
 		rule := entry.policy.Policy.Rules[entry.ruleIndex]
 		price, code, message := c.executionTerms(entry, rule.PriceVariant)
+		raw := entry.fillQuantity()
+		fill := fwtrading.Fill{Price: price, At: now,
+			Quantity: raw, CumQuantity: raw, LeavesQuantity: "0", Final: true}
+		if code == "" {
+			if err := entry.setCommission(&fill); err != nil {
+				code = c.connection.Provider + "_quantity_invalid"
+				message = c.providerTitle() + " commission cannot be calculated: " + err.Error()
+			}
+		}
 		c.mu.Lock()
 		if c.closed || c.ctx.Err() != nil || c.book[entry.order.ClientOrderID] != entry || entry.state != "completing" {
 			c.mu.Unlock()
@@ -575,10 +636,8 @@ func (c *testConnector) armRest(entry *testEntry) error {
 			entry.snapshot.Reason = message
 		} else {
 			entry.snapshot.Status = fwtrading.VenueStatusFilled
-			raw := entry.fillQuantity()
 			entry.snapshot.FilledQuantity = raw
-			entry.snapshot.Fills = []fwtrading.Fill{{Price: price, At: now,
-				Quantity: raw, CumQuantity: raw, LeavesQuantity: "0", Final: true}}
+			entry.snapshot.Fills = []fwtrading.Fill{fill}
 		}
 		report := c.reportDiag
 		c.mu.Unlock()

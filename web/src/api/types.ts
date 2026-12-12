@@ -925,6 +925,8 @@ export interface TestExecutionRule {
   mask: { baseAsset: string; quoteAsset: string };
   mode: TestExecutionMode;
   priceVariant?: TestPriceVariant;
+  /** Percent of each fill's trade value as a decimal string; absent is none. */
+  commissionPercent?: string;
   fills?: number;
   wait?: TestExecutionWait;
 }

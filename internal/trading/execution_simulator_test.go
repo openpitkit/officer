@@ -236,6 +236,8 @@ func TestTestConnectorRestSnapshot(t *testing.T) {
 	build := testBuildContext(t)
 	store := build.Store.(*testPolicyStore)
 	store.state = restPolicy(t, false)
+	percent := "0.1"
+	store.state.Policy.Rules[0].CommissionPercent = &percent
 	q := directTestQuote()
 	q.AsOf = testNow.Add(10 * time.Second)
 	build.Quotes.(*testQuotes).snapshots = []marketdata.QuoteSnapshot{q}
@@ -247,6 +249,7 @@ func TestTestConnectorRestSnapshot(t *testing.T) {
 	timer := clock.next(t)
 	// Mutate the source pointers as well as replacing the policy, to prove ownership.
 	*store.state.Policy.Rules[0].Wait.Seconds = 1
+	*store.state.Policy.Rules[0].CommissionPercent = "2"
 	store.state = executePolicy(t)
 	store.state.Revision++
 	store.state.Policy.Rules[0].PriceVariant = "best"
@@ -260,15 +263,123 @@ func TestTestConnectorRestSnapshot(t *testing.T) {
 	nextEvent(t, events)
 	c.handlers.Wait()
 	old := restSnapshot(t, c, order.ClientOrderID)
-	if len(old.Fills) != 1 || old.Fills[0].Price != "101" {
+	if len(old.Fills) != 1 || old.Fills[0].Price != "101" || old.Fills[0].Commission == nil || old.Fills[0].Commission.Amount != "0.202" || old.Fills[0].CommissionLeg != fwtrading.CommissionLegQuote {
 		t.Fatalf("accepted rule was replaced: %+v", old)
 	}
 	order.ClientOrderID = "new"
 	_, err = c.Send(context.Background(), order)
 	tradingE2EMust(t, err)
 	newOrder := restSnapshot(t, c, order.ClientOrderID)
-	if len(newOrder.Fills) != 1 || newOrder.Fills[0].Price != "99" || store.reads != 2 {
+	if len(newOrder.Fills) != 1 || newOrder.Fills[0].Price != "99" || newOrder.Fills[0].Commission != nil || store.reads != 2 {
 		t.Fatalf("new policy not applied: %+v reads=%d", newOrder, store.reads)
+	}
+}
+
+func TestTestConnectorCommission(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode, price, quantity, percent string
+		amounts                              []string
+		overflow                             bool
+	}{
+		{name: "absent", price: "101", quantity: "1", amounts: []string{""}},
+		{name: "zero", price: "101", quantity: "1", percent: "0", amounts: []string{""}},
+		{name: "zero cost", price: "0", quantity: "1", percent: "0.1", amounts: []string{""}},
+		{name: "execute", price: "101", quantity: "1", percent: "0.1", amounts: []string{"0.101"}},
+		{name: "reject even accepted", mode: "reject_even", price: "99", quantity: "2", percent: "0.1", amounts: []string{"0.198"}},
+		{name: "split", mode: "split", price: "101", quantity: "1.00", percent: "0.1", amounts: []string{"0.03434", "0.03333", "0.03333"}},
+		{name: "rounded zero", price: "1", quantity: "0.0000000000000000000000000001", percent: "0.1", amounts: []string{""}},
+		// (1 + 10^-28)^2 rounds to 1 + 2*10^-28 in the SDK.
+		{name: "rounded cost", price: "1.0000000000000000000000000001", quantity: "1.0000000000000000000000000001", percent: "100", amounts: []string{"1.0000000000000000000000000002"}},
+		{name: "overflow", price: "79228162514264337593543950335", quantity: "2", percent: "0.1", overflow: true},
+		{name: "overflow absent", price: "79228162514264337593543950335", quantity: "2", amounts: []string{""}},
+		{name: "overflow zero", price: "79228162514264337593543950335", quantity: "2", percent: "0", amounts: []string{""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			build := testBuildContext(t)
+			rule := &build.Store.(*testPolicyStore).state.Policy.Rules[0]
+			if tc.percent != "" {
+				rule.CommissionPercent = &tc.percent
+			}
+			if tc.mode != "" {
+				rule.Mode = domain.TestExecutionMode(tc.mode)
+			}
+			if tc.mode == "split" {
+				n := 3
+				rule.Fills = &n
+			}
+			c := buildTestConnector(t, build)
+			order := testExecutionOrder()
+			order.Quantity, order.LimitPrice = tc.quantity, tc.price
+			_, err := c.Send(t.Context(), order)
+			if tc.overflow {
+				assertTestRefusal(t, err, "execution_quantity_invalid", []int{0})
+				if !strings.Contains(err.Error(), "commission") {
+					t.Fatal(err)
+				}
+			} else {
+				tradingE2EMust(t, err)
+			}
+			snapshot := restSnapshot(t, c.(*testConnector), order.ClientOrderID)
+			if len(snapshot.Fills) != len(tc.amounts) {
+				t.Fatalf("fills = %+v", snapshot)
+			}
+			for i, fill := range snapshot.Fills {
+				if tc.amounts[i] == "" {
+					if fill.Commission != nil || fill.CommissionLeg != "" {
+						t.Fatalf("unexpected commission: %+v", fill)
+					}
+				} else if fill.Commission == nil || fill.Commission.Currency != "USD" || fill.CommissionLeg != fwtrading.CommissionLegQuote || !decimal.RequireFromString(fill.Commission.Amount).Equal(decimal.RequireFromString(tc.amounts[i])) {
+					t.Fatalf("fill = %+v, want commission %s", fill, tc.amounts[i])
+				}
+			}
+			if tc.percent != "" && !tc.overflow {
+				rule.CommissionPercent = nil
+				without := buildTestConnector(t, build)
+				_, err := without.Send(t.Context(), order)
+				tradingE2EMust(t, err)
+				baseline := restSnapshot(t, without.(*testConnector), order.ClientOrderID)
+				for i := range snapshot.Fills {
+					snapshot.Fills[i].Commission, snapshot.Fills[i].CommissionLeg = nil, ""
+				}
+				if !reflect.DeepEqual(snapshot, baseline) {
+					t.Fatalf("commission changed execution: %+v, baseline %+v", snapshot, baseline)
+				}
+			}
+			if tc.mode == "reject_even" {
+				order.ClientOrderID = "even"
+				_, err := c.Send(t.Context(), order)
+				assertTestRefusal(t, err, "execution_policy_even_rejected", []int{0})
+			}
+		})
+	}
+}
+
+func TestTestConnectorRestCommissionOverflow(t *testing.T) {
+	build := testBuildContext(t)
+	state := restPolicy(t, false)
+	percent := "0.1"
+	state.Policy.Rules[0].CommissionPercent = &percent
+	build.Store.(*testPolicyStore).state = state
+	clock := newTestRestClock()
+	c, events, _ := buildRestConnector(t, build, clock)
+	diagnostics := make(chan health.Diagnostic, 1)
+	c.SetDiagnosticReporter(func(d health.Diagnostic) { diagnostics <- d })
+	order := testExecutionOrder()
+	order.Quantity, order.LimitPrice = "2", "79228162514264337593543950335"
+	_, err := c.Send(t.Context(), order)
+	tradingE2EMust(t, err)
+	timer := clock.next(t)
+	clock.set(testNow.Add(10 * time.Second))
+	timer.ticks <- clock.now()
+	nextEvent(t, events)
+	c.handlers.Wait()
+	snapshot := restSnapshot(t, c, order.ClientOrderID)
+	if snapshot.Status != fwtrading.VenueStatusCancelled || snapshot.FilledQuantity != "0" || len(snapshot.Fills) != 0 || !strings.Contains(snapshot.Reason, "commission") {
+		t.Fatalf("snapshot = %+v", snapshot)
+	}
+	diagnostic := <-diagnostics
+	if diagnostic.Code != "execution_quantity_invalid" || diagnostic.Detail != snapshot.Reason {
+		t.Fatalf("diagnostic = %+v", diagnostic)
 	}
 }
 
@@ -1291,7 +1402,7 @@ func testSplitOracle(t testing.TB, raw string, n int) ([]string, bool) {
 	return want, true
 }
 
-func checkTestSplit(t *testing.T, raw string, n int) {
+func checkTestSplit(t *testing.T, raw string, n int, percent string) {
 	t.Helper()
 	build := testBuildContext(t)
 	rule := &build.Store.(*testPolicyStore).state.Policy.Rules[0]
@@ -1302,6 +1413,11 @@ func checkTestSplit(t *testing.T, raw string, n int) {
 	c := buildTestConnector(t, build)
 	order := testExecutionOrder()
 	order.Quantity = raw
+	price, wantReads := "101", 1
+	if percent != "" {
+		rule.CommissionPercent = &percent
+		order.LimitPrice, price, wantReads = "1", "1", 0
+	}
 	_, err := c.Send(context.Background(), order)
 	snapshot, found, lookupErr := c.Lookup(context.Background(), fwtrading.OrderRef{ClientOrderID: order.ClientOrderID})
 	requireTestBookLookup(t, found, lookupErr)
@@ -1317,7 +1433,7 @@ func checkTestSplit(t *testing.T, raw string, n int) {
 		return
 	}
 	tradingE2EMust(t, err)
-	if snapshot.Status != fwtrading.VenueStatusFilled || len(snapshot.Fills) != n || reads != 1 {
+	if snapshot.Status != fwtrading.VenueStatusFilled || len(snapshot.Fills) != n || reads != wantReads {
 		t.Fatalf("split result = %+v, quote reads = %d", snapshot, reads)
 	}
 	total := decimal.RequireFromString(raw)
@@ -1327,9 +1443,12 @@ func checkTestSplit(t *testing.T, raw string, n int) {
 		leaves := total.Sub(sum)
 		if fill.Quantity != want[i] || !decimal.RequireFromString(fill.CumQuantity).Equal(sum) ||
 			!decimal.RequireFromString(fill.LeavesQuantity).Equal(leaves) ||
-			fill.Final != (i == n-1) || fill.Price != "101" || fill.Commission != nil ||
+			fill.Final != (i == n-1) || fill.Price != price || (percent == "" && fill.Commission != nil) ||
 			!fill.At.Equal(testNow) {
 			t.Fatalf("fill %d = %+v, want %s cum %s leaves %s", i, fill, want[i], sum, leaves)
+		}
+		if percent != "" {
+			assertTestCommissionInvariant(t, fill, percent)
 		}
 		if i < n-1 && !leaves.IsPositive() {
 			t.Fatal("partial report has no positive leaves")
@@ -1452,6 +1571,35 @@ func TestTestConnectorVolumePreCheckReadsOnly(t *testing.T) {
 	}
 }
 
+func assertTestCommissionInvariant(t *testing.T, fill fwtrading.Fill, percent string) {
+	t.Helper()
+	price, err := param.NewPriceFromString(fill.Price)
+	tradingE2EMust(t, err)
+	quantity, err := param.NewQuantityFromString(fill.Quantity)
+	tradingE2EMust(t, err)
+	cost, err := price.CalculateVolume(quantity)
+	tradingE2EMust(t, err)
+	exact := cost.Decimal().Mul(decimal.RequireFromString(percent).Shift(-2))
+	if fill.Commission == nil {
+		if fill.CommissionLeg != "" || exact.GreaterThanOrEqual(decimal.New(1, -28)) {
+			t.Fatalf("missing commission for %+v, exact %s", fill, exact)
+		}
+		return
+	}
+	text := fill.Commission.Amount
+	amount, err := domain.ParseEngineDecimal(text)
+	tradingE2EMust(t, err)
+	// One SDK unit, including a possible carry at the 96-bit boundary.
+	tolerance := decimal.New(1, -28)
+	for exact.Shift(-tolerance.Exponent()).Ceil().BigInt().BitLen() > 96 {
+		tolerance = tolerance.Shift(1)
+	}
+	if len(text) > 40 || !amount.IsPositive() || amount.GreaterThan(cost.Decimal()) || amount.Sub(exact).Abs().GreaterThan(tolerance) ||
+		fill.Commission.Currency != "USD" || fill.CommissionLeg != fwtrading.CommissionLegQuote {
+		t.Fatalf("commission = %+v, cost %s exact %s", fill, cost, exact)
+	}
+}
+
 // The quantity is checked against integer division and the plan against the
 // budget left after each fill's SDK cost.
 func FuzzTestVolumeFills(f *testing.F) {
@@ -1487,6 +1635,8 @@ func FuzzTestVolumeFills(f *testing.F) {
 		want := decimal.NewFromBigInt(units, -scale)
 
 		build := testBuildContext(t)
+		percent := fmt.Sprint(fills % 101)
+		build.Store.(*testPolicyStore).state.Policy.Rules[0].CommissionPercent = &percent
 		count := int(fills%3) + 1
 		if count > 1 {
 			rule := &build.Store.(*testPolicyStore).state.Policy.Rules[0]
@@ -1513,6 +1663,7 @@ func FuzzTestVolumeFills(f *testing.F) {
 		tradingE2EMust(t, err)
 		total, last, left := decimal.Zero, decimal.Zero, budget
 		for _, fill := range snapshot.Fills {
+			assertTestCommissionInvariant(t, fill, percent)
 			quantity, err := param.NewQuantityFromString(fill.Quantity)
 			tradingE2EMust(t, err)
 			cost, err := px.CalculateVolume(quantity)
@@ -1556,7 +1707,7 @@ func TestTestConnectorSplit(t *testing.T) {
 				if _, err := param.NewQuantityFromString(raw); err != nil {
 					t.Fatalf("SDK boundary fixture is invalid: %v", err)
 				}
-				checkTestSplit(t, raw, n)
+				checkTestSplit(t, raw, n, "")
 			})
 		}
 	}
@@ -1571,6 +1722,9 @@ func FuzzTestSplit(f *testing.F) {
 		}
 	}
 	f.Fuzz(func(t *testing.T, raw string, n uint8) {
+		if err := domain.ValidateDecimalText(raw); err != nil {
+			t.Skip()
+		}
 		if len(raw) > 128 || (n != 2 && n != 3) {
 			t.Skip()
 		}
@@ -1582,7 +1736,7 @@ func FuzzTestSplit(f *testing.F) {
 		if err != nil || !quantity.Decimal().Equal(value) {
 			t.Skip()
 		}
-		checkTestSplit(t, raw, int(n))
+		checkTestSplit(t, raw, int(n), "0.1")
 	})
 }
 
