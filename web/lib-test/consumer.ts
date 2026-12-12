@@ -16,11 +16,15 @@
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
 import {
+  AccountModePanel,
   LocaleProvider,
   ShellErrorBoundary,
   setAccountScope,
   unregisterLocaleResources,
+  useAccountMode,
+  type AccountModeState,
 } from "@openpit/officer-web";
+import type { ComponentProps } from "react";
 
 void LocaleProvider;
 void ShellErrorBoundary;
@@ -28,3 +32,11 @@ unregisterLocaleResources("en", "host");
 setAccountScope({ accounts: true, account: "", accountPnlReset: false });
 // @ts-expect-error The argument must keep its required fields across the package boundary.
 setAccountScope({ accounts: true, account: "" });
+
+function onSaved(state: AccountModeState) {
+  void state.features;
+}
+function useAccountModeProps(): ComponentProps<typeof AccountModePanel> {
+  return { poll: useAccountMode(), restart: () => Promise.resolve(), onSaved };
+}
+void useAccountModeProps;

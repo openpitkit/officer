@@ -158,6 +158,17 @@ provides the account scope and session with `setAccountScope(features)` and
 predicates. `StartupGate` loads both and shows login or recovery in `token`
 mode; wire `checkSession` to `ApiClientProvider`'s `onUnauthorized`.
 
+To offer the choice of the account mode on its own page, a host renders the
+exported `AccountModePanel` with the result of
+`useAccountMode(can("account-mode.get"))` as `poll`, where `can` comes from
+`useCan()`, and a `restart` callback, for example `restartService` from
+`useOfficerApi()`. When that read is denied, the hook does not poll and the host
+must not render the panel. The optional `onSaved` callback receives the stored
+`AccountModeState` when the save needs no restart; `onSaved={poll.reload}`
+refreshes the shown saved mode at once instead of at the next poll.
+`StartupGate` reloads the page once the running account features change; a host
+without it reloads the page itself.
+
 Mount the exported `DisplayPreferencesProvider` above the panel's pages, as
 the native app does inside `ThemeProvider`. It supplies the density and trade
 style context required by the pages and applies their document attributes:
@@ -221,8 +232,9 @@ route with insufficient permission displays an access-denied message.
 
 Authorization is supplied by `AuthProvider`. It is required above every
 component or hook that reads authorization (`Sidebar`, `AppRoutes`,
-`DashboardWidgets`, `RegistryRowActions`, `AssetCodeField`, `useAuth`,
-`useUser`, `useHasPermission`, `useCan`) and above the built-in panel pages.
+`DashboardWidgets`, `RegistryRowActions`, `AssetCodeField`, `AccountModePanel`,
+`useAuth`, `useUser`, `useHasPermission`, `useCan`) and above the built-in panel
+pages.
 Supply a complete `AuthContextValue` as `value` or supply all four convenience
 props `user`, `hasPermission`, `can` and `visibility`. The standalone panel
 explicitly supplies `allowAllAuth`, which grants every permission, allows

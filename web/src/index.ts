@@ -21,6 +21,11 @@ export { initOfficerI18n } from "./i18n";
 export { StartupGate } from "./components/StartupGate";
 export { setAccountScope } from "./lib/accountScope";
 export { setPanelSession, checkSession } from "./lib/panelSession";
-export type { AccountFeatures } from "./api/accountMode";
+export { AccountModePanel } from "./components/AccountModeChoice";
+export {
+  useAccountMode,
+  type AccountFeatures,
+  type AccountModeState,
+} from "./api/accountMode";
 export type { SessionMode } from "./api/access";
 export { GlobalAccountFilterProvider } from "./lib/GlobalAccountFilterProvider";
