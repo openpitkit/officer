@@ -151,5 +151,4 @@ instrument. The walkthrough uses only the first row.
 | Kraken | Unavailable | Spot |
 | OKX | Demo trading on the registration site | Yes |
 | OpenAlgo | Analyzer mode | Live mode |
-| Execution Simulator | Local simulation, no broker credentials | Unavailable |
-| Execution | Local simulation, no broker credentials | Local simulation, no broker |
+| Execution | Inside Officer, no broker credentials | Inside Officer, no broker credentials |

@@ -87,7 +87,7 @@
     },
     "byo": {
       "title": "BYO",
-      "description": "Manual marks maintained by the operator. Use it for static FX, test marks, or feeds that are injected by another system. A manual price sets only the mark, without bid or ask, so a simulator order on that pair needs a limit price to be filled.",
+      "description": "Manual marks maintained by the operator. Use it for static FX or feeds that are injected by another system. A manual price sets only the mark, without bid or ask, so an order on that pair through an Execution connection needs a limit price to be filled.",
       "createHint": "Create a manual source. After creation, add instruments and send operator-maintained prices."
     },
     "mock": {

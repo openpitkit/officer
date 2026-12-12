@@ -87,7 +87,7 @@
     },
     "byo": {
       "title": "BYO",
-      "description": "Preços de marcação manuais mantidos pelo operador. Use-a para FX estático, preços de teste ou fluxos injetados por outro sistema. O preço manual define somente o preço de marcação, sem preço de compra nem de venda, portanto uma ordem de teste nesse par precisa de um preço limite para ser executada.",
+      "description": "Preços de marcação manuais mantidos pelo operador. Use-a para FX estático ou fluxos injetados por outro sistema. O preço manual define somente o preço de marcação, sem preço de compra nem de venda, portanto uma ordem nesse par por uma conexão Execution precisa de um preço limite para ser executada.",
       "createHint": "Crie uma fonte manual. Após a criação, adicione instrumentos e envie preços mantidos pelo operador."
     },
     "mock": {

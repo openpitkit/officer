@@ -481,11 +481,11 @@ func RegisterTools(reg *frameworkmcp.ToolRegistry, src frameworkmcp.Source) {
 		"Run pre-trade risk checks and send an accepted order to a paper venue.",
 		true, false, true, true), sendVenueOrderHandler(frameworkmcp.Source.SendPaperOrder))
 	registerTool(reg, descriptor("send_live_order", "Send live order",
-		"Run pre-trade risk checks and send an accepted order to a live venue with real money. Review defers venue delivery until operator approval. Returns "+
+		"Run pre-trade risk checks and send an accepted order to a live venue with real money. An Execution connection handles the order inside Officer and nothing reaches a venue. Review defers venue delivery until operator approval. Returns "+
 			"the approval and acknowledged, refused or unknown send outcome. "+
 			"Mutating, protected and disabled by default. Returns optional "+
 			"alertFailure (step and message) when the order succeeded but its alert failed.",
-		"Run pre-trade risk checks and send an accepted order to a live venue with real money.",
+		"Run pre-trade risk checks and send an accepted order to a live venue with real money. An Execution connection handles the order inside Officer and nothing reaches a venue.",
 		true, true, true, false), sendVenueOrderHandler(frameworkmcp.Source.SendLiveOrder))
 	registerTool(reg, descriptor("get_trading", "Get trading",
 		"Read trading providers and connections. Read-only - credentials are never exposed.",
@@ -532,11 +532,11 @@ func RegisterTools(reg *frameworkmcp.ToolRegistry, src frameworkmcp.Source) {
 	registerTool(reg, descriptor("list_trading_destinations", "List trading destinations",
 		"List the trading destinations available to an Officer account. Read-only - credentials are never exposed.",
 		"List the trading destinations available to an Officer account.", false, false, true, true), listTradingDestinationsHandler)
-	registerToolWithSchemas(reg, descriptor("get_test_execution_policy", "Get test execution policy",
-		getTestExecutionPolicyDescription, "Read a test connection's execution policy.",
+	registerToolWithSchemas(reg, descriptor("get_test_execution_policy", "Get execution policy",
+		getTestExecutionPolicyDescription, "Read an Execution connection's execution policy.",
 		false, false, true, true), getTestExecutionPolicyHandler, nil, testExecutionPolicyOutputSchema)
-	registerToolWithSchemas(reg, descriptor("set_test_execution_policy", "Set test execution policy",
-		setTestExecutionPolicyDescription, "Replace only a test connection's execution policy.",
+	registerToolWithSchemas(reg, descriptor("set_test_execution_policy", "Set execution policy",
+		setTestExecutionPolicyDescription, "Replace only an Execution connection's execution policy.",
 		true, true, true, false), setTestExecutionPolicyHandler, nil, testExecutionPolicyOutputSchema)
 }
 
@@ -2071,7 +2071,7 @@ type sendVenueOrderInput struct {
 	BaseAsset   string               `json:"baseAsset" jsonschema:"Asset being bought or sold"`
 	QuoteAsset  string               `json:"quoteAsset" jsonschema:"Asset used for pricing"`
 	Side        string               `json:"side" jsonschema:"buy or sell"`
-	AmountKind  string               `json:"amountKind" jsonschema:"quantity or volume; the paper Execution Simulator accepts volume in the quote asset and fills the quantity it covers at the execution price, rounded down; consult the destination volumeOrders capability; built-in Alpaca, Binance, Bybit, Coinbase, IB, eToro, OKX, Kraken, Bitget and OpenAlgo require quantity; OpenAlgo requires whole numbers in multiples of the lot size"`
+	AmountKind  string               `json:"amountKind" jsonschema:"quantity or volume; Execution accepts volume in the quote asset and fills the quantity it covers at the execution price, rounded down; consult the destination volumeOrders capability; built-in Alpaca, Binance, Bybit, Coinbase, IB, eToro, OKX, Kraken, Bitget and OpenAlgo require quantity; OpenAlgo requires whole numbers in multiples of the lot size"`
 	AmountValue string               `json:"amountValue" jsonschema:"Order size as an exact decimal string"`
 	Price       string               `json:"price,omitempty" jsonschema:"Limit price as an exact decimal string; omitted for market orders; a market buy given as a quantity is checked and reserved at the mark price plus 15%, or at the ask if the ask is higher; IB crypto buys require a limit price"`
 	Destination sendDestinationInput `json:"destination" jsonschema:"Venue destination of the tool's mode (paper or live) with an explicit route"`

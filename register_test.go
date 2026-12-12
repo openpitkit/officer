@@ -257,7 +257,7 @@ func TestRegisterTradingComposition(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(status.Providers) != 12 ||
+	if len(status.Providers) != 11 ||
 		status.Providers[0].Type != domain.TradingProviderAlpaca ||
 		status.Providers[1].Type != domain.TradingProviderBinance ||
 		status.Providers[2].Type != domain.TradingProviderBitget ||
@@ -269,7 +269,6 @@ func TestRegisterTradingComposition(t *testing.T) {
 		status.Providers[8].Type != domain.TradingProviderKraken ||
 		status.Providers[9].Type != domain.TradingProviderOKX ||
 		status.Providers[10].Type != domain.TradingProviderOpenAlgo ||
-		status.Providers[11].Type != "test" ||
 		len(status.Connections) != 1 || status.Connections[0].State != "unavailable" {
 		t.Fatal("trading runtime was not wired into the control plane before Start")
 	}

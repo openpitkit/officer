@@ -1,6 +1,6 @@
 {
   "testPolicy": {
-    "title": "Política de ejecución de prueba",
+    "title": "Reglas de ejecución",
     "rules": "Reglas de ejecución",
     "rule": "Regla {{number}}",
     "revision": "Revisión guardada {{revision}}",
@@ -9,10 +9,10 @@
     "moveDown": "Bajar la regla {{number}}",
     "higherPriority": "Mayor prioridad",
     "lowerPriority": "Menor prioridad",
-    "marketDataTitle": "Las pruebas de mercado requieren una sola fuente directa de precios",
+    "marketDataTitle": "Las órdenes de mercado requieren una sola fuente directa de precios",
     "marketDataWarning": "Un par con más de un registro directo de datos de mercado se rechaza con {{code}}. Mantenga habilitado un solo instrumento de datos de mercado para el par, deshabilite las filas o instancias adicionales y pulse {{restart}}.",
     "emptyTitle": "Sin reglas de ejecución",
-    "emptyDescription": "Esta política está vacía. Las órdenes no tienen una regla coincidente y se rechazan.",
+    "emptyDescription": "Las órdenes no tienen una regla coincidente y se rechazan.",
     "baseAsset": "Máscara del activo base",
     "quoteAsset": "Máscara del activo cotizado",
     "maskHint": "* - todos los códigos; BTC - solo BTC; USD* - USD, USDT, USDC.",
@@ -145,7 +145,8 @@
       "liveTradingDay": "Los libros de órdenes y operaciones de OpenAlgo solo cubren el día de negociación actual. OpenAlgo confirma la cantidad ejecutada de una orden cancelada, rechazada o vencida únicamente a través de su flujo de órdenes en tiempo real. Una orden que Officer no pueda conciliar dentro de su día de negociación, o que se haya cerrado mientras Officer estaba detenido, permanece pendiente con un error: compruébela en el bróker."
     },
     "test": {
-      "prepare": "Esta conexión ejecuta órdenes de prueba localmente y no necesita claves. Después de crearla, conceda acceso a una cuenta de prueba, configure las máscaras de símbolos y sus reglas de ejecución y habilite la conexión."
+      "prepare": "Las órdenes se ejecutan localmente y no se envían a ninguna parte. Sirve para comprobar hipótesis y el algoritmo de una estrategia. Después de crear la conexión, conceda acceso a una cuenta, configure las máscaras de símbolos y sus reglas de ejecución y habilite la conexión.",
+      "scope": "En ambos modos, las órdenes permanecen dentro de Officer."
     },
     "ib": {
       "install": "Instale IB Gateway (o TWS) e inicie sesión con su nombre de usuario de negociación simulada.",
@@ -236,7 +237,7 @@
   },
   "check": {
     "result": "Cuenta en la plataforma {{id}} · estado {{status}}",
-    "testResult": "Comprobación superada: la ejecución de prueba no se conecta a ninguna plataforma ni necesita claves."
+    "testResult": "Comprobación superada: la ejecución no se conecta a ninguna plataforma ni necesita claves."
   },
   "settings": {
     "okx": {

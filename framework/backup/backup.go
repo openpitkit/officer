@@ -37,6 +37,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/scheduler"
@@ -512,7 +513,7 @@ type TradingAccess struct {
 	VenueAccount string `json:"venueAccount,omitempty"`
 }
 
-// TestExecutionPolicy is the complete stored policy of a test connection.
+// TestExecutionPolicy is the complete stored policy of an Execution connection.
 type TestExecutionPolicy struct {
 	Connection domain.ExternalID `json:"connection"`
 	Revision   uint64            `json:"revision"`
@@ -671,7 +672,7 @@ type Data struct {
 	TradingInstruments []TradingInstrument `json:"tradingInstruments,omitempty"`
 	// TradingAccess is the set of account and group grants of connections.
 	TradingAccess []TradingAccess `json:"tradingAccess,omitempty"`
-	// TestExecutionPolicies are per-connection revisioned test rule sets.
+	// TestExecutionPolicies are per-connection revisioned execution rule sets.
 	TestExecutionPolicies []TestExecutionPolicy `json:"testExecutionPolicies,omitempty"`
 	// VenueOrders link Officer orders to the venue orders sent for them.
 	VenueOrders []VenueOrder `json:"venueOrders,omitempty"`
@@ -765,6 +766,22 @@ func (a *Archive) Upgrade() error {
 	}
 	switch a.Manifest.FormatVersion {
 	case FormatVersion:
+		// Version 7 also covers 0.4's simulator connections.
+		a.Data.TradingConnections = slices.Clone(a.Data.TradingConnections)
+		for i := range a.Data.TradingConnections {
+			connection := &a.Data.TradingConnections[i]
+			if connection.Provider != "test" || connection.Mode != domain.TradingModePaper ||
+				!strings.HasPrefix(connection.VenueIdentity, "test:") ||
+				utf8.RuneCountInString(connection.VenueIdentity) != len("test:")+domain.ExternalIDStringLen {
+				continue
+			}
+			for _, policy := range a.Data.TestExecutionPolicies {
+				if policy.Connection == connection.ExternalID {
+					connection.Provider = "execution"
+					break
+				}
+			}
+		}
 		return nil
 	case 6:
 		for _, rec := range a.Data.Adjustments {

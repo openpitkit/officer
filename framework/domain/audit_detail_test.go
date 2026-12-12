@@ -49,7 +49,7 @@ func TestTestExecutionPolicyAuditDetail(t *testing.T) {
 	if err := d.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if want := "Trading connection fixture test execution policy replaced: revision 9223372036854775806 → 9223372036854775807 oldRules=[] newRules=[]"; d.Text != want {
+	if want := "Trading connection fixture execution policy replaced: revision 9223372036854775806 → 9223372036854775807 oldRules=[] newRules=[]"; d.Text != want {
 		t.Fatalf("text=%q want %q", d.Text, want)
 	}
 }

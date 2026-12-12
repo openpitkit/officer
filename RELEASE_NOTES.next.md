@@ -156,6 +156,19 @@ filled, Officer now blocks the account, and the reason names the order and its
 state at the venue. Correct the balances before unblocking. This used to be only
 a line in the log.
 
+## Execution replaces Execution Simulator
+
+Execution is now the one provider that fills orders inside Officer. It works in
+paper and live, by quantity and by volume. The upgrade converts saved Execution
+Simulator connections, and a restore converts those in a 0.4 backup: they keep
+their ids, names, rules and access, and stay in paper mode. Their venue
+identities and venue order ids stay as they were.
+
+The API no longer takes provider `test`; such a connection now reads as
+`execution`. Order refusal codes and their diagnostics that began with `test_`
+now begin with `execution_`. The names of the policy tools and addresses do not
+change. See [Execution](docs/test_trading.md).
+
 ## Adjustments under a used id
 
 A repeat and a corrected amount under the same `id` used to get the same answer.
@@ -275,6 +288,11 @@ limit mode, in the first setup and in the limit dialog.
   changes data is, the card says nothing about real trading, since that command
   may send live orders. Give a command that sends live orders a name of its own
   and `Mutating: true`, or the card can say "off" while an agent trades.
+- The provider name `execution` belongs to Officer now. Give a provider of your
+  own under that name another one before the upgrade, in its saved connections
+  too. A connection of your own provider named `test` is converted, at the
+  upgrade and when a backup is restored, only when it is a paper one with an
+  execution policy whose venue identity is `test:` and 22 more characters.
 - The panel library now rejects incomplete execution receipts, inconsistent
   account blocks and adjustment outcomes, and unknown record sources. Supply
   required flags as JSON booleans: a missing flag no longer reads as false for

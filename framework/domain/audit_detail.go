@@ -283,7 +283,7 @@ var auditDetailTemplates = map[AuditDetailCode]string{
 	AuditDetailDeleteLimit:                     "Limit deleted: {{policy}} ({{scope}})",
 	AuditDetailCreateTradingConnection:         "Trading connection {{connection}} created ({{provider}}, {{connectionMode}})",
 	AuditDetailUpdateTradingConnectionSettings: "Trading connection {{connection}} settings updated",
-	AuditDetailSetTestExecutionPolicy:          "Trading connection {{connection}} test execution policy replaced: revision {{oldRevision}} → {{newRevision}}",
+	AuditDetailSetTestExecutionPolicy:          "Trading connection {{connection}} execution policy replaced: revision {{oldRevision}} → {{newRevision}}",
 	AuditDetailEnableTradingConnection:         "Trading connection {{connection}} enabled",
 	AuditDetailDisableTradingConnection:        "Trading connection {{connection}} disabled",
 	AuditDetailUpsertTradingInstrument:         "Instrument {{connection}}/{{symbol}} saved",

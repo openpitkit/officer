@@ -36,7 +36,7 @@ var ErrUnsupported = errors.New("trading: not supported by the connector")
 // produce more fills. Reconciliation cancels the remaining Officer reservation.
 var ErrOrderGone = errors.New("trading: venue order is irretrievably gone")
 
-// TestExecutionRefusal is the final policy or quote refusal of a test order.
+// TestExecutionRefusal is the final policy or quote refusal of an Execution order.
 // RuleIndexes identifies the matching rules; no match is an empty array.
 type TestExecutionRefusal struct {
 	Code        string `json:"code"`

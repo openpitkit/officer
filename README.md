@@ -18,7 +18,7 @@ To limit what your AI trading agent can send to your broker, route its orders
 through Pit Officer. For example, a size limit can reject an oversized order
 before it reaches the broker. Keep broker and operator credentials, Officer
 files and other order routes out of the agent’s reach. [Try the Execution
-Simulator](docs/test_trading.md) or [see how to configure limits](https://officer.openpit.dev/policies).
+connection](docs/test_trading.md) or [see how to configure limits](https://officer.openpit.dev/policies).
 
 ## Run
 
@@ -86,7 +86,7 @@ The subcommands, environment variables, flags, and authorization model are
 in the [configuration reference](docs/configuration.md). See the
 [API notes](docs/api.md) for REST and MCP integration, and
 [what Officer does not know](docs/limitations.md) before trading real money.
-Use the [test trading guide](docs/test_trading.md) to trade without a venue.
+Use the [Execution guide](docs/test_trading.md) to trade without a venue.
 
 ### Local container build
 

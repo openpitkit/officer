@@ -289,10 +289,10 @@ type Source interface {
 	) error
 	// GetTrading returns provider capabilities and connection status snapshots.
 	GetTrading(ctx context.Context) (backend.TradingStatus, error)
-	// GetTestExecutionPolicy reads the policy of a visible test connection.
+	// GetTestExecutionPolicy reads the policy of a visible Execution connection.
 	GetTestExecutionPolicy(ctx context.Context, id string) (domain.TestExecutionPolicyState, error)
-	// ReplaceTestExecutionPolicy replaces only a visible test connection's policy,
-	// including for a tighten-only caller.
+	// ReplaceTestExecutionPolicy replaces only a visible Execution connection's
+	// policy, including for a tighten-only caller.
 	ReplaceTestExecutionPolicy(ctx context.Context, id string, policy domain.TestExecutionPolicy) (domain.TestExecutionPolicyState, error)
 	// CredentialStorage reports whether stored credentials are sealed and,
 	// when they are not, whether trading connections or market-data sources

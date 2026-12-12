@@ -149,7 +149,7 @@ func TestDecodeTestExecutionPolicy(t *testing.T) {
 		{"trailing garbage", valid + " invalid", "trailing data", 0},
 		{"null", "null", "rules are required", 0},
 		{"empty", "[]", "", 0},
-		{"invalid rule", `[{"mask":{"baseAsset":"*","quoteAsset":"USD"},"mode":"split","priceVariant":"normal","fills":1}]`, "invalid test execution fills", 0},
+		{"invalid rule", `[{"mask":{"baseAsset":"*","quoteAsset":"USD"},"mode":"split","priceVariant":"normal","fills":1}]`, "invalid execution rule fills", 0},
 		{"valid rule", valid, "", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

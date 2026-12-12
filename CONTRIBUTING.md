@@ -3,8 +3,8 @@
 Use [Discussions](https://github.com/openpitkit/officer/discussions) for help,
 proposals and questions about integration. For a reproducible defect, open an
 [issue](https://github.com/openpitkit/officer/issues) with your version,
-environment, expected behavior, actual result and a small example. Use the
-execution simulator and invented account data. Keep credentials and trading
+environment, expected behavior, actual result and a small example. Use an
+Execution connection and invented account data. Keep credentials and trading
 records private.
 
 Follow the [code of conduct](CODE_OF_CONDUCT.md). Report vulnerabilities

@@ -909,7 +909,7 @@ export interface TradingSnapshot {
   connections: TradingConnection[];
 }
 
-/** Test execution requested for matching orders; the server validates it. */
+/** Execution requested for matching orders; the server validates it. */
 export type TestExecutionMode = "execute" | "split" | "reject_even" | "rest";
 
 /** Market-order price side selection; limit orders keep their limit price. */

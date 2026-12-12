@@ -54,7 +54,7 @@ var (
 // TestExecutionMode selects execution, rejection, split fills, or resting behavior.
 type TestExecutionMode string
 
-// TestPriceVariant selects the normal, best, or worst test execution price.
+// TestPriceVariant selects the normal, best, or worst execution price.
 type TestPriceVariant string
 
 // TestExecutionWait describes a finite or infinite rest interval.
@@ -63,7 +63,7 @@ type TestExecutionWait struct {
 	Seconds *int64
 }
 
-// TestExecutionRule assigns test execution behavior to an instrument mask.
+// TestExecutionRule assigns execution behavior to an instrument mask.
 type TestExecutionRule struct {
 	Mask         InstrumentMask
 	Mode         TestExecutionMode
@@ -72,7 +72,7 @@ type TestExecutionRule struct {
 	Wait         *TestExecutionWait
 }
 
-// TestExecutionPolicy holds the rules for a test trading connection.
+// TestExecutionPolicy holds the rules for an Execution connection.
 type TestExecutionPolicy struct {
 	Rules []TestExecutionRule
 }
@@ -94,7 +94,7 @@ func ValidateTestExecutionPolicy(policy TestExecutionPolicy) error {
 			return WithValidationPointer(pointer+"/mask"+ValidationPointer(err), err)
 		}
 		invalid := func(field, constraint string) error {
-			return NewValidationError(pointer+"/"+field, constraint, "invalid test execution "+field+": "+constraint)
+			return NewValidationError(pointer+"/"+field, constraint, "invalid execution rule "+field+": "+constraint)
 		}
 		switch rule.Mode {
 		case "execute", "reject_even":

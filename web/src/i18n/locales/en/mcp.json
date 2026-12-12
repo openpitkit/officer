@@ -204,7 +204,7 @@
     },
     "send_live_order": {
       "title": "Place an order with real money",
-      "description": "Check an order and, if it passes, send it to the venue through a live connection. This can put real money at risk. An order the checks refuse is not sent. An order that needs review is sent only after the operator approves it."
+      "description": "Check an order and, if it passes, send it to the venue through a live connection. This can put real money at risk. An Execution connection handles the order inside Officer and nothing reaches a venue. An order the checks refuse is not sent. An order that needs review is sent only after the operator approves it."
     },
     "get_trading": {
       "title": "List of trading connections",
@@ -227,8 +227,8 @@
       "description": "Ask the venue of a trading connection whether a symbol exists and can be traded. Some venues do not offer the check."
     },
     "get_test_execution_policy": {
-      "title": "Rules of a test connection",
-      "description": "Read the rules by which a test connection executes orders."
+      "title": "Rules of an Execution connection",
+      "description": "Read the rules by which an Execution connection executes orders."
     },
     "create_trading_connection": {
       "title": "Create a trading connection",
@@ -267,8 +267,8 @@
       "description": "Clear the account on which a connection books the venue fees that are not tied to orders. An agent is always refused, because this decides which account pays future fees."
     },
     "set_test_execution_policy": {
-      "title": "Change the rules of a test connection",
-      "description": "Replace all the rules by which a test connection executes orders. An order that matches no rule is refused. Only connections whose orders Officer executes itself, paper or live, have such rules; the command refuses any other."
+      "title": "Change the rules of an Execution connection",
+      "description": "Replace all the rules by which an Execution connection executes orders. An order that matches no rule is refused. The command refuses any other connection."
     },
     "set_market_data_instrument": {
       "title": "Turn off an instrument in a data source",

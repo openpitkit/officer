@@ -365,7 +365,7 @@ func TestPolicyRegistrationInputSchema(t *testing.T) {
 			for _, tool := range list.Tools {
 				if tool.Name == "set_test_execution_policy" {
 					found = true
-					for _, meaning := range []string{"complete execution policy", "current quotes", "historical replay", "Exactly one rule", "empty policy"} {
+					for _, meaning := range []string{"complete execution policy", "current quotes", "historical replay", "first matching rule from the top wins", "empty policy"} {
 						if !strings.Contains(tool.Description, meaning) {
 							t.Fatalf("served description omits %q: %s", meaning, tool.Description)
 						}
@@ -382,13 +382,13 @@ func TestPolicyRegistrationInputSchema(t *testing.T) {
 			for _, description := range []struct {
 				name, text, meaning string
 			}{
-				{"connection", schema.Properties["connection"].Description, "test trading connection id"},
+				{"connection", schema.Properties["connection"].Description, "Execution connection id"},
 				{"policy", schema.Properties["policy"].Description, "Complete replacement"},
 				{"rules", schema.Properties["policy"].Properties["rules"].Description, "first matching"},
 				{"mask", rule.Properties["mask"].Description, "'*' for both"},
 				{"mode", rule.Properties["mode"].Description, "connection and revision"},
 				{"priceVariant", rule.Properties["priceVariant"].Description, "best buys at bid and sells at ask"},
-				{"fills", rule.Properties["fills"].Description, "submitted quantity's decimal precision"},
+				{"fills", rule.Properties["fills"].Description, "submitted quantity's decimal precision, or at the derived quantity's for an order by volume"},
 				{"wait", rule.Properties["wait"].Description, "runtime restart"},
 			} {
 				if !strings.Contains(description.text, description.meaning) {

@@ -52,7 +52,7 @@ func (r policyPreCheckRuntime) PreCheck(ctx context.Context, order domain.Order,
 
 func TestMCPTestPolicyKeepsInvalidRouteError(t *testing.T) {
 	_, target, realm := policyControlPlane(t)
-	connector, err := apptrading.TestProvider().Build(trading.BuildContext{
+	connector, err := apptrading.ExecutionProvider().Build(trading.BuildContext{
 		Connection: domain.TradingConnection{ExternalID: "test-policy-connection", Mode: domain.TradingModePaper, Credentials: `{}`},
 		Quotes:     policyNoQuotes{}, Store: realm,
 	})
@@ -88,6 +88,11 @@ func (r policyTradingRuntime) SupportsExecutionPolicy(provider string) (bool, er
 
 func (r policyTradingRuntime) Providers() []trading.Provider { return r.registry.Providers() }
 
+var policyConnectionFixtures = []struct{ provider, name string }{
+	{"execution", "test"},
+	{"venue", "venue"},
+}
+
 func policyControlPlane(t *testing.T) (*backend.Service, node.Node, store.RealmStore) {
 	t.Helper()
 	return policyControlPlaneAt(t, filepath.Join(t.TempDir(), "officer.db"))
@@ -98,7 +103,7 @@ func policyControlPlaneAt(t *testing.T, path string) (*backend.Service, node.Nod
 	t.Helper()
 	registry := trading.NewRegistry()
 	for _, p := range []trading.Provider{
-		{Type: "test", ExecutionPolicy: true},
+		{Type: "execution", ExecutionPolicy: true},
 		{Type: "venue", ExecutionPolicy: false, UnlinkedFees: true},
 	} {
 		p.Build = func(trading.BuildContext) (trading.Connector, error) {
@@ -127,8 +132,9 @@ func policyControlPlaneAt(t *testing.T, path string) (*backend.Service, node.Nod
 			t.Fatal(err)
 		}
 	}
-	for _, provider := range []string{"test", "venue"} {
-		id := domain.ExternalID(provider + "-policy-connection")
+	for _, fixture := range policyConnectionFixtures {
+		provider := fixture.provider
+		id := domain.ExternalID(fixture.name + "-policy-connection")
 		_, err := target.CreateTradingConnection(systemCtx(), node.NewMutationKey(), domain.TradingConnection{
 			ExternalID: id, Provider: provider, Label: provider, Mode: domain.TradingModePaper,
 			VenueIdentity: provider + "-identity", Credentials: `{"apiKey":"stored-key","apiSecret":"stored-secret"}`,
@@ -141,7 +147,7 @@ func policyControlPlaneAt(t *testing.T, path string) (*backend.Service, node.Nod
 		}, domain.MissingAssetCreate); err != nil {
 			t.Fatal(err)
 		}
-		if err := service.PutTradingAccess(systemCtx(), domain.TradingAccess{Connection: id, Account: domain.AccountID(provider + "-desk")}); err != nil {
+		if err := service.PutTradingAccess(systemCtx(), domain.TradingAccess{Connection: id, Account: domain.AccountID(fixture.name + "-desk")}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -215,8 +221,9 @@ func TestMCPTestPolicyLimitI9(t *testing.T) {
 	if got := stored(); !reflect.DeepEqual(got, initial) {
 		t.Fatalf("venue refusal wrote settings: %+v", got)
 	}
-	for _, provider := range []string{"test", "venue"} {
-		id := provider + "-policy-connection"
+	for _, fixture := range policyConnectionFixtures {
+		provider := fixture.provider
+		id := fixture.name + "-policy-connection"
 		for _, tc := range []struct {
 			name string
 			in   map[string]any
@@ -235,7 +242,7 @@ func TestMCPTestPolicyLimitI9(t *testing.T) {
 				if !reflect.DeepEqual(got, initial) {
 					t.Fatalf("refused mutation changed real settings/rights: %+v", got)
 				}
-				if provider == "test" && tc.name == "set_trading_fee_account" {
+				if provider == "execution" && tc.name == "set_trading_fee_account" {
 					if !result.IsError || !strings.HasPrefix(textContent(result.Content), "validation: trading provider has no unlinked fees") {
 						t.Fatalf("test fee refusal=%+v", result)
 					}

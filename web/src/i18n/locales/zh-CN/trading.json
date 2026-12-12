@@ -1,6 +1,6 @@
 {
   "testPolicy": {
-    "title": "测试执行策略",
+    "title": "执行规则",
     "rules": "执行规则",
     "rule": "规则 {{number}}",
     "revision": "已保存的修订 {{revision}}",
@@ -9,10 +9,10 @@
     "moveDown": "下移规则 {{number}}",
     "higherPriority": "提高优先级",
     "lowerPriority": "降低优先级",
-    "marketDataTitle": "市价测试需要唯一的直接价格来源",
+    "marketDataTitle": "市价订单需要唯一的直接价格来源",
     "marketDataWarning": "某个交易对存在多条直接行情记录时，将以 {{code}} 拒绝。请为该交易对仅保留一个已启用的行情工具，禁用多余的行或实例，然后点击“{{restart}}”。",
     "emptyTitle": "没有执行规则",
-    "emptyDescription": "此策略为空。订单没有匹配的规则，将被拒绝。",
+    "emptyDescription": "订单没有匹配的规则，将被拒绝。",
     "baseAsset": "基础资产掩码",
     "quoteAsset": "报价资产掩码",
     "maskHint": "* - 所有代码；BTC - 仅 BTC；USD* - USD、USDT、USDC。",
@@ -145,7 +145,8 @@
       "liveTradingDay": "OpenAlgo 的订单簿和成交簿仅涵盖当前交易日，且只有通过实时订单流才能确认已取消、被拒绝或已到期订单的成交数量。Officer 无法在订单所属交易日内完成核对的订单，或在 Officer 停止期间结束的订单，会保持待处理状态并显示错误：请到券商处核查。"
     },
     "test": {
-      "prepare": "此连接在本地执行测试订单，无需密钥。创建后，请为测试账户授予访问权限，配置交易品种掩码及其执行规则，然后启用连接。"
+      "prepare": "订单在本地执行，不会发送到任何地方。可用于检验假设和验证交易策略中的算法。创建连接后，请为账户授予访问权限，配置交易品种掩码及其执行规则，然后启用连接。",
+      "scope": "在两种模式下，订单都不会离开 Officer。"
     },
     "ib": {
       "install": "安装 IB Gateway（或 TWS），并使用您的模拟交易用户名登录。",
@@ -236,7 +237,7 @@
   },
   "check": {
     "result": "交易场所账户 {{id}} · 状态 {{status}}",
-    "testResult": "检查通过：测试执行不连接任何交易场所，也不需要密钥。"
+    "testResult": "检查通过：订单执行不连接任何交易场所，也不需要密钥。"
   },
   "settings": {
     "okx": {

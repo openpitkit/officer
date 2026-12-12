@@ -119,7 +119,7 @@
     "delete_limit": "删除限制 {{policy}}（{{scope}}）",
     "create_trading_connection": "创建交易连接 {{connection}}（{{provider}}，{{connectionMode}}）",
     "update_trading_connection_settings": "更新交易连接 {{connection}} 的设置",
-    "set_test_execution_policy": "替换交易连接 {{connection}} 的测试执行策略：修订版 {{oldRevision}} → {{newRevision}}",
+    "set_test_execution_policy": "替换交易连接 {{connection}} 的执行策略：修订版 {{oldRevision}} → {{newRevision}}",
     "enable_trading_connection": "启用交易连接 {{connection}}",
     "disable_trading_connection": "停用交易连接 {{connection}}",
     "upsert_trading_instrument": "保存交易工具 {{connection}}/{{symbol}}",

@@ -119,7 +119,7 @@
     "delete_limit": "Exclusão do limite {{policy}} ({{scope}})",
     "create_trading_connection": "Criação da conexão de negociação {{connection}} ({{provider}}, {{connectionMode}})",
     "update_trading_connection_settings": "Atualização das configurações da conexão de negociação {{connection}}",
-    "set_test_execution_policy": "Substituição da política de execução de teste da conexão de negociação {{connection}}: revisão {{oldRevision}} → {{newRevision}}",
+    "set_test_execution_policy": "Substituição da política de execução da conexão de negociação {{connection}}: revisão {{oldRevision}} → {{newRevision}}",
     "enable_trading_connection": "Ativação da conexão de negociação {{connection}}",
     "disable_trading_connection": "Desativação da conexão de negociação {{connection}}",
     "upsert_trading_instrument": "Gravação do instrumento {{connection}}/{{symbol}}",

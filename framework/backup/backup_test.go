@@ -1231,3 +1231,55 @@ func TestProceedsCostArchiveJSON(t *testing.T) {
 		t.Fatalf("archive proceeds = %s", fields["shortProceeds"])
 	}
 }
+
+func TestVersion7ExecutionConversion(t *testing.T) {
+	identity := "test:" + strings.Repeat("a", domain.ExternalIDStringLen)
+	for _, tc := range []struct {
+		name, provider, identity string
+		mode                     domain.TradingMode
+		policy, convert          bool
+	}{
+		{"released simulator", "test", identity, domain.TradingModePaper, true, true},
+		{"host identity", "test", "test:desk", domain.TradingModePaper, true, false},
+		{"other prefix", "test", "host:" + strings.Repeat("a", domain.ExternalIDStringLen), domain.TradingModePaper, true, false},
+		{"long identity", "test", identity + "a", domain.TradingModePaper, true, false},
+		{"short identity", "test", identity[:len(identity)-1], domain.TradingModePaper, true, false},
+		{"live", "test", identity, domain.TradingModeLive, true, false},
+		{"no policy", "test", identity, domain.TradingModePaper, false, false},
+		{"other provider", "venue", identity, domain.TradingModePaper, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			connection := TradingConnection{ExternalID: "connection", Provider: tc.provider,
+				Mode: tc.mode, VenueIdentity: tc.identity, Label: "Desk", Credentials: []byte("{}"),
+				FeeAccount: "fees", Enabled: true}
+			connections := []TradingConnection{connection}
+			data := Data{TradingConnections: connections,
+				TradingInstruments: []TradingInstrument{{Connection: "connection", ExternalSymbol: "opaque", BaseAsset: "AAPL", QuoteAsset: "USD", Enabled: true}},
+				TradingAccess:      []TradingAccess{{Connection: "connection", Account: "desk"}},
+				VenueOrders:        []VenueOrder{{Connection: "connection", Order: "order", VenueOrderID: "test:connection:order"}}}
+			if tc.policy {
+				data.TestExecutionPolicies = []TestExecutionPolicy{{Connection: "connection", Revision: 9, Rules: json.RawMessage(`[]`)}}
+			} else {
+				data.TestExecutionPolicies = []TestExecutionPolicy{{Connection: "other", Revision: 9, Rules: json.RawMessage(`[]`)}}
+			}
+			a := Archive{Manifest: Manifest{FormatVersion: 7}, Data: data}
+			if err := a.Upgrade(); err != nil {
+				t.Fatal(err)
+			}
+			want := connection
+			if tc.convert {
+				want.Provider = "execution"
+			}
+			if !reflect.DeepEqual(a.Data.TradingConnections, []TradingConnection{want}) {
+				t.Fatalf("upgraded connections = %+v, want %+v", a.Data.TradingConnections, want)
+			}
+			if !reflect.DeepEqual(connections, []TradingConnection{connection}) {
+				t.Fatal("upgrade changed the caller's connection slice")
+			}
+			a.Data.TradingConnections = data.TradingConnections
+			if a.Manifest.FormatVersion != 7 || !reflect.DeepEqual(a.Data, data) || a.Data.VenueOrders[0].VenueOrderID != "test:connection:order" {
+				t.Fatal("upgrade changed data beyond the provider")
+			}
+		})
+	}
+}

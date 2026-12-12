@@ -77,6 +77,12 @@ func TestReleaseUpgradesKeepStoredData(t *testing.T) {
 					t.Fatalf("upgrade to %s: %v", next.Name, err)
 				}
 				for query, want := range stored {
+					if name == "shared" && next.Name == "0004_officer_05.sql" && strings.Contains(query, `FROM "trading_connection"`) {
+						// 0004 changes only the provider of rows matching the conversion rule.
+						for j, row := range want {
+							want[j] = strings.Replace(row, "X'C2','test'", "X'C2','execution'", 1)
+						}
+					}
 					if got := queryText(t, db, query); !slices.Equal(got, want) {
 						t.Errorf("%s changed released rows\nquery: %s\ngot:  %q\nwant: %q",
 							next.Name, query, got, want)

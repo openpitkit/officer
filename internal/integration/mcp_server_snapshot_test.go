@@ -495,7 +495,7 @@ func TestServerToolSnapshot(t *testing.T) {
 		struct {
 			name        string
 			description string
-		}{name: "send_live_order", description: "Run pre-trade risk checks and send an accepted order to a live venue with real money. Review defers venue delivery until operator approval. Returns " +
+		}{name: "send_live_order", description: "Run pre-trade risk checks and send an accepted order to a live venue with real money. An Execution connection handles the order inside Officer and nothing reaches a venue. Review defers venue delivery until operator approval. Returns " +
 			"the approval and acknowledged, refused or unknown send outcome. " +
 			"Mutating, protected and disabled by default. Returns optional " +
 			"alertFailure (step and message) when the order succeeded but its alert failed."},
@@ -562,11 +562,11 @@ func TestServerToolSnapshot(t *testing.T) {
 		struct {
 			name        string
 			description string
-		}{name: "get_test_execution_policy", description: "Read the execution policy and revision of a test trading connection. Read-only - credentials are never exposed."},
+		}{name: "get_test_execution_policy", description: "Read the execution policy and revision of an Execution connection. Read-only - credentials are never exposed."},
 		struct {
 			name        string
 			description string
-		}{name: "set_test_execution_policy", description: "Replace the complete execution policy of one test trading connection. Rules use current quotes, not historical replay. Exactly one rule must match each order; no match (including an empty policy) or overlap refuses the order. Venue connections are refused. Mutating, protected and disabled by default."},
+		}{name: "set_test_execution_policy", description: "Replace the complete execution policy of an Execution connection. Rules use current quotes, not historical replay. The first matching rule from the top wins; no match (including an empty policy) refuses the order. Venue connections are refused. Mutating, protected and disabled by default."},
 	)
 	if len(list.Tools) != len(want) {
 		t.Fatalf("tool count: want %d got %d", len(want), len(list.Tools))

@@ -29,15 +29,15 @@ import (
 	"go.openpit.dev/officer/framework/web/httpapi/dto"
 )
 
-const getTestExecutionPolicyDescription = "Read the execution policy and revision of a test trading connection. Read-only - credentials are never exposed."
-const setTestExecutionPolicyDescription = "Replace the complete execution policy of one test trading connection. Rules use current quotes, not historical replay. Exactly one rule must match each order; no match (including an empty policy) or overlap refuses the order. Venue connections are refused. Mutating, protected and disabled by default."
+const getTestExecutionPolicyDescription = "Read the execution policy and revision of an Execution connection. Read-only - credentials are never exposed."
+const setTestExecutionPolicyDescription = "Replace the complete execution policy of an Execution connection. Rules use current quotes, not historical replay. The first matching rule from the top wins; no match (including an empty policy) refuses the order. Venue connections are refused. Mutating, protected and disabled by default."
 
 type getTestExecutionPolicyInput struct {
-	Connection string `json:"connection" jsonschema:"Required. Trading connection id; only a test-class connection is accepted."`
+	Connection string `json:"connection" jsonschema:"Required. Trading connection id; only an Execution connection is accepted."`
 }
 
 type setTestExecutionPolicyInput struct {
-	Connection string                     `json:"connection" jsonschema:"Required. Existing test trading connection id whose entire policy is replaced; venue connections are refused."`
+	Connection string                     `json:"connection" jsonschema:"Required. Existing Execution connection id whose entire policy is replaced; venue connections are refused."`
 	Policy     dto.TestExecutionPolicyDTO `json:"policy" jsonschema:"Required. Complete replacement policy for this connection, not a partial update. An empty rules array refuses every order."`
 }
 
@@ -61,7 +61,7 @@ func getTestExecutionPolicyHandler(src frameworkmcp.Source) frameworkmcp.ToolBod
 		if err != nil {
 			return "", dto.TestExecutionPolicyStateDTO{}, testPolicyToolError(err)
 		}
-		return "Test execution policy", dto.ToTestExecutionPolicyStateDTO(domain.ExternalID(strings.TrimSpace(in.Connection)), state), nil
+		return "Execution policy", dto.ToTestExecutionPolicyStateDTO(domain.ExternalID(strings.TrimSpace(in.Connection)), state), nil
 	}
 }
 
@@ -80,7 +80,7 @@ func testExecutionPolicySchema() (*jsonschema.Schema, error) {
 		return nil, err
 	}
 	rules := policy.Properties["rules"]
-	rules.Description = "Ordered execution rules for this connection. The first matching symbol mask wins, from top to bottom. An unknown symbol yields test_policy_no_match. An empty array refuses every order."
+	rules.Description = "Ordered execution rules for this connection. The first matching symbol mask wins, from top to bottom. An unknown symbol yields execution_policy_no_match. An empty array refuses every order."
 	rules.Type, rules.Types = "array", nil
 	rule := rules.Items
 	rule.Properties["mask"].Description = "Both the base and quote asset masks must match. A rule with '*' for both matches every instrument."
@@ -91,7 +91,7 @@ func testExecutionPolicySchema() (*jsonschema.Schema, error) {
 	variant.Type, variant.Types = "string", nil
 	variant.Enum = []any{"normal", "best", "worst"}
 	fills := rule.Properties["fills"]
-	fills.Description = "Required only for split: two or three positive fills at the submitted quantity's decimal precision. Unrepresentable splits are refused with test_split_unrepresentable."
+	fills.Description = "Required only for split: two or three positive fills at the submitted quantity's decimal precision, or at the derived quantity's for an order by volume. Unrepresentable splits are refused with execution_split_unrepresentable."
 	fills.Type, fills.Types = "integer", nil
 	fills.Enum = []any{2, 3}
 	wait := rule.Properties["wait"]

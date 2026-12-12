@@ -419,7 +419,7 @@ argument the tool parses itself, except in the list tools (below) - and from
 the MCP gate's own refusals: an unauthorized caller, a failed command-access
 check, and a disabled command.
 
-The two test-policy tools, `get_test_execution_policy` and
+The two execution policy tools, `get_test_execution_policy` and
 `set_test_execution_policy`, return a different tool-error shape after argument
 decoding: `isError: true`, the public REST error body in `structuredContent`, and
 the error's detail or message as text. Validation pointers and constraints are
@@ -1117,19 +1117,21 @@ Fills are booked only at a final status; a closed order's
 fills require the order
 stream's filled quantity to match the trade book. No commission is reported.
 
-Execution Simulator (provider `test`) is a paper-only venue that takes credentials
-`{}` and sends no requests to external venues.
-It accepts quantity and quote-volume orders with `destination.route: {}`.
+Execution (provider `execution`) takes credentials `{}` and fills orders inside
+Officer, in paper or live mode; it sends no requests to external venues. The
+send operation must match the connection mode, and a live connection asks for
+the same confirmations and permissions as any other live one. It accepts
+quantity and quote-volume orders with `destination.route: {}`.
 The provider and destination advertise this capability as `volumeOrders`.
-See [simulator price and amount rules](test_trading.md#prices-and-the-send-path)
+See [price and amount rules](test_trading.md#prices-and-the-send-path)
 for the quantity a quote volume fills. It uses Officer asset codes directly,
 without an external symbol mapping. Its saved execution rules
 are checked from top to bottom; the first matching mask wins. An unknown symbol
-is refused with `test_policy_no_match`. Only orders sent to this connection
+is refused with `execution_policy_no_match`. Only orders sent to this connection
 are processed; a normal `hold` submission stays open. `GET` and
 `PUT /trading/connections/{id}/test-policy` read and replace that policy through
 REST; `get_test_execution_policy` and `set_test_execution_policy` do the same
-through MCP. The policy write alone permits an agent to replace test rules;
+through MCP. The policy write alone permits an agent to replace execution rules;
 other trading setup remains subject to the restrictions above. An account may
 access any combination of provider kinds and paper/live modes. Effective access
 includes own and group grants, including disabled connections. A successful
@@ -1141,11 +1143,6 @@ A change that takes an account from fewer than two to at least two distinct
 live connections of any provider publishes one `multiple_live_connections`
 alert. While the account has at least two, the panel notes that they share its
 balance and limits in Officer.
-
-Execution (provider `execution`) uses the same simulator, credentials,
-order route and execution policy in paper or live mode. The send operation
-must match the connection mode. Venue identities, venue order IDs and refusal
-codes use `execution` in place of `test`.
 
 Account `venueAccess` sorting orders by the effective number of distinct
 connections, combining direct and inherited grants, including disabled
@@ -1160,7 +1157,7 @@ Acknowledging the alert records awareness and changes no access or orders.
 If notification fails after persistence, `409`
 `trading_access_notification_failed` explicitly reports that access was saved;
 review current access and alerts before retrying the mutation.
-See the [test trading guide](test_trading.md) for setup and examples.
+See the [Execution guide](test_trading.md) for setup and examples.
 
 Paper sends use `POST /orders/send-paper` or `send_paper_order`; live sends use
 `POST /orders/send-live` or `send_live_order`, with the same checks and outcomes.

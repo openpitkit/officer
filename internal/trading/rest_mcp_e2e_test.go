@@ -859,10 +859,10 @@ func TestTradingRefusalsEndToEnd(t *testing.T) {
 	}
 }
 
-func TestTestConnectionSettingsValidationEndToEnd(t *testing.T) {
-	f := newTradingE2E(t, false, TestProvider())
+func TestExecutionConnectionSettingsValidationEndToEnd(t *testing.T) {
+	f := newTradingE2E(t, false, ExecutionProvider())
 	input := map[string]any{
-		"provider": "test", "label": "Test desk", "mode": "live", "credentials": map[string]any{}, "enabled": false,
+		"provider": "test", "label": "Execution desk", "mode": "paper", "credentials": map[string]any{}, "enabled": false,
 	}
 	requireProblem := func(raw []byte, pointer, constraint string) {
 		t.Helper()
@@ -872,15 +872,15 @@ func TestTestConnectionSettingsValidationEndToEnd(t *testing.T) {
 			t.Fatalf("settings problem = %+v, want %s/%s", problem, pointer, constraint)
 		}
 	}
-	requireProblem(f.rest(http.MethodPost, "/trading/connections", input, http.StatusUnprocessableEntity), "/mode", "enum")
+	requireProblem(f.rest(http.MethodPost, "/trading/connections", input, http.StatusUnprocessableEntity), "", "")
 	connections, err := f.realm.ListTradingConnections(f.ctx)
 	tradingE2EMust(t, err)
 	if len(connections) != 0 {
-		t.Fatal("invalid mode created a connection")
+		t.Fatal("unknown provider created a connection")
 	}
 	f.rest(http.MethodPut, "/mcp-access/create_trading_connection", map[string]any{"enabled": true}, http.StatusOK)
 	f.mcpLoosening("create_trading_connection", input)
-	input["mode"] = "paper"
+	input["provider"] = "execution"
 	created := tradingE2EDecode[tradingE2ECreated](t, f.rest(http.MethodPost, "/trading/connections", input, http.StatusCreated))
 	id := created.Connection.ID
 	before, err := f.realm.ListTradingConnections(f.ctx)
@@ -1266,7 +1266,7 @@ func (c *retryTestConnector) ReleaseOrder(id string) {
 func (c *retryTestConnector) Send(ctx context.Context, order fwtrading.Order) (fwtrading.Ack, error) {
 	ack, err := c.testConnector.Send(ctx, order)
 	var refusal *fwtrading.TestExecutionRefusal
-	if errors.As(err, &refusal) && refusal.Code == "test_policy_even_rejected" {
+	if errors.As(err, &refusal) && refusal.Code == "execution_policy_even_rejected" {
 		// Retry before the worker persists terminal and releases the book entry.
 		retryAck, retryErr := c.testConnector.Send(ctx, order)
 		var retryRefusal *fwtrading.TestExecutionRefusal
@@ -1284,7 +1284,7 @@ func TestTestExecutionPipelineEndToEnd(t *testing.T) {
 			clock := newTestRestClock()
 			clock.set(time.Now())
 			var connector fwtrading.Connector
-			provider := TestProvider()
+			provider := ExecutionProvider()
 			provider.Build = func(build fwtrading.BuildContext) (fwtrading.Connector, error) {
 				build.Quotes = quotes
 				build.Schedule = clock.schedule
@@ -1300,10 +1300,10 @@ func TestTestExecutionPipelineEndToEnd(t *testing.T) {
 			}
 			f := newTradingE2E(t, true, provider)
 			created := tradingE2EDecode[tradingE2ECreated](t, f.rest(http.MethodPost, "/trading/connections", map[string]any{
-				"provider": "test", "label": "Test desk", "mode": "paper", "credentials": map[string]any{}, "enabled": true,
+				"provider": "execution", "label": "Test desk", "mode": "paper", "credentials": map[string]any{}, "enabled": true,
 			}, http.StatusCreated))
 			id := created.Connection.ID
-			if !strings.HasPrefix(created.Connection.VenueIdentity, "test:") {
+			if !strings.HasPrefix(created.Connection.VenueIdentity, "execution:") {
 				t.Fatalf("local identity = %s", created.Connection.VenueIdentity)
 			}
 			path := "/trading/connections/" + id
@@ -1368,7 +1368,7 @@ func TestTestExecutionPipelineEndToEnd(t *testing.T) {
 				link := result.VenueSend.VenueOrder
 				if result.Verdict != "accept" || result.SignedApproval == "" ||
 					result.VenueSend.Status != "acknowledged" || result.VenueSend.Refusal != nil ||
-					link.VenueOrderID != "test:"+id+":"+link.ClientOrderID {
+					link.VenueOrderID != "execution:"+id+":"+link.ClientOrderID {
 					t.Fatalf("send acknowledgement = %+v", result)
 				}
 				polltest.Until(func() bool {
@@ -1438,7 +1438,7 @@ func TestTestExecutionPipelineEndToEnd(t *testing.T) {
 				if amount != "1.00" {
 					refusal := result.VenueSend.Refusal
 					if result.VenueSend.Status != "refused" || refusal == nil ||
-						refusal.Code != "test_split_unrepresentable" {
+						refusal.Code != "execution_split_unrepresentable" {
 						t.Fatalf("split %s refusal = %+v", amount, result)
 					}
 					detail, err := f.realm.GetOrder(f.ctx, domain.ExternalID(result.ID))
@@ -1509,8 +1509,8 @@ func TestTestExecutionPipelineEndToEnd(t *testing.T) {
 				} else {
 					refusal := result.VenueSend.Refusal
 					if result.VenueSend.Status != "refused" || refusal == nil ||
-						refusal.Code != "test_policy_even_rejected" ||
-						refusal.Message != "Test policy rejected every second order" {
+						refusal.Code != "execution_policy_even_rejected" ||
+						refusal.Message != "Execution policy rejected every second order" {
 						t.Fatalf("even refusal = %+v", result)
 					}
 					detail, err := f.realm.GetOrder(f.ctx, domain.ExternalID(result.ID))
@@ -1551,15 +1551,15 @@ func TestTestExecutionPipelineEndToEnd(t *testing.T) {
 				t.Fatalf("delayed snapshot = %+v", delayed)
 			}
 			diagnostics := f.health().Diagnostics
-			if len(diagnostics) != 1 || diagnostics[0].Code != "test_quote_side_missing" || diagnostics[0].Detail != delayed.Reason {
+			if len(diagnostics) != 1 || diagnostics[0].Code != "execution_quote_side_missing" || diagnostics[0].Detail != delayed.Reason {
 				t.Fatalf("delayed diagnostic = %+v", diagnostics)
 			}
 			history := f.rest(http.MethodGet, "/orders/test-rest-no-ask", nil, http.StatusOK)
-			if bytes.Contains(history, []byte(delayed.Reason)) || bytes.Contains(history, []byte("test_quote_side_missing")) || bytes.Contains(history, []byte(`"reason"`)) {
+			if bytes.Contains(history, []byte(delayed.Reason)) || bytes.Contains(history, []byte("execution_quote_side_missing")) || bytes.Contains(history, []byte(`"reason"`)) {
 				t.Fatalf("delayed reason leaked into history: %s", history)
 			}
-			for _, code := range []string{"test_policy_no_match", "test_quote_side_missing"} {
-				if code == "test_policy_no_match" {
+			for _, code := range []string{"execution_policy_no_match", "execution_quote_side_missing"} {
+				if code == "execution_policy_no_match" {
 					setRules([]any{})
 				} else {
 					setRules(execute)
@@ -1643,7 +1643,7 @@ func TestTestExecutionLostBookDisabledEndToEnd(t *testing.T) {
 	for _, mode := range []string{"infinite", "split"} {
 		t.Run(mode, func(t *testing.T) {
 			connected := make(chan struct{})
-			provider := TestProvider()
+			provider := ExecutionProvider()
 			provider.Build = func(build fwtrading.BuildContext) (fwtrading.Connector, error) {
 				c, err := newTestConnector(build, time.Now)
 				if err != nil {
@@ -1656,7 +1656,7 @@ func TestTestExecutionLostBookDisabledEndToEnd(t *testing.T) {
 			}
 			f := newTradingE2E(t, true, provider)
 			created := tradingE2EDecode[tradingE2ECreated](t, f.rest(http.MethodPost, "/trading/connections", map[string]any{
-				"provider": "test", "label": "Restart test", "mode": "paper", "credentials": map[string]any{}, "enabled": true,
+				"provider": "execution", "label": "Restart test", "mode": "paper", "credentials": map[string]any{}, "enabled": true,
 			}, http.StatusCreated))
 			<-connected // Test source connected.
 			id := created.Connection.ID
@@ -1729,7 +1729,7 @@ func newTestExecutionScenario(t *testing.T) (*tradingE2E, string, *testQuotes, *
 	quotes := &testQuotes{}
 	clock := newTestRestClock()
 	clock.set(time.Now())
-	provider := TestProvider()
+	provider := ExecutionProvider()
 	provider.Build = func(build fwtrading.BuildContext) (fwtrading.Connector, error) {
 		build.Quotes = quotes
 		build.Schedule = clock.schedule
@@ -1737,7 +1737,7 @@ func newTestExecutionScenario(t *testing.T) (*tradingE2E, string, *testQuotes, *
 	}
 	f := newTradingE2E(t, true, provider)
 	created := tradingE2EDecode[tradingE2ECreated](t, f.rest(http.MethodPost, "/trading/connections", map[string]any{
-		"provider": "test", "label": "Public scenario", "mode": "paper", "credentials": map[string]any{}, "enabled": true,
+		"provider": "execution", "label": "Public scenario", "mode": "paper", "credentials": map[string]any{}, "enabled": true,
 	}, http.StatusCreated))
 	id := created.Connection.ID
 	path := "/trading/connections/" + id
@@ -2084,7 +2084,7 @@ func TestTestExecutionVolumePreCheckEndToEnd(t *testing.T) {
 			}
 			// The refusals above left the sequence at its first order.
 			quotes.snapshots[0].Ask = "101"
-			refuse("malformed", "abc", "Test order volume is invalid")
+			refuse("malformed", "abc", "Execution order volume is invalid")
 			for _, order := range []struct{ id, status string }{{"first", "acknowledged"}, {"second", "refused"}} {
 				sent := tradingE2EDecode[struct{ VenueSend struct{ Status string } }](t,
 					f.sendPaper(surface, testVolumeInput(id, order.id, "buy", "101", ""), http.StatusCreated, ""))

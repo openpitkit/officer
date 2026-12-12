@@ -39,23 +39,11 @@ import (
 	"go.openpit.dev/openpit/param"
 )
 
-// TestProvider executes paper orders locally through the normal report sink.
-func TestProvider() fwtrading.Provider {
-	const name = "test"
-	return fwtrading.Provider{
-		Type: name, Title: "Execution Simulator", ExecutionPolicy: true, VolumeOrders: true,
-		Build: func(ctx fwtrading.BuildContext) (fwtrading.Connector, error) {
-			ctx.Connection.Provider = name
-			return newTestConnector(ctx, time.Now)
-		},
-	}
-}
-
 // ExecutionProvider executes paper and live orders locally through the report sink.
 func ExecutionProvider() fwtrading.Provider {
 	const name = "execution"
 	return fwtrading.Provider{
-		Type: name, Title: "Execution", ExecutionPolicy: true, LiveOnly: false,
+		Type: name, Title: "Execution", ExecutionPolicy: true, VolumeOrders: true, LiveOnly: false,
 		Build: func(ctx fwtrading.BuildContext) (fwtrading.Connector, error) {
 			ctx.Connection.Provider = name
 			return newTestConnector(ctx, time.Now)
@@ -109,9 +97,6 @@ func newTestConnector(ctx fwtrading.BuildContext, now func() time.Time) (fwtradi
 	}
 	if ctx.Quotes == nil || ctx.Store == nil {
 		return nil, fmt.Errorf("%s: Quotes and Store are required", name)
-	}
-	if name == "test" && ctx.Connection.Mode != domain.TradingModePaper {
-		return nil, domain.NewValidationError("/mode", "enum", name+" requires paper mode")
 	}
 	var credentials map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(ctx.Connection.Credentials), &credentials); err != nil || credentials == nil {
@@ -187,7 +172,7 @@ func (c *testConnector) PreCheck(ctx context.Context, order fwtrading.Order) err
 		}
 		var code, message string
 		if entry.volume, err = parseTestVolume(order.Quantity); err != nil {
-			code, message = "test_volume_quantity_invalid", "Test order volume is invalid: "+err.Error()
+			code, message = c.connection.Provider+"_volume_quantity_invalid", c.providerTitle()+" order volume is invalid: "+err.Error()
 		} else {
 			_, code, message = c.executionTerms(entry, rule.PriceVariant)
 		}
@@ -204,12 +189,8 @@ func (c *testConnector) validateOrder(ctx context.Context, order fwtrading.Order
 		return err
 	}
 	name := c.connection.Provider
-	volumeOrder := name == "test" && order.AmountKind == domain.OrderAmountKindVolume
-	if order.AmountKind != domain.OrderAmountKindQuantity && !volumeOrder {
-		message := name + " requires quantity orders"
-		if name == "test" {
-			message = "test requires quantity or volume orders"
-		}
+	if order.AmountKind != domain.OrderAmountKindQuantity && order.AmountKind != domain.OrderAmountKindVolume {
+		message := name + " requires quantity or volume orders"
 		return fmt.Errorf("%w: %w", fwtrading.ErrUnsupported, domain.NewValidationError("/amountKind", "enum", message))
 	}
 	route, ok := decodeRoute[json.RawMessage](order.Route)
@@ -289,7 +270,7 @@ func (c *testConnector) Send(ctx context.Context, order fwtrading.Order) (fwtrad
 	if entry.refusal == nil {
 		if order.AmountKind == domain.OrderAmountKindVolume {
 			if entry.volume, err = parseTestVolume(order.Quantity); err != nil {
-				refuse("test_volume_quantity_invalid", "Test order volume is invalid: "+err.Error())
+				refuse(name+"_volume_quantity_invalid", title+" order volume is invalid: "+err.Error())
 			}
 		} else {
 			if err = domain.ValidateDecimalText(order.Quantity); err == nil {
@@ -714,7 +695,7 @@ func (c *testConnector) executionTerms(entry *testEntry, variant domain.TestPric
 	if entry.order.AmountKind == domain.OrderAmountKindVolume {
 		entry.quantity, err = testVolumeQuantity(entry.volume, entry.price)
 		if err != nil {
-			return "", "test_volume_quantity_invalid", "Test volume cannot be executed: " + err.Error()
+			return "", name + "_volume_quantity_invalid", title + " volume cannot be executed: " + err.Error()
 		}
 	}
 	return price, "", ""

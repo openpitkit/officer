@@ -43,7 +43,7 @@ type TestExecutionRuleDTO struct {
 	Wait         *TestExecutionWaitDTO `json:"wait,omitempty"`
 }
 
-// TestExecutionPolicyDTO is the shared REST/MCP test execution policy payload.
+// TestExecutionPolicyDTO is the shared REST/MCP execution policy payload.
 type TestExecutionPolicyDTO struct {
 	Rules []TestExecutionRuleDTO `json:"rules"`
 }

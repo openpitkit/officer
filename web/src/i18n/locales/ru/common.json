@@ -25,7 +25,7 @@
       "stop": "блокировка счёта",
       "orderReview": "ревью ордера",
       "orderReviewWaits": "ордер, ожидающий ревью",
-      "testConnection": "тестовое подключение",
+      "testConnection": "подключение Execution",
       "newTradingConnections": "подключение Bybit, OKX и Coinbase",
       "paperTradingFirst": "сначала учебный счёт",
       "alpacaMcp": "Alpaca и Claude через Officer",

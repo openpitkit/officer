@@ -137,7 +137,7 @@ type VenueSend struct {
 	Error  string
 	// Order is the stored venue link; nil when no link exists.
 	Order *domain.VenueOrder
-	// Refusal carries a test provider's immediate, typed Send refusal.
+	// Refusal carries the Execution provider's immediate, typed Send refusal.
 	Refusal *trading.TestExecutionRefusal
 }
 

@@ -65,7 +65,7 @@ func TestProvidersAndEndpoints(t *testing.T) {
 	want := []string{
 		domain.TradingProviderAlpaca, domain.TradingProviderBinance, domain.TradingProviderCoinbase,
 		domain.TradingProviderIB, domain.TradingProviderEtoro, domain.TradingProviderBybit,
-		domain.TradingProviderOKX, domain.TradingProviderKraken, domain.TradingProviderBitget, domain.TradingProviderOpenAlgo, "test", "execution",
+		domain.TradingProviderOKX, domain.TradingProviderKraken, domain.TradingProviderBitget, domain.TradingProviderOpenAlgo, "execution",
 	}
 	if len(providers) != len(want) {
 		t.Fatalf("got %d providers, want %d", len(providers), len(want))

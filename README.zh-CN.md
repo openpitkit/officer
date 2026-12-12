@@ -16,7 +16,7 @@ Officer 通过交易连接发送每笔订单之前，[OpenPit](https://openpit.d
 要限制您的 AI 交易智能体可以向经纪商发送哪些订单，请让它通过 Pit Officer 下单。
 例如，设置单笔订单数量上限后，超过上限的订单可以在送达经纪商之前被拒绝。
 请确保智能体无法访问经纪商凭据、操作员凭据和 Officer 文件，也无法通过其他途径下单。
-您可以[试用成交模拟器](docs/test_trading.md)，或[了解如何配置限额](https://officer.openpit.dev/policies)。
+您可以[试用 Execution 连接](docs/test_trading.md)，或[了解如何配置限额](https://officer.openpit.dev/policies)。
 
 ## 运行
 
@@ -68,7 +68,7 @@ Pit Officer 提供三个子命令。构建完成后，在仓库根目录下运�
 
 有关子命令、环境变量、命令行标志和授权模型，请参阅[配置参考](docs/configuration.md)。有关 REST 和 MCP 集成，请参阅 [API 说明](docs/api.md)。
 在使用真实资金交易之前，请阅读 [Officer 不了解的内容](docs/limitations.md)。
-要在不连接交易场所的情况下进行交易，请参阅[测试交易指南](docs/test_trading.md)。
+要在不连接交易场所的情况下进行交易，请参阅 [Execution 指南](docs/test_trading.md)。
 
 ### 在本地构建容器镜像
 

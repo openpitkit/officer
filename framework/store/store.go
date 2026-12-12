@@ -1591,7 +1591,8 @@ type RealmStore interface {
 	// positive). Price and amount compare numerically.
 	CountOrderAttempts(ctx context.Context, probe domain.OrderProbe, since, through time.Time, limit int) (int, error)
 
-	// GetTestExecutionPolicy reads and validates a test connection's stored policy.
+	// GetTestExecutionPolicy reads and validates an Execution connection's stored
+	// policy.
 	// An unbound lookup, an unavailable provider, an unsupported policy or a missing
 	// policy is an explicit error; an unknown connection wraps domain.ErrNotFound.
 	GetTestExecutionPolicy(context.Context, domain.ExternalID) (domain.TestExecutionPolicyState, error)

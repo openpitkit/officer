@@ -5122,6 +5122,8 @@ paths:
       description: >
         POST /orders/send-paper for live connections: the same checks, hold and
         send, through a live destination, with real money at the venue.
+        An Execution connection handles the order inside Officer and nothing
+        reaches a venue.
         Omitting the connection requires exactly one enabled live destination;
         ambiguity returns destination_ambiguous with candidates. A paper
         connection returns trading_mode_mismatch. A pre-trade reject or review returns
@@ -5682,9 +5684,9 @@ paths:
       - $ref: "#/components/parameters/TradingConnectionId"
     get:
       operationId: getTestExecutionPolicy
-      summary: Read the test execution policy
+      summary: Read the execution policy
       tags: [trading]
-      description: Requires a visible test trading connection.
+      description: Requires a visible Execution connection.
       responses:
         "200":
           description: The stored policy and its revision.
@@ -5716,12 +5718,12 @@ paths:
           $ref: "#/components/responses/SetupRequiredError"
     put:
       operationId: replaceTestExecutionPolicy
-      summary: Replace the entire test execution policy
+      summary: Replace the entire execution policy
       tags: [trading]
       description: >-
-        Requires a visible test trading connection. Each successful write
+        Requires a visible Execution connection. Each successful write
         increments the revision, even when the rules are unchanged. This
-        operation alone permits a tighten-only caller to replace test rules.
+        operation alone permits a tighten-only caller to replace execution rules.
         Audit follows the policy commit; an audit failure returns an error
         while GET exposes the saved revision, and retrying creates a new revision.
       requestBody:
@@ -11091,7 +11093,7 @@ components:
           description: >-
             Checked from top to bottom against Officer asset codes, without
             external symbol mappings. The first matching mask wins. An unknown
-            symbol is refused with test_policy_no_match.
+            symbol is refused with execution_policy_no_match.
           items:
             $ref: "#/components/schemas/TestExecutionRule"
 
@@ -12064,7 +12066,7 @@ components:
           description: Stored venue link; omitted when absent, never null.
         refusal:
           $ref: "#/components/schemas/TestExecutionRefusal"
-          description: Immediate test execution refusal; omitted for venue providers.
+          description: Immediate Execution refusal; omitted for venue providers.
 
     TestExecutionRefusal:
       type: object

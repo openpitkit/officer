@@ -572,7 +572,7 @@ add a trading connection.
 
 For a broker's paper account, follow the
 [Alpaca Paper walkthrough for 0.5.0](alpaca_paper.md).
-For paper trading without a venue, follow the [test trading guide](test_trading.md).
+For paper trading without a venue, follow the [Execution guide](test_trading.md).
 
 Before giving a bot access, try two controls on a paper account.
 [Limit orders to one per minute](https://www.youtube.com/shorts/6E_YQlsxV3Q)

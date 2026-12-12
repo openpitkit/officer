@@ -204,7 +204,7 @@
     },
     "send_live_order": {
       "title": "Enviar uma ordem com dinheiro real",
-      "description": "Verificar uma ordem e, se ela passar nas verificações, enviá-la à plataforma por uma conexão real. Isso pode colocar dinheiro real em risco. Uma ordem recusada pelas verificações não é enviada. Uma ordem que precisa de revisão só é enviada depois que o operador a aprova."
+      "description": "Verificar uma ordem e, se ela passar nas verificações, enviá-la à plataforma por uma conexão real. Isso pode colocar dinheiro real em risco. Uma conexão Execution processa a ordem dentro do Officer e nada chega a uma plataforma. Uma ordem recusada pelas verificações não é enviada. Uma ordem que precisa de revisão só é enviada depois que o operador a aprova."
     },
     "get_trading": {
       "title": "Lista de conexões de negociação",
@@ -227,8 +227,8 @@
       "description": "Consultar a plataforma de uma conexão de negociação para saber se um símbolo existe e pode ser negociado. Algumas plataformas não oferecem essa verificação."
     },
     "get_test_execution_policy": {
-      "title": "Regras de uma conexão de teste",
-      "description": "Ler as regras pelas quais uma conexão de teste executa ordens."
+      "title": "Regras de uma conexão Execution",
+      "description": "Ler as regras pelas quais uma conexão Execution executa ordens."
     },
     "create_trading_connection": {
       "title": "Criar uma conexão de negociação",
@@ -267,8 +267,8 @@
       "description": "Remover a conta em que uma conexão lança as taxas da plataforma não vinculadas a ordens. O pedido de um agente é sempre recusado, porque isso determina qual conta paga as taxas futuras."
     },
     "set_test_execution_policy": {
-      "title": "Alterar as regras de uma conexão de teste",
-      "description": "Substituir todas as regras pelas quais uma conexão de teste executa ordens. Uma ordem que não corresponde a nenhuma regra é recusada. Só têm essas regras as conexões, simuladas ou reais, cujas ordens o próprio Officer executa; o comando recusa qualquer outra."
+      "title": "Alterar as regras de uma conexão Execution",
+      "description": "Substituir todas as regras pelas quais uma conexão Execution executa ordens. Uma ordem que não corresponde a nenhuma regra é recusada. O comando recusa qualquer outra conexão."
     },
     "set_market_data_instrument": {
       "title": "Desativar um instrumento em uma fonte de dados",

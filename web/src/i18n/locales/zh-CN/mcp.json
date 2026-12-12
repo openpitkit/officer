@@ -204,7 +204,7 @@
     },
     "send_live_order": {
       "title": "使用真实资金发送订单",
-      "description": "检查订单，通过后经由实盘连接发送到交易场所。此操作可能使真实资金面临风险。未通过检查的订单不会发送。需要审核的订单仅在操作员批准后发送。"
+      "description": "检查订单，通过后经由实盘连接发送到交易场所。此操作可能使真实资金面临风险。Execution 连接在 Officer 内部处理订单，不会向交易场所发送任何内容。未通过检查的订单不会发送。需要审核的订单仅在操作员批准后发送。"
     },
     "get_trading": {
       "title": "交易连接列表",
@@ -227,8 +227,8 @@
       "description": "向交易连接的交易场所查询代码是否存在且可以交易。部分交易场所不支持此项检查。"
     },
     "get_test_execution_policy": {
-      "title": "测试连接的规则",
-      "description": "读取测试连接执行订单所用的规则。"
+      "title": "Execution 连接的规则",
+      "description": "读取 Execution 连接执行订单所用的规则。"
     },
     "create_trading_connection": {
       "title": "创建交易连接",
@@ -267,8 +267,8 @@
       "description": "清除连接用于记入与订单无关的交易场所费用的账户。智能体的请求始终被拒绝，因为这决定今后的费用由哪个账户承担。"
     },
     "set_test_execution_policy": {
-      "title": "更改测试连接的规则",
-      "description": "替换测试连接执行订单所用的全部规则。不符合任何规则的订单会被拒绝。只有由 Officer 自行执行订单的连接（模拟或实盘）才有此类规则；此命令会拒绝任何其他连接。"
+      "title": "更改 Execution 连接的规则",
+      "description": "替换 Execution 连接执行订单所用的全部规则。不符合任何规则的订单会被拒绝。此命令会拒绝任何其他连接。"
     },
     "set_market_data_instrument": {
       "title": "停用数据来源中的工具",

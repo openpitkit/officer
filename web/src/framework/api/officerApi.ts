@@ -1850,7 +1850,7 @@ function normalizeTradingSnapshot(v: unknown): TradingSnapshot {
 
 function normalizeTestExecutionRule(v: unknown): TestExecutionRule {
   const invalid = () =>
-    new ApiError("Invalid test execution rule in the API response", "internal");
+    new ApiError("Invalid execution rule in the API response", "internal");
   if (!isObject(v) || !isObject(v.mask)) throw invalid();
   if (
     v.mode !== "execute" &&
@@ -1862,10 +1862,14 @@ function normalizeTestExecutionRule(v: unknown): TestExecutionRule {
   }
   const rule: TestExecutionRule = {
     mask: {
-      baseAsset: requireStringField(v.mask, "Test rule baseAsset", "baseAsset"),
+      baseAsset: requireStringField(
+        v.mask,
+        "Execution rule baseAsset",
+        "baseAsset",
+      ),
       quoteAsset: requireStringField(
         v.mask,
-        "Test rule quoteAsset",
+        "Execution rule quoteAsset",
         "quoteAsset",
       ),
     },
@@ -1914,13 +1918,17 @@ function normalizeTestExecutionPolicyState(
 ): TestExecutionPolicyState {
   if (!isObject(v) || !Array.isArray(v.rules)) {
     throw new ApiError(
-      "Invalid test execution policy in the API response",
+      "Invalid execution policy in the API response",
       "internal",
     );
   }
   return {
-    connection: requireStringField(v, "Test policy connection", "connection"),
-    revision: requireStringField(v, "Test policy revision", "revision"),
+    connection: requireStringField(
+      v,
+      "Execution policy connection",
+      "connection",
+    ),
+    revision: requireStringField(v, "Execution policy revision", "revision"),
     rules: v.rules.map(normalizeTestExecutionRule),
   };
 }

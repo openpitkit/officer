@@ -82,7 +82,7 @@ rules:
         | Interactive\ Brokers | IB\ Gateway | IB | TWS | IEX
         | Alpaca | Binance | Bybit\ Global | Bybit\ EU | Bybit
         | Coinbase\ Exchange | Coinbase | Kraken | Bitget | eToro
-        | OKX | OANDA | Finnhub | OpenAlgo
+        | OKX | OANDA | Finnhub | OpenAlgo | Execution
         | NSE | BSE
         | Claude\ Desktop | Claude\ Agent\ Skill | Claude\ Skill | Claude
         | Docker\ Desktop

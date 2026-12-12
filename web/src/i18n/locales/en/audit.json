@@ -119,7 +119,7 @@
     "delete_limit": "Limit deleted: {{policy}} ({{scope}})",
     "create_trading_connection": "Trading connection {{connection}} created ({{provider}}, {{connectionMode}})",
     "update_trading_connection_settings": "Trading connection {{connection}} settings updated",
-    "set_test_execution_policy": "Trading connection {{connection}} test execution policy replaced: revision {{oldRevision}} → {{newRevision}}",
+    "set_test_execution_policy": "Trading connection {{connection}} execution policy replaced: revision {{oldRevision}} → {{newRevision}}",
     "enable_trading_connection": "Trading connection {{connection}} enabled",
     "disable_trading_connection": "Trading connection {{connection}} disabled",
     "upsert_trading_instrument": "Instrument {{connection}}/{{symbol}} saved",

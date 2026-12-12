@@ -282,11 +282,6 @@ const ROUTE_FIELDS: Record<
   },
 };
 
-const EXECUTION_ORDER_OPTIONS = {
-  routeKey: "timeInForce" as const,
-  options: { limit: [], market: [] },
-};
-
 const VENUE_ORDER_OPTIONS: Record<
   string,
   {
@@ -306,8 +301,10 @@ const VENUE_ORDER_OPTIONS: Record<
     docsUrl:
       "https://www.bitget.com/legacy-docs/classic/spot/trade/Place-Order",
   },
-  test: EXECUTION_ORDER_OPTIONS,
-  execution: EXECUTION_ORDER_OPTIONS,
+  execution: {
+    routeKey: "timeInForce",
+    options: { limit: [], market: [] },
+  },
   alpaca: {
     routeKey: "timeInForce",
     options: {

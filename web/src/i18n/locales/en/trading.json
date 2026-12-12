@@ -1,6 +1,6 @@
 {
   "testPolicy": {
-    "title": "Test execution policy",
+    "title": "Execution rules",
     "rules": "Execution rules",
     "rule": "Rule {{number}}",
     "revision": "Saved revision {{revision}}",
@@ -9,10 +9,10 @@
     "moveDown": "Move rule {{number}} down",
     "higherPriority": "Higher priority",
     "lowerPriority": "Lower priority",
-    "marketDataTitle": "Market tests require one direct price source",
+    "marketDataTitle": "Market orders require one direct price source",
     "marketDataWarning": "A pair with more than one direct market-data record is refused with {{code}}. Keep exactly one enabled market-data instrument for the pair, disable extra rows or instances, then press {{restart}}.",
     "emptyTitle": "No execution rules",
-    "emptyDescription": "This policy is empty. Orders have no matching rule and are refused.",
+    "emptyDescription": "Orders have no matching rule and are refused.",
     "baseAsset": "Base asset mask",
     "quoteAsset": "Quote asset mask",
     "maskHint": "* - all codes; BTC - only BTC; USD* - USD, USDT, USDC.",
@@ -145,7 +145,8 @@
       "liveTradingDay": "OpenAlgo's order and trade books cover the current trading day only, and OpenAlgo confirms the filled quantity of a cancelled, rejected or expired order only through its live order stream. An order Officer cannot reconcile within its trading day, or one that closed while Officer was stopped, stays pending with an error: check it at the broker."
     },
     "test": {
-      "prepare": "This connection executes test orders locally and needs no keys. After creating it, grant access to a test account, configure symbol masks and their execution rules, then enable the connection."
+      "prepare": "Orders are executed locally and sent nowhere. Use it to check hypotheses and a strategy's algorithm. After creating the connection, grant access to an account, configure symbol masks and their execution rules, then enable the connection.",
+      "scope": "Orders stay inside Officer in both modes."
     },
     "ib": {
       "install": "Install IB Gateway (or TWS) and log in with your paper trading username.",
@@ -236,7 +237,7 @@
   },
   "check": {
     "result": "Venue account {{id}} · status {{status}}",
-    "testResult": "Check passed: test execution reaches no venue and needs no keys."
+    "testResult": "Check passed: execution reaches no venue and needs no keys."
   },
   "settings": {
     "okx": {

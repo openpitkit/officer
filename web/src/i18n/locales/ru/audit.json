@@ -119,7 +119,7 @@
     "delete_limit": "Удаление лимита {{policy}} ({{scope}})",
     "create_trading_connection": "Создание торгового подключения {{connection}} ({{provider}}, {{connectionMode}})",
     "update_trading_connection_settings": "Обновление настроек торгового подключения {{connection}}",
-    "set_test_execution_policy": "Замена политики тестового исполнения торгового подключения {{connection}}: ревизия {{oldRevision}} → {{newRevision}}",
+    "set_test_execution_policy": "Замена политики исполнения торгового подключения {{connection}}: ревизия {{oldRevision}} → {{newRevision}}",
     "enable_trading_connection": "Включение торгового подключения {{connection}}",
     "disable_trading_connection": "Отключение торгового подключения {{connection}}",
     "upsert_trading_instrument": "Сохранение инструмента {{connection}}/{{symbol}}",

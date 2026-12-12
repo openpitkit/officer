@@ -504,8 +504,8 @@ describe("trading client", () => {
       );
       await expect(
         api().createTradingConnection({
-          provider: "test",
-          label: "Test",
+          provider: "execution",
+          label: "Execution",
           mode: "paper",
           credentials: {},
           enabled: false,

@@ -329,7 +329,7 @@ func TestCatalogParity(t *testing.T) {
 
 	want = append(want,
 		catalog.CatalogCommand{Name: "send_paper_order", Title: "Send paper order", AgentDescription: "Run pre-trade risk checks and send an accepted order to a paper venue.", Mutating: true, Protective: false, Implemented: true, DefaultEnabled: true},
-		catalog.CatalogCommand{Name: "send_live_order", Title: "Send live order", AgentDescription: "Run pre-trade risk checks and send an accepted order to a live venue with real money.", Mutating: true, Protective: true, Implemented: true, DefaultEnabled: false},
+		catalog.CatalogCommand{Name: "send_live_order", Title: "Send live order", AgentDescription: "Run pre-trade risk checks and send an accepted order to a live venue with real money. An Execution connection handles the order inside Officer and nothing reaches a venue.", Mutating: true, Protective: true, Implemented: true, DefaultEnabled: false},
 		catalog.CatalogCommand{Name: "get_trading", Title: "Get trading", AgentDescription: "Read trading providers and connections.", Mutating: false, Protective: false, Implemented: true, DefaultEnabled: true},
 		catalog.CatalogCommand{Name: "get_credential_storage", Title: "Get credential storage", AgentDescription: "Read whether stored credentials are sealed and which hold plaintext keys.", Mutating: false, Protective: false, Implemented: true, DefaultEnabled: true},
 		catalog.CatalogCommand{Name: "create_trading_connection", Title: "Create trading connection", AgentDescription: "Create a trading connection with write-only credentials; refused for an agent.", Mutating: true, Protective: true, Implemented: true, DefaultEnabled: false},
@@ -347,8 +347,8 @@ func TestCatalogParity(t *testing.T) {
 		catalog.CatalogCommand{Name: "list_trading_destinations", Title: "List trading destinations", AgentDescription: "List the trading destinations available to an Officer account.", Mutating: false, Protective: false, Implemented: true, DefaultEnabled: true},
 	)
 	want = append(want,
-		catalog.CatalogCommand{Name: "get_test_execution_policy", Title: "Get test execution policy", AgentDescription: "Read a test connection's execution policy.", Implemented: true, DefaultEnabled: true},
-		catalog.CatalogCommand{Name: "set_test_execution_policy", Title: "Set test execution policy", AgentDescription: "Replace only a test connection's execution policy.", Mutating: true, Protective: true, Implemented: true},
+		catalog.CatalogCommand{Name: "get_test_execution_policy", Title: "Get execution policy", AgentDescription: "Read an Execution connection's execution policy.", Implemented: true, DefaultEnabled: true},
+		catalog.CatalogCommand{Name: "set_test_execution_policy", Title: "Set execution policy", AgentDescription: "Replace only an Execution connection's execution policy.", Mutating: true, Protective: true, Implemented: true},
 	)
 
 	if got := openCatalog().All(); !reflect.DeepEqual(got, want) {

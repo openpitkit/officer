@@ -49,3 +49,25 @@ INSERT INTO alert_delivery (alert_id, channel, failed) VALUES (161, 'browser', 0
 INSERT INTO trading_test_policy (connection_id, revision, rules) VALUES (131, 1, '[]');
 INSERT INTO order_review (order_id, mode_id, held, connection_id, venue_account, route)
     VALUES (51, 1, 1, 131, 'sub-1', 'SMART');
+
+INSERT INTO trading_connection
+    (id, external_id, provider, label, mode, venue_identity, credentials, enabled,
+     fee_account_id)
+VALUES
+    (132, X'C2', 'test', 'Simulator', 'paper', 'test:abcdefghijklmnopqrstuv', X'7B7D', 1, 21),
+    (133, X'C3', 'test', 'Host live', 'live', 'test:bbcdefghijklmnopqrstuv', X'7B7D', 0, NULL),
+    (134, X'C4', 'test', 'Host identity', 'paper', 'test:desk', X'7B7D', 0, NULL),
+    (135, X'C5', 'test', 'Other prefix', 'paper', 'host:abcdefghijklmnopqrstuv', X'7B7D', 0, NULL),
+    (136, X'C6', 'test', 'No policy', 'paper', 'test:cbcdefghijklmnopqrstuv', X'7B7D', 0, NULL),
+    (137, X'C7', 'test', 'Long identity', 'paper', 'test:abcdefghijklmnopqrstuvw', X'7B7D', 0, NULL),
+    (138, X'C8', 'venue', 'Other provider', 'paper', 'test:abcdefghijklmnopqrstuv', X'7B7D', 0, NULL),
+    (139, X'C9', 'test', 'Short identity', 'paper', 'test:abcdefghijklmnopqrstu', X'7B7D', 0, NULL);
+INSERT INTO trading_test_policy (connection_id, revision, rules) VALUES
+    (132, 9, '[{"mask":{"baseAsset":"AAPL","quoteAsset":"USD"},"mode":"execute","priceVariant":"normal"}]'),
+    (133, 1, '[]'), (134, 1, '[]'), (135, 1, '[]'), (137, 1, '[]'),
+    (138, 1, '[]'), (139, 1, '[]');
+INSERT INTO trading_instrument
+    (id, connection_id, external_symbol, base_asset_id, quote_asset_id, enabled)
+VALUES (142, 132, 'opaque', 11, 12, 1);
+INSERT INTO trading_access (id, account_id, account_group_id, connection_id, venue_account)
+    VALUES (154, 21, NULL, 132, '');

@@ -60,3 +60,9 @@ DROP TABLE limit_position_v3;
 CREATE INDEX idx_limit_position_account ON limit_position (account_id);
 CREATE INDEX idx_limit_position_asset ON limit_position (asset_id);
 CREATE UNIQUE INDEX uq_limit_position ON limit_position (scope, account_id, asset_id, mode);
+
+-- Execution replaces the released simulator; match its stored markers.
+UPDATE trading_connection SET provider = 'execution'
+WHERE provider = 'test' AND mode = 'paper'
+    AND substr(venue_identity, 1, 5) = 'test:' AND length(venue_identity) = 27
+    AND id IN (SELECT connection_id FROM trading_test_policy);

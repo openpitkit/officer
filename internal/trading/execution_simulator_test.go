@@ -381,7 +381,7 @@ func TestTestConnectorRestAcceptance(t *testing.T) {
 					t.Fatalf("infinite = %+v %v", s, err)
 				}
 			} else if when == "overflow" {
-				assertTestRefusal(t, err, "test_deadline_overflow", []int{0})
+				assertTestRefusal(t, err, "execution_deadline_overflow", []int{0})
 				if !found || s.Status != fwtrading.VenueStatusCancelled {
 					t.Fatalf("overflow = %+v", s)
 				}
@@ -429,7 +429,7 @@ func TestTestConnectorRestMissingAsk(t *testing.T) {
 	}
 	select {
 	case d := <-diagnostics:
-		if d.Code != "test_quote_side_missing" || d.Instrument != "AAPL/USD" || d.Detail != s.Reason {
+		if d.Code != "execution_quote_side_missing" || d.Instrument != "AAPL/USD" || d.Detail != s.Reason {
 			t.Fatalf("diagnostic = %+v", d)
 		}
 		if d.At.Location() != time.UTC || !d.At.Equal(deadline) {
@@ -489,7 +489,7 @@ func FuzzTestSequence(f *testing.F) {
 		check := func(x *connection) {
 			for id, want := range x.orders {
 				s := restSnapshot(t, x.c, id)
-				if s.VenueOrderID != "test:"+x.build.Connection.ExternalID.String()+":"+id {
+				if s.VenueOrderID != "execution:"+x.build.Connection.ExternalID.String()+":"+id {
 					t.Fatalf("connection identity lost: %+v", s)
 				}
 				if !want.terminal {
@@ -694,7 +694,7 @@ func executePolicy(t *testing.T) domain.TestExecutionPolicyState {
 func testBuildContext(t *testing.T) fwtrading.BuildContext {
 	t.Helper()
 	return fwtrading.BuildContext{Connection: domain.TradingConnection{
-		ExternalID: "connection", Provider: "test", Mode: domain.TradingModePaper,
+		ExternalID: "connection", Provider: "execution", Mode: domain.TradingModePaper,
 		Credentials: "{}", Enabled: true}, Quotes: &testQuotes{},
 		Store: &testPolicyStore{state: executePolicy(t)}}
 }
@@ -753,18 +753,29 @@ func TestExecutionProviderModesAndIDs(t *testing.T) {
 			if name != "execution" || !found || len(suffix) != domain.ExternalIDStringLen {
 				t.Errorf("venue identity = %q, want execution:<id>", account.Identity)
 			}
-			order := testExecutionOrder()
-			volumeOrder := order
-			volumeOrder.AmountKind = domain.OrderAmountKindVolume
-			if err := c.(fwtrading.PreChecker).PreCheck(ctx, volumeOrder); !errors.Is(err, fwtrading.ErrUnsupported) || ExecutionProvider().VolumeOrders {
-				t.Fatalf("execution provider enabled volume in %s mode: %v", mode, err)
-			}
-			order.LimitPrice = "100"
-			ack, err := c.Send(ctx, order)
-			tradingE2EMust(t, err)
-			requireExecutionName(t, "venue order ID", ack.VenueOrderID)
-			if want := "execution:connection:client"; ack.VenueOrderID != want {
-				t.Errorf("venue order ID = %q, want %q", ack.VenueOrderID, want)
+			for _, kind := range []domain.OrderAmountKind{domain.OrderAmountKindQuantity, domain.OrderAmountKindVolume} {
+				order := testExecutionOrder()
+				order.ClientOrderID = string(kind)
+				order.AmountKind, order.LimitPrice = kind, "100"
+				if !ExecutionProvider().VolumeOrders {
+					t.Fatal("execution provider does not advertise volume orders")
+				}
+				tradingE2EMust(t, c.(fwtrading.PreChecker).PreCheck(ctx, order))
+				ack, err := c.Send(ctx, order)
+				tradingE2EMust(t, err)
+				requireExecutionName(t, "venue order ID", ack.VenueOrderID)
+				if want := "execution:connection:" + order.ClientOrderID; ack.VenueOrderID != want {
+					t.Errorf("venue order ID = %q, want %q", ack.VenueOrderID, want)
+				}
+				snapshot, found, err := c.Lookup(ctx, fwtrading.OrderRef{ClientOrderID: order.ClientOrderID})
+				tradingE2EMust(t, err)
+				want := "2"
+				if kind == domain.OrderAmountKindVolume {
+					want = "0.02"
+				}
+				if !found || len(snapshot.Fills) != 1 || snapshot.Fills[0].Quantity != want {
+					t.Fatalf("%s in %s: snapshot = %+v, want fill %s", kind, mode, snapshot, want)
+				}
 			}
 		})
 	}
@@ -941,7 +952,7 @@ func TestTestConnectorExponentPrice(t *testing.T) {
 	order := testExecutionOrder()
 	order.LimitPrice = "1e3"
 	_, err := c.Send(context.Background(), order)
-	assertTestRefusal(t, err, "test_quote_invalid", []int{0})
+	assertTestRefusal(t, err, "execution_quote_invalid", []int{0})
 }
 
 func TestTestConnectorQuoteSelection(t *testing.T) {
@@ -960,12 +971,12 @@ func TestTestConnectorQuoteSelection(t *testing.T) {
 		price  string
 		code   string
 	}{
-		{"missing", nil, domain.OrderSideBuy, "", "test_quote_missing"},
-		{"mark only", []marketdata.QuoteSnapshot{mark}, domain.OrderSideBuy, "", "test_quote_side_missing"},
+		{"missing", nil, domain.OrderSideBuy, "", "execution_quote_missing"},
+		{"mark only", []marketdata.QuoteSnapshot{mark}, domain.OrderSideBuy, "", "execution_quote_side_missing"},
 		{"direct beats inverse", []marketdata.QuoteSnapshot{inverse, direct}, domain.OrderSideBuy, "101", ""},
 		{"inverse buy", []marketdata.QuoteSnapshot{inverse}, domain.OrderSideBuy, "100", ""},
 		{"inverse sell", []marketdata.QuoteSnapshot{inverse}, domain.OrderSideSell, "50", ""},
-		{"ambiguous", []marketdata.QuoteSnapshot{direct, second}, domain.OrderSideBuy, "", "test_quote_ambiguous"},
+		{"ambiguous", []marketdata.QuoteSnapshot{direct, second}, domain.OrderSideBuy, "", "execution_quote_ambiguous"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			build := testBuildContext(t)
@@ -976,12 +987,12 @@ func TestTestConnectorQuoteSelection(t *testing.T) {
 			_, err := c.Send(context.Background(), order)
 			snapshot, found, lookupErr := c.Lookup(context.Background(), fwtrading.OrderRef{ClientOrderID: order.ClientOrderID})
 			requireTestBookLookup(t, found, lookupErr)
-			if !found || snapshot.VenueOrderID != "test:connection:client" {
+			if !found || snapshot.VenueOrderID != "execution:connection:client" {
 				t.Fatalf("snapshot = %+v, found=%v", snapshot, found)
 			}
 			if tc.code != "" {
 				refusal := requireTestRefusal(t, err, tc.code, []int{0})
-				if tc.code == "test_quote_ambiguous" && (!strings.Contains(refusal.Message, "feed/symbol") || !strings.Contains(refusal.Message, "feed/second")) {
+				if tc.code == "execution_quote_ambiguous" && (!strings.Contains(refusal.Message, "feed/symbol") || !strings.Contains(refusal.Message, "feed/second")) {
 					t.Fatal("ambiguity omitted its sources")
 				}
 				if len(snapshot.Fills) != 0 || snapshot.FilledQuantity != "0" || snapshot.Status != fwtrading.VenueStatusCancelled {
@@ -1005,10 +1016,10 @@ func TestTestConnectorFreshness(t *testing.T) {
 			code string
 		}{
 			{"within", testNow.Add(-marketdata.FreshnessTTL + time.Nanosecond), ""},
-			{"boundary", testNow.Add(-marketdata.FreshnessTTL), "test_quote_stale"},
-			{"past", testNow.Add(-marketdata.FreshnessTTL - time.Nanosecond), "test_quote_stale"},
+			{"boundary", testNow.Add(-marketdata.FreshnessTTL), "execution_quote_stale"},
+			{"past", testNow.Add(-marketdata.FreshnessTTL - time.Nanosecond), "execution_quote_stale"},
 			{"future", testNow.Add(time.Second), ""},
-			{"zero", time.Time{}, "test_quote_invalid"},
+			{"zero", time.Time{}, "execution_quote_invalid"},
 		} {
 			name := tc.name
 			if inverse {
@@ -1116,7 +1127,7 @@ func TestTestConnectorRetriesAndLookup(t *testing.T) {
 			case "execute", "overlap":
 				tradingE2EMust(t, err)
 			case "no_match":
-				assertTestRefusal(t, err, "test_policy_no_match", []int{})
+				assertTestRefusal(t, err, "execution_policy_no_match", []int{})
 			}
 			st.state.Policy.Rules = nil
 			st.err = errors.New("a retry must not re-read policy")
@@ -1184,13 +1195,13 @@ func TestTestConnectorAcceptanceContext(t *testing.T) {
 	}
 }
 
-func TestTestProviderValidationAndDisabledSubscribe(t *testing.T) {
-	provider := TestProvider()
-	if provider.Type != "test" || provider.Title != "Execution Simulator" || !provider.VolumeOrders || !provider.ExecutionPolicy ||
+func TestExecutionProviderValidationAndDisabledSubscribe(t *testing.T) {
+	provider := ExecutionProvider()
+	if provider.Type != "execution" || provider.Title != "Execution" || !provider.VolumeOrders || !provider.ExecutionPolicy ||
 		provider.VenueAccounts || provider.UnlinkedFees || provider.VerifiesSymbols || provider.SearchesSymbols {
-		t.Fatalf("test provider capabilities = %+v", provider)
+		t.Fatalf("execution provider capabilities = %+v", provider)
 	}
-	for _, invalid := range []string{"Quotes", "Store", "mode", "credentials"} {
+	for _, invalid := range []string{"Quotes", "Store", "credentials"} {
 		t.Run(invalid, func(t *testing.T) {
 			build := testBuildContext(t)
 			switch invalid {
@@ -1198,12 +1209,10 @@ func TestTestProviderValidationAndDisabledSubscribe(t *testing.T) {
 				build.Quotes = nil
 			case "Store":
 				build.Store = nil
-			case "mode":
-				build.Connection.Mode = domain.TradingModeLive
 			case "credentials":
 				build.Connection.Credentials = `{"token":"secret"}`
 			}
-			if c, err := TestProvider().Build(build); err == nil {
+			if c, err := ExecutionProvider().Build(build); err == nil {
 				c.Close()
 				t.Fatal("invalid Build accepted")
 			} else if invalid == "credentials" && (domain.ValidationPointer(err) != "/credentials/token" || domain.ValidationConstraint(err) != "forbidden") {
@@ -1219,7 +1228,7 @@ func TestTestProviderValidationAndDisabledSubscribe(t *testing.T) {
 	tradingE2EMust(t, err)
 	second, err := checker.CheckAccount(context.Background())
 	tradingE2EMust(t, err)
-	if !strings.HasPrefix(first.Identity, "test:") || first.Identity == second.Identity {
+	if !strings.HasPrefix(first.Identity, "execution:") || first.Identity == second.Identity {
 		t.Fatalf("identities = %+v, %+v", first, second)
 	}
 	volumeOrder := testExecutionOrder()
@@ -1301,7 +1310,7 @@ func checkTestSplit(t *testing.T, raw string, n int) {
 	}
 	want, representable := testSplitOracle(t, raw, n)
 	if !representable {
-		assertTestRefusal(t, err, "test_split_unrepresentable", []int{0})
+		assertTestRefusal(t, err, "execution_split_unrepresentable", []int{0})
 		if len(snapshot.Fills) != 0 || snapshot.FilledQuantity != "0" || snapshot.Status != fwtrading.VenueStatusCancelled {
 			t.Fatalf("refused split emitted fills: %+v", snapshot)
 		}
@@ -1350,15 +1359,15 @@ func TestTestConnectorVolume(t *testing.T) {
 		// The nearest quotient is 1.
 		{name: "rounded down across digits", volume: "79228162514264337593543950334", limit: "79228162514264337593543950335",
 			wantQuantity: "0.9999999999999999999999999999"},
-		{name: "no quote", volume: "1000", wantCode: "test_quote_missing"},
-		{name: "zero", volume: "1000", ask: "0", wantCode: "test_volume_quantity_invalid"},
-		{name: "malformed price", volume: "1000", ask: "x", wantCode: "test_quote_invalid"},
-		{name: "underflow", volume: "0.0000000000000000000000000001", ask: "100", wantCode: "test_volume_quantity_invalid"},
-		{name: "rounded down to zero", volume: "0.0000000000000000000000000002", ask: "3", wantCode: "test_volume_quantity_invalid"},
-		{name: "overflow", volume: "79228162514264337593543950335", ask: "0.1", wantCode: "test_volume_quantity_invalid"},
-		{name: "zero limit", volume: "1000", limit: "0", wantCode: "test_volume_quantity_invalid"},
-		{name: "malformed volume", volume: "x", limit: "1", wantCode: "test_volume_quantity_invalid"},
-		{name: "malformed market volume", volume: "x", ask: "101", wantCode: "test_volume_quantity_invalid"},
+		{name: "no quote", volume: "1000", wantCode: "execution_quote_missing"},
+		{name: "zero", volume: "1000", ask: "0", wantCode: "execution_volume_quantity_invalid"},
+		{name: "malformed price", volume: "1000", ask: "x", wantCode: "execution_quote_invalid"},
+		{name: "underflow", volume: "0.0000000000000000000000000001", ask: "100", wantCode: "execution_volume_quantity_invalid"},
+		{name: "rounded down to zero", volume: "0.0000000000000000000000000002", ask: "3", wantCode: "execution_volume_quantity_invalid"},
+		{name: "overflow", volume: "79228162514264337593543950335", ask: "0.1", wantCode: "execution_volume_quantity_invalid"},
+		{name: "zero limit", volume: "1000", limit: "0", wantCode: "execution_volume_quantity_invalid"},
+		{name: "malformed volume", volume: "x", limit: "1", wantCode: "execution_volume_quantity_invalid"},
+		{name: "malformed market volume", volume: "x", ask: "101", wantCode: "execution_volume_quantity_invalid"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			build := testBuildContext(t)
@@ -1392,6 +1401,7 @@ func TestTestConnectorVolume(t *testing.T) {
 				if !errors.As(err, &refusal) || refusal.Code != tc.wantCode || ack.VenueOrderID != "" {
 					t.Fatalf("ack=%+v refusal=%v, want %s", ack, err, tc.wantCode)
 				}
+				requireExecutionName(t, "volume refusal message", refusal.Message)
 				return
 			}
 			tradingE2EMust(t, err)
@@ -1487,8 +1497,8 @@ func FuzzTestVolumeFills(f *testing.F) {
 		order.AmountKind, order.Quantity, order.LimitPrice = domain.OrderAmountKindVolume, volume.String(), price.String()
 		_, err := c.Send(t.Context(), order)
 		var refusal *fwtrading.TestExecutionRefusal
-		if errors.As(err, &refusal) && (refusal.Code == "test_volume_quantity_invalid" && want.IsZero() ||
-			refusal.Code == "test_split_unrepresentable" && count > 1) {
+		if errors.As(err, &refusal) && (refusal.Code == "execution_volume_quantity_invalid" && want.IsZero() ||
+			refusal.Code == "execution_split_unrepresentable" && count > 1) {
 			return
 		}
 		tradingE2EMust(t, err)
@@ -1588,8 +1598,8 @@ func TestTestConnectorRejectEven(t *testing.T) {
 		ack, err := c.Send(context.Background(), order)
 		if rejected {
 			var refusal *fwtrading.TestExecutionRefusal
-			if !errors.As(err, &refusal) || refusal.Code != "test_policy_even_rejected" ||
-				refusal.Message != "Test policy rejected every second order" {
+			if !errors.As(err, &refusal) || refusal.Code != "execution_policy_even_rejected" ||
+				refusal.Message != "Execution policy rejected every second order" {
 				t.Fatalf("key %s refusal = %v", key, err)
 			}
 		} else if err != nil || ack.VenueOrderID == "" {
@@ -1662,10 +1672,10 @@ func TestTestConnectorRejectEvenInvalidRequest(t *testing.T) {
 	for _, tc := range []struct {
 		name, base, quote, quantity, code, message string
 	}{
-		{"exponent", "AAPL", "USD", "1e3", "test_quantity_invalid", ""},
-		{"invalid_quantity", "AAPL", "USD", "invalid", "test_quantity_invalid", ""},
-		{"missing_base_identity", "MISSING", "USD", "2", "test_quote_invalid", "Test asset identity is missing: MISSING"},
-		{"missing_quote_identity", "AAPL", "MISSING", "2", "test_quote_invalid", "Test asset identity is missing: MISSING"},
+		{"exponent", "AAPL", "USD", "1e3", "execution_quantity_invalid", ""},
+		{"invalid_quantity", "AAPL", "USD", "invalid", "execution_quantity_invalid", ""},
+		{"missing_base_identity", "MISSING", "USD", "2", "execution_quote_invalid", "Execution asset identity is missing: MISSING"},
+		{"missing_quote_identity", "AAPL", "MISSING", "2", "execution_quote_invalid", "Execution asset identity is missing: MISSING"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for validBefore := range 2 {
@@ -1673,7 +1683,7 @@ func TestTestConnectorRejectEvenInvalidRequest(t *testing.T) {
 					build := testBuildContext(t)
 					store := build.Store.(*testPolicyStore)
 					store.state.Policy.Rules[0].Mode = "reject_even"
-					if tc.code == "test_quote_invalid" {
+					if tc.code == "execution_quote_invalid" {
 						mask, err := domain.ParseInstrumentMask(tc.base, tc.quote)
 						tradingE2EMust(t, err)
 						store.state.Policy.Rules = append(store.state.Policy.Rules, domain.TestExecutionRule{
@@ -1687,7 +1697,7 @@ func TestTestConnectorRejectEvenInvalidRequest(t *testing.T) {
 						order.ClientOrderID, order.LimitPrice = key, "100"
 						ack, err := c.Send(context.Background(), order)
 						if rejected {
-							assertTestRefusal(t, err, "test_policy_even_rejected", []int{0})
+							assertTestRefusal(t, err, "execution_policy_even_rejected", []int{0})
 							return
 						}
 						tradingE2EMust(t, err)
@@ -1714,7 +1724,7 @@ func TestTestConnectorRejectEvenInvalidRequest(t *testing.T) {
 					if refusal.Code != tc.code {
 						t.Errorf("invalid request refusal code = %s, want %s", refusal.Code, tc.code)
 					}
-					if tc.code == "test_quote_invalid" && refusal.Message != tc.message {
+					if tc.code == "execution_quote_invalid" && refusal.Message != tc.message {
 						t.Errorf("invalid request refusal message = %q, want %q", refusal.Message, tc.message)
 					}
 					sendValid("next", validBefore == 1)
@@ -1734,23 +1744,23 @@ func TestTestConnectorRejectEvenSelectionAndPrice(t *testing.T) {
 	order := testExecutionOrder()
 	store.state.Policy.Rules = nil
 	_, err := c.Send(context.Background(), order)
-	assertTestRefusal(t, err, "test_policy_no_match", []int{})
+	assertTestRefusal(t, err, "execution_policy_no_match", []int{})
 	if c.(*testConnector).ordinal != 0 {
 		t.Fatal("no-match moved ordinal")
 	}
 	store.state.Policy.Rules = rules
 	order.ClientOrderID = "odd-no-price"
 	_, err = c.Send(context.Background(), order)
-	assertTestRefusal(t, err, "test_quote_missing", []int{0})
+	assertTestRefusal(t, err, "execution_quote_missing", []int{0})
 	build.Quotes.(*testQuotes).onRead = func() { t.Fatal("even request read a price") }
 	order.ClientOrderID = "even-no-price"
 	_, err = c.Send(context.Background(), order)
-	assertTestRefusal(t, err, "test_policy_even_rejected", []int{0})
+	assertTestRefusal(t, err, "execution_policy_even_rejected", []int{0})
 	connector := c.(*testConnector)
 	connector.ordinal = math.MaxUint64
 	order.ClientOrderID = "overflow"
 	_, err = c.Send(context.Background(), order)
-	assertTestRefusal(t, err, "test_policy_ordinal_overflow", []int{0})
+	assertTestRefusal(t, err, "execution_policy_ordinal_overflow", []int{0})
 	if connector.ordinal != math.MaxUint64 {
 		t.Fatal("overflow moved ordinal")
 	}

@@ -1,6 +1,6 @@
 {
   "testPolicy": {
-    "title": "Política de execução de teste",
+    "title": "Regras de execução",
     "rules": "Regras de execução",
     "rule": "Regra {{number}}",
     "revision": "Revisão salva {{revision}}",
@@ -9,10 +9,10 @@
     "moveDown": "Mover regra {{number}} para baixo",
     "higherPriority": "Maior prioridade",
     "lowerPriority": "Menor prioridade",
-    "marketDataTitle": "Testes de mercado exigem uma única fonte direta de preços",
+    "marketDataTitle": "Ordens a mercado exigem uma única fonte direta de preços",
     "marketDataWarning": "Um par com mais de um registro direto de dados de mercado é recusado com {{code}}. Mantenha habilitado exatamente um instrumento de dados de mercado para o par, desabilite as linhas ou instâncias adicionais e pressione {{restart}}.",
     "emptyTitle": "Nenhuma regra de execução",
-    "emptyDescription": "Esta política está vazia. As ordens não têm uma regra correspondente e são recusadas.",
+    "emptyDescription": "As ordens não têm uma regra correspondente e são recusadas.",
     "baseAsset": "Máscara do ativo base",
     "quoteAsset": "Máscara do ativo de cotação",
     "maskHint": "* - todos os códigos; BTC - somente BTC; USD* - USD, USDT, USDC.",
@@ -145,7 +145,8 @@
       "liveTradingDay": "Os livros de ordens e negócios do OpenAlgo cobrem apenas o dia de negociação atual. O OpenAlgo confirma a quantidade executada de uma ordem cancelada, rejeitada ou expirada somente pelo fluxo de ordens em tempo real. Uma ordem que o Officer não consiga conciliar dentro do seu dia de negociação, ou que tenha sido encerrada enquanto o Officer estava parado, permanece pendente com um erro: confira-a na corretora."
     },
     "test": {
-      "prepare": "Esta conexão executa ordens de teste localmente e não precisa de chaves. Após criá-la, conceda acesso a uma conta de teste, configure as máscaras de símbolos e suas regras de execução e ative a conexão."
+      "prepare": "As ordens são executadas localmente e não são enviadas a lugar nenhum. Serve para verificar hipóteses e o algoritmo de uma estratégia. Após criar a conexão, conceda acesso a uma conta, configure as máscaras de símbolos e suas regras de execução e ative a conexão.",
+      "scope": "Nos dois modos, as ordens permanecem dentro do Officer."
     },
     "ib": {
       "install": "Instale o IB Gateway (ou TWS) e entre com seu nome de usuário de negociação simulada.",
@@ -236,7 +237,7 @@
   },
   "check": {
     "result": "Conta na plataforma {{id}} · situação {{status}}",
-    "testResult": "Verificação concluída: a execução de teste não se conecta a nenhuma plataforma e não precisa de chaves."
+    "testResult": "Verificação concluída: a execução não se conecta a nenhuma plataforma e não precisa de chaves."
   },
   "settings": {
     "okx": {

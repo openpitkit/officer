@@ -308,7 +308,6 @@ const OPENALGO_ANALYZER_LINK = {
  * type comes from the server as a string.
  */
 const VENUE_VIDEOS = new Map<string, VideoKey>([
-  ["test", "testConnection"],
   ["execution", "testConnection"],
   ["alpaca", "alpacaMcp"],
   ["bybit", "newTradingConnections"],
@@ -364,12 +363,6 @@ const TRADING_PROVIDER_GUIDES: Record<
         OPENALGO_ADDRESSES,
         { textKey: "create.openalgo.liveTradingDay", links: [] },
       ],
-    },
-  },
-  test: {
-    steps: {
-      paper: EXECUTION_PREPARATION_STEPS,
-      live: [],
     },
   },
   execution: {
@@ -756,7 +749,6 @@ const TRADING_PROVIDER_CREDENTIAL_FIELDS = new Map<
   string,
   TradingCredentialField[]
 >([
-  ["test", []],
   ["execution", []],
   ["alpaca", API_KEY_SECRET_FIELDS],
   ["binance", API_KEY_SECRET_FIELDS],
@@ -1120,34 +1112,36 @@ function AddTradingConnectionDialog({
               onValueChange={(next) => setLabel(next)}
             />
           </div>
-          {provider.type !== "test" && (
-            <fieldset className="flex flex-col gap-y-2" disabled={busy}>
-              <Label asChild>
-                <legend>{t("create.mode")}</legend>
-              </Label>
-              <div className="flex items-center justify-between gap-2">
-                <Segmented
-                  value={mode}
-                  onChange={(value) => changeMode(value as TradingMode)}
-                  options={
-                    provider.liveOnly
-                      ? [{ value: "live", label: t("mode.live") }]
-                      : [
-                          { value: "paper", label: t("mode.paper") },
-                          { value: "live", label: t("mode.live") },
-                        ]
-                  }
-                />
-                {/* A live-only venue has no paper account to try first. */}
-                {!provider.liveOnly && (
-                  <VideoGuideButton video="paperTradingFirst" />
-                )}
-              </div>
-            </fieldset>
-          )}
-          {provider.type !== "test" && (
-            <p className="text-xs text-muted">{t("create.scope")}</p>
-          )}
+          <fieldset className="flex flex-col gap-y-2" disabled={busy}>
+            <Label asChild>
+              <legend>{t("create.mode")}</legend>
+            </Label>
+            <div className="flex items-center justify-between gap-2">
+              <Segmented
+                value={mode}
+                onChange={(value) => changeMode(value as TradingMode)}
+                options={
+                  provider.liveOnly
+                    ? [{ value: "live", label: t("mode.live") }]
+                    : [
+                        { value: "paper", label: t("mode.paper") },
+                        { value: "live", label: t("mode.live") },
+                      ]
+                }
+              />
+              {/* A live-only venue has no paper account to try first. */}
+              {!provider.liveOnly && (
+                <VideoGuideButton video="paperTradingFirst" />
+              )}
+            </div>
+          </fieldset>
+          <p className="text-xs text-muted">
+            {t(
+              provider.type === "execution"
+                ? "create.test.scope"
+                : "create.scope",
+            )}
+          </p>
           {fields?.length !== 0 && (
             <UnsealedKeysWarning storage={credentialStorage} />
           )}
@@ -2497,10 +2491,10 @@ function ConnectionTestPolicySection({
         {t("testPolicy.title")}
       </h4>
       <p className="text-xs text-muted">
-        {t("testPolicy.matching", { noMatch: "test_policy_no_match" })}{" "}
+        {t("testPolicy.matching", { noMatch: "execution_policy_no_match" })}{" "}
         {t("testPolicy.marketDataTitle")}.{" "}
         {t("testPolicy.marketDataWarning", {
-          code: "test_quote_ambiguous",
+          code: "execution_quote_ambiguous",
           restart: tc("actions.restartFeeds"),
         })}{" "}
         <Link to="/market-data" className="text-accent underline">

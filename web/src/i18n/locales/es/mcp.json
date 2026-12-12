@@ -204,7 +204,7 @@
     },
     "send_live_order": {
       "title": "Enviar una orden con dinero real",
-      "description": "Comprobar una orden y, si supera los controles, enviarla a la plataforma por una conexión real. Esto puede poner en riesgo dinero real. Una orden rechazada por los controles no se envía. Una orden que necesita revisión se envía solo después de que el operador la apruebe."
+      "description": "Comprobar una orden y, si supera los controles, enviarla a la plataforma por una conexión real. Esto puede poner en riesgo dinero real. Una conexión Execution procesa la orden dentro de Officer y nada llega a una plataforma. Una orden rechazada por los controles no se envía. Una orden que necesita revisión se envía solo después de que el operador la apruebe."
     },
     "get_trading": {
       "title": "Lista de conexiones de negociación",
@@ -227,8 +227,8 @@
       "description": "Consultar a la plataforma de una conexión de negociación si un símbolo existe y se puede negociar. Algunas plataformas no ofrecen esta comprobación."
     },
     "get_test_execution_policy": {
-      "title": "Reglas de una conexión de prueba",
-      "description": "Leer las reglas con las que una conexión de prueba ejecuta las órdenes."
+      "title": "Reglas de una conexión Execution",
+      "description": "Leer las reglas con las que una conexión Execution ejecuta las órdenes."
     },
     "create_trading_connection": {
       "title": "Crear una conexión de negociación",
@@ -267,8 +267,8 @@
       "description": "Quitar la cuenta en la que una conexión registra las comisiones de la plataforma no vinculadas a órdenes. La solicitud de un agente siempre se rechaza, porque esto determina qué cuenta paga las comisiones futuras."
     },
     "set_test_execution_policy": {
-      "title": "Cambiar las reglas de una conexión de prueba",
-      "description": "Reemplazar todas las reglas con las que una conexión de prueba ejecuta las órdenes. Una orden que no coincide con ninguna regla se rechaza. Solo tienen estas reglas las conexiones, simuladas o reales, cuyas órdenes ejecuta el propio Officer; el comando rechaza cualquier otra."
+      "title": "Cambiar las reglas de una conexión Execution",
+      "description": "Reemplazar todas las reglas con las que una conexión Execution ejecuta las órdenes. Una orden que no coincide con ninguna regla se rechaza. El comando rechaza cualquier otra conexión."
     },
     "set_market_data_instrument": {
       "title": "Deshabilitar un instrumento en una fuente de datos",

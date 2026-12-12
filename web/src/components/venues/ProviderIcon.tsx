@@ -65,6 +65,33 @@ function BinanceIcon({ className }: { className?: string }) {
   );
 }
 
+function ExecutionIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      className={className}
+      fill="none"
+    >
+      <rect width="24" height="24" rx="4" fill="#0b0e11" />
+      <rect
+        x="0.5"
+        y="0.5"
+        width="23"
+        height="23"
+        rx="3.5"
+        stroke="#ff7a00"
+        strokeOpacity="0.35"
+      />
+      <path
+        d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"
+        transform="translate(2.4 2.4) scale(0.8)"
+        fill="#ff7a00"
+      />
+    </svg>
+  );
+}
+
 function KrakenIcon({ className }: { className?: string }) {
   return (
     <svg
@@ -308,7 +335,10 @@ export function ProviderIcon({ type, className }: ProviderIconProps) {
   if (type === "openalgo") {
     return <OpenAlgoIcon className={className} />;
   }
-  if (type === "mock" || type === "test" || type === "execution") {
+  if (type === "execution") {
+    return <ExecutionIcon className={className} />;
+  }
+  if (type === "mock") {
     return <FlaskConical className={className} />;
   }
   if (type === "byo") {
