@@ -104,11 +104,17 @@ describe("PolicyPicker", () => {
 
     await user.click(screen.getByRole("button", { name: "All groups" }));
     await user.click(screen.getByRole("button", { name: /^P&L/ }));
-    expect(
-      screen.getAllByRole("link", {
-        name: "Video guide on YouTube: stopping on P&L",
-      }),
-    ).toHaveLength(3);
+    for (const [policy, name] of [
+      [/^Realized profit and loss/, "stopping on P&L"],
+      [/^Unrealized profit and loss/, "stopping on an unrealized loss"],
+      [/^Total profit and loss/, "stopping on an unrealized loss"],
+    ] as const) {
+      const tile = screen.getByRole("button", { name: policy }).parentElement;
+      if (!tile) throw new Error("Policy tile missing");
+      expect(
+        within(tile).getByRole("link", { name: /^Video guide on YouTube:/ }),
+      ).toHaveAccessibleName(`Video guide on YouTube: ${name}`);
+    }
   });
 
   it("groups all P&L policies and excludes the permanent funds mode", async () => {

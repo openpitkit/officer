@@ -187,6 +187,120 @@ export const VIDEOS = {
     },
     captions: ["zh-CN", "pt-BR"],
   },
+  /** "Set up your own account: currency, assets, prices, balances"
+   *  (`own-account`). */
+  ownAccount: {
+    cuts: { en: { id: "fx9jv22hnTo" } },
+    captions: ["ru", "zh-CN", "es", "pt-BR"],
+  },
+  /** "Back up Officer and restore it: limits, history, keys" (`backup`). */
+  backup: {
+    cuts: { en: { id: "ZN20w--wTLs" } },
+    captions: ["ru", "zh-CN", "es", "pt-BR"],
+  },
+  /** "Choose what your AI trading agent may do" (`agent-permissions`). */
+  agentPermissions: {
+    cuts: { en: { id: "UvsQcjPGNFM" } },
+    captions: ["ru", "zh-CN", "es", "pt-BR"],
+  },
+  /** "What happens when Officer sends your order" (`officer-sends`). */
+  officerSends: {
+    cuts: { en: { id: "5zx3HWvc64s" } },
+    captions: ["ru", "zh-CN", "es", "pt-BR"],
+  },
+  /** "Your bot is blocked by a missing quote: how to fix it"
+   *  (`missing-quote`). */
+  missingQuote: {
+    cuts: { en: { id: "lHqosJbl7o8" } },
+    captions: ["ru", "zh-CN", "es", "pt-BR"],
+  },
+  /** "Count your bot's losses per day, not since the start"
+   *  (`daily-loss-limit`). */
+  dailyLossLimit: {
+    cuts: { en: { id: "zoNADIad_Yw" } },
+    captions: ["ru", "zh-CN", "es", "pt-BR"],
+  },
+  /** "Connect your broker: keys, symbols, paper and live"
+   *  (`connect-broker`). */
+  connectBroker: {
+    cuts: { en: { id: "akAtTsTZ0NA" } },
+    captions: ["ru", "zh-CN", "es", "pt-BR"],
+  },
+  /** "Make your bot ask before it trades" (`ask-first`). */
+  askFirst: {
+    cuts: { en: { id: "-aApzoTk6rQ" } },
+    captions: ["ru", "zh-CN", "es", "pt-BR"],
+  },
+  /** "Give each trading bot its own account" (`several-accounts`). */
+  severalAccounts: {
+    cuts: { en: { id: "MayhHm493Hs" } },
+    captions: ["ru", "zh-CN", "es", "pt-BR"],
+  },
+  /** "How Officer tells you your bot needs you" (`alerts`). */
+  alerts: {
+    cuts: { en: { id: "f5MasXt-Jk0" } },
+    captions: ["ru", "zh-CN", "es", "pt-BR"],
+  },
+  /** "Report fills by hand when your broker is not connected"
+   *  (`manual-fills`). */
+  manualFills: {
+    cuts: { en: { id: "5874cEsWcX0" } },
+    captions: ["ru", "zh-CN", "es", "pt-BR"],
+  },
+  /** "Change who can use your Officer: password, tokens, master key"
+   *  (`change-access`). */
+  changeAccess: {
+    cuts: { en: { id: "LqAj3MTqJNc" } },
+    captions: ["ru", "zh-CN", "es", "pt-BR"],
+  },
+  /** "Stop your bot on a loss that is still open" (`open-loss-limit`). */
+  openLossLimit: {
+    cuts: { en: { id: "G9q7rIbymmk" } },
+    captions: ["ru", "zh-CN", "es", "pt-BR"],
+  },
+  /** "Set a short-selling limit for your AI trading agent"
+   *  (`short-selling`). */
+  shortSelling: {
+    cuts: { en: { id: "cRCM9xx4ie0" } },
+    captions: ["ru", "zh-CN", "es", "pt-BR"],
+  },
+  /** "Why Pit Officer sets short-sale money aside" (`short-proceeds`). */
+  shortProceeds: {
+    cuts: { en: { id: "zmOdHn7y950" } },
+    captions: ["ru", "zh-CN", "es", "pt-BR"],
+  },
+  /** "Set a position limit for your AI trading agent" (`position-limit`). */
+  positionLimit: {
+    cuts: { en: { id: "RHCQykVJR7s" } },
+    captions: ["ru", "zh-CN", "es", "pt-BR"],
+  },
+  /** "Watch your AI trading agent before you limit it" (`track-only`). */
+  trackOnly: {
+    cuts: { en: { id: "TTkvPlnJoaw" } },
+    captions: ["ru", "zh-CN", "es", "pt-BR"],
+  },
+  /** "How Pit Officer checks funds: choose one of four modes"
+   *  (`funds-modes`). */
+  fundsModes: {
+    cuts: { en: { id: "xiwpyjI75vI" } },
+    captions: ["ru", "zh-CN", "es", "pt-BR"],
+  },
+  /** "See what your AI trading agent changed, and why" (`audit-trail`). */
+  auditTrail: {
+    cuts: { en: { id: "CFhQnqE_3BE" } },
+    captions: ["ru", "zh-CN", "es", "pt-BR"],
+  },
+  /** "Pit Officer refuses an order your trading bot sends twice"
+   *  (`duplicate-orders`). */
+  duplicateOrders: {
+    cuts: { en: { id: "igWxztWAtgk" } },
+    captions: ["ru", "zh-CN", "es", "pt-BR"],
+  },
+  /** "Let your AI agent stop trading, but not restart it" (`agent-stop`). */
+  agentStop: {
+    cuts: { en: { id: "cy1OwOd23aU" } },
+    captions: ["ru", "zh-CN", "es", "pt-BR"],
+  },
 } as const satisfies Record<string, Video>;
 
 export type VideoKey = keyof typeof VIDEOS;

@@ -74,6 +74,7 @@ import { PolicyPicker } from "@/components/PolicyPicker";
 import { DetailsLink } from "@/components/DetailsLink";
 import { PolicyVideoButton } from "@/components/PolicyVideoButton";
 import { VideoGuideButton } from "@/components/video/VideoGuideButton";
+import type { VideoKey } from "@/components/video/videos";
 import { accountScope } from "@/lib/accountScope";
 import {
   DEFAULT_SEARCH_DEBOUNCE_MS,
@@ -109,6 +110,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+
+/** The guide at the end of a value field's label row; the other fields have
+ *  none. */
+const KIND_VIDEOS = new Map<string, VideoKey>([
+  ["max_position", "positionLimit"],
+  ["max_short", "shortSelling"],
+  ["mode", "orderReviewWaits"],
+]);
 
 function mergeSuggestions(...groups: string[][]): string[] {
   return Array.from(new Set(groups.flat()));
@@ -798,6 +807,12 @@ export function LimitDialog({
                     const isDuration = kind === "window";
                     const isCurrency = kind === "currency";
                     const isMode = kind === "mode";
+                    const kindVideo = KIND_VIDEOS.get(kind);
+                    const label = (
+                      <Label htmlFor={isMode ? undefined : `kind-${kind}`}>
+                        {fieldLabel}
+                      </Label>
+                    );
                     const chosenMode = form.values[kind];
                     const value = form.values[kind] ?? "";
                     // An empty optional ceiling is unset, not refused.
@@ -811,13 +826,13 @@ export function LimitDialog({
                         validation?.key.startsWith("asset."));
                     return (
                       <div key={kind} className="flex flex-col gap-y-1.5">
-                        {isMode ? (
-                          <div className="flex items-center justify-between gap-2">
-                            <Label>{fieldLabel}</Label>
-                            <VideoGuideButton video="orderReviewWaits" />
-                          </div>
+                        {kindVideo === undefined ? (
+                          label
                         ) : (
-                          <Label htmlFor={`kind-${kind}`}>{fieldLabel}</Label>
+                          <div className="flex items-center justify-between gap-2">
+                            {label}
+                            <VideoGuideButton video={kindVideo} />
+                          </div>
                         )}
                         {isMode ? (
                           <>

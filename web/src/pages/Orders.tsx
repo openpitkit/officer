@@ -1900,6 +1900,9 @@ function SubmitOrderDialog({
           )}
 
           <DialogFooter>
+            {tab === "venue" && (
+              <VideoGuideButton video="officerSends" className="sm:mr-auto" />
+            )}
             <Button
               variant="outline"
               size="sm"
@@ -2638,6 +2641,7 @@ function ExecReportDialog({
             )}
 
             <DialogFooter>
+              <VideoGuideButton video="manualFills" className="sm:mr-auto" />
               <Button
                 variant="outline"
                 size="sm"

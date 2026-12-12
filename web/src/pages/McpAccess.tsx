@@ -38,6 +38,7 @@ import {
 import { Page } from "@/components/Page";
 import { RefreshButton } from "@/components/RefreshButton";
 import { VideoGuideButton } from "@/components/video/VideoGuideButton";
+import type { VideoKey } from "@/components/video/videos";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -268,6 +269,13 @@ function CommandsFilterBar({
 // Commands table
 // ---------------------------------------------------------------------------
 
+/** The guide beside a command's title; the other commands have none. */
+const COMMAND_VIDEOS = new Map<string, VideoKey>([
+  ["submit_order", "askFirst"],
+  ["submit_drop_copy_order", "trackOnly"],
+  ["arm_killswitch", "agentStop"],
+]);
+
 function CommandRow({
   cmd,
   writing,
@@ -282,6 +290,7 @@ function CommandRow({
 }) {
   const { t } = useTranslation("mcp");
   const { title, description } = mcpCommandText(t, cmd);
+  const video = COMMAND_VIDEOS.get(cmd.name);
   return (
     <TableRow>
       {canToggle && (
@@ -300,7 +309,16 @@ function CommandRow({
 
       <TableCell>
         <div className="flex flex-col gap-y-0.5">
-          <p className={cn("text-sm", mcpCommandTone(cmd))}>{title}</p>
+          <p className={cn("text-sm", mcpCommandTone(cmd))}>
+            {title}
+            {video !== undefined && (
+              <VideoGuideButton
+                video={video}
+                size="link"
+                className="ml-1 align-text-bottom"
+              />
+            )}
+          </p>
           <p className="nums text-[0.6875rem] text-muted-lt">{cmd.name}</p>
           {!cmd.enabled && (
             <p className="text-[0.6875rem] text-muted-lt italic">
@@ -564,14 +582,17 @@ export function McpAccess() {
     >
       <ConnectAgent />
 
-      <p className="text-xs text-muted-lt">
-        {t("access.descriptionPre")}{" "}
-        <span className="font-medium text-[var(--danger)]">
-          {t("access.descriptionProtected")}
-        </span>{" "}
-        {t("access.descriptionPost")} <span className="nums">/mcp</span>
-        {t("access.descriptionEnd")}
-      </p>
+      <div className="flex items-start justify-between gap-2">
+        <p className="text-xs text-muted-lt">
+          {t("access.descriptionPre")}{" "}
+          <span className="font-medium text-[var(--danger)]">
+            {t("access.descriptionProtected")}
+          </span>{" "}
+          {t("access.descriptionPost")} <span className="nums">/mcp</span>
+          {t("access.descriptionEnd")}
+        </p>
+        <VideoGuideButton video="agentPermissions" />
+      </div>
 
       {/* In sight however far down the list the operator is. The page's
           scroller holds a sticky child below its own top padding, so the

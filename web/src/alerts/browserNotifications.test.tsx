@@ -241,6 +241,26 @@ it("shows that unsupported browsers cannot send notifications", () => {
   expect(screen.queryByRole("button")).not.toBeInTheDocument();
 });
 
+it.each([
+  ["default", "Browser notifications are off"],
+  ["denied", "Browser notifications are blocked"],
+  ["granted", "Browser notifications are on"],
+  ["unsupported", "Browser notifications are not available in this browser"],
+])("ends the notice with the alerts guide when %s", (permission, title) => {
+  if (permission === "unsupported") {
+    vi.stubGlobal("Notification", undefined);
+  } else {
+    BrowserNotification.permission = permission as NotificationPermission;
+  }
+  render(<Panel load={ready()} />);
+  const notice = screen.getByText(title).parentElement?.parentElement;
+  expect(notice).toContainElement(
+    screen.getByRole("link", {
+      name: "Video guide on YouTube: alerts and browser notifications",
+    }),
+  );
+});
+
 it("shows when permission is granted", () => {
   render(<Panel load={ready()} />);
   expect(screen.getByText("Browser notifications are on")).toBeInTheDocument();

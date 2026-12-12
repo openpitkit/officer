@@ -27,6 +27,7 @@ import { DurationPicker } from "@/components/DurationPicker";
 import { ErrorBanner, ErrorState, StaleState } from "@/components/PageStates";
 import { Button } from "@/components/ui/button";
 import { NumberStepper } from "@/components/ui/number-stepper";
+import { VideoGuideButton } from "@/components/video/VideoGuideButton";
 import { useCan } from "@/framework";
 import {
   durationToWindowMs,
@@ -101,21 +102,25 @@ export function DuplicateOrderGuard() {
               })
             : t("duplicateOrders.off")}
         </span>
-        {can("limits.duplicate-orders.put") && draft === null && (
-          <Button
-            size="sm"
-            variant="outline"
-            className="ml-auto"
-            onClick={() => {
-              setDraft({
-                threshold: limit.enabled ? String(limit.threshold) : "",
-                window: limit.enabled ? windowMsToDuration(limit.windowMs) : "",
-              });
-            }}
-          >
-            {limit.enabled ? tc("actions.edit") : t("duplicateOrders.set")}
-          </Button>
-        )}
+        <div className="ml-auto flex items-center gap-2">
+          {can("limits.duplicate-orders.put") && draft === null && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setDraft({
+                  threshold: limit.enabled ? String(limit.threshold) : "",
+                  window: limit.enabled
+                    ? windowMsToDuration(limit.windowMs)
+                    : "",
+                });
+              }}
+            >
+              {limit.enabled ? tc("actions.edit") : t("duplicateOrders.set")}
+            </Button>
+          )}
+          <VideoGuideButton video="duplicateOrders" />
+        </div>
       </div>
       {can("limits.duplicate-orders.put") && draft !== null && (
         <form

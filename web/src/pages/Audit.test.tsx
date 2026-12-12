@@ -254,6 +254,15 @@ describe("Audit share filter set", () => {
       value: { writeText },
     });
     renderAudit();
+    expect(
+      screen.getByRole("link", {
+        name: "Video guide on YouTube: who changed what and why",
+      }).nextElementSibling,
+    ).toBe(
+      screen.getByRole("button", {
+        name: /copy a link to the current filter set/i,
+      }),
+    );
 
     await user.type(
       screen.getByPlaceholderText(/filter by account/i),

@@ -2794,22 +2794,62 @@ describe("Accounts business CSV", () => {
     const details = await screen.findByRole("dialog", {
       name: /blocked account/i,
     });
+    const stopped = within(details).queryAllByText(
+      "P&L calculation stopped: a trade or a commission needed a quote to " +
+        "the account currency that was missing. Add the pair to a source " +
+        "under Market data, restart the feeds and wait for its quote. With " +
+        "adjustments, set every average entry price and short proceeds " +
+        "cost that was lost, then the realized P&L of every position where " +
+        "it has stopped. Then reset the realized P&L of the account. If " +
+        "this stop blocked the account, unblock it last.",
+    );
+    expect(stopped).toHaveLength(pnlHaltReason === "" ? 0 : 1);
+    // The guide stands beside the text it explains.
     expect(
-      within(details).queryAllByText(
-        "P&L calculation stopped: a trade or a commission needed a quote to " +
-          "the account currency that was missing. Add the pair to a source " +
-          "under Market data, restart the feeds and wait for its quote. With " +
-          "adjustments, set every average entry price and short proceeds " +
-          "cost that was lost, then the realized P&L of every position where " +
-          "it has stopped. Then reset the realized P&L of the account. If " +
-          "this stop blocked the account, unblock it last.",
-      ),
-    ).toHaveLength(pnlHaltReason === "" ? 0 : 1);
+      within(details)
+        .queryAllByRole("link", {
+          name: "Video guide on YouTube: trading again after a missing quote",
+        })
+        .map((link) => link.previousElementSibling),
+    ).toEqual(stopped);
     expect(
       await within(details).findByText(
         "Held assets without a quote now: BNB/USD.",
       ),
     ).toBeVisible();
+  });
+
+  it("keeps the missing quote guide off another P&L stop", async () => {
+    const user = userEvent.setup();
+    useAccountsMock.mockReturnValue(
+      readyPage([
+        accountFixture({
+          code: "algo-bnb",
+          title: "",
+          blocked: true,
+          blockReason: "account pnl calculation halted",
+          group: "",
+          notes: "",
+          pnlHaltReason: "missing_cost_basis",
+          effectiveCurrency: "USD",
+        }),
+      ]),
+    );
+    fetchAuditMock.mockResolvedValue([]);
+    fetchBalancesPageMock.mockResolvedValue({ items: [], total: 0 });
+
+    renderAccounts();
+    await user.click(
+      screen.getByRole("button", { name: /view block details/i }),
+    );
+
+    const details = await screen.findByRole("dialog", {
+      name: /blocked account/i,
+    });
+    expect(within(details).getByText(/P&L calculation stopped/)).toBeVisible();
+    expect(
+      within(details).queryByRole("link", { name: /^Video guide/ }),
+    ).not.toBeInTheDocument();
   });
 
   it("drops the P&L advice once the account calculates again", async () => {

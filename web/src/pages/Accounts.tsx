@@ -2704,7 +2704,13 @@ export function BlockedDetailsDialog({
                 : blockedDetailsReason(target) || t("blockDetails.noReason")}
             </p>
             {haltText !== null && (
-              <p className="text-xs text-text">{haltText}</p>
+              <div className="flex items-start justify-between gap-2">
+                <p className="text-xs text-text">{haltText}</p>
+                {/* The guide is about a missing quote, not the other stops. */}
+                {pnlAccount?.pnlHaltReason === "missing_fx" && (
+                  <VideoGuideButton video="missingQuote" />
+                )}
+              </div>
             )}
             {namesMissingQuotes && pnlAccount?.effectiveCurrency && (
               <HeldQuoteWarning

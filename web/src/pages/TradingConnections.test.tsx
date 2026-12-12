@@ -1033,6 +1033,10 @@ describe("Trading connections", () => {
         "https://www.youtube.com/watch?v=LgDSHpEeHpo",
       ],
       [
+        "Video: connecting a broker",
+        "https://www.youtube.com/watch?v=akAtTsTZ0NA",
+      ],
+      [
         "Video: Bybit, OKX and Coinbase connections",
         "https://www.youtube.com/watch?v=d4NQ3fGXyww",
       ],

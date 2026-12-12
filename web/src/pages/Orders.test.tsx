@@ -1102,6 +1102,29 @@ describe("Orders submit mode", () => {
     },
   );
 
+  it("shows the sending guide beside the footer buttons only for Send to venue", async () => {
+    const user = userEvent.setup();
+    renderOrders("/orders");
+    const dialog = await openDialog(user, false);
+    const guide = () =>
+      within(dialog).queryByRole("link", {
+        name: "Video guide on YouTube: what happens to a sent order",
+      });
+
+    // No submit mode is chosen yet.
+    expect(guide()).not.toBeInTheDocument();
+    await user.click(
+      within(dialog).getByRole("tab", { name: "Send to venue" }),
+    );
+    expect(guide()?.nextElementSibling).toBe(
+      within(dialog).getByRole("button", { name: "Cancel" }),
+    );
+    for (const label of ["Submit and settle", "Submit and wait", "Drop copy"]) {
+      await user.click(within(dialog).getByRole("tab", { name: label }));
+      expect(guide()).not.toBeInTheDocument();
+    }
+  });
+
   it("shows the paper-first guide in the submit mode row only for Send to venue", async () => {
     const user = userEvent.setup();
     renderOrders("/orders");
@@ -2949,6 +2972,11 @@ describe("Execution report leaves contract", () => {
   it("keeps refused execution-report texts and submits only corrected ones", async () => {
     const user = userEvent.setup();
     await openReport(user);
+    expect(
+      screen.getByRole("link", {
+        name: "Video guide on YouTube: reporting an execution by hand",
+      }).nextElementSibling,
+    ).toBe(screen.getByRole("button", { name: "Cancel" }));
 
     await user.click(
       screen.getByRole("button", { name: "Calculate leaves quantity" }),

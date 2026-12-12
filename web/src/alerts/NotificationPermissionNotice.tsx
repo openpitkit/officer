@@ -20,6 +20,7 @@ import { useTranslation } from "react-i18next";
 
 import { Notice } from "@/components/Notice";
 import { Button } from "@/components/ui/button";
+import { VideoGuideButton } from "@/components/video/VideoGuideButton";
 
 interface NotificationPermissionNoticeProps {
   permission: NotificationPermission | "unsupported";
@@ -33,6 +34,7 @@ export function NotificationPermissionNotice({
   requestPermission,
 }: NotificationPermissionNoticeProps) {
   const { t } = useTranslation("alerts");
+  const guide = <VideoGuideButton video="alerts" />;
 
   let permissionNotice;
   if (permission === "denied") {
@@ -41,6 +43,7 @@ export function NotificationPermissionNotice({
         tone="warn"
         icon={AlertTriangle}
         title={t("browserNotifications.denied")}
+        action={guide}
       >
         <p>{t("browserNotifications.deniedDetail")}</p>
       </Notice>
@@ -52,14 +55,19 @@ export function NotificationPermissionNotice({
         icon={Bell}
         title={t("browserNotifications.default")}
         action={
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => void requestPermission()}
-          >
-            {t("browserNotifications.allow")}
-          </Button>
+          // On a phone the guide goes under the button: beside it, it would take
+          // its width from the text.
+          <div className="flex flex-col items-center gap-2 sm:flex-row">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void requestPermission()}
+            >
+              {t("browserNotifications.allow")}
+            </Button>
+            {guide}
+          </div>
         }
       >
         <p>{t("browserNotifications.defaultDetail")}</p>
@@ -75,6 +83,7 @@ export function NotificationPermissionNotice({
             ? "browserNotifications.granted"
             : "browserNotifications.unsupported",
         )}
+        action={guide}
       />
     );
   }

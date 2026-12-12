@@ -493,9 +493,10 @@ function TokenAccess() {
  * gate admitted this browser with. In `open` it holds the access mode choice
  * and asks for nothing that only `token` access has; in `token` it shows and
  * changes the mode, the panel password, the browser sessions and both tokens,
- * which it holds in the AccessTokensProvider around it.
+ * which it holds in the AccessTokensProvider around it. `guide` ends the title
+ * row; the first-run guide shows the section without one.
  */
-export function AccessSection() {
+export function AccessSection({ guide }: { guide?: ReactNode }) {
   const { t } = useTranslation("service");
   const { accessMode } = panelSession();
   const canSwitchMode = useCan()("access.mode.put");
@@ -506,8 +507,9 @@ export function AccessSection() {
   }
   return (
     <Card>
-      <CardHeader>
+      <CardHeader className="flex-row items-center justify-between gap-2">
         <CardTitle>{t("security.access.title")}</CardTitle>
+        {guide}
       </CardHeader>
       <CardContent>
         {accessMode === "open" ? <OpenAccess /> : <TokenAccess />}

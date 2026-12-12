@@ -70,6 +70,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { VideoGuideButton } from "@/components/video/VideoGuideButton";
 import { TIME_FILTER_MODES, operatorOptions } from "@/lib/dataControlLabels";
 import { auditDetailText } from "@/i18n/auditDetail";
 import { sourceLabel } from "@/i18n/codeLabel";
@@ -716,7 +717,8 @@ function AuditPage() {
             onClearActive={clearFilters}
             clearActiveLabel={tc("filters.clearAll")}
             trailing={
-              <div className="flex items-end">
+              <div className="flex items-center gap-1">
+                <VideoGuideButton video="auditTrail" className="h-8 w-8" />
                 {!link.problem && (
                   <ShareLinkButton
                     href={shareHref}

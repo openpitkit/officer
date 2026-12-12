@@ -209,12 +209,41 @@ describe("McpAccess protective command confirmation", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("puts no guide on the page itself", () => {
+  it("puts a guide beside the page's note and beside the commands it explains", () => {
+    useMcpAccessMock.mockReturnValue({
+      load: {
+        state: "ready",
+        data: [
+          unblock,
+          ...["submit_order", "submit_drop_copy_order", "arm_killswitch"].map(
+            (name) => ({ ...unblock, name }),
+          ),
+        ],
+        error: null,
+      },
+      reload: vi.fn(),
+      publish: vi.fn(),
+    });
     renderPage();
 
+    const guide = (name: string) =>
+      screen.getByRole("link", { name: `Video guide on YouTube: ${name}` });
+    expect(guide("what an agent may do").previousElementSibling).toBe(
+      screen.getByText(/^Controls which MCP commands/),
+    );
+    for (const [name, title] of [
+      [
+        "checking an order before the agent sends it",
+        "Check an order and apply it to balances without sending it",
+      ],
+      ["watching an agent first", "Record an order placed outside Officer"],
+      ["letting an agent block an account", "Block an account"],
+    ]) {
+      expect(guide(name).parentElement).toBe(screen.getByText(title));
+    }
     expect(
-      screen.queryByRole("link", { name: /^Video guide on YouTube:/ }),
-    ).not.toBeInTheDocument();
+      screen.getAllByRole("link", { name: /^Video guide on YouTube:/ }),
+    ).toHaveLength(4);
   });
 });
 

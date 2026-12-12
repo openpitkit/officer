@@ -542,6 +542,7 @@ function Wizard({ pass }: { pass: WizardPass }) {
               <VideoLink video="whyBalances" />
               {funds !== null && (
                 <>
+                  <VideoLink video="fundsModes" />
                   <VideoLink video="orderReviewWaits" />
                   <SpotFundsModeCards
                     label={t("funds.title")}
@@ -726,6 +727,7 @@ function Wizard({ pass }: { pass: WizardPass }) {
                 accessMode={accessMode}
                 places={places}
               />
+              <VideoLink video="ownAccount" />
               {!review && <StarOfficerLink className="self-start" />}
               <WelcomeQuickStart />
             </>

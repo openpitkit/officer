@@ -3188,6 +3188,16 @@ describe("LimitDialog position ceilings", () => {
   it("edits both ceilings", async () => {
     const user = userEvent.setup();
     const { dialog, write } = openRow({ max_position: "7", max_short: "3" });
+    for (const [guide, label] of [
+      ["position limit", "Max position"],
+      ["short position limit", "Max short position"],
+    ]) {
+      expect(
+        within(dialog).getByRole("link", {
+          name: `Video guide on YouTube: ${guide}`,
+        }).previousElementSibling,
+      ).toBe(within(dialog).getByText(label));
+    }
     for (const [label, value] of [
       ["Max position", "8"],
       ["Max short position", "4"],

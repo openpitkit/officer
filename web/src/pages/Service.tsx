@@ -568,16 +568,19 @@ export function BackupCard() {
           onValueChange={(value) => setWorkflow(value as BackupWorkflow)}
           className="flex flex-col gap-y-4"
         >
-          <TabsList aria-label={t("backup.tabs.ariaLabel")}>
-            {backupWorkflowTabs
-              .filter(({ id }) => (id === "export" ? canExport : canRestore))
-              .map(({ id, labelKey, icon: Icon }) => (
-                <TabsTrigger key={id} value={id}>
-                  <Icon className="h-3.5 w-3.5" />
-                  {t(labelKey)}
-                </TabsTrigger>
-              ))}
-          </TabsList>
+          <div className="flex items-center justify-between gap-2">
+            <TabsList aria-label={t("backup.tabs.ariaLabel")}>
+              {backupWorkflowTabs
+                .filter(({ id }) => (id === "export" ? canExport : canRestore))
+                .map(({ id, labelKey, icon: Icon }) => (
+                  <TabsTrigger key={id} value={id}>
+                    <Icon className="h-3.5 w-3.5" />
+                    {t(labelKey)}
+                  </TabsTrigger>
+                ))}
+            </TabsList>
+            <VideoGuideButton video="backup" />
+          </div>
 
           {canExport && (
             <TabsContent value="export" className="flex flex-col gap-y-4">
@@ -1271,8 +1274,9 @@ function AccountModeCard({
 
   return (
     <Card>
-      <CardHeader>
+      <CardHeader className="flex-row items-center justify-between gap-2">
         <CardTitle>{t("accountMode.title")}</CardTitle>
+        <VideoGuideButton video="severalAccounts" />
       </CardHeader>
       <CardContent>
         <AccountModePanel
@@ -1565,7 +1569,7 @@ export function ServiceCard({
 
       <TabsContent value="security" className="flex flex-col gap-y-4">
         <AccessTokensProvider>
-          <AccessSection />
+          <AccessSection guide={<VideoGuideButton video="changeAccess" />} />
           <StorageSection />
         </AccessTokensProvider>
         <GuideSection />

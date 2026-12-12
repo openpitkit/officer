@@ -4624,7 +4624,13 @@ describe("short proceeds", () => {
       userField(available, "");
       userField(currency(ui), "USD");
       expect(submit(ui)).toBeEnabled();
-      const row = ui.getByText("Short proceeds").closest(".grid")!;
+      const label = ui.getByText("Short proceeds");
+      expect(label.lastChild).toBe(
+        ui.getByRole("link", {
+          name: "Video guide on YouTube: short proceeds",
+        }),
+      );
+      const row = label.closest(".grid")!;
       expect(row.lastElementChild).toHaveTextContent(/^Result-$/);
       if (value === "0") fireEvent.keyDown(amount(ui), { key: "Enter" });
       else await user.click(submit(ui));
@@ -4794,6 +4800,12 @@ describe("short proceeds", () => {
       .getByRole("checkbox", { name: "Short proceeds" })
       .closest(".flex-col");
     expect(row).toHaveTextContent(/^Short proceedsdelta$/);
+    // The guide stands in the panel form alone.
+    expect(
+      ui.queryByRole("link", {
+        name: "Video guide on YouTube: short proceeds",
+      }),
+    ).not.toBeInTheDocument();
     expect(fetchBalancesMock).not.toHaveBeenCalled();
     expect(fetchBalancesPageMock).not.toHaveBeenCalled();
     expect(balances.reload).not.toHaveBeenCalled();

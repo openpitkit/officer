@@ -367,6 +367,11 @@ describe("account P&L reset schedule split rights", () => {
 
     expect(await screen.findByText(/^Status:/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(
+      screen.getByRole("link", {
+        name: "Video guide on YouTube: counting losses per day",
+      }).previousElementSibling,
+    ).toBe(screen.getByRole("heading", { name: "Daily P&L reset" }));
   });
 });
 

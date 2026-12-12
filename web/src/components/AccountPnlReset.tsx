@@ -46,6 +46,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { VideoGuideButton } from "@/components/video/VideoGuideButton";
 import { formatDateTime, formatDecimal } from "@/i18n/format";
 import { currentPnlHaltText } from "@/i18n/codeLabel";
 import { pnlDigits } from "@/lib/pnl";
@@ -165,7 +166,10 @@ export function AccountPnlResetSchedule() {
   if (!canRead) return null;
   return (
     <section className="flex flex-col gap-y-4 border-t border-border pt-6">
-      <h2 className="text-sm font-medium">{t("pnlReset.schedule")}</h2>
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-sm font-medium">{t("pnlReset.schedule")}</h2>
+        <VideoGuideButton video="dailyLossLimit" />
+      </div>
       <p className="text-xs text-muted-lt">
         {t("pnlReset.scheduleDescription")}
       </p>

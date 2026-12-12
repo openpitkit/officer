@@ -230,7 +230,9 @@ The About dialog and the welcome screen no longer link to the issue tracker and
 discussions. The "Order review" video now stands beside the choice of the funds
 limit mode, in the first setup and in the limit dialog. The welcome screen and
 the choice of the funds limit mode now link to the site's "How it works"
-articles, in the panel's language.
+articles, in the panel's language. 21 new videos stand beside the controls they
+explain, in English with captions in every panel language. The unrealized and
+total P&L policies now open a video on stopping on a loss that is still open.
 
 ## Custom hosts and web clients
 

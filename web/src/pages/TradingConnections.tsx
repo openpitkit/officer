@@ -3780,7 +3780,11 @@ export function TradingConnections() {
           )}
           {load.error === null && load.data.connections.length === 0 && (
             <VideoGuideNotice
-              videos={["paperTradingFirst", "newTradingConnections"]}
+              videos={[
+                "paperTradingFirst",
+                "connectBroker",
+                "newTradingConnections",
+              ]}
             />
           )}
           {load.data.connections.length === 0 && (

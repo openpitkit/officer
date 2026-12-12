@@ -33,6 +33,22 @@ const duration = () => screen.getByLabelText("Window");
 const summary =
   "Reject from attempt 3 while the number of earlier matches in the last 1500ms is at least 2.";
 
+it("ends its title row with the duplicate orders guide, in the form too", async () => {
+  const user = userEvent.setup();
+  renderWithApi(<DuplicateOrderGuard />, {
+    fetch: async () => jsonResponse(off),
+  });
+  const guide = () =>
+    screen.getByRole("link", {
+      name: "Video guide on YouTube: duplicate orders",
+    });
+  const set = await screen.findByRole("button", { name: "Set limit" });
+  expect(guide().previousElementSibling).toBe(set);
+  await user.click(set);
+  expect(threshold()).toBeVisible();
+  expect(screen.getByRole("heading").parentElement).toContainElement(guide());
+});
+
 it("saves a whole millisecond window and turns off with no extra fields", async () => {
   let limit: unknown = off;
   const requests: unknown[] = [];

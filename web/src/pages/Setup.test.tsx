@@ -699,6 +699,10 @@ describe("Setup", () => {
           "https://www.youtube.com/watch?v=na6qjWOZodc",
         ],
         [
+          "Video: choosing a funds limit mode",
+          "https://www.youtube.com/watch?v=xiwpyjI75vI",
+        ],
+        [
           "Video: an order waiting for review",
           "https://www.youtube.com/watch?v=qE-WXp3Sz78&t=50s",
         ],
@@ -845,10 +849,10 @@ describe("Setup", () => {
       expect(screen.getByText("database is locked")).toBeInTheDocument();
       expect(screen.queryByRole("radio")).not.toBeInTheDocument();
       expect(
-        screen.queryByRole("link", {
-          name: "Video: an order waiting for review",
-        }),
-      ).not.toBeInTheDocument();
+        screen
+          .getAllByRole("link", { name: /^Video:/ })
+          .map((link) => link.textContent),
+      ).toEqual(["Video: why Officer needs balances"]);
       expect(next()).toBeDisabled();
     });
   });
@@ -1164,6 +1168,11 @@ describe("Setup", () => {
         "href",
         "https://www.youtube.com/watch?v=zq7a9xc0GD0&t=121s",
       );
+      expect(
+        screen.queryByRole("link", {
+          name: "Video: setting up your own account",
+        }),
+      ).not.toBeInTheDocument();
     });
 
     it("finishes in open access only once acknowledged", async () => {
@@ -1441,6 +1450,9 @@ describe("Setup", () => {
         name: "Access Token and password Service › Security",
       }),
     ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Video: setting up your own account" }),
+    ).toBeInTheDocument();
     await user.click(next("Open the panel"));
 
     expect(await screen.findByText("Home")).toBeInTheDocument();
@@ -1536,6 +1548,9 @@ describe("SetupReview", () => {
     expect(
       screen.queryByRole("link", { name: "Star on GitHub" }),
     ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Video: setting up your own account" }),
+    ).toBeInTheDocument();
     expectNoSetupRequest();
   });
 
@@ -1581,15 +1596,34 @@ describe("SetupReview", () => {
     expect(
       screen.getByRole("radio", { name: /^Accounting without blocking/ }),
     ).toBeDisabled();
-    expect(
-      screen.getByRole("link", { name: "Video: an order waiting for review" }),
-    ).toBeInTheDocument();
+    for (const name of [
+      "Video: choosing a funds limit mode",
+      "Video: an order waiting for review",
+    ]) {
+      expect(screen.getByRole("link", { name })).toBeInTheDocument();
+    }
     expect(screen.getByText("Change later: Policies")).toBeInTheDocument();
     await user.click(next());
 
     await heading(TITLES.encryption);
     expect(putLimit).not.toHaveBeenCalled();
     expectNoSetupRequest();
+  });
+
+  it("changes the access without the guide of Service", async () => {
+    const user = userEvent.setup();
+    renderReview("open");
+
+    await heading(TITLES.welcome);
+    await user.click(railStep("Access", GUIDE));
+
+    await heading(TITLES.access);
+    expect(
+      screen.getByRole("radiogroup", { name: "Who may use Officer" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: /^Video/ }),
+    ).not.toBeInTheDocument();
   });
 
   describe("encryption", () => {

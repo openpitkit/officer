@@ -745,6 +745,11 @@ describe("Service", () => {
     expect(
       within(panel).getByRole("group", { name: "Account mode" }),
     ).toBeInTheDocument();
+    expect(
+      within(panel).getByRole("link", {
+        name: "Video guide on YouTube: a separate account for each agent",
+      }).previousElementSibling,
+    ).toHaveTextContent(/^Account mode$/);
 
     await user.click(screen.getByRole("tab", { name: "Application" }));
 
@@ -785,6 +790,11 @@ describe("Service", () => {
         .getAllByRole("heading")
         .map((heading) => heading.textContent),
     ).toEqual(["Access", "Storage, signing and accounts", "Guide"]);
+    expect(
+      within(panel).getByRole("link", {
+        name: "Video guide on YouTube: changing the password and the tokens",
+      }).previousElementSibling,
+    ).toBe(within(panel).getByRole("heading", { name: "Access" }));
     expect(
       await within(
         within(panel).getByRole("group", { name: "Encryption" }),
@@ -1651,12 +1661,13 @@ describe("BackupCard", () => {
         await i18n.changeLanguage(locale);
       });
       expect(screen.getByText(label)).toBeInTheDocument();
+      // The other link is the video guide beside the backup tabs.
       const links = screen.getAllByRole("link");
-      expect(links).toHaveLength(1);
-      expect(links[0]).toHaveAccessibleName(linkName);
-      expect(links[0]).toHaveAttribute("href", "/trading-connections");
-      expect(links[0].closest("p")).toHaveTextContent(label);
-      expect(links[0].closest("p")?.querySelector("b")).toBeNull();
+      expect(links).toHaveLength(2);
+      expect(links[1]).toHaveAccessibleName(linkName);
+      expect(links[1]).toHaveAttribute("href", "/trading-connections");
+      expect(links[1].closest("p")).toHaveTextContent(label);
+      expect(links[1].closest("p")?.querySelector("b")).toBeNull();
     },
   );
 
@@ -1666,6 +1677,11 @@ describe("BackupCard", () => {
 
     const exportTab = screen.getByRole("tab", { name: /^export$/i });
     const restoreTab = screen.getByRole("tab", { name: /^restore$/i });
+    expect(
+      screen.getByRole("link", {
+        name: "Video guide on YouTube: backup and restore",
+      }).previousElementSibling,
+    ).toBe(screen.getByRole("tablist"));
     expect(exportTab).toHaveAttribute(
       "aria-controls",
       screen.getByRole("tabpanel", { name: /^export$/i }).id,

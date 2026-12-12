@@ -104,6 +104,7 @@ import {
   TableSkeleton,
 } from "@/components/PageStates";
 import { Page } from "@/components/Page";
+import { VideoGuideButton } from "@/components/video/VideoGuideButton";
 import { VideoGuideNotice } from "@/components/video/VideoGuideNotice";
 import { RefreshButton } from "@/components/RefreshButton";
 import { SplitTime } from "@/components/SplitTime";
@@ -1490,6 +1491,13 @@ function AmountIntentRow({
       <div>
         <p className="text-[0.625rem] font-bold uppercase tracking-[0.07em] text-muted">
           {label}
+          {proceeds && (
+            <VideoGuideButton
+              video="shortProceeds"
+              size="link"
+              className="ml-1 align-middle"
+            />
+          )}
         </p>
         <p className="nums mt-1 text-sm text-text">
           {proceeds ? proceeds.current : current ? formatDecimal(current) : "-"}
