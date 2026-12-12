@@ -557,7 +557,7 @@ policies. Starting Officer does not do that for you. Nothing trades until you
 add a trading connection.
 
 For a broker's paper account, follow the
-[Alpaca Paper walkthrough for 0.4.0](alpaca_paper.md).
+[Alpaca Paper walkthrough for 0.5.0](alpaca_paper.md).
 For paper trading without a venue, follow the [test trading guide](test_trading.md).
 
 Before giving a bot access, try two controls on a paper account.

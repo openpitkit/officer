@@ -1,6 +1,6 @@
 # Check an order and send it to Alpaca Paper
 
-This walkthrough uses **Pit Officer 0.4.0**, an isolated Officer database and
+This walkthrough uses **Pit Officer 0.5.0**, an isolated Officer database and
 a dedicated [Alpaca Paper account](https://docs.alpaca.markets/us/docs/paper-trading).
 One small BTC/USD order should reach the paper broker. A larger one should
 stop at the Officer order-size check. Both are simulations.
@@ -12,9 +12,9 @@ reproduce this release, use the following command in place of its start
 command. Free port 8787 first and use a new volume for this exercise.
 
 ```sh
-docker run -d --name officer-paper-040 --restart unless-stopped -p 127.0.0.1:8787:8787 \
-  -v officer-paper-040-data:/data \
-  ghcr.io/openpitkit/officer@sha256:cd2692ea1ed9861b39f482eb6b2fe6ceedb893a0b562815f54b04d50fde0b84d
+docker run -d --name officer-paper-050 --restart unless-stopped -p 127.0.0.1:8787:8787 \
+  -v officer-paper-050-data:/data \
+  ghcr.io/openpitkit/officer:0.5.0
 ```
 
 1. Open <http://127.0.0.1:8787/setup>. Choose multiple accounts, **Check
@@ -33,9 +33,10 @@ docker run -d --name officer-paper-040 --restart unless-stopped -p 127.0.0.1:878
    Enable the connection and wait for it to be running. Use just one
    enabled paper destination on this account. Stop if the identity, mode
    or symbol differs.
-4. Add an order-size limit with `PUT /limits/order-size` and the following
-   body. This cap applies to every account trading BTC as the base asset
-   in this isolated installation.
+4. Add an order-size limit with
+   `PUT /limits/order-size?missingAsset=reject` and the following body. This
+   cap applies to every account trading BTC as the base asset in this
+   isolated installation.
 
 ```json
 {
@@ -114,7 +115,7 @@ A `422` before recording means the request failed validation or a venue
 pre-check. A `venueSend.status` of `refused` is a send-stage failure. Neither
 proves that the size limit worked. If the result is `unknown`, reconcile the
 order in both systems before considering another send. Stop the local
-container with `docker stop officer-paper-040` after reconciliation.
+container with `docker stop officer-paper-050` after reconciliation.
 
 ## What the boundary covers
 
@@ -131,10 +132,10 @@ Realized P&L alone excludes open losses. Unrealized and total bounds need
 prices for the positions being valued. A block leaves positions and
 working venue orders in place. Losses can exceed the threshold.
 
-## Trading connections in 0.4.0
+## Trading connections in 0.5.0
 
 This table lists modes registered by the
-[release](https://github.com/openpitkit/officer/blob/v0.4.0/internal/trading/providers.go).
+[release](https://github.com/openpitkit/officer/blob/v0.5.0/internal/trading/providers.go).
 A listed mode still needs a compatible account, credentials, site and
 instrument. The walkthrough uses only the first row.
 
@@ -142,10 +143,13 @@ instrument. The walkthrough uses only the first row.
 | --- | --- | --- |
 | Alpaca | Paper account and paper keys | Yes |
 | Binance | Spot Testnet | Yes |
+| Bitget | Demo trading with a demo key | Spot |
 | Bybit | Global or EU testnet | Global |
 | Coinbase Advanced Trade | Unavailable | Spot |
 | eToro | Demo account | Yes |
 | Interactive Brokers | Paper TWS or Gateway session and managed account | Yes |
+| Kraken | Unavailable | Spot |
 | OKX | Demo trading on the registration site | Yes |
 | OpenAlgo | Analyzer mode | Live mode |
 | Execution Simulator | Local simulation, no broker credentials | Unavailable |
+| Execution | Local simulation, no broker credentials | Local simulation, no broker |
