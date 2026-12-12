@@ -2216,19 +2216,23 @@ func TestTestExecutionVolumeSettlementEndToEnd(t *testing.T) {
 				f.assertTestExecutionFill("volume", tc.price, tc.quantities)
 				f.assertTestBalance("USD", cash)
 				f.assertTestBalance("AAPL", position)
-				rows, err := f.realm.ListAuditFiltered(f.ctx, domain.AuditFilter{Actions: []domain.AuditAction{domain.AuditActionExecutionReport}}, 10)
-				tradingE2EMust(t, err)
 				reports := 0
-				for _, row := range rows {
-					if row.Detail.Params["qty"] != "" {
-						reports++
+				polltest.Until(func() bool {
+					rows, err := f.realm.ListAuditFiltered(f.ctx, domain.AuditFilter{Actions: []domain.AuditAction{domain.AuditActionExecutionReport}}, 10)
+					tradingE2EMust(t, err)
+					reports = 0
+					for _, row := range rows {
+						if row.Detail.Params["qty"] != "" {
+							reports++
+						}
+						if strings.Contains(row.Detail.Text, "overfill") {
+							t.Fatalf("rounding marked an overfill: %s", row.Detail.Text)
+						}
 					}
-					if strings.Contains(row.Detail.Text, "overfill") {
-						t.Fatalf("rounding marked an overfill: %s", row.Detail.Text)
-					}
-				}
+					return reports >= fills
+				}) // audit follows the filled status
 				if reports != fills {
-					t.Fatalf("fill reports = %d, want %d: %+v", reports, fills, rows)
+					t.Fatalf("fill reports = %d, want %d", reports, fills)
 				}
 			})
 		}
