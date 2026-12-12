@@ -511,7 +511,8 @@ func TestShortProceedsUnchangedAdjustment(t *testing.T) {
 		t.Fatalf("zero delta: %+v, %v", results, err)
 	}
 	requireChange(t, testBase, entry.Entry, results[0].Accepted.ShortProceeds[0])
-	if !reflect.DeepEqual(entries[0], entry) {
+	// reflect.DeepEqual also compares the padding bytes of the SDK's C structs.
+	if entries[0] != entry {
 		t.Fatal("decoder modified the raw adjustment")
 	}
 	unrequested := []domain.AdjustmentRequest{{Asset: testBase, AverageEntryPrice: "100"}}

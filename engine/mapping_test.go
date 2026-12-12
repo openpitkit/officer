@@ -3584,6 +3584,8 @@ func TestOrderModel_ReviewFlags(t *testing.T) {
 	if err != nil || !confirmedSide.IsSet() {
 		t.Fatalf("confirmed side = %v, err = %v", confirmedSide, err)
 	}
+	// reflect.DeepEqual also compares the padding bytes of the SDK's C structs,
+	// which differ between equal values.
 	for _, field := range []struct {
 		name             string
 		first, confirmed any
@@ -3596,7 +3598,7 @@ func TestOrderModel_ReviewFlags(t *testing.T) {
 		{"position", first.Position(), confirmed.Position()},
 		{"margin", first.Margin(), confirmed.Margin()},
 	} {
-		if !reflect.DeepEqual(field.first, field.confirmed) {
+		if field.first != field.confirmed {
 			t.Errorf("%s changed with review flags: %v -> %v",
 				field.name, field.first, field.confirmed)
 		}
