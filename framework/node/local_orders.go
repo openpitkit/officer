@@ -405,16 +405,7 @@ func (n *localNode) submitOrder(
 		return state, nil
 	}
 	builder := asyncengine.Chain(source, begin)
-	onRejected := func(
-		chainCtx context.Context,
-		state *submitOrderChainState,
-		rejects []reject.Reject,
-	) error {
-		result, resultErr := eng.RejectedOrder(state.order, rejects)
-		if resultErr != nil {
-			state.err = fmt.Errorf("submit order: %w", resultErr)
-			return state.err
-		}
+	recordRejection := func(state *submitOrderChainState, result engine.OrderResult) error {
 		state.result = result
 		if len(state.result.Rejects) == 0 {
 			state.err = fmt.Errorf("submit order: engine rejection has no reject reason")
@@ -443,6 +434,18 @@ func (n *localNode) submitOrder(
 			state.bridge.accountIdentity, submissionAuditAction(state.order),
 		)
 		return state.err
+	}
+	onRejected := func(
+		chainCtx context.Context,
+		state *submitOrderChainState,
+		rejects []reject.Reject,
+	) error {
+		result, resultErr := eng.RejectedOrder(state.order, rejects)
+		if resultErr != nil {
+			state.err = fmt.Errorf("submit order: %w", resultErr)
+			return state.err
+		}
+		return recordRejection(state, result)
 	}
 	if draft.DropCopy {
 		builder.ApplyDropCopy(asyncengine.DropCopyHooks[*submitOrderChainState]{
@@ -475,6 +478,11 @@ func (n *localNode) submitOrder(
 				result, resultErr := eng.ReservedOrder(
 					state.order, reservation,
 				)
+				if errors.Is(resultErr, engine.ErrZeroVolumeQuantity) {
+					return asyncengine.DecisionRollback, recordRejection(state, engine.OrderResult{
+						Verdict: domain.VerdictReject, Rejects: zeroQuantityRejection(),
+					})
+				}
 				if resultErr != nil {
 					state.err = fmt.Errorf("submit order: %w", resultErr)
 					return asyncengine.DecisionRollback, state.err
@@ -781,6 +789,13 @@ func preTradeLatchedBlocks(
 	return nil
 }
 
+func zeroQuantityRejection() []domain.OrderReject {
+	return []domain.OrderReject{{
+		Code: domain.RejectCodeInvalidFieldValue, Scope: "order",
+		Reason: "The order volume rounds to zero quantity at the locked price.",
+	}}
+}
+
 func orderRejectedSettlement(
 	account domain.AccountID, order domain.Order, rejects []domain.OrderReject,
 	blocks []domain.AccountBlock, caller domain.Caller,
@@ -1011,16 +1026,7 @@ func (n *localNode) submitImmediate(
 		return state, nil
 	}
 	builder := asyncengine.Chain(source, begin)
-	onRejected := func(
-		_ context.Context,
-		state *submitImmediateChainState,
-		rejects []reject.Reject,
-	) error {
-		result, resultErr := eng.RejectedImmediate(state.order, rejects)
-		if resultErr != nil {
-			state.err = fmt.Errorf("submit immediate: %w", resultErr)
-			return state.err
-		}
+	recordRejection := func(state *submitImmediateChainState, result engine.ImmediateResult) error {
 		state.result = result
 		if len(state.result.Rejects) == 0 {
 			state.err = fmt.Errorf(
@@ -1061,6 +1067,18 @@ func (n *localNode) submitImmediate(
 		)
 		return state.err
 	}
+	onRejected := func(
+		_ context.Context,
+		state *submitImmediateChainState,
+		rejects []reject.Reject,
+	) error {
+		result, resultErr := eng.RejectedImmediate(state.order, rejects)
+		if resultErr != nil {
+			state.err = fmt.Errorf("submit immediate: %w", resultErr)
+			return state.err
+		}
+		return recordRejection(state, result)
+	}
 	if draft.DropCopy {
 		builder.ApplyDropCopy(
 			asyncengine.DropCopyHooks[*submitImmediateChainState]{
@@ -1095,6 +1113,11 @@ func (n *localNode) submitImmediate(
 					preparation, prepareErr := eng.PrepareImmediateReservation(
 						state.order, reservation,
 					)
+					if errors.Is(prepareErr, engine.ErrZeroVolumeQuantity) {
+						return asyncengine.DecisionRollback, recordRejection(state, engine.ImmediateResult{
+							Verdict: domain.VerdictReject, Rejects: zeroQuantityRejection(),
+						})
+					}
 					if prepareErr != nil {
 						state.err = fmt.Errorf(
 							"submit immediate: %w", prepareErr,

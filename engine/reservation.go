@@ -436,13 +436,29 @@ func orderExternalIDForError(id domain.ExternalID) string {
 func capturePreTradeOutput(
 	lock pretrade.Lock, o domain.Order,
 ) ([]byte, string, error) {
-	settlement, err := orderSettlementPrice(lock, o)
+	price, err := reservationPrice(lock)
 	if err != nil {
-		return nil, "", err
+		return nil, "", fmt.Errorf("engine: order %s: %w", orderExternalIDForError(o.ExternalID), err)
+	}
+	// The engine omits a zero base leg. Use its conversion at the actual
+	// lock price to distinguish rounding from an incomplete engine result.
+	// Drop copy records an execution that has already happened.
+	if !o.DropCopy && o.AmountKind == domain.OrderAmountKindVolume {
+		volume, err := param.NewVolumeFromString(o.AmountValue)
+		if err != nil {
+			return nil, "", fmt.Errorf("engine: reserved volume: %w", err)
+		}
+		quantity, err := volume.CalculateQuantity(price)
+		if err != nil {
+			return nil, "", fmt.Errorf("engine: reserved volume quantity: %w", err)
+		}
+		if quantity.IsZero() {
+			return nil, "", fwengine.ErrZeroVolumeQuantity
+		}
 	}
 	lockBytes, err := marshalLock(lock)
 	if err != nil {
 		return nil, "", err
 	}
-	return lockBytes, settlement, nil
+	return lockBytes, price.String(), nil
 }

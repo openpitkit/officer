@@ -34,6 +34,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/shopspring/decimal"
 	"go.openpit.dev/openpit"
@@ -1598,6 +1599,51 @@ func TestNodeHeldImmediateRerunRollback(t *testing.T) {
 	rows, err := n.ListAuditFiltered(ctx, domain.AuditFilter{Actions: []domain.AuditAction{domain.AuditActionConfirmOrderReview}}, 1)
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("confirmation audit = %v, %v", rows, err)
+	}
+}
+
+func TestNodeVolumeRoundingToZeroIsRejected(t *testing.T) {
+	for _, immediate := range []bool{false, true} {
+		for _, side := range []domain.OrderSide{domain.OrderSideBuy, domain.OrderSideSell} {
+			for _, base := range []string{"BTC", "USDT"} {
+				t.Run(fmt.Sprintf("%t/%s/%s", immediate, side, base), func(t *testing.T) {
+					ctx := t.Context()
+					n, realm, caller := fundedReservationNode(t, NewOpenPitEngineBuildFunc())
+					order := domain.Order{Account: "my3", BaseAsset: base, QuoteAsset: "USDT", Side: side,
+						AmountKind: domain.OrderAmountKindVolume, AmountValue: "0.0000000000000000000000000001", Price: "1000"}
+					limit := domain.LimitRate{Scope: domain.ScopeBroker, Mode: domain.RuleModeReject, Window: time.Hour, MaxOrders: 1}
+					if _, err := n.PutRateLimit(ctx, node.NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountReject, caller, domain.MissingAssetReject); err != nil {
+						t.Fatal(err)
+					}
+					before, err := n.ListBalances(ctx, order.Account, "")
+					if err != nil {
+						t.Fatal(err)
+					}
+					var out node.OrderOutcome
+					if immediate {
+						out, _, err = n.SubmitImmediate(ctx, node.NewMutationKey(), order, domain.MissingAccountReject, caller, nil)
+					} else {
+						out, err = n.SubmitOrder(ctx, node.NewMutationKey(), order, domain.MissingAccountReject, caller, nil)
+					}
+					if err != nil || out.Verdict != domain.VerdictReject || len(out.Rejects) != 1 || out.Rejects[0].Code != domain.RejectCodeInvalidFieldValue {
+						t.Fatalf("outcome = %s %+v, %v", out.Verdict, out.Rejects, err)
+					}
+					detail, err := realm.GetOrder(ctx, out.ExternalID)
+					if err != nil || detail.Order.Status != domain.OrderStatusRejected || len(detail.Trades) != 0 || len(detail.Events) != 2 || detail.Events[1].Type != domain.OrderEventPreTradeRejected {
+						t.Fatalf("recorded refusal = %+v, %v", detail, err)
+					}
+					after, err := n.ListBalances(ctx, order.Account, "")
+					if err != nil || !reflect.DeepEqual(before, after) {
+						t.Fatalf("balances after refusal: %v, %v", after, err)
+					}
+					order.AmountKind, order.AmountValue = domain.OrderAmountKindQuantity, "1"
+					next, err := n.SubmitOrder(ctx, node.NewMutationKey(), order, domain.MissingAccountReject, caller, nil)
+					if err != nil || next.Verdict != domain.VerdictReject || len(next.Rejects) != 1 || next.Rejects[0].Code != domain.RejectCodeRateLimitExceeded {
+						t.Fatalf("attempt after a rounded volume: %v, %v", next.Rejects, err)
+					}
+				})
+			}
+		}
 	}
 }
 

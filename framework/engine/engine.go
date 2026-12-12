@@ -138,6 +138,10 @@ type AdjustmentResult struct {
 	AccountBlocks []domain.AccountBlock
 }
 
+// ErrZeroVolumeQuantity asks the submitter to roll back a live reservation
+// and record a rejection. The pre-trade attempt has already been counted.
+var ErrZeroVolumeQuantity = errors.New("order volume rounds to zero quantity at the locked price")
+
 // OrderResult is the outcome of one SubmitOrder pre-trade call. On accept Lock
 // holds the SDK-serialized reservation lock captured before commit; on reject
 // Rejects holds the engine rejects. A held review carries its first-run lock
