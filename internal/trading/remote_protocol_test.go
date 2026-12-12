@@ -52,7 +52,7 @@ func TestRemoteSpotRuntimeProtocol(t *testing.T) {
 				lagReads := 0
 				sockets := make(chan *websocket.Conn, 4)
 				var placementSocket *websocket.Conn
-				streamRead := make(chan struct{}, 10)
+				streamRead := make(chan int, 10)
 				reply := func(w http.ResponseWriter, data any) {
 					var envelope any
 					if venue == "kraken" {
@@ -124,7 +124,14 @@ func TestRemoteSpotRuntimeProtocol(t *testing.T) {
 							if outcome == "before-ack" {
 								filled, terminal = "1", true
 								h.must(placementSocket.Write(ctx, websocket.MessageText, []byte(`{"channel":"executions","data":[{"order_id":"123","order_status":"filled","cum_qty":1}]}`)))
-								<-streamRead
+								select {
+								case updates := <-streamRead:
+									if updates == 0 {
+										t.Error("fill before acknowledgement was ignored")
+									}
+								case <-r.Context().Done():
+									return
+								}
 							}
 							reply(w, map[string]any{"txid": []string{"123"}})
 						case "/0/private/OpenOrders":
@@ -266,6 +273,13 @@ func TestRemoteSpotRuntimeProtocol(t *testing.T) {
 				h.mark("BTC", "10")
 				order := submitHeldOrder(t, ctx, h.service, h.realm, h.caller, domain.Order{Account: "desk", BaseAsset: "BTC", QuoteAsset: "USD", Side: domain.OrderSideBuy, AmountKind: domain.OrderAmountKindQuantity, AmountValue: "1", Price: "10"})
 				placementSocket = socket
+				if outcome == "before-ack" {
+					// One runtime goroutine sends orders and takes stream events, and
+					// the session reads frames only once its connected event is taken.
+					// An order sent earlier would wait for its own placement.
+					h.must(socket.Write(ctx, websocket.MessageText, []byte(`{"channel":"heartbeat"}`)))
+					<-streamRead
+				}
 				_, err := h.runtime.Send(ctx, order.ExternalID, h.dest)
 				if outcome == "refused" {
 					if !errors.Is(err, fwtrading.ErrRejected) {
@@ -654,18 +668,17 @@ func TestBitgetValidationRefusalsAndMarketForce(t *testing.T) {
 	}
 }
 
+// observedSpotWire reports the number of updates in each frame the stream read.
 type observedSpotWire struct {
 	spotWire
-	read chan struct{}
+	read chan int
 }
 
 func (w *observedSpotWire) updates(raw []byte, orders map[string]string) ([]spotUpdate, error) {
 	updates, err := w.spotWire.updates(raw, orders)
-	if len(updates) > 0 {
-		select {
-		case w.read <- struct{}{}:
-		default:
-		}
+	select {
+	case w.read <- len(updates):
+	default:
 	}
 	return updates, err
 }
