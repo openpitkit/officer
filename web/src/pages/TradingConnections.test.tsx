@@ -742,6 +742,24 @@ describe("Trading connections", () => {
     ).toBeInTheDocument();
   });
 
+  it.each(["paper", "live"] as const)(
+    "marks a disabled %s connection as danger and an enabled one as ok",
+    async (mode) => {
+      snapshot.connections = [
+        connection({ id: "off", label: "Off", mode }),
+        connection({ id: "on", label: "On", mode, enabled: true }),
+      ];
+      renderTrading();
+      const badge = { selector: "[data-slot=badge]" };
+      const off = await card("Off", false);
+      expect(off.getByText("Disabled", badge)).toHaveClass(
+        "text-[var(--danger)]",
+      );
+      const on = await card("On", false);
+      expect(on.getByText("Enabled", badge)).toHaveClass("text-[var(--ok)]");
+    },
+  );
+
   it("waits for the first stream report before showing Running", async () => {
     snapshot.connections = [connection({ enabled: true, state: "connecting" })];
     renderTrading();

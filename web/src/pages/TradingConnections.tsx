@@ -3274,9 +3274,9 @@ function ConnectionCard({
           <>
             <Badge variant="neutral">{provider.title}</Badge>
             <Badge>{t(`mode.${connection.mode}`)}</Badge>
-            {/* The feed's enabled/disabled badge, worded to agree with
-                "connection" where a locale inflects it. */}
-            <Badge variant={connection.enabled ? "ok" : "neutral"}>
+            {/* Unlike a feed's, a disabled connection reads as danger. Its
+                words agree with "connection" where a locale inflects them. */}
+            <Badge variant={connection.enabled ? "ok" : "danger"}>
               {t(
                 connection.enabled
                   ? "connection.enabled"
