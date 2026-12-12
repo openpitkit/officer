@@ -194,7 +194,9 @@ more than the reserve before.
 - REST and MCP: balance proceeds and accepted proceeds results now carry
   `costBasis`, empty when unknown and `"0"` for a known zero. Handle the new
   `unrealizedPnlMissingQuotes` array and the always-present `accountArchived`
-  boolean in balance rows, true when the account is archived.
+  boolean in balance rows, true when the account is archived. Positions CSV
+  exports end with `short_proceeds`, the REST JSON array or an empty cell when
+  there are none.
 - Installing a balance seed check is mandatory for a host that restores
   backups: `RestoreOptions.CheckBalanceSeed`, or the new option
   `node.WithBalanceSeedCheck` of a local node. A restore that needs the check

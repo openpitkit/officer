@@ -420,7 +420,7 @@
       },
       "positions": {
         "description": "每行一个现货资金持仓。",
-        "columns": "account_code,asset,available,held,incoming,realized_pnl,realized_pnl_halt_reason,average_entry_price"
+        "columns": "account_code,asset,available,held,incoming,realized_pnl,realized_pnl_halt_reason,average_entry_price,short_proceeds"
       },
       "orders": {
         "description": "每行一个订单。",

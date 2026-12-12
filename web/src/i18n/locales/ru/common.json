@@ -420,7 +420,7 @@
       },
       "positions": {
         "description": "Одна позиция спот-баланса в строке.",
-        "columns": "account_code,asset,available,held,incoming,realized_pnl,realized_pnl_halt_reason,average_entry_price"
+        "columns": "account_code,asset,available,held,incoming,realized_pnl,realized_pnl_halt_reason,average_entry_price,short_proceeds"
       },
       "orders": {
         "description": "Один ордер в строке.",

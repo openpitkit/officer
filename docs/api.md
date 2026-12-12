@@ -361,6 +361,10 @@ The trades CSV columns are `id`, `order_id`, `at`, `account_code`, `source`,
 The last column is populated for Coinbase, Kraken and Bitget connections and
 is empty for other connections.
 
+The positions business CSV ends with `short_proceeds`. It contains the same
+JSON array as REST (`currency`, `amount`, `costBasis`), with an empty cell when
+no proceeds remain. Unknown costs stay empty strings inside that array.
+
 Officer passes decimal input to the exact OpenPit parser. Use plain decimal
 notation, up to 64 characters and up to 28 fractional digits including
 trailing zeros. The digits as written, read as one integer, must not exceed

@@ -21,7 +21,9 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/csv"
+	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -70,8 +72,8 @@ func TestEncodeBusinessEntities(t *testing.T) {
 					AverageEntryPrice: "150",
 				}}, businesscsv.DelimiterComma)
 			},
-			wantHeader: "account_code,asset,available,held,incoming,realized_pnl,realized_pnl_halt_reason,average_entry_price",
-			wantRow:    "acc-1,AAPL,10,2,1,3.5,,150",
+			wantHeader: "account_code,asset,available,held,incoming,realized_pnl,realized_pnl_halt_reason,average_entry_price,short_proceeds",
+			wantRow:    "acc-1,AAPL,10,2,1,3.5,,150,",
 		},
 	}
 
@@ -267,4 +269,36 @@ func mustExternalID(t *testing.T, value string) domain.ExternalID {
 		t.Fatalf("ParseExternalID(%q): %v", value, err)
 	}
 	return id
+}
+
+func TestEncodePositionsProceedsCost(t *testing.T) {
+	row := domain.Balance{Account: "desk", Asset: "AAPL", ShortProceeds: []domain.ShortProceeds{
+		{Currency: "EUR", Amount: "2", CostBasis: "-3"}, {Currency: "GBP", Amount: "4", CostBasis: "0"}, {Currency: "USD", Amount: "5"},
+	}}
+	body, err := businesscsv.EncodePositions([]domain.Balance{row, {Account: "desk", Asset: "USD"}}, businesscsv.DelimiterComma)
+	if err != nil {
+		t.Fatal(err)
+	}
+	records, err := csv.NewReader(bytes.NewReader(body)).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := len(records[0]) - 1
+	if records[0][last] != "short_proceeds" || records[2][last] != "" {
+		t.Fatalf("CSV proceeds column %+v", records)
+	}
+	wantJSON := `[{"currency":"EUR","amount":"2","costBasis":"-3"},` +
+		`{"currency":"GBP","amount":"4","costBasis":"0"},` +
+		`{"currency":"USD","amount":"5","costBasis":""}]`
+	if records[1][last] != wantJSON {
+		t.Fatalf("CSV proceeds JSON = %s, want %s", records[1][last], wantJSON)
+	}
+	var got []map[string]string
+	if err := json.Unmarshal([]byte(records[1][last]), &got); err != nil {
+		t.Fatal(err)
+	}
+	want := []map[string]string{{"currency": "EUR", "amount": "2", "costBasis": "-3"}, {"currency": "GBP", "amount": "4", "costBasis": "0"}, {"currency": "USD", "amount": "5", "costBasis": ""}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("CSV proceeds %+v want %+v", got, want)
+	}
 }

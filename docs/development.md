@@ -235,6 +235,8 @@ Flat rows do not require an average back. The unreleased archive format 7 uses
 A cost-only restore has the same rebuild and tighten-only rules as an amount
 change. Read-time P&L alone evaluates foreign proceeds, returning missing
 quote assets with `missing_fx` and choosing the engine's halt priority.
+The positions CSV ends with `short_proceeds`, the REST JSON array or an empty
+cell when there are none.
 
 A tighten-only online restore that needs this rebuild is refused if any rate
 limit was stored before it, as the rebuild resets every rate-limit window. A

@@ -24,12 +24,14 @@ import (
 	"bytes"
 	"compress/flate"
 	"encoding/csv"
+	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
 	"time"
 
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/framework/web/httpapi/dto"
 )
 
 // Entity identifies one business CSV schema.
@@ -80,7 +82,7 @@ var (
 	}
 	positionHeader = []string{
 		"account_code", "asset", "available", "held", "incoming",
-		"realized_pnl", "realized_pnl_halt_reason", "average_entry_price",
+		"realized_pnl", "realized_pnl_halt_reason", "average_entry_price", "short_proceeds",
 	}
 	orderHeader = []string{
 		"id", "at", "account_code", "source", "principal",
@@ -156,9 +158,17 @@ func EncodePositions(rows []domain.Balance, delimiter Delimiter) ([]byte, error)
 	out := make([][]string, 0, len(rows)+1)
 	out = append(out, positionHeader)
 	for _, row := range rows {
+		proceeds := ""
+		if len(row.ShortProceeds) != 0 {
+			encoded, err := json.Marshal(dto.ToShortProceedsDTOs(row.ShortProceeds))
+			if err != nil {
+				return nil, fmt.Errorf("encode short proceeds: %w", err)
+			}
+			proceeds = string(encoded)
+		}
 		out = append(out, []string{
 			string(row.Account), row.Asset, row.Available, row.Held,
-			row.Incoming, row.RealizedPnl, string(row.RealizedPnlHaltReason), row.AverageEntryPrice,
+			row.Incoming, row.RealizedPnl, string(row.RealizedPnlHaltReason), row.AverageEntryPrice, proceeds,
 		})
 	}
 	return writeCSV(out, delimiter)
