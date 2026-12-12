@@ -22,8 +22,8 @@ import { ProductLinks } from "@/components/ProductLinks";
 import { Section } from "@/components/welcome/Section";
 
 /**
- * What Officer is, with links to its website, issue tracker, discussions and
- * the OpenPit engine, then the ways it can be used.
+ * What Officer is, with links to its website, guides and the OpenPit engine,
+ * then the ways it can be used.
  */
 export function WelcomeIntro() {
   const { t } = useTranslation();

@@ -21,7 +21,7 @@ import { describe, expect, it } from "vitest";
 import { ProductLinks } from "@/components/ProductLinks";
 
 describe("ProductLinks", () => {
-  it("links the product sites, guides and community in order", () => {
+  it("links only the product sites and guides, in order", () => {
     render(<ProductLinks />);
 
     expect(
@@ -35,22 +35,27 @@ describe("ProductLinks", () => {
         "https://officer.openpit.dev/questions/?officer",
       ],
       ["Video guides", "https://officer.openpit.dev/video-guides/?officer"],
-      ["Issue tracker", "https://github.com/openpitkit/officer/issues?officer"],
-      [
-        "GitHub discussions",
-        "https://github.com/openpitkit/officer/discussions?officer",
-      ],
       ["OpenPit website", "https://openpit.dev?officer"],
     ]);
   });
 
-  it("offers a GitHub star beside the About links", () => {
+  it("adds only the blog and a GitHub star on About", () => {
     render(<ProductLinks variant="about" />);
 
-    const starLink = screen.getByRole("link", { name: "Star on GitHub" });
-    expect(starLink).toHaveAttribute(
-      "href",
-      "https://github.com/openpitkit/officer",
-    );
+    expect(
+      screen
+        .getAllByRole("link")
+        .map((link) => [link.textContent, link.getAttribute("href")]),
+    ).toEqual([
+      ["Pit Officer website", "https://officer.openpit.dev?officer"],
+      ["Blog", "https://pitofficer.com/blog/?officer"],
+      [
+        "Questions about letting AI trade",
+        "https://officer.openpit.dev/questions/?officer",
+      ],
+      ["Video guides", "https://officer.openpit.dev/video-guides/?officer"],
+      ["OpenPit website", "https://openpit.dev?officer"],
+      ["Star on GitHub", "https://github.com/openpitkit/officer"],
+    ]);
   });
 });

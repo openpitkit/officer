@@ -27,14 +27,6 @@ const PRODUCT_LINKS = [
   { key: "blog", href: "https://pitofficer.com/blog/?officer" },
   { key: "questions", href: siteLink("officer", "/questions/") },
   { key: "videoGuides", href: siteLink("officer", "/video-guides/") },
-  {
-    key: "issues",
-    href: "https://github.com/openpitkit/officer/issues?officer",
-  },
-  {
-    key: "discussions",
-    href: "https://github.com/openpitkit/officer/discussions?officer",
-  },
   { key: "openpit", href: siteLink("openpit") },
 ] as const;
 
@@ -56,9 +48,7 @@ export function StarOfficerLink({ className }: { className?: string }) {
   );
 }
 
-/**
- * Officer's sites, guides, community, and the OpenPit engine as link cards.
- */
+/** Officer's sites and guides, and the OpenPit engine, as link cards. */
 export function ProductLinks({
   className,
   variant = "welcome",

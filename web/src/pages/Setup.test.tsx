@@ -490,14 +490,6 @@ describe("Setup", () => {
           "https://officer.openpit.dev/questions/?officer",
         ],
         ["Video guides", "https://officer.openpit.dev/video-guides/?officer"],
-        [
-          "Issue tracker",
-          "https://github.com/openpitkit/officer/issues?officer",
-        ],
-        [
-          "GitHub discussions",
-          "https://github.com/openpitkit/officer/discussions?officer",
-        ],
         ["OpenPit website", "https://openpit.dev?officer"],
       ]);
     });
