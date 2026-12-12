@@ -222,7 +222,8 @@ marked "operator only".
 Accounts, Assets, Policies and Audit now use the full width of the window, like
 Orders and Positions. In single-account mode, P&L on the Account, Positions and
 Audit pages drops the zeros at the end of its fraction: `12.50` now reads
-`12.5`. A disabled trading connection now has a red badge.
+`12.5`. A disabled trading connection now has a red badge. Assets moved to the
+lower part of the menu, between Market data and Service.
 
 ## Links and video guides
 
@@ -250,6 +251,8 @@ total P&L policies now open a video on stopping on a loss that is still open.
   value before it uses it. `NumberStepper` now honours the parent's
   `aria-invalid`, which it used to ignore. The scalar form of
   `realizedPnlResult` is gone. The library needs an Officer of the same version.
+- Panel library: the `assets` menu entry is now in the `footer` section, not in
+  `primary`. A host that lists menu sections itself finds it there.
 - `domain.LimitPosition`: `MaxPosition` is optional and `MaxShort` is new.
   `RealmStore.PutPositionLimit` and `ListPositionLimits` store an unset ceiling
   as `NULL` and keep at least one. Position rows of a format 7 archive omit an

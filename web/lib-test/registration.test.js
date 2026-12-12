@@ -233,9 +233,8 @@ describe("published officer defaults", () => {
     expect(officer.getNav("primary").map(({ id }) => id)).toEqual([
       "positions",
       "orders",
-      "assets",
     ]);
-    expect(officer.getNav("footer")).toEqual([]);
+    expect(officer.getNav("footer").map(({ id }) => id)).toEqual(["assets"]);
     expect(officer.getPage("accounts")).toBeUndefined();
     expect(officer.getWidgets()).toEqual([]);
     for (const kind of rowActionScopes) {

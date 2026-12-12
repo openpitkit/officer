@@ -214,7 +214,7 @@ const pageRegistrations: Record<OfficerDefaultPageId, () => void> = {
       to: "/assets",
       labelKey: "nav.assets",
       icon: BadgeDollarSign,
-      section: "primary",
+      section: "footer",
       order: 45,
     });
   },
