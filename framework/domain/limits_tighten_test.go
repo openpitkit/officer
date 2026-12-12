@@ -1011,14 +1011,6 @@ const rateTick = 250 * time.Millisecond
 // reasons - more orders, a shorter window, and a longer window at a
 // fixed-window scope - on attempts where that barrier admits one ref rejects:
 // a rule that accepted the pair fails them.
-//
-// The model follows the pit checkout above, not the openpit v0.9.0 runtime
-// Officer's go.mod pins. The fixed-window counter and the counter carry-over
-// are the same in both. v0.9.0's account log appends a late reading and counts
-// the whole log after trimming its front instead of inserting in time order;
-// the verdict holds there too, since a barrier whose window is no shorter than
-// ref's trims only entries ref has also expired, so ref's log stays a suffix of
-// its log and its count is never below ref's.
 func FuzzLimitRateNoLooserThanOnEngineCounters(f *testing.F) {
 	everyTick := []byte{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}
 	lateReadings := []byte{0, 5, 3, 9, 2, 12, 7, 15, 14, 1, 16, 11}
