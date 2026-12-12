@@ -127,6 +127,7 @@ export function Login({
           id="login-password"
           label={t("login.password")}
           value={password}
+          password
           autoComplete="current-password"
           error={refusalText}
           disabled={busy}

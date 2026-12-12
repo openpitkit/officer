@@ -33,16 +33,14 @@ export function SecretInput(
   const { t } = useTranslation("validation");
   const [shown, setShown] = useState(false);
   const [refused, setRefused] = useState(false);
-  const password = props.autoComplete === "current-password";
   function edit(value: string) {
-    const invalid = password && passwordHasWhitespace(value);
+    const invalid = props.password === true && passwordHasWhitespace(value);
     setRefused(invalid);
     props.onChange(invalid ? "" : value);
   }
   return (
     <TextField
       {...props}
-      trim={password ? false : props.trim}
       onChange={edit}
       error={refused ? t("password.whitespace") : props.error}
       type={shown ? "text" : "password"}

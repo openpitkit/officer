@@ -120,6 +120,19 @@ describe("SecretInput", () => {
     expect(onChange).toHaveBeenCalledExactlyOnceWith("abc");
   });
 
+  it("leaves venue credential paste to the browser", () => {
+    const { onChange } = renderSecretInput({
+      trim: true,
+      autoComplete: "new-password",
+    });
+    expect(
+      fireEvent.paste(screen.getByLabelText("API key"), {
+        clipboardData: { getData: () => "abc\r\ndef" },
+      }),
+    ).toBe(true);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
   it("hands the error and the autofill hint to the field", () => {
     renderSecretInput({
       error: "Wrong password.",

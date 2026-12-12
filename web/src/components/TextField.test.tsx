@@ -15,7 +15,7 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createRef, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -44,6 +44,26 @@ function field() {
 }
 
 describe("TextField", () => {
+  it.each([
+    [2, 2, "abx\nycd"],
+    [1, 3, "ax\nyd"],
+  ] as const)(
+    "inserts a multiline password paste at %i..%i",
+    (start, end, expected) => {
+      const { onChange } = renderTextField({
+        password: true,
+        type: "password",
+        value: "abcd",
+      });
+      const input = screen.getByLabelText<HTMLInputElement>("Recovery code");
+      input.setSelectionRange(start, end);
+      expect(
+        fireEvent.paste(input, { clipboardData: { getData: () => "x\ny" } }),
+      ).toBe(false);
+      expect(onChange).toHaveBeenCalledExactlyOnceWith(expected);
+    },
+  );
+
   it.each([true, false])(
     "keeps spaces between words when trim is %s",
     async (trim) => {

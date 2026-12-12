@@ -28,6 +28,7 @@ describe("PasswordPairFields", () => {
   it.each([
     " abcdef11ghij",
     "abcdef 11ghij",
+    "abcdef\n11ghij",
     "abcdef11ghij ",
     "abcdef\u200311ghij",
   ])("refuses whitespace in %j without trimming", async (value) => {

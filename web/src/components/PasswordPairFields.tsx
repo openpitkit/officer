@@ -95,6 +95,7 @@ export function PasswordPairFields({
           }
           trim={false}
           type={type}
+          password
           autoComplete="new-password"
           verbatim={verbatim}
           disabled={disabled}
@@ -105,6 +106,7 @@ export function PasswordPairFields({
           error={repeatRefused ? t("password.whitespace") : repeat.error}
           trim={false}
           type={type}
+          password
           autoComplete="new-password"
           verbatim={verbatim}
           disabled={disabled}

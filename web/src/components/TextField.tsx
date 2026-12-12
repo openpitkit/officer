@@ -28,6 +28,7 @@ export function TextField({
   id,
   label,
   type,
+  password = false,
   value,
   placeholder,
   disabled,
@@ -44,6 +45,8 @@ export function TextField({
   id: string;
   label: string;
   type: "text" | "password";
+  /** Preserve password whitespace for validation, including pasted line breaks. */
+  password?: boolean;
   value: string;
   placeholder?: string;
   disabled: boolean;
@@ -63,13 +66,13 @@ export function TextField({
   action?: ReactNode;
 }) {
   const errorId = `${id}-error`;
-  const password = type === "password";
+  const masked = type === "password";
   const input = (
     <Input
       ref={ref}
       id={id}
       type={type}
-      masked={password || verbatim ? password : undefined}
+      masked={masked || verbatim ? masked : undefined}
       value={value}
       placeholder={placeholder}
       autoComplete={autoComplete}
@@ -82,19 +85,21 @@ export function TextField({
         action !== undefined && "min-w-0 flex-1",
         error !== undefined && "border-[var(--danger)]",
       )}
-      trim={trim}
+      trim={password ? false : trim}
       onValueChange={onChange}
       onPaste={(event) => {
         // A single-line input strips line breaks before the change event.
-        if (
-          autoComplete !== "current-password" &&
-          autoComplete !== "new-password"
-        )
-          return;
+        if (!password) return;
         const pasted = event.clipboardData.getData("text");
         if (/[\r\n]/u.test(pasted)) {
           event.preventDefault();
-          onChange(pasted);
+          const { value, selectionStart, selectionEnd } = event.currentTarget;
+          if (selectionStart === null || selectionEnd === null) {
+            throw new Error("Missing password input selection");
+          }
+          onChange(
+            value.slice(0, selectionStart) + pasted + value.slice(selectionEnd),
+          );
         }
       }}
       disabled={disabled}

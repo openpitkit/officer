@@ -137,6 +137,7 @@ export function PasswordChangeDialog({
             id={`${id}-current`}
             label={t("security.access.currentPassword")}
             value={currentPassword}
+            password
             autoComplete="current-password"
             error={currentError}
             disabled={changing}

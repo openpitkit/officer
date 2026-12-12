@@ -130,6 +130,7 @@ export function SwitchToOpenDialog({
           id={`${id}-current`}
           label={t("security.access.currentPassword")}
           value={currentPassword}
+          password
           autoComplete="current-password"
           error={currentError}
           disabled={switching}
