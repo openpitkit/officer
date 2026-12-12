@@ -1958,17 +1958,22 @@ describe("Positions business CSV", () => {
     ).toBeNull();
   });
 
-  it.each(["failed", "changed", "empty"])(
+  it.each(["failed", "changed", "empty", "duplicate"])(
     "discards the history export on a %s second page",
     async (failure) => {
       const row = acceptedAdjustment({ type: "deposit", asset: "AAPL" });
       fetchAdjustmentsMock.mockResolvedValueOnce({ items: [row], total: 2 });
       if (failure === "failed") {
         fetchAdjustmentsMock.mockRejectedValueOnce(new Error("offline"));
+      } else if (failure === "duplicate") {
+        fetchAdjustmentsMock.mockResolvedValueOnce({
+          items: [{ ...row }],
+          total: 2,
+        });
       } else {
         fetchAdjustmentsMock.mockResolvedValueOnce(
           failure === "changed"
-            ? { items: [row], total: 3 }
+            ? { items: [{ ...row, id: "adj-other" }], total: 3 }
             : { items: [], total: 2 },
         );
       }
@@ -1984,6 +1989,35 @@ describe("Positions business CSV", () => {
       expect(URL.createObjectURL).not.toHaveBeenCalled();
     },
   );
+
+  it("exports the visible time range before the history list debounce", async () => {
+    const min = "2026-01-01T12:00";
+    const max = "2026-01-04T12:00";
+    const from = "2026-01-02T12:00";
+    const to = "2026-01-03T12:00";
+    renderPositions(
+      `/positions?tab=history&atMode=between&atMin=${min}&atMax=${max}`,
+    );
+    fireEvent.change(screen.getByDisplayValue(min), {
+      target: { value: from },
+    });
+    fireEvent.change(screen.getByDisplayValue(max), { target: { value: to } });
+    expect(lastAdjustmentsFilter()).toMatchObject({
+      atMin: new Date(min).toISOString(),
+      atMax: new Date(max).toISOString(),
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: /export history csv/i }),
+    );
+    await waitFor(() => expect(URL.createObjectURL).toHaveBeenCalledTimes(1));
+    expect(fetchAdjustmentsMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        atMode: "between",
+        atMin: new Date(from).toISOString(),
+        atMax: new Date(to).toISOString(),
+      }),
+    );
+  });
 
   it("exports every page in the visible history order with all filters", async () => {
     const user = userEvent.setup();
@@ -6032,7 +6066,7 @@ describe("short proceeds", () => {
       response("1", "4", foreign("delta", "1"), ""),
       response("-4", "0", foreign("absolute", "0")),
       acceptedAdjustment({ ...base, averageEntryPrice: "5" }),
-    ];
+    ].map((item, index) => ({ ...item, id: "adj-" + index }));
     useAdjustmentsMock.mockReturnValue(readyPage([row]));
     fetchAdjustmentsMock.mockResolvedValue({ items, total: items.length });
     renderPositions("/positions?tab=history");

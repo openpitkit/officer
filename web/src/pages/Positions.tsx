@@ -4215,20 +4215,23 @@ function PositionsPage() {
     balanceListFilters.updatedAtMode === undefined;
 
   const deferredSource = sourceFilter === "__all__" ? undefined : sourceFilter;
-  const historyFilters: GlobalAdjustmentsFilter = {
+  const historyBaseFilters: GlobalAdjustmentsFilter = {
     id: appliedHistoryExternalId || undefined,
     account: deferredAccount || undefined,
     asset: deferredAsset || undefined,
     source: deferredSource,
     type: typeFilter,
     status: historyStatusFilter === "__all__" ? undefined : historyStatusFilter,
+    sort: historySort.sort,
+    order: historySort.order,
+  };
+  const historyFilters: GlobalAdjustmentsFilter = {
+    ...historyBaseFilters,
     ...historyAtFilter(
       historyAtMode,
       debouncedHistoryAtMin,
       debouncedHistoryAtMax,
     ),
-    sort: historySort.sort,
-    order: historySort.order,
     limit: historySize,
     offset: historyPage * historySize,
   };
@@ -4494,11 +4497,16 @@ function PositionsPage() {
     setHistoryExportBusy(true);
     setHistoryExportError(null);
     try {
+      const filters = {
+        ...historyBaseFilters,
+        ...historyAtFilter(historyAtMode, historyAtMin, historyAtMax),
+      };
+      const ids = new Set<string>();
       const rows: string[][] = [];
       let total: number | undefined;
       do {
         const page = await fetchAdjustmentsPage({
-          ...historyFilters,
+          ...filters,
           limit: MAX_LIST_LIMIT,
           offset: rows.length,
         });
@@ -4510,7 +4518,13 @@ function PositionsPage() {
           throw new Error(t("actions.historyExportIncomplete"));
         }
         total = page.total;
-        rows.push(...page.items.map(adjustmentCsvRow));
+        for (const item of page.items) {
+          if (ids.has(item.id)) {
+            throw new Error(t("actions.historyExportIncomplete"));
+          }
+          ids.add(item.id);
+          rows.push(adjustmentCsvRow(item));
+        }
       } while (rows.length < total);
       downloadCsv("position-adjustment-history.csv", [
         [

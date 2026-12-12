@@ -411,7 +411,7 @@ function normalizeGroup(v: unknown): Group {
 
 function readCount(
   record: unknown,
-  name: "positionCount" | "accountCount",
+  name: "positionCount" | "accountCount" | "total",
 ): number {
   const count = isObject(record) ? record[name] : undefined;
   if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) {
@@ -4123,13 +4123,16 @@ async function fetchAdjustmentsPage(
     `${client.baseUrl}/adjustments${adjustmentListQuery(filter)}`,
     { signal },
   );
-  const o = isObject(v) ? v : {};
-  return normalizePagedResult(
-    o,
-    "adjustments",
-    "Adjustments",
-    normalizeAdjustment,
-  );
+  if (!isObject(v) || !Array.isArray(v.adjustments)) {
+    throw new ApiError(
+      "Invalid or missing adjustments in the API response",
+      "internal",
+    );
+  }
+  return {
+    items: v.adjustments.map(normalizeAdjustment),
+    total: readCount(v, "total"),
+  };
 }
 
 /** GET /adjustments, newest first. */

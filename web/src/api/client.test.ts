@@ -4411,6 +4411,21 @@ describe("append-only list clients", () => {
   });
 
   it.each([
+    {},
+    { total: 0 },
+    { adjustments: [] },
+    { adjustments: null, total: 0 },
+    { adjustments: [], total: "0" },
+    { adjustments: [], total: -1 },
+    { adjustments: [], total: 0.5 },
+  ])("rejects an incomplete adjustment page %o", async (page) => {
+    vi.mocked(fetch).mockResolvedValueOnce(jsonResponse(page));
+    await expect(api().fetchAdjustmentsPage()).rejects.toMatchObject({
+      code: "internal",
+    });
+  });
+
+  it.each([
     { status: "unknown", outcome: { accepted: {} } },
     {
       status: "accepted",
@@ -4434,6 +4449,7 @@ describe("append-only list clients", () => {
               ...fields,
             },
           ],
+          total: 1,
         }),
       );
       await expect(api().fetchAdjustmentsPage()).rejects.toMatchObject({
