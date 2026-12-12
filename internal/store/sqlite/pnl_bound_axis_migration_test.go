@@ -15,7 +15,7 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-package sqlite_test
+package sqlite
 
 import (
 	"context"
@@ -25,84 +25,29 @@ import (
 	"testing"
 
 	"go.openpit.dev/officer/framework/domain"
-	"go.openpit.dev/officer/internal/store/sqlite"
 	sqlitedriver "modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // pnlBoundV1Fixture builds a database whose shared schema stops at 0001, so
 // its P&L-bound table has the 0.1 shape without an axis, holding one global
-// bound and one account bound.
+// bound and one account group bound.
 func pnlBoundV1Fixture(t *testing.T) string {
 	t.Helper()
-	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "officer.db")
-	st := preMigrationStore(t, path)
-	if err := st.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	rs, err := st.ForRealm(ctx, domain.DefaultRealm)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := rs.CreateAsset(ctx, domain.Asset{Code: "USD", Title: "Dollar"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
-	db := openRawDB(t, path)
-	if _, err := db.Exec(`
-		DROP TABLE limit_spot_funds_pnl_bound;
-		CREATE TABLE limit_spot_funds_pnl_bound (
-			id                INTEGER PRIMARY KEY,
-			scope             TEXT NOT NULL,
-			account_id        INTEGER REFERENCES account(id)       ON DELETE CASCADE,
-			account_group_id  INTEGER REFERENCES account_group(id) ON DELETE CASCADE,
-			currency_asset_id INTEGER NOT NULL REFERENCES asset(id) ON DELETE CASCADE,
-			lower_bound       TEXT,
-			upper_bound       TEXT
-		);
-		CREATE INDEX idx_limit_spot_funds_pnl_bounds_account
-			ON limit_spot_funds_pnl_bound (account_id);
-		CREATE INDEX idx_limit_spot_funds_pnl_bounds_account_group
-			ON limit_spot_funds_pnl_bound (account_group_id);
-		CREATE INDEX idx_limit_spot_funds_pnl_bounds_currency_asset
-			ON limit_spot_funds_pnl_bound (currency_asset_id);
-		CREATE UNIQUE INDEX uq_limit_spot_funds_pnl_bounds
-			ON limit_spot_funds_pnl_bound (
-				scope, COALESCE(account_id, 0), COALESCE(account_group_id, 0)
-			);
+	st := openSQLiteStoreForTest(t, path)
+	applyReleasedSchema(t, st, 1)
+	if _, err := st.currentDB().ExecContext(t.Context(), `
+		INSERT INTO asset (code, title) VALUES ('USD', 'Dollar');
 		INSERT INTO limit_spot_funds_pnl_bound (scope, currency_asset_id, lower_bound)
 		VALUES ('global', (SELECT id FROM asset WHERE code = 'USD'), '-1000');
 		INSERT INTO limit_spot_funds_pnl_bound (scope, currency_asset_id, upper_bound)
 		VALUES ('account_group', (SELECT id FROM asset WHERE code = 'USD'), '500');
-		DELETE FROM schema_migration WHERE version > 1;
-		DROP TABLE balance_short_proceeds;
-		ALTER TABLE account DROP COLUMN archived;
-		DROP TABLE order_review;
-		DROP TABLE scheduler_job;
-		DROP TABLE account_pnl_reset_receipt;
-		DROP TABLE scheduler_execution;
-		DROP TABLE trading_test_policy;
-		ALTER TABLE audit DROP COLUMN account_identity;
-		ALTER TABLE audit DROP COLUMN group_identity;
-		DROP INDEX uq_limit_order_size;
-		CREATE UNIQUE INDEX uq_limit_order_size ON limit_order_size
-			(scope, COALESCE(account_id, 0), COALESCE(asset_id, 0));
-		ALTER TABLE limit_order_size DROP COLUMN mode;
-		DROP INDEX uq_limit_rate;
-		CREATE UNIQUE INDEX uq_limit_rate ON limit_rate
-			(scope, COALESCE(account_id, 0), COALESCE(asset_id, 0));
-		ALTER TABLE limit_rate DROP COLUMN mode;
-		DROP INDEX idx_trades_venue_trade_id;
-		ALTER TABLE trade DROP COLUMN venue_trade_id;
-		DROP TABLE limit_position;
-		DROP TABLE alert_delivery;
-		DROP TABLE alert_read_state;
-		DROP TABLE actionable_alert;
 	`); err != nil {
-		t.Fatalf("build 0.1 P&L-bound fixture with raw SQL: %v", err)
+		t.Fatalf("insert released P&L bounds: %v", err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
 	}
 	return path
 }
@@ -150,13 +95,16 @@ func TestPnlBoundAxisMigrationKeepsV1BoundsRealized(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	path := pnlBoundV1Fixture(t)
-	st := preMigrationStore(t, path, sqlite.WithPreMigrationCopy())
+	st := openSQLiteStoreForTest(t, path, WithPreMigrationCopy())
 	if err := st.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
 
 	// The pre-migration copy is taken before 0002 runs, so it keeps the 0.1 table.
-	copies := preMigrationCopies(t, path)
+	copies, err := ListPreMigrationCopies(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(copies) != 1 {
 		t.Fatalf("published copies = %d, want 1 before 0002", len(copies))
 	}

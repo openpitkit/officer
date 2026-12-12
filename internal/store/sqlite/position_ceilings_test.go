@@ -27,7 +27,6 @@ import (
 
 	"go.openpit.dev/officer/framework/backup"
 	"go.openpit.dev/officer/framework/domain"
-	"go.openpit.dev/officer/framework/migration"
 	fwstore "go.openpit.dev/officer/framework/store"
 	sqlitedriver "modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
@@ -149,19 +148,8 @@ func TestMigratePositionCeilingsFromVersion3(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	st := openSQLiteStoreForTest(t, filepath.Join(t.TempDir(), "ceilings.db"))
-	source, config := st.sharedMigrationSet()
-	migrations, err := source.Migrations()
-	if err != nil {
-		t.Fatal(err)
-	}
+	applyReleasedSchema(t, st, 3)
 	db := st.currentDB()
-	if err := migration.Apply(ctx, db, migrationList(migrations[:3]), config, st.dialect); err != nil {
-		t.Fatalf("apply the released schema: %v", err)
-	}
-	source, config = applicationMigrationSet()
-	if err := migration.Apply(ctx, db, source, config, st.dialect); err != nil {
-		t.Fatalf("apply the application schema: %v", err)
-	}
 	if _, err := db.ExecContext(ctx, `INSERT INTO asset (id, code) VALUES (11, 'AAPL'), (12, 'USD');
 		INSERT INTO account (id, code) VALUES (21, 'acc-1'), (22, 'acc-2');
 		INSERT INTO limit_position (id, scope, account_id, asset_id, max_position, mode) VALUES

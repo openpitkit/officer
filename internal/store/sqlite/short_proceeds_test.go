@@ -21,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -365,18 +366,27 @@ func TestProceedsRestoreWrites(t *testing.T) {
 func TestProceedsMigration(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	st, r := newTestStore(t)
-	db := r.(*realmStore).rawDB()
-	if _, err := db.ExecContext(ctx, `DROP TABLE balance_short_proceeds;
-	ALTER TABLE account DROP COLUMN archived;
-	DELETE FROM schema_migration WHERE version=4`); err != nil {
-		t.Fatal(err)
+	st := openSQLiteStoreForTest(t, filepath.Join(t.TempDir(), "proceeds.db"))
+	applyReleasedSchema(t, st, 3)
+	if _, err := st.currentDB().ExecContext(ctx, `INSERT INTO asset (id, code) VALUES (11, 'AAPL');
+		INSERT INTO account (id, code) VALUES (21, 'acc-1');
+		INSERT INTO balance (account_id, asset_id, available, updated_at)
+		VALUES (21, 11, '-2', '2026-12-01T00:00:00Z')`); err != nil {
+		t.Fatalf("insert released rows: %v", err)
 	}
 	if err := st.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.ListBalances(ctx, "", ""); err != nil {
+	r, err := st.ForRealm(ctx, domain.DefaultRealm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	balances, err := r.ListBalances(ctx, "", "")
+	if err != nil {
 		t.Fatalf("upgrade from 0.4: %v", err)
+	}
+	if len(balances) != 1 || balances[0].Available != "-2" || len(balances[0].ShortProceeds) != 0 {
+		t.Fatalf("upgraded balances = %+v, want one of -2 without proceeds", balances)
 	}
 }
 
